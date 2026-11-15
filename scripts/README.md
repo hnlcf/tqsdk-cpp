@@ -13,6 +13,7 @@
 | `coverage.sh` | Clang coverage + line coverage gate |
 | `clang_tidy.sh` | clang-tidy 静态分析门禁 |
 | `format.py` | clang-format 批量格式化/检查 |
+| `install_llvm.sh` | 在 Ubuntu CI runner 安装指定 LLVM 版本 |
 | `check_secrets.py` | 检查 tracked 文件中的疑似凭据 |
 | `verify_deploy.sh` | systemd/部署模板静态检查 |
 | `build_wasm_plugins.sh` | 构建 WASM 指标插件 |

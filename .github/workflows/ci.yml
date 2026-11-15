@@ -13,6 +13,7 @@ jobs:
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_MANIFEST_DIR: ${{ github.workspace }}/ci
       VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+      LLVM_VERSION: "21"
     steps:
       - uses: actions/checkout@v4
 
@@ -25,9 +26,14 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build clang clang-format clang-tidy g++-14 libstdc++-14-dev libssl-dev openssl curl zip unzip tar
+          sudo apt-get install -y cmake ninja-build g++-14 libstdc++-14-dev libssl-dev openssl curl zip unzip tar
+
+      - name: Install LLVM toolchain
+        run: ./scripts/install_llvm.sh "$LLVM_VERSION"
 
       - name: Format check
+        env:
+          CLANG_FORMAT: clang-format-21
         run: python3 scripts/format.py -c
 
       - name: Checkout and bootstrap vcpkg
@@ -72,9 +78,7 @@ jobs:
       - name: Static analysis (clang-tidy)
         env:
           TQSDK_TIDY_BUILD_DIR: build
-          # Ubuntu's clang-tidy 18 does not auto-select GCC 14's libstdc++
-          # headers, which provide std::expected.
-          TQSDK_TIDY_EXTRA_ARGS: "--extra-arg=-nostdinc++ --extra-arg=-isystem --extra-arg=/usr/include/c++/14 --extra-arg=-isystem --extra-arg=/usr/include/x86_64-linux-gnu/c++/14 --extra-arg=-isystem --extra-arg=/usr/include/c++/14/backward --extra-arg=-isystem --extra-arg=/usr/lib/gcc/x86_64-linux-gnu/14/include"
+          CLANG_TIDY: clang-tidy-21
         run: ./scripts/clang_tidy.sh
 
       - name: Upload build/test logs on failure
@@ -92,14 +96,17 @@ jobs:
     timeout-minutes: 60
     env:
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      LLVM_VERSION: "21"
       TQSDK_SANITIZER_CTP: "OFF"
-      TQSDK_SANITIZER_CXX: g++-14
+      TQSDK_SANITIZER_CXX: clang++-21
     steps:
       - uses: actions/checkout@v4
       - name: Install sanitizer tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build clang clang-format g++-14 libstdc++-14-dev mold libssl-dev openssl curl zip unzip tar
+          sudo apt-get install -y cmake ninja-build g++-14 libstdc++-14-dev mold libssl-dev openssl curl zip unzip tar
+      - name: Install LLVM toolchain
+        run: ./scripts/install_llvm.sh "$LLVM_VERSION"
       - name: Checkout and bootstrap vcpkg
         run: |
           if [ ! -d "$VCPKG_ROOT" ]; then

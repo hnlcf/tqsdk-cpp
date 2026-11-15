@@ -53,9 +53,8 @@ artifacts/ubsan/ubsan.log
   前自动 preload sanitizer runtime；PythonTests 在 ASan 下关闭 LeakSanitizer
   （CPython 自身进程级对象会误报），C++ 测试仍保留 leak 检查；
 - Coverage：`./scripts/coverage.sh` 当前 line coverage 77.76%（默认门禁 70%）；
-- Format：`python3 scripts/format.py -c`；项目样式要求 clang-format >= 19，
-  较旧的发行版包在 CI 中会明确跳过并提示，本地用 `TQSDK_FORMAT_STRICT=1` 强制；
-- Static analysis：`./scripts/clang_tidy.sh`（当前全部 `src/apps` 通过）；
+- Format：CI 使用 `clang-format-21` 执行 `python3 scripts/format.py -c`；本地 clang-format >=19 可执行，旧版本用 `TQSDK_FORMAT_STRICT=1` 强制；
+- Static analysis：CI 使用 `clang-tidy-21` 执行 `./scripts/clang_tidy.sh`，当前全部 `src/apps` 通过；
 - `ConfigPublishRegression` 校验 install 配置、run_live/soak/multi-account 生成配置。
 - Python：21/21；
 - Web：typecheck/test/build 通过；Playwright E2E 3 项；
@@ -68,8 +67,8 @@ artifacts/ubsan/ubsan.log
 
 `.github/workflows/ci.yml`：
 
-- `cpp`：格式、Ubuntu 24.04 + GCC 14 + vcpkg 核心依赖、CTest、clang-tidy；
-- `sanitizer`：ASan 独立构建，全量 C++ 测试和 PythonTests；
+- `cpp`：格式、Ubuntu 24.04 + GCC 14 + LLVM 21 工具链 + vcpkg 核心依赖、CTest、clang-tidy-21；
+- `sanitizer`：LLVM 21 ASan 独立构建，全量 C++ 测试和 PythonTests；
 - `web`：pnpm/typecheck/test/build + WASM ABI 检查；
 - `python`：uv sync、策略注册表和 Python 绑定测试。
 
