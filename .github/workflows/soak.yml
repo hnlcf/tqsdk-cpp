@@ -37,7 +37,7 @@ jobs:
             -DTQSDK_BUILD_APPS=ON
 
       - name: Build gw/node
-        run: cmake --build build-soak --target tqsdk-gw tqsdk-node -j 4
+        run: cmake --build build-soak --target tqsdk-gw tqsdk-node -j $(nproc)
 
       - name: Run soak
         run: |

@@ -39,7 +39,7 @@ cmake -S "$ROOT" -B "$BUILD" -G Ninja \
     -DTQSDK_BUILD_TESTS=ON \
     -DTQSDK_BUILD_APPS=ON \
     -DTQSDK_BUILD_EXAMPLES=OFF
-cmake --build "$BUILD" --target tqsdk_tests tqsdk-gw tqsdk-node tqsdk_backtest -j 4
+cmake --build "$BUILD" --target tqsdk_tests tqsdk-gw tqsdk-node tqsdk_backtest -j $(nproc)
 
 rm -f "$BUILD"/*.profraw "$BUILD"/coverage.profdata "$BUILD"/coverage.json
 LLVM_PROFILE_FILE="$BUILD/coverage-%p.profraw" \
