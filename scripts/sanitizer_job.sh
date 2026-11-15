@@ -25,9 +25,10 @@ BUILD="${!BUILD_VAR:-$ROOT/artifacts/$MODE/build}"
 LOG="${!LOG_VAR:-$ROOT/artifacts/$MODE/$MODE.log}"
 VCPKG_ROOT="${VCPKG_ROOT:-/home/hnlcf/dev/vcpkg}"
 VCPKG_INSTALLED="${TQSDK_VCPKG_INSTALLED_DIR:-$ROOT/build-ui/vcpkg_installed}"
+CXX="${TQSDK_SANITIZER_CXX:-clang++}"
 
 mkdir -p "$(dirname "$LOG")" "$BUILD"
-exec >>"$LOG" 2>&1
+exec > >(tee -a "$LOG") 2>&1
 echo "[$(date -Is)] $MODE build start root=$ROOT build=$BUILD"
 
 if ! command -v cmake >/dev/null || ! command -v clang++ >/dev/null; then
@@ -45,7 +46,7 @@ cmake -S "$ROOT" -B "$BUILD" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
     -DVCPKG_MANIFEST_DIR="$ROOT/ci" \
     "${VCPKG_ARGS[@]}" \
-    -DCMAKE_CXX_COMPILER=clang++ \
+    -DCMAKE_CXX_COMPILER="$CXX" \
     -DCMAKE_CXX_FLAGS="-fsanitize=$SAN_FLAG -fno-omit-frame-pointer -g" \
     -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=$SAN_FLAG -fuse-ld=mold" \
     -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=mold" \
@@ -77,13 +78,18 @@ echo "${MODE}_ctest_rc=$rc"
 
 PRELOAD="${TQSDK_SANITIZER_PRELOAD:-}"
 if [[ -z "$PRELOAD" ]]; then
-    runtime_base="${RUNTIME%.so}"
-    for candidate in "$(clang++ -print-resource-dir)"/lib/*/"${runtime_base}"*.so; do
-        if [[ -f "$candidate" ]]; then
-            PRELOAD="$candidate"
-            break
-        fi
-    done
+    if [[ "$CXX" == *g++* || "$CXX" == *gcc* ]]; then
+        candidate="$("$CXX" -print-file-name=libasan.so 2>/dev/null || true)"
+        [[ -f "$candidate" ]] && PRELOAD="$candidate"
+    else
+        runtime_base="${RUNTIME%.so}"
+        for candidate in "$("$CXX" -print-resource-dir)"/lib/*/"${runtime_base}"*.so; do
+            if [[ -f "$candidate" ]]; then
+                PRELOAD="$candidate"
+                break
+            fi
+        done
+    fi
 fi
 if [[ -n "$PRELOAD" ]]; then
     LD_PRELOAD="$PRELOAD" ctest --test-dir "$BUILD" -R 'PythonTests' --output-on-failure
