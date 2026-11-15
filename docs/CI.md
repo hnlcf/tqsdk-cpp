@@ -50,7 +50,8 @@ artifacts/ubsan/ubsan.log
 - ASan / TSan / UBSan：`scripts/*_job.sh` 支持 `TQSDK_SANITIZER_CTP=OFF`
   的 CI 构建、离线复用
   `TQSDK_VCPKG_INSTALLED_DIR`，自动构建 gateway/node/backtest，并在 PythonTests
-  前自动 preload sanitizer runtime；
+  前自动 preload sanitizer runtime；PythonTests 在 ASan 下关闭 LeakSanitizer
+  （CPython 自身进程级对象会误报），C++ 测试仍保留 leak 检查；
 - Coverage：`./scripts/coverage.sh` 当前 line coverage 77.76%（默认门禁 70%）；
 - Format：`python3 scripts/format.py -c`；项目样式要求 clang-format >= 19，
   较旧的发行版包在 CI 中会明确跳过并提示，本地用 `TQSDK_FORMAT_STRICT=1` 强制；

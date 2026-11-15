@@ -92,7 +92,15 @@ if [[ -z "$PRELOAD" ]]; then
     fi
 fi
 if [[ -n "$PRELOAD" ]]; then
-    LD_PRELOAD="$PRELOAD" ctest --test-dir "$BUILD" -R 'PythonTests' --output-on-failure
+    PY_SAN_OPTIONS="$SAN_OPTIONS"
+    if [[ "$MODE" == "asan" ]]; then
+        # CPython intentionally keeps process-lifetime objects; LeakSanitizer
+        # would report the interpreter itself. C++ ASan tests above still run
+        # with leak detection enabled.
+        PY_SAN_OPTIONS="detect_leaks=0:halt_on_error=1:abort_on_error=1"
+    fi
+    LD_PRELOAD="$PRELOAD" env "$OPTIONS_NAME=$PY_SAN_OPTIONS" \
+        ctest --test-dir "$BUILD" -R 'PythonTests' --output-on-failure
     py_rc=$?
 else
     echo "PythonTests skipped: $RUNTIME not found; set TQSDK_SANITIZER_PRELOAD"
