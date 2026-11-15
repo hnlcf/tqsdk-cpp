@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Generic sanitizer build/test driver. Wrappers select asan/tsan/ubsan.
+#
+# Offline mode:
+#   TQSDK_VCPKG_INSTALLED_DIR=/path/to/build-ui/vcpkg_installed
+# skips vcpkg manifest installation and reuses already-installed packages.
+#
+# PythonTests need the sanitizer runtime preloaded because ctypes loads the
+# C++ shared library into an otherwise uninstrumented Python process. Set
+# TQSDK_SANITIZER_PRELOAD to override auto-detection.
+set -Eeuo pipefail
+
+MODE="${1:?usage: sanitizer_job.sh asan|tsan|ubsan}"
+case "$MODE" in
+    asan) SAN_FLAG=address; RUNTIME=libclang_rt.asan.so; OPTIONS_NAME=ASAN_OPTIONS ;;
+    tsan) SAN_FLAG=thread;   RUNTIME=libclang_rt.tsan.so; OPTIONS_NAME=TSAN_OPTIONS ;;
+    ubsan) SAN_FLAG=undefined; RUNTIME=libclang_rt.ubsan_standalone.so; OPTIONS_NAME=UBSAN_OPTIONS ;;
+    *) echo "unknown sanitizer mode: $MODE" >&2; exit 2 ;;
+esac
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BUILD_VAR="TQSDK_${MODE^^}_BUILD_DIR"
+LOG_VAR="TQSDK_${MODE^^}_LOG"
+BUILD="${!BUILD_VAR:-$ROOT/artifacts/$MODE/build}"
+LOG="${!LOG_VAR:-$ROOT/artifacts/$MODE/$MODE.log}"
+VCPKG_ROOT="${VCPKG_ROOT:-/home/hnlcf/dev/vcpkg}"
+VCPKG_INSTALLED="${TQSDK_VCPKG_INSTALLED_DIR:-$ROOT/build-ui/vcpkg_installed}"
+
+mkdir -p "$(dirname "$LOG")" "$BUILD"
+exec >>"$LOG" 2>&1
+echo "[$(date -Is)] $MODE build start root=$ROOT build=$BUILD"
+
+if ! command -v cmake >/dev/null || ! command -v clang++ >/dev/null; then
+    echo "cmake/clang++ missing"
+    exit 2
+fi
+
+VCPKG_ARGS=()
+if [[ -d "$VCPKG_INSTALLED" ]]; then
+    VCPKG_ARGS=(-DVCPKG_INSTALLED_DIR="$VCPKG_INSTALLED" -DVCPKG_MANIFEST_MODE=OFF)
+fi
+
+cmake -S "$ROOT" -B "$BUILD" -G Ninja \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+    "${VCPKG_ARGS[@]}" \
+    -DCMAKE_CXX_COMPILER=clang++ \
+    -DCMAKE_CXX_FLAGS="-fsanitize=$SAN_FLAG -fno-omit-frame-pointer -g" \
+    -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=$SAN_FLAG -fuse-ld=mold" \
+    -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=mold" \
+    -DTQSDK_ENABLE_CTP=ON \
+    -DTQSDK_BUILD_TESTS=ON \
+    -DTQSDK_BUILD_APPS=ON \
+    -DTQSDK_BUILD_EXAMPLES=OFF
+rc=$?
+echo "configure_rc=$rc"
+((rc == 0)) || exit "$rc"
+
+cmake --build "$BUILD" --target tqsdk-gw tqsdk-node tqsdk_tests tqsdk_backtest -j 4
+rc=$?
+echo "build_rc=$rc"
+((rc == 0)) || exit "$rc"
+
+case "$MODE" in
+    asan) SAN_OPTIONS="detect_leaks=1:halt_on_error=1:abort_on_error=1" ;;
+    tsan) SAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1" ;;
+    ubsan) SAN_OPTIONS="halt_on_error=1:print_stacktrace=1" ;;
+esac
+export "$OPTIONS_NAME=$SAN_OPTIONS"
+
+# C++ tests (including process/config tests). PythonTests is run separately
+# with the sanitizer runtime preloaded.
+ctest --test-dir "$BUILD" -E 'PythonTests' --output-on-failure
+rc=$?
+echo "${MODE}_ctest_rc=$rc"
+
+PRELOAD="${TQSDK_SANITIZER_PRELOAD:-}"
+if [[ -z "$PRELOAD" ]]; then
+    for candidate in "$(clang++ -print-resource-dir)"/lib/*/"$RUNTIME"; do
+        if [[ -f "$candidate" ]]; then
+            PRELOAD="$candidate"
+            break
+        fi
+    done
+fi
+if [[ -n "$PRELOAD" ]]; then
+    LD_PRELOAD="$PRELOAD" ctest --test-dir "$BUILD" -R 'PythonTests' --output-on-failure
+    py_rc=$?
+else
+    echo "PythonTests skipped: $RUNTIME not found; set TQSDK_SANITIZER_PRELOAD"
+    py_rc=0
+fi
+echo "python_ctest_rc=$py_rc"
+if ((rc == 0)); then
+    rc=$py_rc
+fi
+echo "[$(date -Is)] $MODE finished rc=$rc"
+exit "$rc"

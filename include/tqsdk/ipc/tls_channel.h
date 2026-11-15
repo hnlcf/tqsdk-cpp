@@ -38,7 +38,7 @@ public:
 
     void close() noexcept override {
         boost::system::error_code ec;
-        sock_.next_layer().close(ec);
+        sock_.next_layer().close(ec); // NOLINT(bugprone-unused-return-value)
     }
 
 private:

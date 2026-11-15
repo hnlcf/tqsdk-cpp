@@ -33,6 +33,9 @@ public:
         std::string          mode = std::string(constants::kTqDefaultMode); ///< "real" / "bt"
         std::chrono::seconds request_timeout{30};
         std::chrono::seconds refresh_margin{30};
+        /// 是否允许 node 通过 auth service 单独申请目录下载 token。
+        /// 默认开启以兼容合约目录；不需要目录鉴权的部署可关闭。
+        bool allow_catalog_token = true;
     };
 
     struct TdUrl {

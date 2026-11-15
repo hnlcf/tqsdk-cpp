@@ -136,6 +136,8 @@ struct ServeWs {
     std::size_t               max_clients = 256;
     std::size_t               max_queue   = 1024;
     std::chrono::milliseconds coalesce{0};
+    /// 默认发送 binary MessagePack；客户端也可用 ?encoding=msgpack 覆盖。
+    bool binary = false;
 };
 
 struct ServeConfig {

@@ -58,15 +58,20 @@ TEST(Readiness, SimGatewayIsReadyAndExposesMetrics) {
     nlohmann::json body;
     unsigned       health_status = 0;
     nlohmann::json health_body;
+    unsigned       metrics_status = 0;
+    nlohmann::json metrics_body;
     asio::co_spawn(
         io,
         [&]() -> asio::awaitable<void> {
-            auto [hs, hb] = co_await get_json(io.get_executor(), port, "/healthz");
-            health_status = hs;
-            health_body   = std::move(hb);
-            auto [s, b]   = co_await get_json(io.get_executor(), port, "/readyz");
-            status        = s;
-            body          = std::move(b);
+            auto [hs, hb]  = co_await get_json(io.get_executor(), port, "/healthz");
+            health_status  = hs;
+            health_body    = std::move(hb);
+            auto [s, b]    = co_await get_json(io.get_executor(), port, "/readyz");
+            status         = s;
+            body           = std::move(b);
+            auto [ms, mb]  = co_await get_json(io.get_executor(), port, "/metrics");
+            metrics_status = ms;
+            metrics_body   = std::move(mb);
             io.stop();
             co_return;
         },
@@ -79,6 +84,8 @@ TEST(Readiness, SimGatewayIsReadyAndExposesMetrics) {
     EXPECT_EQ(status, 200u);
     EXPECT_TRUE(body["ready"]);
     EXPECT_TRUE(body["td"]["ready"]);
+    EXPECT_EQ(metrics_status, 200u);
+    EXPECT_TRUE(metrics_body.contains("process"));
 
     io.restart();
     api.close();

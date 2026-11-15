@@ -8,6 +8,7 @@ tests cannot catch a moved-from gateway object in the signal handler.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import signal
@@ -25,11 +26,11 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def wait_port(port: int, timeout: float) -> bool:
+def wait_port(host: str, port: int, timeout: float) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+            with socket.create_connection((host, port), timeout=0.2):
                 return True
         except OSError:
             time.sleep(0.05)
@@ -45,7 +46,7 @@ def wait_exit(proc: subprocess.Popen[bytes], timeout: float) -> int:
         return -999
 
 
-def write_common(path: Path, port: int, tls: bool, pki: Path | None = None) -> None:
+def write_common(path: Path, host: str, port: int, tls: bool, pki: Path | None = None) -> None:
     tls_text = ""
     if tls:
         assert pki is not None
@@ -68,7 +69,7 @@ key_file = "{pki / 'client.key'}"
 [ipc.test]
 name = "test-gw"
 transport = "tcp"
-tcp_host = "127.0.0.1"
+tcp_host = {json.dumps(host)}
 tcp_port = {port}
 encoding = "msgpack"
 handshake_timeout_ms = 5000
@@ -79,8 +80,8 @@ heartbeat_timeout_ms = 5000
     (path / "group.txt").write_text(group, encoding="utf-8")
 
 
-def write_configs(directory: Path, port: int, node_port: int, tls: bool, pki: Path | None) -> None:
-    write_common(directory, port, tls, pki)
+def write_configs(directory: Path, host: str, port: int, node_port: int, tls: bool, pki: Path | None) -> None:
+    write_common(directory, host, port, tls, pki)
     group = (directory / "group.txt").read_text(encoding="utf-8")
     (directory / "gw.toml").write_text(
         f"""
@@ -166,12 +167,13 @@ def generate_pki(root: Path) -> None:
 
 
 class Case:
-    def __init__(self, gw: Path, node: Path, root: Path, tls: bool) -> None:
+    def __init__(self, gw: Path, node: Path, root: Path, tls: bool, host: str = "127.0.0.1") -> None:
         self.gw = gw
         self.node = node
         self.root = root
         self.tls = tls
-        self.log_dir = root / ("tls" if tls else "plain")
+        self.host = host
+        self.log_dir = root / (("tls-" + host) if tls else "plain").replace(":", "_")
         self.log_dir.mkdir(parents=True, exist_ok=True)
 
     def spawn(self, argv: list[str], log_name: str) -> tuple[subprocess.Popen[bytes], object]:
@@ -204,13 +206,13 @@ class Case:
                 print("SKIP TLS shutdown: openssl CLI not found")
                 return
             generate_pki(pki)
-        write_configs(self.log_dir, port, node_port, self.tls, pki)
+        write_configs(self.log_dir, self.host, port, node_port, self.tls, pki)
 
         gw, gw_log = self.spawn(
             [str(self.gw), "-c", str(self.log_dir)], "gw.log"
         )
         try:
-            if not wait_port(port, 5):
+            if not wait_port(self.host, port, 30):
                 raise RuntimeError("gateway port did not open")
             node = None
             node_log = None
@@ -218,7 +220,7 @@ class Case:
                 node, node_log = self.spawn(
                     [str(self.node), "-c", str(self.log_dir)], "node.log"
                 )
-                if not wait_port(node_port, 5):
+                if not wait_port("127.0.0.1", node_port, 30):
                     raise RuntimeError("node HTTP port did not open")
             except Exception:
                 if node is not None:
@@ -248,10 +250,34 @@ class Case:
                 print(f"shutdown logs: {self.log_dir}")
 
 
+def non_loopback_host() -> str | None:
+    candidates: list[str] = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            candidates.append(str(info[4][0]))
+    except OSError:
+        pass
+    try:
+        output = subprocess.check_output(
+            ["ip", "-4", "route", "get", "1.1.1.1"], text=True, stderr=subprocess.DEVNULL
+        )
+        parts = output.split()
+        if "src" in parts:
+            candidates.append(parts[parts.index("src") + 1])
+    except (OSError, subprocess.SubprocessError):
+        pass
+    for host in candidates:
+        if host and not host.startswith("127.") and not host.startswith("169.254.") and host != "0.0.0.0":
+            return host
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--gw", required=True)
     parser.add_argument("--node", required=True)
+    parser.add_argument("--auto-cross-host", action="store_true",
+                        help="Run one TLS case over a non-loopback local IPv4 address")
     args = parser.parse_args()
 
     gw = Path(args.gw).resolve()
@@ -260,7 +286,16 @@ def main() -> int:
         print("missing gateway/node binary", file=sys.stderr)
         return 2
 
-    if os.environ.get("TQSDK_KEEP_SHUTDOWN_LOGS"):
+    if args.auto_cross_host:
+        host = non_loopback_host()
+        if host is None:
+            print("SKIP cross-host TLS: no non-loopback IPv4 address found")
+            return 0
+        print(f"cross-host TLS address: {host}")
+        with tempfile.TemporaryDirectory(prefix="tqsdk_cross_") as temp:
+            root = Path(temp)
+            Case(gw, node, root, tls=True, host=host).run()
+    elif os.environ.get("TQSDK_KEEP_SHUTDOWN_LOGS"):
         root = Path(tempfile.mkdtemp(prefix="tqsdk_shutdown_"))
         try:
             Case(gw, node, root, tls=False).run()

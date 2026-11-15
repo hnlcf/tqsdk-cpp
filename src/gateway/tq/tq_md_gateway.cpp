@@ -2,6 +2,7 @@
 
 #include "tqsdk/gateway/tq/tq_md_protocol.h"
 #include "tqsdk/gateway/tq/tq_protocol.h"
+#include "tqsdk/util/metrics.h"
 #include "tqsdk/util/spawn_logged.h"
 
 #include <cstdio>
@@ -16,7 +17,8 @@ using boost::asio::use_awaitable;
 TqMdGateway::TqMdGateway(asio::any_io_executor ex,
                          std::string           host,
                          std::string           port,
-                         std::string           path)
+                         std::string           path,
+                         std::string           ca_file)
     : ex_(ex),
       ch_(ex, kOutputCapacity),
       host_(std::move(host)),
@@ -24,8 +26,13 @@ TqMdGateway::TqMdGateway(asio::any_io_executor ex,
       path_(std::move(path)),
       ssl_ctx_(ssl::context::tls_client),
       write_mutex_(ex_),
-      peek_wakeup_(ex) {
-    ssl_ctx_.set_default_verify_paths();
+      peek_wakeup_(ex),
+      reconnect_timer_(ex) {
+    if (ca_file.empty()) {
+        ssl_ctx_.set_default_verify_paths();
+    } else {
+        ssl_ctx_.load_verify_file(ca_file);
+    }
     ssl_ctx_.set_verify_mode(ssl::verify_peer);
     // 默认挂起（无订阅）；订阅到来时 cancel 唤醒 read_loop。
     peek_wakeup_.expires_at(std::chrono::steady_clock::time_point::max());
@@ -37,9 +44,13 @@ TqMdGateway::~TqMdGateway() {
 }
 
 asio::awaitable<void> TqMdGateway::start() {
-    // 启动连接 + 读循环（异步进行，不阻塞调用方）。
+    if (started_) {
+        co_return;
+    }
+    started_ = true;
+    // 启动长生命周期连接/重连循环（异步进行，不阻塞调用方）。
     co_spawn_logged(
-        ex_, [this]() -> asio::awaitable<void> { co_await do_connect_and_run(); }, "TqMd.connect");
+        ex_, [this]() -> asio::awaitable<void> { co_await reconnect_loop(); }, "TqMd.connect");
     co_return;
 }
 
@@ -50,7 +61,9 @@ asio::awaitable<void> TqMdGateway::stop() {
     // 或读侧未排空而卡住——这对优雅退出（io_context 必须能排空）至关重要。
     if (ws_) {
         boost::system::error_code ec;
+        // NOLINTNEXTLINE(bugprone-unused-return-value)
         beast::get_lowest_layer(*ws_).shutdown(tcp_t::socket::shutdown_both, ec);
+        // NOLINTNEXTLINE(bugprone-unused-return-value)
         beast::get_lowest_layer(*ws_).close(ec);
     }
     // 若仍在解析阶段，取消解析，令 async_resolve 以 operation_aborted 返回。
@@ -60,7 +73,10 @@ asio::awaitable<void> TqMdGateway::stop() {
     }
     // 唤醒可能因"无订阅"而挂起的 peek 闸门，使 read_loop 能察觉到 stopped_ 并退出。
     peek_wakeup_.cancel();
+    // 取消重连退避等待。
+    reconnect_timer_.cancel();
     // 关闭输出通道，使 TqApi 的 md_loop 以 nullopt 退出。
+    metrics::set("md.connected", 0);
     ch_.close();
     co_return;
 }
@@ -274,6 +290,9 @@ asio::awaitable<void> TqMdGateway::do_connect_and_run() {
         co_await ws_->async_handshake(host_, path_, use_awaitable);
 
         SPDLOG_INFO("[TqMd] connected to {}{}", host_, path_);
+        metrics::set("md.connected", 1);
+        metrics::inc("md.connects");
+        reconnect_delay_ = std::chrono::milliseconds(1000);
 
         // 连接就绪：补发已有订阅。
         if (!pending_subs_.empty()) {
@@ -299,6 +318,7 @@ asio::awaitable<void> TqMdGateway::do_connect_and_run() {
         } else if (e.code() == beast::websocket::error::closed) {
             SPDLOG_INFO("[TqMd] websocket closed by server");
         } else {
+            metrics::inc("md.errors");
             SPDLOG_ERROR("[TqMd] connect error: {} ({})", e.what(), e.code().value());
             fatal_error = std::string("connect error: ") + e.what();
         }
@@ -316,7 +336,33 @@ asio::awaitable<void> TqMdGateway::do_connect_and_run() {
         MarketDataEvent ev{MarketDataEvent::Kind::Disconnected, nlohmann::json{}, {}};
         co_await ch_.async_send(std::move(ev));
     }
-    // 连接结束：关闭通道让 md_loop 退出。
+    // 连接结束但不关闭 ch_：由 reconnect_loop 决定重连或最终关闭。
+    co_return;
+}
+
+asio::awaitable<void> TqMdGateway::reconnect_loop() {
+    while (!stopped_) {
+        co_await do_connect_and_run();
+        if (stopped_) {
+            break;
+        }
+
+        // 释放本次连接持有的 socket/resolver；下一轮重新创建。
+        ws_.reset();
+        resolver_.reset();
+        read_buf_.consume(read_buf_.size());
+
+        metrics::set("md.connected", 0);
+        metrics::inc("md.reconnects");
+        SPDLOG_INFO("[TqMd] reconnecting in {} ms", reconnect_delay_.count());
+        reconnect_timer_.expires_after(reconnect_delay_);
+        boost::system::error_code ec;
+        co_await reconnect_timer_.async_wait(asio::redirect_error(use_awaitable, ec));
+        if (stopped_ || ec == asio::error::operation_aborted) {
+            break;
+        }
+        reconnect_delay_ = std::min(reconnect_delay_ * 2, std::chrono::milliseconds(30'000));
+    }
     ch_.close();
     co_return;
 }

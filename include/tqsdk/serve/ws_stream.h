@@ -38,6 +38,9 @@ struct WsOptions {
     /// 数据面合并窗口：wait_update 后在 core strand 上短暂等待，把同一窗口
     /// 内的行情/交易变化合并为一帧 diff。0 表示不额外延迟（测试默认）。
     std::chrono::milliseconds coalesce{0};
+
+    /// 默认使用 binary MessagePack 帧；客户端可通过 ?encoding=json/msgpack 覆盖。
+    bool binary = false;
 };
 
 /// WebSocketHub —— node serve 层的实时推送中心。

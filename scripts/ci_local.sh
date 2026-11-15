@@ -34,8 +34,11 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+echo "== format =="
+python3 "$ROOT/scripts/format.py" -c
+
 echo "== build =="
-cmake --build "$BUILD_DIR" --target tqsdk_tests tqsdk-gw tqsdk-node -j 4
+cmake --build "$BUILD_DIR" --target tqsdk_tests tqsdk-gw tqsdk-node tqsdk_backtest -j 4
 
 echo "== C++ tests =="
 ctest --test-dir "$BUILD_DIR" --output-on-failure -j 2

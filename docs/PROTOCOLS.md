@@ -50,7 +50,8 @@
 - `Subscribe` -> MD 服务；
 - `Command` -> TD 服务；
 - `ServiceRequest` -> 按 `service` 名路由到 `GatewayServiceRegistry`；
-- 当前注册 `auth` 服务（TqAuth 只读快照、login、refresh、md_url、td_url、add_account）。
+- 当前注册 `auth` 服务（TqAuth 公开快照、catalog_token、login、refresh、
+  md_url、td_url、add_account）；公开快照不包含 Bearer token。
 
 `ServiceRequest.params` 是服务私有参数，`ServiceResponse.result/error` 是服务结果；
 `rid` 由 node 侧 `IpcClient::request_service()` 分配并关联响应。
@@ -85,7 +86,7 @@ Base URL 默认 `http://127.0.0.1:18081`。
 |---|---|---|
 | GET | `/healthz` | `{"ok":true}` |
 | GET | `/readyz` | readiness + md/td + `phase` + `expected_disconnect` |
-| GET | `/metrics` | readiness + gateway metrics + kline cache |
+| GET | `/metrics` | readiness + md/td + IPC + process counters + kline cache |
 | GET | `/holiday/status` | holiday URLs/cache/date count/version |
 | GET | `/catalog/status` | catalog loaded/source/count |
 | GET | `/catalog/instruments` | `{instruments,count,catalog}` |
@@ -189,6 +190,19 @@ Base URL 默认 `http://127.0.0.1:18081`。
 
 交易 diff 只包含该客户端显式订阅的 topic，且相同订单/成交/持仓/账户 JSON
 不会重复发送。慢消费者队列达到 `max_queue` 时丢最旧消息。
+
+### Binary MessagePack
+
+`/stream` 支持可选的 binary MessagePack：
+
+```text
+ws://host:port/stream?encoding=msgpack
+```
+
+服务端以 binary frame 发送与文本协议相同的 JSON 对象；服务端 welcome 中会
+带 `"encoding":"msgpack"`。也可以通过 `[serve.ws].binary=true` 设置默认编码。
+客户端发出的 subscribe/ping 仍可使用文本 JSON，便于调试。前端可通过
+`VITE_WS_ENCODING=msgpack` 启用本地 decoder。
 
 ### Ping/Error
 

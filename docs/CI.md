@@ -8,7 +8,7 @@
 
 顺序：
 
-1. 构建 `tqsdk_tests` / `tqsdk-gw` / `tqsdk-node`；
+1. 格式检查，构建 `tqsdk_tests` / `tqsdk-gw` / `tqsdk-node` / `tqsdk_backtest`；
 2. CTest 全量；
 3. Web `pnpm typecheck`、`pnpm test`、`pnpm build`；
 4. `node scripts/check_wasm_plugins.mjs`；
@@ -45,11 +45,17 @@ artifacts/ubsan/ubsan.log
 
 ## 3. 当前本地结果
 
-- CTest：392/392（2 项 TqMdNetwork 网络测试按环境跳过）；
-- 新增进程级 `GatewayProcessShutdown`、TLS/mTLS 矩阵、auth service RPC、MessagePack Gateway、配置集成/负向测试；
-- ASan / TSan / UBSan：本轮使用已安装的 vcpkg 依赖完成全量 C++ 测试；PythonTests 在 sanitizer 下通过 `LD_PRELOAD` 运行。
+- CTest：399/399（2 项 TqMdNetwork 网络测试按环境跳过）；
+- 新增进程级 `GatewayProcessShutdown`、TLS/mTLS 矩阵、auth service RPC、MessagePack Gateway、TQ MD reconnect、配置集成/负向测试；
+- ASan / TSan / UBSan：`scripts/*_job.sh` 已支持离线复用
+  `TQSDK_VCPKG_INSTALLED_DIR`，自动构建 gateway/node/backtest，并在 PythonTests
+  前自动 preload sanitizer runtime；
+- Coverage：`./scripts/coverage.sh` 当前 line coverage 77.76%（默认门禁 70%）；
+- Format：`python3 scripts/format.py -c`；
+- Static analysis：`./scripts/clang_tidy.sh`（当前全部 `src/apps` 通过）；
+- `ConfigPublishRegression` 校验 install 配置、run_live/soak/multi-account 生成配置。
 - Python：21/21；
-- Web：typecheck/test/build 通过；Playwright E2E 1 项；
+- Web：typecheck/test/build 通过；Playwright E2E 3 项；
 - 本地 Clang 与 GCC 构建均通过；
 - `check_secrets.py`：PASS。
 
@@ -59,7 +65,8 @@ artifacts/ubsan/ubsan.log
 
 `.github/workflows/ci.yml`：
 
-- `cpp`：Ubuntu 24.04 + GCC 14 + vcpkg 核心依赖，构建并跑 CTest；
+- `cpp`：格式、Ubuntu 24.04 + GCC 14 + vcpkg 核心依赖、CTest、clang-tidy；
+- `sanitizer`：ASan 独立构建，全量 C++ 测试和 PythonTests；
 - `web`：pnpm/typecheck/test/build + WASM ABI 检查；
 - `python`：uv sync、策略注册表和 Python 绑定测试。
 

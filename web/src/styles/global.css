@@ -3063,3 +3063,11 @@ html[data-theme="light"] .indicator-popover {
   padding: 4px 6px;
   font-size: 11px;
 }
+
+.stream-reconnect {
+  color: #e3a33b;
+  font-size: 0.78rem;
+  border: 1px solid rgba(227, 163, 59, 0.35);
+  border-radius: 999px;
+  padding: 0.15rem 0.55rem;
+}

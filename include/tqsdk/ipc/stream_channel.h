@@ -108,7 +108,7 @@ public:
 
 protected:
     // 2MB payload 上限，可按业务调；消息是行情/指令，不是文件块
-    static constexpr uint32_t kMaxPayload = 2u << 20;
+    static constexpr uint32_t kMaxPayload = 2u << 20u;
     static constexpr size_t   kLenHdr     = 4;
     static constexpr size_t   kMeta       = 2; // type + encoding
 

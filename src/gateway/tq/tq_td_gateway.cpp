@@ -99,7 +99,9 @@ asio::awaitable<void> TqTdGateway::stop() {
     stopped_.store(true, std::memory_order_release);
     if (ws_) {
         boost::system::error_code ec;
+        // NOLINTNEXTLINE(bugprone-unused-return-value)
         beast::get_lowest_layer(*ws_).shutdown(tcp_t::socket::shutdown_both, ec);
+        // NOLINTNEXTLINE(bugprone-unused-return-value)
         beast::get_lowest_layer(*ws_).close(ec);
     }
     if (resolver_) {

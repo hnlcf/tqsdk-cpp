@@ -7,6 +7,8 @@ user_name = "your_tq_user"
 password = "your_tq_password"
 auth_url = "https://auth.shinnytech.com"
 request_timeout_sec = 30
+# 允许 node 单独申请合约目录 token；不需要目录鉴权时改为 false
+allow_catalog_token = true
 broker_url_prefix = "https://files.shinnytech.com"
 
 [td.tq]

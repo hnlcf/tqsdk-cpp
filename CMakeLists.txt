@@ -47,6 +47,7 @@ add_library(tqsdk_core SHARED
     src/ipc/uds_channel.cpp
     src/ipc/tcp_channel.cpp
     src/ipc/tls_channel.cpp
+    src/util/metrics.cpp
     src/ipc/ipc_session.cpp
     src/ipc/ipc_client.cpp
     src/ipc/remote_md_gateway.cpp
@@ -341,6 +342,7 @@ if(TQSDK_BUILD_TESTS)
         tests/auth/dynamic_endpoint_test.cpp
         tests/util/json_value_test.cpp
         tests/util/http_download_test.cpp
+        tests/util/metrics_test.cpp
         tests/util/serde_test.cpp
         tests/util/spawn_logged_test.cpp
         tests/util/log_test.cpp
@@ -350,6 +352,7 @@ if(TQSDK_BUILD_TESTS)
         tests/e2e/mock_e2e_edges_test.cpp
         tests/e2e/sim_td_e2e_test.cpp
         tests/gateway/tq_md_protocol_test.cpp
+        tests/gateway/tq_md_reconnect_test.cpp
         tests/gateway/tq_protocol_test.cpp
         tests/gateway/tq_td_gateway_test.cpp
         tests/instrument/instrument_catalog_test.cpp
@@ -421,6 +424,25 @@ if(TQSDK_BUILD_TESTS)
                     --gw $<TARGET_FILE:tqsdk-gw>
                     --node $<TARGET_FILE:tqsdk-node>)
         set_tests_properties(GatewayProcessShutdown PROPERTIES TIMEOUT 60)
+
+        add_test(
+            NAME CrossHostTls
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/process/gateway_shutdown_test.py
+                    --gw $<TARGET_FILE:tqsdk-gw>
+                    --node $<TARGET_FILE:tqsdk-node>
+                    --auto-cross-host)
+        set_tests_properties(CrossHostTls PROPERTIES TIMEOUT 60)
+
+        add_test(
+            NAME ConfigPublishRegression
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/process/config_publish_test.py
+                    --gw $<TARGET_FILE:tqsdk-gw>
+                    --node $<TARGET_FILE:tqsdk-node>
+                    --source ${CMAKE_CURRENT_SOURCE_DIR}
+                    --build ${CMAKE_CURRENT_BINARY_DIR})
+        set_tests_properties(ConfigPublishRegression PROPERTIES TIMEOUT 60)
     endif()
 endif()
 

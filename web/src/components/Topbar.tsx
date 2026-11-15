@@ -68,6 +68,12 @@ export default function Topbar(props: Props) {
         </span>
       </div>
 
+      <Show when={props.streamStatus !== "online"}>
+        <span class="stream-reconnect" role="status" aria-live="polite">
+          {props.streamStatus === "connecting" ? "正在连接行情…" : "行情已断开，自动重连中…"}
+        </span>
+      </Show>
+
       <label class="account-select">
         <small>账户</small>
         <select

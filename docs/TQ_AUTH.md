@@ -49,6 +49,8 @@ password = "your_tq_password"
 auth_url = "https://auth.shinnytech.com"
 request_timeout_sec = 30
 refresh_margin_sec = 30
+# 是否允许 node 通过独立 auth service 方法申请目录下载 token；默认 true
+allow_catalog_token = true
 ns_url = "https://api.shinnytech.com/ns"
 broker_url_prefix = "https://files.shinnytech.com"
 mode = "real"
@@ -76,10 +78,16 @@ TQ_AUTH_URL=https://auth.shinnytech.com
 
 `tqsdk-node` 启动时：
 
-1. 通过 IPC 调用 `auth::snapshot`；
-2. `RemoteAuthService` 缓存只读快照；
-3. `InstrumentCatalog` 只依赖 `AuthTokenSource` 接口；
-4. 下载合约目录时附加 `Authorization` 和 `User-Agent`。
+1. 通过 IPC 调用 `auth::snapshot`（**不包含 Bearer token**）；
+2. 只有确实配置了合约目录下载 URL 时，才单独调用 `auth::catalog_token`，
+   并带 `purpose=instrument_catalog`；
+3. `RemoteAuthService` 分别缓存公开快照和目录 token；
+4. `InstrumentCatalog` 只依赖 `AuthTokenSource` 接口，下载时附加
+   `Authorization` 和 `User-Agent`。
+
+`allow_catalog_token = false` 可彻底关闭目录 token 申请；目录下载会退化为
+无 Bearer 模式。gw 关闭该能力后，node 不会因为 token 申请失败而丢掉整份
+认证快照。
 
 node 不接触账号密码，也不创建 TqAuth。登录失败不会阻止行情/交易进程启动；
 auth service 会持续提供 `last_error`，目录刷新继续尝试。

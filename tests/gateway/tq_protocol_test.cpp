@@ -18,15 +18,15 @@ TEST(TqProtocol, AidNamesAreStable) {
 
 TEST(TqProtocol, LoginRequestRoundtrip) {
     LoginRequest login;
-    login.bid                  = "simnow";
-    login.user_name            = "user";
-    login.password             = "pass";
-    login.client_mac_address   = "AA-BB-CC";
-    login.client_app_id        = "SHINNY_TQ_1.0";
-    login.client_system_info   = "sys";
-    login.front                = "tcp://127.0.0.1:1";
-    login.backend              = "ctp";
-    login.trading_fronts       = nlohmann::json::array({"td", "mc"});
+    login.bid                = "simnow";
+    login.user_name          = "user";
+    login.password           = "pass";
+    login.client_mac_address = "AA-BB-CC";
+    login.client_app_id      = "SHINNY_TQ_1.0";
+    login.client_system_info = "sys";
+    login.front              = "tcp://127.0.0.1:1";
+    login.backend            = "ctp";
+    login.trading_fronts     = nlohmann::json::array({"td", "mc"});
 
     const auto serialized = serialize(Message{login});
     EXPECT_EQ(serialized["aid"], "req_login");
@@ -48,25 +48,25 @@ TEST(TqProtocol, ClientRequestsRoundtrip) {
     EXPECT_EQ(std::get<SubscribeQuote>(*quote).ins_list, "DCE.v2701,DCE.i2701");
 
     SetChart chart;
-    chart.chart_id      = "chart-1";
-    chart.ins_list      = "DCE.v2701";
-    chart.duration      = 60'000'000'000;
-    chart.view_width    = 500;
-    chart.focus_datetime = 123;
+    chart.chart_id             = "chart-1";
+    chart.ins_list             = "DCE.v2701";
+    chart.duration             = 60'000'000'000;
+    chart.view_width           = 500;
+    chart.focus_datetime       = 123;
     const auto chart_roundtrip = parse(serialize(Message{chart}));
     ASSERT_TRUE(chart_roundtrip);
     EXPECT_EQ(std::get<SetChart>(*chart_roundtrip).focus_datetime, 123);
 
     SetChartData data;
-    data.symbol   = "DCE.v2701";
-    data.dur_nano = 60'000'000'000;
-    data.datas    = nlohmann::json{{"line-1", {{"type", "LINE"}}}};
+    data.symbol               = "DCE.v2701";
+    data.dur_nano             = 60'000'000'000;
+    data.datas                = nlohmann::json{{"line-1", {{"type", "LINE"}}}};
     const auto data_roundtrip = parse(serialize(Message{data}));
     ASSERT_TRUE(data_roundtrip);
     EXPECT_EQ(std::get<SetChartData>(*data_roundtrip).datas["line-1"]["type"], "LINE");
 
-    const auto trading = parse(
-        serialize(Message{SubscribeTradingStatus{"SHFE.rb2701,CZCE.SA701"}}));
+    const auto trading =
+        parse(serialize(Message{SubscribeTradingStatus{"SHFE.rb2701,CZCE.SA701"}}));
     ASSERT_TRUE(trading);
     EXPECT_EQ(std::get<SubscribeTradingStatus>(*trading).ins_list, "SHFE.rb2701,CZCE.SA701");
 }
@@ -102,18 +102,18 @@ TEST(TqProtocol, OrderMessagesRoundtrip) {
     EXPECT_DOUBLE_EQ(*out.limit_price, 5000.0);
 
     CancelOrder cancel;
-    cancel.account_key = "A";
-    cancel.user_id     = "user";
-    cancel.order_id    = "rid-1";
+    cancel.account_key          = "A";
+    cancel.user_id              = "user";
+    cancel.order_id             = "rid-1";
     const auto cancel_roundtrip = parse(serialize(Message{cancel}));
     ASSERT_TRUE(cancel_roundtrip);
     EXPECT_EQ(std::get<CancelOrder>(*cancel_roundtrip).order_id, "rid-1");
 
     PreInsertOrder pre;
-    pre.account_key   = "A";
-    pre.user_id       = "user";
-    pre.exchange_id   = "DCE";
-    pre.instrument_id = "v2701";
+    pre.account_key          = "A";
+    pre.user_id              = "user";
+    pre.exchange_id          = "DCE";
+    pre.instrument_id        = "v2701";
     const auto pre_roundtrip = parse(serialize(Message{pre}));
     ASSERT_TRUE(pre_roundtrip);
     EXPECT_EQ(std::get<PreInsertOrder>(*pre_roundtrip).volume, 1u);
@@ -122,7 +122,7 @@ TEST(TqProtocol, OrderMessagesRoundtrip) {
 
 TEST(TqProtocol, ServerMessagesRoundtrip) {
     RtnData rtn;
-    rtn.data = nlohmann::json::array({
+    rtn.data                 = nlohmann::json::array({
         nlohmann::json{{"quotes", {{"DCE.v2701", {{"last_price", 5000.0}}}}}},
         nlohmann::json{{"trade", {{"user", {{"trade_more_data", false}}}}}},
     });
@@ -131,7 +131,7 @@ TEST(TqProtocol, ServerMessagesRoundtrip) {
     EXPECT_EQ(std::get<RtnData>(*rtn_roundtrip).data.size(), 2u);
 
     RtnBrokers brokers;
-    brokers.capabilities = nlohmann::json{{"shfe_ine_combination", true}};
+    brokers.capabilities         = nlohmann::json{{"shfe_ine_combination", true}};
     const auto brokers_roundtrip = parse(serialize(Message{brokers}));
     ASSERT_TRUE(brokers_roundtrip);
     EXPECT_TRUE(std::get<RtnBrokers>(*brokers_roundtrip).capabilities["shfe_ine_combination"]);

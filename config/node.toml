@@ -30,6 +30,8 @@ path = "/stream"
 heartbeat_interval_ms = 30000
 max_clients = 256
 max_queue = 1024
+# 可被客户端 ?encoding=msgpack 覆盖
+binary = false
 
 [audit]
 enabled = false

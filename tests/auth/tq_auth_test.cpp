@@ -46,6 +46,7 @@ password = "tq_password"
 auth_url = "https://auth.example.test/"
 request_timeout_sec = 7
 refresh_margin_sec = 11
+allow_catalog_token = false
 )")
                          .value();
     EXPECT_TRUE(cfg.tq_auth.enabled);
@@ -53,6 +54,7 @@ refresh_margin_sec = 11
     EXPECT_EQ(cfg.tq_auth.auth_url, "https://auth.example.test/");
     EXPECT_EQ(cfg.tq_auth.request_timeout.count(), 7);
     EXPECT_EQ(cfg.tq_auth.refresh_margin.count(), 11);
+    EXPECT_FALSE(cfg.tq_auth.allow_catalog_token);
     EXPECT_EQ(cfg.tq_auth.ns_url, "https://api.shinnytech.com/ns");
 }
 

@@ -11,8 +11,8 @@ namespace ipc {
 /// 基于 TCP 的 IPC 通道，用于跨机 / 分布式部署。
 ///
 /// 与 UdsChannel 共用同一套帧协议实现（StreamChannel），行为一致，
-/// 仅传输层不同。跨机时注意：应配合 TLS 或网络层鉴权（当前为明文 TCP，
-/// 建议仅用于受信网络；后续可在 StreamChannel 之上叠加 ssl::stream）。
+/// 仅传输层不同。跨机部署应使用 TlsChannel；本类保留为 loopback/受信网络
+/// 或测试用的明文通道。
 class TcpChannel final : public StreamChannel<asio::ip::tcp::socket> {
 public:
     using Socket = asio::ip::tcp::socket;

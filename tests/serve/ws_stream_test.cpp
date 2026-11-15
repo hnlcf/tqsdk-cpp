@@ -28,17 +28,32 @@ public:
     }
 
     asio::awaitable<json> read_json() {
+        auto value = co_await read_value();
+        co_return value.first;
+    }
+
+    asio::awaitable<std::pair<json, bool>> read_value() {
         buffer_.clear();
         co_await ws_.async_read(buffer_, asio::use_awaitable);
-        std::string s = beast::buffers_to_string(buffer_.data());
+        std::string s      = beast::buffers_to_string(buffer_.data());
+        bool        binary = ws_.got_binary();
         buffer_.consume(buffer_.size());
-        co_return json::parse(s);
+        if (binary) {
+            co_return std::make_pair(json::from_msgpack(s), true);
+        }
+        co_return std::make_pair(json::parse(s), false);
     }
 
     // 按值接收，协程帧持有消息内容，避免调用方临时对象在挂起期间失效。
     asio::awaitable<void> send_json(json j) {
         std::string body = j.dump();
         co_await ws_.async_write(asio::buffer(body), asio::use_awaitable);
+    }
+
+    asio::awaitable<void> send_msgpack(json j) {
+        auto bytes = json::to_msgpack(j);
+        ws_.binary(true);
+        co_await ws_.async_write(asio::buffer(bytes), asio::use_awaitable);
     }
 
     asio::awaitable<void> close() {
@@ -320,6 +335,43 @@ TEST(WsStream, AppLevelPingPong) {
 }
 
 // [serve.ws] 配置解析。
+
+TEST(WsStream, BinaryMessagePackSubscribeAndDiff) {
+    WsFixture f;
+
+    bool   welcome_binary      = false;
+    bool   welcome_encoding    = false;
+    bool   subscribed          = false;
+    bool   snapshot_has_symbol = false;
+    double diff_last           = 0.0;
+    test::run_coro(f.ctx, [&]() -> asio::awaitable<void> {
+        WsClient c(f.ctx);
+        co_await c.connect("127.0.0.1", f.port, "/stream?encoding=msgpack");
+        auto [welcome, binary] = co_await c.read_value();
+        welcome_binary         = binary;
+        welcome_encoding       = welcome.value("encoding", "") == "msgpack";
+
+        co_await c.send_msgpack(
+            json{{"op", "subscribe"}, {"symbols", {"SHFE.rb2610"}}, {"topics", json::array()}});
+        auto [sub, sub_binary]       = co_await c.read_value();
+        subscribed                   = sub_binary && sub.value("type", "") == "subscribed";
+        auto [snapshot, snap_binary] = co_await c.read_value();
+        snapshot_has_symbol = snap_binary && snapshot["data"]["quotes"].contains("SHFE.rb2610");
+
+        f.md->inject(quote_diff("SHFE.rb2610", {{"last_price", 3801.0}, {"volume", 7}}));
+        auto [diff, diff_binary] = co_await c.read_value();
+        EXPECT_TRUE(diff_binary);
+        diff_last = diff["data"]["quotes"]["SHFE.rb2610"].value("last_price", 0.0);
+        co_await c.close();
+    }());
+
+    EXPECT_TRUE(welcome_binary);
+    EXPECT_TRUE(welcome_encoding);
+    EXPECT_TRUE(subscribed);
+    EXPECT_TRUE(snapshot_has_symbol);
+    EXPECT_DOUBLE_EQ(diff_last, 3801.0);
+}
+
 TEST(WsStreamConfig, ParseServeWsSection) {
     auto cfg = parse_node_config(R"(
         [[accounts]]
@@ -339,6 +391,7 @@ TEST(WsStreamConfig, ParseServeWsSection) {
         max_clients = 7
         max_queue = 9
         coalesce_ms = 12
+        binary = true
     )")
                    .value();
 
@@ -349,6 +402,7 @@ TEST(WsStreamConfig, ParseServeWsSection) {
     EXPECT_EQ(cfg.serve.ws.max_clients, 7u);
     EXPECT_EQ(cfg.serve.ws.max_queue, 9u);
     EXPECT_EQ(cfg.serve.ws.coalesce, std::chrono::milliseconds(12));
+    EXPECT_TRUE(cfg.serve.ws.binary);
 }
 
 // 只发 symbols 不带 topics 时，服务端不应默认推送 account/orders/trades/positions。

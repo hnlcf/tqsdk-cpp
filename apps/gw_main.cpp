@@ -126,7 +126,10 @@ int main(int argc, char** argv) {
     CLI::App    app{"tqsdk-gw: gateway access process (tq md / sim td -> IPC)"};
     std::string config_path;
     std::string log_level;
-    int         threads = 0;
+    int         threads      = 0;
+    bool        check_config = false;
+    app.add_flag(
+        "--check-config", check_config, "Validate config and exit without starting services");
     app.add_option("-c,--config", config_path, "Path to gw config TOML or config directory")
         ->required();
     app.add_option("-l,--log-level", log_level, "Log level (overrides TQSDK_LOG_LEVEL)");
@@ -149,6 +152,10 @@ int main(int argc, char** argv) {
 
     if (threads > 0) {
         cfg.runtime.threads = normalize_worker_threads(threads);
+    }
+    if (check_config) {
+        SPDLOG_INFO("[gw] config ok: {}", config_path);
+        return 0;
     }
 
     asio::io_context io;
@@ -402,10 +409,10 @@ int main(int argc, char** argv) {
         SPDLOG_INFO("[gw] received signal {}, shutting down", sig);
         boost::system::error_code ignored;
         if (uds_acc) {
-            uds_acc->close(ignored);
+            uds_acc->close(ignored); // NOLINT(bugprone-unused-return-value)
         }
         if (tcp_acc) {
-            tcp_acc->close(ignored);
+            tcp_acc->close(ignored); // NOLINT(bugprone-unused-return-value)
         }
         std::vector<std::shared_ptr<ipc::GatewayIpcServer>> snapshot;
         {

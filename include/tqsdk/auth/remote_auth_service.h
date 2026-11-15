@@ -26,7 +26,8 @@ public:
         std::string product_type;
         std::string grants;
         std::string last_error;
-        int         expire_days = 0;
+        int         expire_days           = 0;
+        bool        catalog_token_enabled = true;
     };
 
     RemoteAuthService(std::shared_ptr<ipc::IpcClient> client,
@@ -38,7 +39,9 @@ public:
     RemoteAuthService& operator=(const RemoteAuthService&) = delete;
 
     /// 主动请求一次 auth snapshot；登录/刷新由 gw 侧 TqAuth 完成。
+    /// 仅当 set_catalog_token_enabled(true) 时才额外申请目录 token。
     asio::awaitable<ipc::IpcResult<void>> refresh();
+    void                                  set_catalog_token_enabled(bool enabled);
 
     /// 启动周期刷新；须在 shared_ptr 生命周期内调用。
     void start();
@@ -60,6 +63,7 @@ private:
     Snapshot                        snapshot_;
     bool                            started_ = false;
     bool                            stopped_ = false;
+    std::atomic<bool>               catalog_token_enabled_{true};
 };
 
 } // namespace auth

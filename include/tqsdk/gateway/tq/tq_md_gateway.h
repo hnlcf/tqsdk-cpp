@@ -35,9 +35,10 @@ public:
     /// host + ":" + port 形式的目标地址解析已由构造参数给出 path 前缀。
     /// 默认构造使用官方免费行情地址。
     explicit TqMdGateway(asio::any_io_executor ex,
-                         std::string           host = std::string(constants::kTqMdDefaultHost),
-                         std::string           port = std::string(constants::kTqMdDefaultPort),
-                         std::string           path = std::string(constants::kTqMdDefaultPath));
+                         std::string           host    = std::string(constants::kTqMdDefaultHost),
+                         std::string           port    = std::string(constants::kTqMdDefaultPort),
+                         std::string           path    = std::string(constants::kTqMdDefaultPath),
+                         std::string           ca_file = {});
 
     ~TqMdGateway() override;
 
@@ -72,6 +73,9 @@ private:
 
     // 建立 wss 连接 + TLS 握手 + websocket 握手，并启动读写循环。
     asio::awaitable<void> do_connect_and_run();
+
+    // 连接断开后的自动重连循环；指数退避并复用同一输出通道。
+    asio::awaitable<void> reconnect_loop();
 
     // peek 循环：发 peek / 收帧 / 翻译 / 投递 / 再 peek，直到断开或关闭。
     asio::awaitable<void> read_loop();
@@ -148,6 +152,11 @@ private:
     // peek 闸门：无任何订阅时 read_loop 在此定时器上挂起（expires_at(max)），
     // 订阅新增时 cancel() 唤醒，避免"空转 peek"。仅在 read_loop 所在 io 线程访问。
     asio::steady_timer peek_wakeup_;
+
+    // 自动重连状态。
+    asio::steady_timer        reconnect_timer_;
+    std::chrono::milliseconds reconnect_delay_{1000};
+    bool                      started_ = false;
 };
 
 } // namespace tqsdk

@@ -87,7 +87,9 @@ inline const ICodec& codec_for(FrameEncoding enc) {
 }
 
 /// 默认编码（一期用 JSON）。
-inline constexpr FrameEncoding kDefaultEncoding = FrameEncoding::Json;
+/// 进程内默认编码与部署配置默认值保持一致：MessagePack。
+/// JSON 仍可通过显式 FrameEncoding::Json 用于调试。
+inline constexpr FrameEncoding kDefaultEncoding = FrameEncoding::MessagePack;
 
 /// 默认 codec 单例。
 inline const ICodec& default_codec() {

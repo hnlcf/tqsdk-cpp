@@ -1,3 +1,5 @@
+import { decodeMessagePack } from "./msgpack";
+
 export type Json = Record<string, unknown>;
 
 export interface InstrumentMeta {
@@ -285,12 +287,14 @@ export interface MarketHandlers {
 const RAW_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "/api";
 export const API_BASE = RAW_BASE.replace(/\/$/, "");
 const API_TOKEN = (import.meta.env.VITE_API_TOKEN as string | undefined) ?? "";
+const WS_ENCODING: "json" | "msgpack" =
+  (import.meta.env.VITE_WS_ENCODING as string | undefined) === "msgpack" ? "msgpack" : "json";
 
 function authHeaders(): Record<string, string> {
   return API_TOKEN ? { Authorization: `Bearer ${API_TOKEN}` } : {};
 }
 
-function wsUrl(account?: string): string {
+function wsUrl(account?: string, encoding: "json" | "msgpack" = "json"): string {
   let url: string;
   if (API_BASE.startsWith("http://") || API_BASE.startsWith("https://")) {
     url = API_BASE.replace(/^http/, "ws") + "/stream";
@@ -300,6 +304,7 @@ function wsUrl(account?: string): string {
   }
   const query = new URLSearchParams();
   if (account) query.set("account", account);
+  if (encoding === "msgpack") query.set("encoding", "msgpack");
   if (API_TOKEN) query.set("token", API_TOKEN);
   const suffix = query.toString();
   return suffix ? `${url}?${suffix}` : url;
@@ -536,7 +541,11 @@ export interface MarketStream {
  * This client always sends the four trading topics explicitly for the trading
  * terminal; callers that only need quotes can pass a smaller list.
  */
-export function createMarketStream(handlers: MarketHandlers, account?: string): MarketStream {
+export function createMarketStream(
+  handlers: MarketHandlers,
+  account?: string,
+  encoding: "json" | "msgpack" = WS_ENCODING,
+): MarketStream {
   let socket: WebSocket | undefined;
   let retry = 0;
   let closed = false;
@@ -565,11 +574,19 @@ export function createMarketStream(handlers: MarketHandlers, account?: string): 
   const connect = () => {
     if (closed) return;
     handlers.onStatus?.("connecting");
-    socket = new WebSocket(wsUrl(account));
+    socket = new WebSocket(wsUrl(account, encoding));
+    socket.binaryType = "arraybuffer";
     socket.onmessage = (event) => {
       let message: Record<string, unknown>;
       try {
-        message = JSON.parse(String(event.data)) as Record<string, unknown>;
+        if (typeof event.data === "string") {
+          message = JSON.parse(event.data) as Record<string, unknown>;
+        } else {
+          message = decodeMessagePack(new Uint8Array(event.data as ArrayBuffer)) as Record<
+            string,
+            unknown
+          >;
+        }
       } catch {
         return;
       }

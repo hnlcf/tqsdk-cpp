@@ -16,6 +16,9 @@ GatewayHost::GatewayHost(std::unique_ptr<MarketDataGateway> md,
     services_.add(std::make_unique<TqAuthService>(std::move(auth), ex));
 }
 
-GatewayHost::~GatewayHost() = default;
+GatewayHost::~GatewayHost() {
+    // 先停掉 service worker，再销毁 md/td 和 registry 本身。
+    services_.shutdown();
+}
 
 } // namespace tqsdk

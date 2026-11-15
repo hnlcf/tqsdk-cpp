@@ -5,6 +5,7 @@ C++23 期货数据与交易基础设施，目标是把 TqSdk 的“异步数据�
 
 - Tq 行情、CTP 真实交易、Sim 本地撮合；
 - `tqsdk-gw` / `tqsdk-node` 两进程部署；IPC 默认 MessagePack，跨机 TCP 强制 TLS/mTLS；
+- node 只拿 auth 公开快照，目录 token 由独立 `catalog_token` 方法按需申请；
 - HTTP REST、WebSocket 实时 diff；
 - `web/` SolidJS + TypeScript + pnpm 独立 Web 终端；
 - TradingView Lightweight Charts K 线/分时/指标；
@@ -191,8 +192,8 @@ docs/             架构、模块、信息流、状态机、运维、专题
 ## 当前状态
 
 - 最新 Release：`v0.4.0`（错误处理重构、C++23 GCC 14 构建、12 个 assets）；
-- `ctest`：392/392（2 项 TqMdNetwork 网络测试按环境跳过）；
-- Python：21/21；Web typecheck/test/build 和 Playwright E2E 通过；
+- `ctest`：399/399（2 项 TqMdNetwork 网络测试按环境跳过）；
+- Python：21/21；Web typecheck/test/build 和 Playwright E2E 3 条通过；
 - 本地 Clang 23 与 GCC 16.2.1 构建通过；
 - 错误处理：公共 API 使用 expected/noexcept，详见 [docs/ERROR_HANDLING.md](docs/ERROR_HANDLING.md)；
 - 多账户：REST/WS/task/risk 支持 `?account=`；双 Sim 进程级验收通过；

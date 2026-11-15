@@ -12,7 +12,7 @@ namespace {
 
 template <typename Body>
 Body roundtrip_json(const Body& in) {
-    auto          bytes = encode_body(in); // 默认 JSON
+    auto          bytes = encode_body(in, FrameEncoding::Json);
     ReceivedFrame f{};
     f.type     = FrameType::Hello; // 类型不影响 decode_body<Body>
     f.encoding = FrameEncoding::Json;
@@ -123,8 +123,9 @@ TEST(ProtocolCodec, TradeSnapshotRoundtrip) {
     // 旧 gateway 不发送 ready 字段时默认视为最新快照。
     ReceivedFrame legacy_frame{};
     legacy_frame.encoding = FrameEncoding::Json;
-    legacy_frame.payload  = encode_body(json{{"meta", in.meta}, {"data", in.data}});
-    auto legacy           = decode_body<TradeSnapshotBody>(legacy_frame);
+    legacy_frame.payload =
+        encode_body(json{{"meta", in.meta}, {"data", in.data}}, FrameEncoding::Json);
+    auto legacy = decode_body<TradeSnapshotBody>(legacy_frame);
     EXPECT_TRUE(legacy.ready);
 }
 
@@ -258,10 +259,11 @@ TEST(ProtocolCodec, GatewayEventRoundtrip) {
     EXPECT_EQ(out.text, "conn refused");
 
     // 通过 decode_as<GatewayEvent> 校验映射已从 OpaqueBody 改为强类型。
-    ReceivedFrame f{FrameType::GatewayEvent,
-                    FrameEncoding::Json,
-                    encode_body(GatewayEventBody{GatewayEventKind::Disconnected, "bye"})};
-    auto          ev = decode_as<FrameType::GatewayEvent>(f);
+    ReceivedFrame f{
+        FrameType::GatewayEvent,
+        FrameEncoding::Json,
+        encode_body(GatewayEventBody{GatewayEventKind::Disconnected, "bye"}, FrameEncoding::Json)};
+    auto ev = decode_as<FrameType::GatewayEvent>(f);
     EXPECT_EQ(ev.kind, GatewayEventKind::Disconnected);
     EXPECT_EQ(ev.text, "bye");
 }
@@ -305,7 +307,7 @@ TEST(ProtocolCodec, MsgpackSubscribeEquivJson) {
 // ---------------- decode_as 类型校验 ----------------
 
 TEST(ProtocolCodec, DecodeAsTypeMismatchThrows) {
-    auto          bytes = encode_body(HeartbeatBody{});
+    auto          bytes = encode_body(HeartbeatBody{}, FrameEncoding::Json);
     ReceivedFrame f{FrameType::Heartbeat, FrameEncoding::Json, bytes};
     // 用 Goodbye 去解 Heartbeat 帧 → 应抛
     EXPECT_THROW(decode_as<FrameType::Goodbye>(f), std::runtime_error);
@@ -313,8 +315,9 @@ TEST(ProtocolCodec, DecodeAsTypeMismatchThrows) {
 
 TEST(ProtocolCodec, DecodeAsOk) {
     SubscribeAckBody in{true, ""};
-    ReceivedFrame    f{FrameType::SubscribeAck, FrameEncoding::Json, encode_body(in)};
-    auto             out = decode_as<FrameType::SubscribeAck>(f);
+    ReceivedFrame    f{
+        FrameType::SubscribeAck, FrameEncoding::Json, encode_body(in, FrameEncoding::Json)};
+    auto out = decode_as<FrameType::SubscribeAck>(f);
     EXPECT_EQ(out.ok, true);
 }
 
@@ -345,7 +348,7 @@ TEST(ProtocolCodec, DecodeBytesMalformedMsgpackThrows) {
 
 TEST(ProtocolCodec, EncodeFrameHelper) {
     SubscribeAckBody in{true, ""};
-    auto [enc, payload] = encode_frame<FrameType::SubscribeAck>(in);
+    auto [enc, payload] = encode_frame<FrameType::SubscribeAck>(in, FrameEncoding::Json);
     EXPECT_EQ(enc, FrameEncoding::Json);
     ReceivedFrame f{FrameType::SubscribeAck, enc, payload};
     auto          out = decode_as<FrameType::SubscribeAck>(f);
@@ -362,7 +365,7 @@ TEST(Protocol, ServiceRequestResponseRoundtrip) {
     req.service                     = "auth";
     req.method                      = "snapshot";
     req.params                      = nlohmann::json{{"account_id", "A"}};
-    auto                      bytes = tqsdk::ipc::encode_body(req);
+    auto                      bytes = tqsdk::ipc::encode_body(req, tqsdk::ipc::FrameEncoding::Json);
     tqsdk::ipc::ReceivedFrame frame{
         tqsdk::ipc::FrameType::ServiceRequest, tqsdk::ipc::FrameEncoding::Json, bytes};
     const auto decoded = tqsdk::ipc::decode_as<tqsdk::ipc::FrameType::ServiceRequest>(frame);
@@ -372,10 +375,10 @@ TEST(Protocol, ServiceRequestResponseRoundtrip) {
     EXPECT_EQ(decoded.params.at("account_id"), "A");
 
     tqsdk::ipc::ServiceResponse resp;
-    resp.rid                         = 42;
-    resp.ok                          = false;
-    resp.error                       = "denied";
-    auto                      rbytes = tqsdk::ipc::encode_body(resp);
+    resp.rid    = 42;
+    resp.ok     = false;
+    resp.error  = "denied";
+    auto rbytes = tqsdk::ipc::encode_body(resp, tqsdk::ipc::FrameEncoding::Json);
     tqsdk::ipc::ReceivedFrame rframe{
         tqsdk::ipc::FrameType::ServiceResponse, tqsdk::ipc::FrameEncoding::Json, rbytes};
     const auto rdecoded = tqsdk::ipc::decode_as<tqsdk::ipc::FrameType::ServiceResponse>(rframe);

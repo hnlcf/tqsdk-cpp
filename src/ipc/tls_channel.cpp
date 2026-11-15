@@ -1,4 +1,5 @@
 #include "tqsdk/ipc/tls_channel.h"
+#include "tqsdk/util/metrics.h"
 
 #include <openssl/ssl.h>
 
@@ -64,10 +65,12 @@ make_context(asio::ssl::context::method method, const TlsOptions& options, bool 
         }
 
         if (options.verify_peer) {
-            context->set_verify_mode(server && options.require_client_cert
-                                         ? asio::ssl::verify_peer |
-                                               asio::ssl::verify_fail_if_no_peer_cert
-                                         : asio::ssl::verify_peer);
+            context->set_verify_mode(static_cast<asio::ssl::verify_mode>(
+                server && options.require_client_cert
+                    ? static_cast<asio::ssl::verify_mode>(
+                          static_cast<unsigned>(asio::ssl::verify_peer) |
+                          static_cast<unsigned>(asio::ssl::verify_fail_if_no_peer_cert))
+                    : asio::ssl::verify_peer));
         } else {
             context->set_verify_mode(asio::ssl::verify_none);
         }

@@ -369,6 +369,7 @@ TqAuth::Config parse_tq_auth(const toml::table& root) {
             std::max<int64_t>(1, get_int(t, "request_timeout_sec", auth.request_timeout.count())));
         auth.refresh_margin = std::chrono::seconds(
             std::max<int64_t>(0, get_int(t, "refresh_margin_sec", auth.refresh_margin.count())));
+        auth.allow_catalog_token = get_bool(t, "allow_catalog_token", auth.allow_catalog_token);
     }
     return auth;
 }
@@ -415,6 +416,7 @@ ServeConfig parse_serve(const toml::table& root) {
                 std::max<int64_t>(1, get_int(w, "max_queue", cfg.ws.max_queue)));
             cfg.ws.coalesce = std::chrono::milliseconds(
                 std::max<int64_t>(0, get_int(w, "coalesce_ms", cfg.ws.coalesce.count())));
+            cfg.ws.binary = get_bool(w, "binary", cfg.ws.binary);
         }
     }
     return cfg;

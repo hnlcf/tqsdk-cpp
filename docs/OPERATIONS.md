@@ -144,6 +144,17 @@ TD-only 时把 **gw** 的 `[md].kind` 设为 `"none"`；node 仍只通过 IPC �
 
 ## 4. 启动
 
+### 配置检查
+
+```bash
+./build-ui/tqsdk-gw -c config --check-config
+./build-ui/tqsdk-node -c config --check-config
+./scripts/run_live.sh --generate-only
+```
+
+`--check-config` 只解析/校验配置，不启动网络服务；`--generate-only` 只写
+`run/live/gw.toml`、`run/live/node.toml`，适合发布前回归。
+
 ### 一键 live（Web）
 
 ```bash
@@ -334,7 +345,7 @@ run/live/logs/              运行日志
 ```text
 /healthz          进程是否启动
 /readyz           md/td 连接、snapshot、phase
-/metrics          query/queue/ws 指标
+/metrics          readiness + md/td + IPC + process metrics（auth/tls/md 计数）
 /catalog/status   catalog 是否加载
 /holiday/status   holiday 缓存是否加载
 node/gw logs      IPC/CTP/查询错误
@@ -343,6 +354,8 @@ node/gw logs      IPC/CTP/查询错误
 ## 8. 恢复
 
 - **gw 重启**：node 保持进程，IPC reconnect/replay；交易 snapshot 对账。
+- **Tq 行情断线**：TqMdGateway 指数退避重连（1s -> 30s），重连后补发
+  quote/kline 订阅；`/metrics` 的 `process.md.*` 可观察连接/重连/错误计数。
 - **node 重启**：重新连接 gw，catalog/KlineStore 恢复，WS 客户端重连。
 - **CTP 结算**：预期断线，`expected_disconnect=true`；下一交易时段恢复。
 - **catalog 下载失败**：保留旧文件；`/catalog/status` 查 source/loaded。
@@ -352,7 +365,9 @@ node/gw logs      IPC/CTP/查询错误
 ## 9. 安全
 
 - 默认只监听 loopback；
-- 当前无 REST/WS 认证；
+- REST/WS 可使用 `[serve.auth]` token；生产环境仍建议 TLS 反向代理；
+- `auth` 公开快照不返回 Bearer token，目录 token 需要显式
+  `catalog_token`，并可由 gw 的 `allow_catalog_token=false` 关闭；
 - 不要把 node 直接暴露公网；
 - `config/live.local.env`、`brokers.json`、`auth_codes.txt` 不得提交；
 - 日志中避免打印密码/AuthCode；

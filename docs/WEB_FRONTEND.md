@@ -117,6 +117,8 @@ node WS /stream snapshot/diff
 
 - WebSocket 订阅必须显式发送交易 topics；缺省只推行情；
 - 断线指数退避重连，重连后重新订阅并依赖服务端 snapshot 恢复；
+- Topbar 明确显示连接中/自动重连中状态；
+- 可通过 `VITE_WS_ENCODING=msgpack` 使用 binary MessagePack 流；
 - K 线历史 REST + WS 增量合并，图表使用命令式 `series.update()`；
 - 行情进入 Solid signals，但图表实例不随每个 tick 重建；
 - REST 快照与 WS snapshot 合并，交易数据不使用 mock 冒充；

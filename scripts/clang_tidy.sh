@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Static-analysis gate. The default check set is intentionally conservative:
+# analyzer + bugprone diagnostics are actionable and fast enough for CI.
+#
+#   ./scripts/clang_tidy.sh                  # all src/*.cpp
+#   ./scripts/clang_tidy.sh src/ipc/tls_channel.cpp
+set -Eeuo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BUILD="${TQSDK_TIDY_BUILD_DIR:-$ROOT/build-ui}"
+CHECKS="${TQSDK_TIDY_CHECKS:--*,bugprone-use-after-move,bugprone-dangling-handle,bugprone-sizeof-expression,bugprone-undefined-memory-manipulation}"
+LOG="${TQSDK_TIDY_LOG:-$ROOT/artifacts/static/clang-tidy.log}"
+mkdir -p "$(dirname "$LOG")"
+
+if ! command -v clang-tidy >/dev/null; then
+    echo "clang-tidy missing" >&2
+    exit 2
+fi
+if [[ ! -f "$BUILD/compile_commands.json" ]]; then
+    echo "missing $BUILD/compile_commands.json; configure with CMAKE_EXPORT_COMPILE_COMMANDS=ON" >&2
+    exit 2
+fi
+
+if (($# > 0)); then
+    mapfile -t FILES < <(printf '%s\n' "$@")
+else
+    mapfile -t FILES < <(find "$ROOT/src" "$ROOT/apps" -name '*.cpp' -type f -print | sort)
+fi
+
+{
+    echo "clang-tidy checks: $CHECKS"
+    echo "files: ${#FILES[@]}"
+    for file in "${FILES[@]}"; do
+        echo "== $file =="
+        clang-tidy -p "$BUILD" -checks="$CHECKS" --header-filter='^$' --warnings-as-errors='*' "$file"
+    done
+} 2>&1 | tee "$LOG"
+echo "clang-tidy: PASS (log: $LOG)"

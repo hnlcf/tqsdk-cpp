@@ -23,12 +23,14 @@ public:
     std::string_view name() const noexcept override { return "auth"; }
 
     asio::awaitable<ipc::ServiceResponse> handle(const ipc::ServiceRequest& request) override;
+    void                                  shutdown() noexcept override;
 
 private:
     ipc::ServiceResponse handle_sync(const ipc::ServiceRequest& request);
 
     std::shared_ptr<TqAuth> auth_;
     asio::thread_pool       worker_{1};
+    std::atomic<bool>       stopping_{false};
 };
 
 } // namespace tqsdk

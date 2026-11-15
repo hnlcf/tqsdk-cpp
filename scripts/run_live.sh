@@ -9,6 +9,7 @@
 #   ./scripts/run_live.sh                 # 启动 gw/node（build-ui）
 #   ./scripts/run_live.sh --build         # 先构建 gw/node
 #   ./scripts/run_live.sh --no-ui         # 兼容参数，等价于默认行为
+#   ./scripts/run_live.sh --generate-only # 只生成 gw/node TOML，不启动服务
 #   ./scripts/run_live.sh --help
 #
 # Web UI 请用 ./scripts/run_web.sh；退出时按 node -> gw 清理。
@@ -20,6 +21,7 @@ BUILD_DIR="${TQSDK_BUILD_DIR:-$ROOT/build-ui}"
 CONFIG_FILE="${TQSDK_LIVE_CONFIG:-$ROOT/config/live.local.env}"
 RUN_DIR="${TQSDK_RUN_DIR:-$ROOT/run/live}"
 BUILD_REQUESTED=0
+GENERATE_ONLY=0
 CLI_GW_PORT=""
 CLI_HTTP_PORT=""
 CLI_SYMBOLS=""
@@ -35,6 +37,10 @@ while [[ $# -gt 0 ]]; do
         shift
         ;;
     --no-ui)
+        shift
+        ;;
+    --generate-only)
+        GENERATE_ONLY=1
         shift
         ;;
     --config)
@@ -147,7 +153,7 @@ NODE_CONFIG="$RUN_DIR/node.toml"
 GW_LOG="$RUN_DIR/logs/gw.log"
 NODE_LOG="$RUN_DIR/logs/node.log"
 
-if [[ "$BUILD_REQUESTED" == "1" || ! -x "$GW_BIN" || ! -x "$NODE_BIN" ]]; then
+if [[ "$GENERATE_ONLY" == "0" ]] && [[ "$BUILD_REQUESTED" == "1" || ! -x "$GW_BIN" || ! -x "$NODE_BIN" ]]; then
     if [[ ! -f "$BUILD_DIR/CMakeCache.txt" ]]; then
         cat >&2 <<EOF
 找不到构建目录: $BUILD_DIR
@@ -167,7 +173,7 @@ EOF
     cmake --build "$BUILD_DIR" --target tqsdk-gw tqsdk-node -j
 fi
 
-if ! grep -Eq '^TQSDK_ENABLE_CTP:BOOL=ON$' "$BUILD_DIR/CMakeCache.txt"; then
+if [[ "$GENERATE_ONLY" == "0" ]] && ! grep -Eq '^TQSDK_ENABLE_CTP:BOOL=ON$' "$BUILD_DIR/CMakeCache.txt"; then
     echo "警告: $BUILD_DIR 不是 TQSDK_ENABLE_CTP=ON 构建，CTP td 可能不可用。" >&2
 fi
 
@@ -297,6 +303,12 @@ with open(gw_path, "w", encoding="utf-8") as stream:
 with open(node_path, "w", encoding="utf-8") as stream:
     stream.write(node)
 PY
+
+if [[ "$GENERATE_ONLY" == "1" ]]; then
+    echo "generated: $GW_CONFIG"
+    echo "generated: $NODE_CONFIG"
+    exit 0
+fi
 
 port_in_use() {
     python3 - "$1" "$2" <<'PY'

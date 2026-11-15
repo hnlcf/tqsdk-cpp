@@ -1208,6 +1208,46 @@ TEST(TqAuthServiceTest, DisabledAuthMethodsReturnErrorsWithoutNetwork) {
     }());
 }
 
+TEST(TqAuthServiceTest, SnapshotRedactsTokenAndCatalogTokenIsOptIn) {
+    asio::io_context io;
+    TqAuth::Config   cfg;
+    cfg.enabled             = true;
+    cfg.allow_catalog_token = false;
+    auto          auth      = std::make_shared<TqAuth>(std::move(cfg));
+    TqAuthService service(auth, io.get_executor());
+
+    test::run_coro(io, [&]() -> asio::awaitable<void> {
+        ServiceRequest snapshot;
+        snapshot.method = "snapshot";
+        auto snap       = co_await service.handle(snapshot);
+        EXPECT_TRUE(snap.ok);
+        EXPECT_FALSE(snap.result.contains("authorization"));
+        EXPECT_FALSE(snap.result.value("catalog_token_enabled", true));
+
+        ServiceRequest token;
+        token.method = "catalog_token";
+        token.params = {{"purpose", "instrument_catalog"}};
+        auto denied  = co_await service.handle(token);
+        EXPECT_FALSE(denied.ok);
+        EXPECT_NE(denied.error.find("disabled"), std::string::npos);
+    }());
+}
+
+TEST(TqAuthServiceTest, ShutdownRejectsNewRequests) {
+    asio::io_context io;
+    auto             auth = std::make_shared<TqAuth>(TqAuth::Config{});
+    TqAuthService    service(auth, io.get_executor());
+    service.shutdown();
+
+    bool rejected = false;
+    test::run_coro(io, [&]() -> asio::awaitable<void> {
+        ServiceRequest request;
+        request.method = "snapshot";
+        auto response  = co_await service.handle(request);
+        rejected       = !response.ok && response.error.find("shutting down") != std::string::npos;
+    }());
+    EXPECT_TRUE(rejected);
+}
 class SlowService final : public IGatewayService {
 public:
     std::string_view name() const noexcept override { return "slow"; }

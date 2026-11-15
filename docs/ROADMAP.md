@@ -26,8 +26,8 @@
 3. **前端 E2E/视觉回归**：补齐账户切换、断线重连和视觉基线；现有 E2E 覆盖
    搜索/K 线/下单板等基础路径。
 4. **Windows CTP**：编译、SDK 打包和 SimNow 验证。
-5. **性能/协议**：WS binary/MessagePack、虚拟列表按 profile 结果决定；
-   IPC 共享内存暂缓。
+5. **性能/协议**：WS binary/MessagePack 已有 opt-in 实现，虚拟列表和 IPC
+   共享内存仍按 profile 结果决定是否推进。
 
 ## 3. 已完成的重点能力
 

@@ -203,8 +203,9 @@ inline void from_json(const Json& j, WsClientMessage& m) {
 
 /// {"type":"welcome","protocol":1,"heartbeat_interval_ms":30000}
 struct WsWelcome {
-    int     protocol              = kWsProtocolVersion;
-    int64_t heartbeat_interval_ms = 30'000;
+    int         protocol              = kWsProtocolVersion;
+    int64_t     heartbeat_interval_ms = 30'000;
+    std::string encoding              = "json";
 };
 
 /// {"type":"subscribed","symbols":[...],"klines":[...],"topics":[...]}
@@ -243,7 +244,8 @@ struct WsError {
 inline void to_json(Json& j, const WsWelcome& m) {
     j = Json{{"type", "welcome"},
              {"protocol", m.protocol},
-             {"heartbeat_interval_ms", m.heartbeat_interval_ms}};
+             {"heartbeat_interval_ms", m.heartbeat_interval_ms},
+             {"encoding", m.encoding}};
 }
 inline void from_json(const Json& j, WsWelcome& m) {
     if (j.value("type", std::string{}) != "welcome") {
@@ -251,6 +253,7 @@ inline void from_json(const Json& j, WsWelcome& m) {
     }
     m.protocol              = j.value("protocol", kWsProtocolVersion);
     m.heartbeat_interval_ms = j.value("heartbeat_interval_ms", int64_t{30'000});
+    m.encoding              = j.value("encoding", std::string{"json"});
 }
 
 inline void to_json(Json& j, const WsSubscribed& m) {

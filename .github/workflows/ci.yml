@@ -19,13 +19,16 @@ jobs:
       - name: Secret scan
         run: python3 scripts/check_secrets.py
 
+      - name: Format check
+        run: python3 scripts/format.py -c
+
       - name: Backtest helper tests
         run: python3 scripts/test_backtest_daily.py
 
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build clang g++-14 libstdc++-14-dev libssl-dev curl zip unzip tar
+          sudo apt-get install -y cmake ninja-build clang clang-tidy g++-14 libstdc++-14-dev libssl-dev openssl curl zip unzip tar
 
       - name: Checkout and bootstrap vcpkg
         run: |
@@ -65,6 +68,9 @@ jobs:
       - name: Run C++ tests
         run: ctest --test-dir build --output-on-failure -j 2
 
+      - name: Static analysis (clang-tidy)
+        run: ./scripts/clang_tidy.sh
+
       - name: Upload build/test logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -74,6 +80,30 @@ jobs:
             build.log
             build/Testing/Temporary/
           if-no-files-found: ignore
+
+  sanitizer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      TQSDK_VCPKG_INSTALLED_DIR: ${{ github.workspace }}/build-ui/vcpkg_installed
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install sanitizer tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang mold libssl-dev openssl curl zip unzip tar
+      - name: Checkout and bootstrap vcpkg
+        run: |
+          if [ ! -d "$VCPKG_ROOT" ]; then
+            git clone --depth 1 https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+          fi
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+      - name: ASan suite
+        env:
+          VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+          TQSDK_ASAN_BUILD_DIR: ${{ github.workspace }}/build-asan
+        run: ./scripts/asan_job.sh
 
   python:
     runs-on: ubuntu-24.04

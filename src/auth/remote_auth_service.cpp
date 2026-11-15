@@ -33,17 +33,34 @@ asio::awaitable<ipc::IpcResult<void>> RemoteAuthService::refresh() {
         co_return std::unexpected(ipc::IpcFailure{ipc::IpcErrorCode::protocol, response->error});
     }
     Snapshot    next;
-    const auto& result = response->result;
-    next.enabled       = result.value("enabled", false);
-    next.logged_in     = result.value("logged_in", false);
-    next.user_name     = result.value("user_name", std::string{});
-    next.user_agent    = result.value("user_agent", std::string{});
-    next.authorization = result.value("authorization", std::string{});
-    next.auth_id       = result.value("auth_id", std::string{});
-    next.product_type  = result.value("product_type", std::string{});
-    next.grants        = result.value("grants", std::string{});
-    next.last_error    = result.value("last_error", std::string{});
-    next.expire_days   = result.value("expire_days", 0);
+    const auto& result         = response->result;
+    next.enabled               = result.value("enabled", false);
+    next.logged_in             = result.value("logged_in", false);
+    next.user_name             = result.value("user_name", std::string{});
+    next.user_agent            = result.value("user_agent", std::string{});
+    next.auth_id               = result.value("auth_id", std::string{});
+    next.product_type          = result.value("product_type", std::string{});
+    next.grants                = result.value("grants", std::string{});
+    next.last_error            = result.value("last_error", std::string{});
+    next.expire_days           = result.value("expire_days", 0);
+    next.catalog_token_enabled = result.value("catalog_token_enabled", true);
+    std::string catalog_authorization;
+    if (catalog_token_enabled_.load(std::memory_order_acquire) && next.enabled && next.logged_in) {
+        ipc::ServiceRequest token_request;
+        token_request.service = "auth";
+        token_request.method  = "catalog_token";
+        token_request.params  = {{"purpose", "instrument_catalog"}};
+        auto token_response   = co_await client_->request_service(token_request);
+        if (!token_response) {
+            co_return std::unexpected(token_response.error());
+        }
+        if (!token_response->ok) {
+            co_return std::unexpected(
+                ipc::IpcFailure{ipc::IpcErrorCode::protocol, token_response->error});
+        }
+        catalog_authorization = token_response->result.value("authorization", std::string{});
+    }
+    next.authorization = std::move(catalog_authorization);
     {
         std::lock_guard<std::mutex> lock(mutex_);
         snapshot_ = std::move(next);
@@ -61,6 +78,10 @@ void RemoteAuthService::start() {
         ex_,
         [self]() -> asio::awaitable<void> { co_await self->refresh_loop(); },
         "Node.remote_auth.refresh");
+}
+
+void RemoteAuthService::set_catalog_token_enabled(bool enabled) {
+    catalog_token_enabled_.store(enabled, std::memory_order_release);
 }
 
 void RemoteAuthService::stop() noexcept {

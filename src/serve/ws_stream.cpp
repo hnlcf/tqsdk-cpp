@@ -29,14 +29,18 @@ struct WebSocketHub::Client : std::enable_shared_from_this<WebSocketHub::Client>
            std::weak_ptr<WebSocketHub> hub,
            asio::any_io_executor       client_ex,
            asio::any_io_executor       hub_ex,
-           WsOptions                   options)
+           WsOptions                   options,
+           bool                        binary)
         : id_(id),
           ws_(std::move(ws)),
+          binary_(binary),
           hub_(std::move(hub)),
           client_ex_(std::move(client_ex)),
           hub_ex_(std::move(hub_ex)),
           wakeup_(client_ex_),
-          options_(std::move(options)) {}
+          options_(std::move(options)) {
+        ws_.binary(binary_);
+    }
 
     void start() {
         auto self = shared_from_this();
@@ -50,11 +54,24 @@ struct WebSocketHub::Client : std::enable_shared_from_this<WebSocketHub::Client>
             "Ws.reader");
     }
 
-    /// 发送一条强类型服务端消息（自动序列化为文本帧）。
+    /// 发送一条强类型服务端消息（文本 JSON 或 binary MessagePack）。
     /// 可从 hub core strand 或客户端 strand 调用；实际入队 post 到客户端 strand。
     template <typename Message>
     void send(Message msg) {
-        post_text(serialize_ws_message(WsServerMessage{std::move(msg)}));
+        json payload;
+        to_json(payload, WsServerMessage{std::move(msg)});
+        post_json(std::move(payload));
+    }
+
+    void post_json(json payload) {
+        std::string encoded;
+        if (binary_) {
+            auto bytes = json::to_msgpack(payload);
+            encoded.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        } else {
+            encoded = payload.dump();
+        }
+        post_text(std::move(encoded));
     }
 
     void post_text(std::string msg) {
@@ -128,10 +145,14 @@ struct WebSocketHub::Client : std::enable_shared_from_this<WebSocketHub::Client>
             if (ec) {
                 break;
             }
-            std::string msg = beast::buffers_to_string(buffer.data());
+            std::string raw = beast::buffers_to_string(buffer.data());
             buffer.consume(buffer.size());
             try {
-                co_await handle_message(std::move(msg));
+                if (ws_.got_binary()) {
+                    co_await handle_json(json::from_msgpack(raw));
+                } else {
+                    co_await handle_message(std::move(raw));
+                }
             } catch (const std::exception& e) {
                 send(WsError{e.what()});
             }
@@ -191,8 +212,19 @@ struct WebSocketHub::Client : std::enable_shared_from_this<WebSocketHub::Client>
             send(WsError{parsed.error().detail});
             co_return;
         }
-        WsClientMessage message = std::move(*parsed);
+        co_await handle_message_value(std::move(*parsed));
+    }
 
+    asio::awaitable<void> handle_json(const json& value) {
+        auto parsed = parse_ws_client_message(value);
+        if (!parsed) {
+            send(WsError{parsed.error().detail});
+            co_return;
+        }
+        co_await handle_message_value(std::move(*parsed));
+    }
+
+    asio::awaitable<void> handle_message_value(WsClientMessage message) {
         // 编译期分派到各自的 handler；不会漏掉新加的 variant 成员。
         co_await std::visit([this](const auto& msg) { return handle(msg); }, message);
     }
@@ -239,6 +271,7 @@ struct WebSocketHub::Client : std::enable_shared_from_this<WebSocketHub::Client>
     asio::any_io_executor       hub_ex_;
     asio::steady_timer          wakeup_;
     WsOptions                   options_;
+    bool                        binary_ = false;
     std::deque<std::string>     queue_;
     std::atomic<bool>           closed_{false};
     std::atomic<bool>           socket_closed_{false};
@@ -341,12 +374,20 @@ asio::awaitable<void> WebSocketHub::accept(asio::ip::tcp::socket            sock
         co_return;
     }
 
+    bool              binary = options_.binary;
+    const std::string target(req.target());
+    if (target.find("encoding=msgpack") != std::string::npos) {
+        binary = true;
+    } else if (target.find("encoding=json") != std::string::npos) {
+        binary = false;
+    }
+
     const uint64_t id = next_client_id_++;
     // 每客户端一条独立 strand：reader/writer/socket I/O 并行，
     // Hub 状态仍只在 core strand 访问。
     auto client_ex = asio::make_strand(io_ex_);
-    auto client =
-        std::make_shared<Client>(id, std::move(ws), shared_from_this(), client_ex, ex_, options_);
+    auto client    = std::make_shared<Client>(
+        id, std::move(ws), shared_from_this(), client_ex, ex_, options_, binary);
     std::size_t total    = 0;
     bool        stopping = false;
     {
@@ -366,6 +407,7 @@ asio::awaitable<void> WebSocketHub::accept(asio::ip::tcp::socket            sock
     WsWelcome welcome;
     welcome.protocol              = kWsProtocolVersion;
     welcome.heartbeat_interval_ms = options_.heartbeat_interval.count();
+    welcome.encoding              = binary ? "msgpack" : "json";
     client->send(std::move(welcome));
     client->start();
     SPDLOG_INFO("[WsHub] client {} connected (total={})", id, total);

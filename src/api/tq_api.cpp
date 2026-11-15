@@ -2,6 +2,7 @@
 
 #include "tqsdk/trading/order_normalizer.h"
 
+#include "tqsdk/util/metrics.h"
 #include "tqsdk/util/spawn_logged.h"
 
 namespace tqsdk {
@@ -189,6 +190,7 @@ nlohmann::json TqApi::metrics_json() const {
         j["td"]["metrics"] = td_->metrics();
     }
     j["kline_store"] = kline_cache_status();
+    j["process"]     = metrics::snapshot();
     return j;
 }
 

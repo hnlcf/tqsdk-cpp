@@ -165,6 +165,8 @@ heartbeat_interval_ms = 30000
 max_clients = 256
 max_queue = 1024
 coalesce_ms = 10
+# 默认 binary MessagePack；客户端可用 ?encoding=json 覆盖
+binary = false
 
 [cache]
 file = "market_cache.sqlite3"
@@ -241,15 +243,21 @@ GatewayHost
        └─ TqAuthService
 ```
 
-node 通过同一 IPC 连接调用 `auth::snapshot`，得到只读结果：
+node 通过同一 IPC 连接调用 `auth::snapshot`，得到**不含 Bearer token**的公开快照：
 
 ```text
-enabled / logged_in / user_agent / authorization / auth_id / expire_days / last_error
+enabled / logged_in / user_agent / auth_id / expire_days / last_error
 ```
 
-node 的 `RemoteAuthService` 缓存该快照，InstrumentCatalog 下载合约目录时使用
-Bearer token。node 不需要账号密码，也不创建 TqAuth；node 配置中出现
-`[tq_auth]` 会直接报 `invalid_value`。
+只有需要下载合约目录时，node 才显式调用：
+
+```text
+auth::catalog_token { purpose = "instrument_catalog" }
+```
+
+gateway 侧 `allow_catalog_token=false` 可关闭该能力；关闭后目录下载不带
+Bearer，但认证快照仍正常工作。node 不需要账号密码，也不创建 TqAuth；
+node 配置中出现 `[tq_auth]` 会直接报 `invalid_value`。
 
 ## 10. TCP TLS
 
@@ -259,8 +267,11 @@ Bearer token。node 不需要账号密码，也不创建 TqAuth；node 配置中
 ## 11. 验证
 
 ```bash
-ctest --test-dir build-ui -R 'TqApiConfigTest|TqApiFactoryTest' --output-on-failure
+ctest --test-dir build-ui -R 'TqApiConfigTest|TqApiFactoryTest|ConfigPublishRegression' --output-on-failure
 ```
+
+`tqsdk-gw/node -c <config> --check-config` 可在不启动服务的情况下验证配置；
+`scripts/run_live.sh --generate-only` 可只生成配置而不启动 CTP。
 
 覆盖 IPC 组文件/内联组、嵌套 md/td、node serve/cache、include 优先级/循环、
 TQ broker_name 和 Remote 引擎构造。

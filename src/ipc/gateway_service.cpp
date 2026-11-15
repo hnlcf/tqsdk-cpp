@@ -18,6 +18,14 @@ bool GatewayServiceRegistry::has(std::string_view name) const {
     return services_.contains(std::string(name));
 }
 
+void GatewayServiceRegistry::shutdown() noexcept {
+    for (auto& [_, service] : services_) {
+        if (service) {
+            service->shutdown();
+        }
+    }
+}
+
 asio::awaitable<ServiceResponse> GatewayServiceRegistry::dispatch(const ServiceRequest& request) {
     auto it = services_.find(request.service);
     if (it == services_.end()) {

@@ -1,0 +1,21 @@
+import { describe, expect, it } from "vitest";
+import { decodeMessagePack } from "./msgpack";
+
+describe("MessagePack stream decoder", () => {
+  it("decodes the JSON-compatible subset used by the WS protocol", () => {
+    const bytes = new Uint8Array([
+      0x82, // map(2)
+      0xa4, 0x74, 0x79, 0x70, 0x65, 0xa4, 0x64, 0x69, 0x66, 0x66, // "type": "diff"
+      0xa4, 0x64, 0x61, 0x74, 0x61, 0x81, // "data": map(1)
+      0xa6, 0x71, 0x75, 0x6f, 0x74, 0x65, 0x73, // "quotes"
+      0x81, 0xa3, 0x72, 0x62, 0x31, // "rb1"
+      0x81, 0xa2, 0x6c, 0x32, 0xcb, // "l2" float64
+      0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ]);
+    expect(decodeMessagePack(bytes)).toEqual({ type: "diff", data: { quotes: { rb1: { l2: 2 } } } });
+  });
+
+  it("rejects truncated input", () => {
+    expect(() => decodeMessagePack(new Uint8Array([0x81, 0xa1, 0x61]))).toThrow();
+  });
+});

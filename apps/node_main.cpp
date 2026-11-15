@@ -56,7 +56,10 @@ int main(int argc, char** argv) {
     CLI::App    app{"tqsdk-node: data service process (gw proxy + HTTP serve)"};
     std::string config_path;
     std::string log_level;
-    int         threads = 0;
+    int         threads      = 0;
+    bool        check_config = false;
+    app.add_flag(
+        "--check-config", check_config, "Validate config and exit without starting services");
     app.add_option("-c,--config", config_path, "Path to node config TOML or config directory")
         ->required();
     app.add_option("-l,--log-level", log_level, "Log level (overrides TQSDK_LOG_LEVEL)");
@@ -79,6 +82,10 @@ int main(int argc, char** argv) {
 
     if (threads > 0) {
         cfg.runtime.threads = normalize_worker_threads(threads);
+    }
+    if (check_config) {
+        SPDLOG_INFO("[node] config ok: {}", config_path);
+        return 0;
     }
 
     // Start the holiday refresher only after CLI parsing/config loading.
@@ -166,8 +173,11 @@ int main(int argc, char** argv) {
         rt->api         = primary;
         rt->remote_auth = std::move(runtime_result->auth);
 
-        // auth 属于 gw；node 只取只读快照，用于 InstrumentCatalog 的 Bearer token。
+        // auth 属于 gw；node 只取快照。只有确实需要下载目录时才单独申请
+        // catalog token，避免把 token 暴露给不需要它的 node。
         if (rt->remote_auth) {
+            rt->remote_auth->set_catalog_token_enabled(cfg.cache.instruments.enabled &&
+                                                       !cfg.cache.instruments.url.empty());
             const auto auth_refresh = co_await rt->remote_auth->refresh();
             if (!auth_refresh) {
                 SPDLOG_WARN("[node] auth service snapshot failed: {} ({})",
@@ -250,6 +260,7 @@ int main(int argc, char** argv) {
         ws_opts.max_clients        = cfg.serve.ws.max_clients;
         ws_opts.max_queue          = cfg.serve.ws.max_queue;
         ws_opts.coalesce           = cfg.serve.ws.coalesce;
+        ws_opts.binary             = cfg.serve.ws.binary;
 
         serve::AuthOptions auth_opts;
         auth_opts.enabled           = cfg.serve.auth.enabled;
