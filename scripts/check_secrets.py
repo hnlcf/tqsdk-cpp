@@ -54,7 +54,10 @@ def scan() -> int:
             match = ENV_KEYS.match(line)
             if match and not example:
                 value = unquote(match.group(2))
-                if value and not PLACEHOLDER.search(value):
+                # Shell defaults like ${CTP_PASSWORD:-} are references, not
+                # embedded credentials.
+                is_reference = value.startswith("$") or "${" in value or "$(" in value
+                if value and not is_reference and not PLACEHOLDER.search(value):
                     print(f"{relative}:{lineno}: possible hardcoded {match.group(1)}")
                     findings += 1
             for name, pattern in TOKEN_PATTERNS:
