@@ -45,7 +45,9 @@ artifacts/ubsan/ubsan.log
 
 ## 3. 当前本地结果
 
-- CTest：377/377（2 项 TqMdNetwork 网络测试按环境跳过）；
+- CTest：392/392（2 项 TqMdNetwork 网络测试按环境跳过）；
+- 新增进程级 `GatewayProcessShutdown`、TLS/mTLS 矩阵、auth service RPC、MessagePack Gateway、配置集成/负向测试；
+- ASan / TSan / UBSan：本轮使用已安装的 vcpkg 依赖完成全量 C++ 测试；PythonTests 在 sanitizer 下通过 `LD_PRELOAD` 运行。
 - Python：21/21；
 - Web：typecheck/test/build 通过；Playwright E2E 1 项；
 - 本地 Clang 与 GCC 构建均通过；

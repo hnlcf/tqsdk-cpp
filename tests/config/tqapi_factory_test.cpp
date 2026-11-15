@@ -467,3 +467,102 @@ TEST(TqApiConfigTest, ParsesMutualTlsConfig) {
     EXPECT_EQ(cfg->engine.ipc.tls.gateway.cert_file, "/etc/tqsdk/pki/gw.pem");
     EXPECT_EQ(cfg->engine.ipc.tls.node.key_file, "/etc/tqsdk/pki/node.key");
 }
+
+TEST(TqApiConfigTest, LoadsRepositoryConfigDirectory) {
+    const auto root = std::filesystem::path(TQSDK_SOURCE_DIR) / "config";
+    const auto gw   = load_gw_config(root.string());
+    ASSERT_TRUE(gw);
+    EXPECT_EQ(gw->engine.ipc.name, "gw-a");
+    EXPECT_EQ(gw->engine.ipc.encoding, ipc::FrameEncoding::MessagePack);
+    EXPECT_EQ(gw->engine.td.kind, TdKind::Sim);
+    EXPECT_EQ(gw->engine.md.kind, MdKind::Tq);
+
+    const auto node = load_node_config(root.string());
+    ASSERT_TRUE(node);
+    ASSERT_EQ(node->accounts.size(), 1u);
+    EXPECT_EQ(node->primary_account, "default");
+    EXPECT_EQ(node->accounts[0].ipc.name, "gw-a");
+    EXPECT_EQ(node->accounts[0].ipc.encoding, ipc::FrameEncoding::MessagePack);
+    EXPECT_EQ(node->serve.port, 8080);
+}
+
+TEST(TqApiConfigTest, RejectsTlsOnUds) {
+    const auto cfg = parse_gw_config(R"(
+        [gateway]
+        ipc = "gw-a"
+        [ipc.gw-a]
+        transport = "uds"
+        socket = "/tmp/gw-a.sock"
+        [ipc.gw-a.tls]
+        enabled = true
+        ca_file = "/tmp/ca.pem"
+        server_name = "localhost"
+        [ipc.gw-a.tls.gateway]
+        cert_file = "/tmp/gw.pem"
+        key_file = "/tmp/gw.key"
+        [ipc.gw-a.tls.node]
+        cert_file = "/tmp/node.pem"
+        key_file = "/tmp/node.key"
+        [md]
+        kind = "none"
+        [td]
+        kind = "none"
+    )");
+    ASSERT_FALSE(cfg);
+    EXPECT_EQ(cfg.error().code, config::ConfigErrorCode::invalid_value);
+    EXPECT_NE(cfg.error().detail.find("only valid for tcp"), std::string::npos);
+}
+
+TEST(TqApiConfigTest, RejectsDuplicateAccounts) {
+    const auto cfg = parse_node_config(R"(
+        [[accounts]]
+        id = "dup"
+        ipc = "gw-a"
+        [[accounts]]
+        id = "dup"
+        ipc = "gw-a"
+        [ipc.gw-a]
+        transport = "tcp"
+        tcp_host = "127.0.0.1"
+        tcp_port = 19001
+    )");
+    ASSERT_FALSE(cfg);
+    EXPECT_NE(cfg.error().detail.find("duplicate account"), std::string::npos);
+}
+
+TEST(TqApiConfigTest, RejectsMissingPrimaryAccount) {
+    const auto cfg = parse_node_config(R"(
+        primary_account = "missing"
+        [[accounts]]
+        id = "default"
+        ipc = "gw-a"
+        [ipc.gw-a]
+        transport = "tcp"
+        tcp_host = "127.0.0.1"
+        tcp_port = 19001
+    )");
+    ASSERT_FALSE(cfg);
+    EXPECT_NE(cfg.error().detail.find("primary_account"), std::string::npos);
+}
+
+TEST(TqApiConfigTest, RejectsIncompleteMutualTlsConfig) {
+    const auto cfg = parse_gw_config(R"(
+        [gateway]
+        ipc = "gw-a"
+        [ipc.gw-a]
+        transport = "tcp"
+        tcp_host = "10.0.0.10"
+        tcp_port = 19001
+        [ipc.gw-a.tls]
+        enabled = true
+        ca_file = "/tmp/ca.pem"
+        server_name = "gw-a.internal"
+        [md]
+        kind = "none"
+        [td]
+        kind = "none"
+    )");
+    ASSERT_FALSE(cfg);
+    EXPECT_EQ(cfg.error().code, config::ConfigErrorCode::invalid_value);
+    EXPECT_NE(cfg.error().detail.find("cert_file"), std::string::npos);
+}

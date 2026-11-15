@@ -5,6 +5,7 @@
 #include "tqsdk/gateway/gateway_host.h"
 #include "tqsdk/gateway/market_data_gateway.h"
 #include "tqsdk/gateway/sim/sim_td_gateway.h"
+#include "tqsdk/gateway/tq_auth_service.h"
 #include "tqsdk/ipc/gateway_server.h"
 #include "tqsdk/ipc/ipc_client.h"
 #include "tqsdk/ipc/ipc_session.h"
@@ -49,13 +50,15 @@ Pair make_uds_pair(asio::io_context& io, const std::string& path) {
     return {std::move(srv), std::move(cli)};
 }
 
-IpcSession::Options opt(IpcRole role, const char* name) {
+IpcSession::Options
+opt(IpcRole role, const char* name, FrameEncoding encoding = FrameEncoding::Json) {
     IpcSession::Options o;
     o.local_role         = role;
     o.local_name         = name;
     o.handshake_timeout  = std::chrono::seconds(2);
     o.heartbeat_interval = std::chrono::seconds(60);
     o.heartbeat_timeout  = std::chrono::seconds(120);
+    o.encoding           = encoding;
     return o;
 }
 
@@ -96,12 +99,16 @@ TEST(GatewayIpcServerTest, RoutesAuthServiceSnapshot) {
                      auth,
                      io.get_executor());
 
-    auto gw_sess = std::make_unique<IpcSession>(
-        std::move(pair.srv), io.get_executor(), opt(IpcRole::Gateway, "gw-auth"));
+    auto gw_sess =
+        std::make_unique<IpcSession>(std::move(pair.srv),
+                                     io.get_executor(),
+                                     opt(IpcRole::Gateway, "gw-auth", FrameEncoding::MessagePack));
     auto gw_start =
         test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await gw_sess->start(); });
-    auto node_sess = std::make_unique<IpcSession>(
-        std::move(pair.cli), io.get_executor(), opt(IpcRole::Node, "node-auth"));
+    auto node_sess =
+        std::make_unique<IpcSession>(std::move(pair.cli),
+                                     io.get_executor(),
+                                     opt(IpcRole::Node, "node-auth", FrameEncoding::MessagePack));
     auto node_start =
         test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess->start(); });
     test::wait_all(io, std::chrono::seconds(2), gw_start, node_start);
@@ -136,6 +143,55 @@ TEST(GatewayIpcServerTest, RoutesAuthServiceSnapshot) {
     remote.stop();
     client->stop();
     gw_server->close();
+    test::drive_for(io, std::chrono::milliseconds(50));
+    ::unlink(path.c_str());
+}
+
+TEST(GatewayIpcServerTest, MessagePackCommandRoundtrip) {
+    const std::string path = make_uds_path("msgpack");
+    asio::io_context  io;
+    auto              pair = make_uds_pair(io, path);
+
+    SimTdGateway sim(io.get_executor(), 1'000'000.0);
+    sim.set_contract_spec("SHFE.rb2610", rb_spec());
+    sim.on_tick("SHFE.rb2610", 3800.0);
+
+    auto gw_sess = std::make_unique<IpcSession>(
+        std::move(pair.srv),
+        io.get_executor(),
+        opt(IpcRole::Gateway, "gw-msgpack", FrameEncoding::MessagePack));
+    auto gw_start =
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await gw_sess->start(); });
+    auto node_sess = std::make_unique<IpcSession>(
+        std::move(pair.cli),
+        io.get_executor(),
+        opt(IpcRole::Node, "node-msgpack", FrameEncoding::MessagePack));
+    auto node_start =
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess->start(); });
+    test::wait_all(io, std::chrono::seconds(2), gw_start, node_start);
+    gw_start.get();
+    node_start.get();
+
+    auto server =
+        std::make_shared<GatewayIpcServer>(std::move(gw_sess), nullptr, &sim, io.get_executor());
+    server->start();
+
+    IpcClient       client(std::move(node_sess), io.get_executor());
+    RemoteTdGateway td(client, io.get_executor(), std::chrono::milliseconds(1000));
+    client.start();
+
+    std::optional<CommandAck> ack;
+    auto                      task = test::spawn_joined(io, [&]() -> asio::awaitable<void> {
+        ack = co_await td.insert_order(market_buy("SHFE.rb2610", 1), "rid_msgpack");
+    });
+    test::wait_all(io, std::chrono::seconds(3), task);
+    task.rethrow_if_error();
+    ASSERT_TRUE(ack.has_value());
+    EXPECT_TRUE(ack->success);
+    EXPECT_EQ(ack->order_id, "rid_msgpack");
+
+    client.stop();
+    server->close();
     test::drive_for(io, std::chrono::milliseconds(50));
     ::unlink(path.c_str());
 }
@@ -1029,4 +1085,208 @@ TEST(GatewayIpcServerTest, EventBusBroadcastsToAllConnections) {
 
 } // namespace
 } // namespace ipc
+
+namespace ipc {
+namespace {
+
+// ---------------------------------------------------------------------------
+// GatewayServiceRegistry / TqAuthService 的低频能力矩阵
+// ---------------------------------------------------------------------------
+
+class FakeAuthService final : public IGatewayService {
+public:
+    std::string_view name() const noexcept override { return "auth"; }
+
+    asio::awaitable<ServiceResponse> handle(const ServiceRequest& request) override {
+        co_return ServiceResponse{request.rid,
+                                  true,
+                                  json{{"enabled", true},
+                                       {"logged_in", true},
+                                       {"user_name", "remote-user"},
+                                       {"user_agent", "remote-agent"},
+                                       {"authorization", "Bearer remote-token"},
+                                       {"auth_id", "remote-auth-id"},
+                                       {"expire_days", 7},
+                                       {"last_error", ""}},
+                                  {}};
+    }
+};
+
+TEST(GatewayIpcServerTest, RemoteAuthServiceCachesGatewaySnapshot) {
+    const std::string path = make_uds_path("remote-auth");
+    asio::io_context  io;
+    auto              pair = make_uds_pair(io, path);
+
+    auto        auth = std::make_shared<TqAuth>(TqAuth::Config{});
+    GatewayHost host(std::unique_ptr<MarketDataGateway>{},
+                     std::unique_ptr<TradingGateway>{},
+                     auth,
+                     io.get_executor());
+    host.services().add(std::make_unique<FakeAuthService>());
+
+    auto gw_sess = std::make_unique<IpcSession>(
+        std::move(pair.srv),
+        io.get_executor(),
+        opt(IpcRole::Gateway, "gw-remote-auth", FrameEncoding::MessagePack));
+    auto gw_start =
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await gw_sess->start(); });
+    auto node_sess = std::make_unique<IpcSession>(
+        std::move(pair.cli),
+        io.get_executor(),
+        opt(IpcRole::Node, "node-remote-auth", FrameEncoding::MessagePack));
+    auto node_start =
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess->start(); });
+    test::wait_all(io, std::chrono::seconds(2), gw_start, node_start);
+    gw_start.get();
+    node_start.get();
+
+    auto server = std::make_shared<GatewayIpcServer>(std::move(gw_sess),
+                                                     &host,
+                                                     io.get_executor(),
+                                                     io.get_executor(),
+                                                     GatewayIpcServer::Options{});
+    server->start();
+    auto client = std::make_shared<IpcClient>(std::move(node_sess), io.get_executor());
+    auth::RemoteAuthService remote(client, io.get_executor());
+    client->start();
+
+    bool refreshed = false;
+    auto task      = test::spawn_joined(io, [&]() -> asio::awaitable<void> {
+        auto result = co_await remote.refresh();
+        if (!result) {
+            throw std::runtime_error(result.error().detail);
+        }
+        refreshed = true;
+    });
+    test::wait_all(io, std::chrono::seconds(3), task);
+    task.get();
+    ASSERT_TRUE(refreshed);
+    const auto snapshot = remote.snapshot();
+    EXPECT_TRUE(snapshot.enabled);
+    EXPECT_TRUE(snapshot.logged_in);
+    EXPECT_EQ(snapshot.user_name, "remote-user");
+    EXPECT_EQ(snapshot.user_agent, "remote-agent");
+    EXPECT_EQ(snapshot.authorization, "Bearer remote-token");
+    EXPECT_EQ(snapshot.auth_id, "remote-auth-id");
+    EXPECT_EQ(snapshot.expire_days, 7);
+    EXPECT_EQ(remote.authorization_header(), "Bearer remote-token");
+    EXPECT_EQ(remote.user_agent(), "remote-agent");
+
+    remote.stop();
+    client->stop();
+    server->close();
+    test::drive_for(io, std::chrono::milliseconds(50));
+    ::unlink(path.c_str());
+}
+
+TEST(TqAuthServiceTest, DisabledAuthMethodsReturnErrorsWithoutNetwork) {
+    asio::io_context io;
+    auto             auth = std::make_shared<TqAuth>(TqAuth::Config{});
+    TqAuthService    service(auth, io.get_executor());
+
+    test::run_coro(io, [&]() -> asio::awaitable<void> {
+        ServiceRequest request;
+        request.rid     = 7;
+        request.service = "auth";
+        request.method  = "snapshot";
+        auto snapshot   = co_await service.handle(request);
+        EXPECT_TRUE(snapshot.ok);
+        EXPECT_EQ(snapshot.rid, 7u);
+        EXPECT_FALSE(snapshot.result.value("enabled", true));
+
+        for (const auto& method : {"login", "refresh", "md_url", "td_url", "add_account"}) {
+            request.method = method;
+            auto response  = co_await service.handle(request);
+            EXPECT_FALSE(response.ok) << method;
+            EXPECT_FALSE(response.error.empty()) << method;
+        }
+
+        request.method = "unknown";
+        auto unknown   = co_await service.handle(request);
+        EXPECT_FALSE(unknown.ok);
+        EXPECT_NE(unknown.error.find("unknown auth method"), std::string::npos);
+    }());
+}
+
+class SlowService final : public IGatewayService {
+public:
+    std::string_view name() const noexcept override { return "slow"; }
+
+    asio::awaitable<ServiceResponse> handle(const ServiceRequest& request) override {
+        asio::steady_timer timer(co_await asio::this_coro::executor);
+        timer.expires_after(std::chrono::milliseconds(300));
+        boost::system::error_code ec;
+        co_await timer.async_wait(asio::redirect_error(asio::use_awaitable, ec));
+        co_return ServiceResponse{request.rid, true, json::object(), {}};
+    }
+};
+
+TEST(GatewayIpcServerTest, ServiceUnknownAndTimeoutAreReported) {
+    const std::string path = make_uds_path("service");
+    asio::io_context  io;
+    auto              pair = make_uds_pair(io, path);
+
+    auto        auth = std::make_shared<TqAuth>(TqAuth::Config{});
+    GatewayHost host(std::unique_ptr<MarketDataGateway>{},
+                     std::unique_ptr<TradingGateway>{},
+                     auth,
+                     io.get_executor());
+    host.services().add(std::make_unique<SlowService>());
+
+    auto gw_sess = std::make_unique<IpcSession>(
+        std::move(pair.srv), io.get_executor(), opt(IpcRole::Gateway, "gw-service"));
+    auto gw_start =
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await gw_sess->start(); });
+    auto node_sess = std::make_unique<IpcSession>(
+        std::move(pair.cli), io.get_executor(), opt(IpcRole::Node, "node-service"));
+    auto node_start =
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess->start(); });
+    test::wait_all(io, std::chrono::seconds(2), gw_start, node_start);
+    gw_start.get();
+    node_start.get();
+
+    auto server = std::make_shared<GatewayIpcServer>(std::move(gw_sess),
+                                                     &host,
+                                                     io.get_executor(),
+                                                     io.get_executor(),
+                                                     GatewayIpcServer::Options{});
+    server->start();
+
+    auto client = std::make_shared<IpcClient>(std::move(node_sess), io.get_executor());
+    client->start();
+
+    test::run_coro(io, [&]() -> asio::awaitable<void> {
+        ServiceRequest missing;
+        missing.service     = "missing";
+        missing.method      = "x";
+        auto missing_result = co_await client->request_service(missing, std::chrono::seconds(1));
+        if (!missing_result) {
+            ADD_FAILURE() << missing_result.error().detail;
+            co_return;
+        }
+        EXPECT_FALSE(missing_result->ok);
+        EXPECT_NE(missing_result->error.find("unknown gateway service"), std::string::npos);
+
+        ServiceRequest slow;
+        slow.service     = "slow";
+        slow.method      = "wait";
+        auto slow_result = co_await client->request_service(slow, std::chrono::milliseconds(30));
+        if (slow_result) {
+            ADD_FAILURE() << "expected service request timeout";
+        } else {
+            EXPECT_EQ(slow_result.error().code, IpcErrorCode::timeout);
+        }
+    }());
+
+    // Let the 300ms slow handler finish before teardown.
+    test::drive_for(io, std::chrono::milliseconds(400));
+    server->close();
+    client->stop();
+    test::drive_for(io, std::chrono::milliseconds(50));
+    ::unlink(path.c_str());
+}
+
+} // namespace
+} // namespace ipc
+
 } // namespace tqsdk

@@ -29,23 +29,25 @@ public:
     bool                  ready() const { return ready_; }
     std::filesystem::path path(std::string_view name) const { return root_ / std::string(name); }
 
-    TlsOptions server_options() const {
+    TlsOptions server_options(std::string min_version = "1.3") const {
         TlsOptions options;
         options.ca_file             = path("ca.crt").string();
         options.cert_file           = path("server.crt").string();
         options.key_file            = path("server.key").string();
         options.server_name         = "localhost";
+        options.min_version         = std::move(min_version);
         options.verify_peer         = true;
         options.require_client_cert = true;
         return options;
     }
 
-    TlsOptions client_options() const {
+    TlsOptions client_options(std::string min_version = "1.3") const {
         TlsOptions options;
         options.ca_file             = path("ca.crt").string();
         options.cert_file           = path("client.crt").string();
         options.key_file            = path("client.key").string();
         options.server_name         = "localhost";
+        options.min_version         = std::move(min_version);
         options.verify_peer         = true;
         options.require_client_cert = false;
         return options;
@@ -140,11 +142,12 @@ TEST(TlsChannelTest, MutualTlsFrameRoundtrip) {
             throw std::runtime_error("server recv failed");
         }
         if (!frame->has_value() || (*frame)->type != FrameType::Hello ||
-            (*frame)->encoding != FrameEncoding::MessagePack) {
+            (*frame)->encoding != FrameEncoding::MessagePack ||
+            (*frame)->payload.size() != 256 * 1024) {
             throw std::runtime_error("server got unexpected frame");
         }
-        std::array<uint8_t, 2> payload{0x01, 0x02};
-        auto                   sent = co_await (*tls)->async_send(
+        std::vector<uint8_t> payload(256 * 1024, 0x5a);
+        auto                 sent = co_await (*tls)->async_send(
             FrameType::HelloAck, FrameEncoding::MessagePack, ConstSlice{payload});
         if (!sent) {
             throw std::runtime_error(sent.error().detail);
@@ -157,8 +160,8 @@ TEST(TlsChannelTest, MutualTlsFrameRoundtrip) {
         if (!tls) {
             throw std::runtime_error(tls.error().detail);
         }
-        std::array<uint8_t, 2> payload{0x03, 0x04};
-        auto                   sent = co_await (*tls)->async_send(
+        std::vector<uint8_t> payload(256 * 1024, 0x5a);
+        auto                 sent = co_await (*tls)->async_send(
             FrameType::Hello, FrameEncoding::MessagePack, ConstSlice{payload});
         if (!sent) {
             throw std::runtime_error(sent.error().detail);
@@ -224,6 +227,135 @@ TEST(TlsChannelTest, RejectsClientWithoutCertificate) {
     client.get();
     EXPECT_TRUE(server_rejected);
     EXPECT_TRUE(client_rejected);
+}
+
+} // namespace
+} // namespace ipc
+
+namespace ipc {
+namespace {
+
+TEST(TlsChannelTest, RejectsWrongServerName) {
+    TlsFixture fixture;
+    if (!fixture.ready()) {
+        GTEST_SKIP() << "openssl CLI unavailable for test certificates";
+    }
+
+    asio::io_context        io;
+    asio::ip::tcp::acceptor acceptor(
+        io, asio::ip::tcp::endpoint(asio::ip::make_address("127.0.0.1"), 0));
+    const auto port            = acceptor.local_endpoint().port();
+    bool       server_rejected = false;
+    bool       client_rejected = false;
+
+    auto server = test::spawn_joined(io, [&]() -> asio::awaitable<void> {
+        auto sock       = co_await acceptor.async_accept(asio::use_awaitable);
+        auto tls        = co_await TlsChannel::accept(std::move(sock), fixture.server_options());
+        server_rejected = !tls;
+        if (tls) {
+            (*tls)->close();
+        }
+    });
+    auto client = test::spawn_joined(io, [&]() -> asio::awaitable<void> {
+        auto options        = fixture.client_options();
+        options.server_name = "wrong.example";
+        auto tls            = co_await TlsChannel::connect(io, "127.0.0.1", port, options);
+        client_rejected     = !tls;
+        if (tls) {
+            (*tls)->close();
+        }
+    });
+    test::wait_all(io, std::chrono::seconds(8), server, client);
+    server.get();
+    client.get();
+    EXPECT_TRUE(server_rejected);
+    EXPECT_TRUE(client_rejected);
+}
+
+TEST(TlsChannelTest, MissingCertificateFilesFailBeforeConnect) {
+    TlsFixture fixture;
+    if (!fixture.ready()) {
+        GTEST_SKIP() << "openssl CLI unavailable for test certificates";
+    }
+    asio::io_context io;
+    TlsOptions       options = fixture.client_options();
+    options.cert_file        = "/tmp/tqsdk-missing-cert.pem";
+    options.key_file         = "/tmp/tqsdk-missing-key.pem";
+
+    bool failed = false;
+    test::run_coro(io, [&]() -> asio::awaitable<void> {
+        auto tls = co_await TlsChannel::connect(io, "127.0.0.1", 1, options);
+        failed   = !tls;
+    }());
+    EXPECT_TRUE(failed);
+}
+
+TEST(TlsChannelTest, SupportsTls12) {
+    TlsFixture fixture;
+    if (!fixture.ready()) {
+        GTEST_SKIP() << "openssl CLI unavailable for test certificates";
+    }
+    asio::io_context        io;
+    asio::ip::tcp::acceptor acceptor(
+        io, asio::ip::tcp::endpoint(asio::ip::make_address("127.0.0.1"), 0));
+    const auto port      = acceptor.local_endpoint().port();
+    bool       server_ok = false;
+    bool       client_ok = false;
+
+    auto server = test::spawn_joined(io, [&]() -> asio::awaitable<void> {
+        auto sock = co_await acceptor.async_accept(asio::use_awaitable);
+        auto tls  = co_await TlsChannel::accept(std::move(sock), fixture.server_options("1.2"));
+        if (!tls) {
+            throw std::runtime_error(tls.error().detail);
+        }
+        server_ok = true;
+        (*tls)->close();
+    });
+    auto client = test::spawn_joined(io, [&]() -> asio::awaitable<void> {
+        auto tls =
+            co_await TlsChannel::connect(io, "127.0.0.1", port, fixture.client_options("1.2"));
+        client_ok = tls.has_value();
+        if (tls) {
+            (*tls)->close();
+        }
+    });
+    test::wait_all(io, std::chrono::seconds(8), server, client);
+    server.get();
+    client.get();
+    EXPECT_TRUE(server_ok);
+    EXPECT_TRUE(client_ok);
+}
+
+TEST(TlsChannelTest, HandshakeTimeout) {
+    TlsFixture fixture;
+    if (!fixture.ready()) {
+        GTEST_SKIP() << "openssl CLI unavailable for test certificates";
+    }
+    asio::io_context        io;
+    asio::ip::tcp::acceptor acceptor(
+        io, asio::ip::tcp::endpoint(asio::ip::make_address("127.0.0.1"), 0));
+    const auto port      = acceptor.local_endpoint().port();
+    auto       server    = test::spawn_joined(io, [&]() -> asio::awaitable<void> {
+        auto sock = co_await acceptor.async_accept(asio::use_awaitable);
+        // Deliberately do not speak TLS; the client must time out.
+        asio::steady_timer hold(io);
+        hold.expires_after(std::chrono::milliseconds(500));
+        boost::system::error_code ec;
+        co_await hold.async_wait(asio::redirect_error(asio::use_awaitable, ec));
+        boost::system::error_code ignored;
+        sock.close(ignored);
+    });
+    bool       timed_out = false;
+    auto       client    = test::spawn_joined(io, [&]() -> asio::awaitable<void> {
+        auto options              = fixture.client_options();
+        options.handshake_timeout = std::chrono::milliseconds(80);
+        auto tls                  = co_await TlsChannel::connect(io, "127.0.0.1", port, options);
+        timed_out                 = !tls;
+    });
+    test::wait_all(io, std::chrono::seconds(2), server, client);
+    server.get();
+    client.get();
+    EXPECT_TRUE(timed_out);
 }
 
 } // namespace

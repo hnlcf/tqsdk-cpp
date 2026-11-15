@@ -353,6 +353,7 @@ if(TQSDK_BUILD_TESTS)
         tests/gateway/tq_protocol_test.cpp
         tests/gateway/tq_td_gateway_test.cpp
         tests/instrument/instrument_catalog_test.cpp
+        tests/instrument/instrument_catalog_auth_test.cpp
         tests/serve/ws_protocol_test.cpp
         tests/serve/account_router_test.cpp
         tests/serve/ws_fuzz_test.cpp
@@ -375,6 +376,8 @@ if(TQSDK_BUILD_TESTS)
     target_include_directories(tqsdk_tests PRIVATE
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/tests>
     )
+    target_compile_definitions(tqsdk_tests PRIVATE
+        TQSDK_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     target_precompile_headers(tqsdk_tests PRIVATE tests/test_pch.h)
     target_link_libraries(tqsdk_tests PRIVATE tqsdk_core GTest::gtest)
 
@@ -408,6 +411,16 @@ if(TQSDK_BUILD_TESTS)
                     -s ${CMAKE_CURRENT_SOURCE_DIR}/python/tests -v)
         set_tests_properties(PythonTests PROPERTIES
             ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/python;TQSDK_BACKTEST_LIB=$<TARGET_FILE:tqsdk_backtest>")
+    endif()
+
+    if(Python3_Interpreter_FOUND AND TQSDK_BUILD_APPS)
+        add_test(
+            NAME GatewayProcessShutdown
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/process/gateway_shutdown_test.py
+                    --gw $<TARGET_FILE:tqsdk-gw>
+                    --node $<TARGET_FILE:tqsdk-node>)
+        set_tests_properties(GatewayProcessShutdown PROPERTIES TIMEOUT 60)
     endif()
 endif()
 
