@@ -416,26 +416,34 @@ int main(int argc, char** argv) {
         for (auto& srv : snapshot) {
             asio::post(srv->executor(), [srv]() { srv->close(); });
         }
+        // 关键：md/td 已 move 到 gateway_host，不能再检查局部 md/td（已为空）。
+        auto* mdp = gateway_host->md();
+        auto* tdp = gateway_host->td();
+
         // 关闭网关事件源：唤醒仍阻塞在 output().async_receive() 的 pump 协程，
         // 使其以 nullopt 退出并释放各 server 的自持引用。
-        if (md) {
-            md->output().close();
+        if (mdp) {
+            mdp->output().close();
         }
-        if (td) {
-            td->event_output().close();
+        if (tdp) {
+            tdp->event_output().close();
         }
-        // 关键：还要 stop() 真实网关。仅关闭 output 通道只唤醒 pump，但网关内部
-        // 仍挂着未完成的 async 操作（如 TqMd 的 ws_->async_read、重连定时器等），
-        // 会一直持有 io_context 的 work → io.run() 永不返回（Ctrl-C 卡死）。
-        // stop() 关闭 websocket / 取消定时器，令这些挂起操作以 operation_aborted
-        // 结束，io_context 才能真正排空。
-        if (md) {
-            auto* mdp = md.get();
+        // 关闭 EventBus 的 source/停止定时器，避免 bus 协程继续持有 io work。
+        if (md_bus) {
+            md_bus->stop();
+        }
+        if (td_bus) {
+            td_bus->stop();
+        }
+        // 仅关闭 output 通道只唤醒 pump，但网关内部仍挂着未完成的 async 操作
+        // （如 TqMd 的 ws_->async_read、重连定时器等），会一直持有
+        // io_context 的 work → io.run() 永不返回（Ctrl-C 卡死）。stop() 关闭
+        // websocket / 取消定时器，令这些挂起操作以 operation_aborted 结束。
+        if (mdp) {
             co_spawn_logged(
                 ex, [mdp]() -> asio::awaitable<void> { co_await mdp->stop(); }, "gw.md.stop");
         }
-        if (td) {
-            auto* tdp = td.get();
+        if (tdp) {
             co_spawn_logged(
                 ex, [tdp]() -> asio::awaitable<void> { co_await tdp->stop(); }, "gw.td.stop");
         }
