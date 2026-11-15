@@ -31,6 +31,13 @@ fi
     echo "clang-tidy checks: $CHECKS"
     echo "files: ${#FILES[@]}"
     for file in "${FILES[@]}"; do
+        file="$(realpath "$file")"
+        # A CTP-disabled CI build intentionally has no compile command for
+        # CTP-only translation units; skip those instead of failing the gate.
+        if ! grep -Fq "\"file\": \"$file\"" "$BUILD/compile_commands.json"; then
+            echo "== $file (skipped: no compile command) =="
+            continue
+        fi
         echo "== $file =="
         clang-tidy -p "$BUILD" -checks="$CHECKS" --header-filter='^$' --warnings-as-errors='*' "$file"
     done

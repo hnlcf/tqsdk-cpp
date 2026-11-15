@@ -43,12 +43,13 @@ fi
 cmake -S "$ROOT" -B "$BUILD" -G Ninja \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+    -DVCPKG_MANIFEST_DIR="$ROOT/ci" \
     "${VCPKG_ARGS[@]}" \
     -DCMAKE_CXX_COMPILER=clang++ \
     -DCMAKE_CXX_FLAGS="-fsanitize=$SAN_FLAG -fno-omit-frame-pointer -g" \
     -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=$SAN_FLAG -fuse-ld=mold" \
     -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=mold" \
-    -DTQSDK_ENABLE_CTP=ON \
+    -DTQSDK_ENABLE_CTP=${TQSDK_SANITIZER_CTP:-ON} \
     -DTQSDK_BUILD_TESTS=ON \
     -DTQSDK_BUILD_APPS=ON \
     -DTQSDK_BUILD_EXAMPLES=OFF
@@ -76,7 +77,8 @@ echo "${MODE}_ctest_rc=$rc"
 
 PRELOAD="${TQSDK_SANITIZER_PRELOAD:-}"
 if [[ -z "$PRELOAD" ]]; then
-    for candidate in "$(clang++ -print-resource-dir)"/lib/*/"$RUNTIME"; do
+    runtime_base="${RUNTIME%.so}"
+    for candidate in "$(clang++ -print-resource-dir)"/lib/*/"${runtime_base}"*.so; do
         if [[ -f "$candidate" ]]; then
             PRELOAD="$candidate"
             break

@@ -332,6 +332,10 @@ int main(int argc, char** argv) {
         rt->kline_store->flush();
         rt->kline_store->stop();
     }
+    // HolidayCalendar has a process-wide refresh thread. Stop it before main
+    // returns; otherwise static teardown may race with an in-flight download
+    // and abort with SIGSEGV (seen on GitHub's faster shutdown path).
+    tqsdk::HolidayCalendar::global().stop();
     SPDLOG_INFO("[node] exited");
     return 0;
 }

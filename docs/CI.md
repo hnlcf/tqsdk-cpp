@@ -47,11 +47,13 @@ artifacts/ubsan/ubsan.log
 
 - CTest：399/399（2 项 TqMdNetwork 网络测试按环境跳过）；
 - 新增进程级 `GatewayProcessShutdown`、TLS/mTLS 矩阵、auth service RPC、MessagePack Gateway、TQ MD reconnect、配置集成/负向测试；
-- ASan / TSan / UBSan：`scripts/*_job.sh` 已支持离线复用
+- ASan / TSan / UBSan：`scripts/*_job.sh` 支持 `TQSDK_SANITIZER_CTP=OFF`
+  的 CI 构建、离线复用
   `TQSDK_VCPKG_INSTALLED_DIR`，自动构建 gateway/node/backtest，并在 PythonTests
   前自动 preload sanitizer runtime；
 - Coverage：`./scripts/coverage.sh` 当前 line coverage 77.76%（默认门禁 70%）；
-- Format：`python3 scripts/format.py -c`；
+- Format：`python3 scripts/format.py -c`；项目样式要求 clang-format >= 19，
+  较旧的发行版包在 CI 中会明确跳过并提示，本地用 `TQSDK_FORMAT_STRICT=1` 强制；
 - Static analysis：`./scripts/clang_tidy.sh`（当前全部 `src/apps` 通过）；
 - `ConfigPublishRegression` 校验 install 配置、run_live/soak/multi-account 生成配置。
 - Python：21/21；

@@ -9,7 +9,7 @@
 |---|---|
 | `ci_local.sh` | 本地完整回归：构建、CTest、Web、WASM ABI、部署检查 |
 | `asan_job.sh` / `tsan_job.sh` / `ubsan_job.sh` | 独立 sanitizer 构建与测试 |
-| `sanitizer_job.sh` | sanitizer 公共驱动（离线 vcpkg / Python preload） |
+| `sanitizer_job.sh` | sanitizer 公共驱动（离线 vcpkg / CTP 开关 / Python preload） |
 | `coverage.sh` | Clang coverage + line coverage gate |
 | `clang_tidy.sh` | clang-tidy 静态分析门禁 |
 | `format.py` | clang-format 批量格式化/检查 |
