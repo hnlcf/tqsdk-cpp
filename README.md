@@ -4,7 +4,7 @@ C++23 期货数据与交易基础设施，目标是把 TqSdk 的“异步数据�
 思想落到可部署的 C++ 工程中。当前支持：
 
 - Tq 行情、CTP 真实交易、Sim 本地撮合；
-- `tqsdk-gw` / `tqsdk-node` 两进程部署；
+- `tqsdk-gw` / `tqsdk-node` 两进程部署；IPC 默认 MessagePack，跨机 TCP 强制 TLS/mTLS；
 - HTTP REST、WebSocket 实时 diff；
 - `web/` SolidJS + TypeScript + pnpm 独立 Web 终端；
 - TradingView Lightweight Charts K 线/分时/指标；
@@ -170,6 +170,7 @@ docs/             架构、模块、信息流、状态机、运维、专题
 - [docs/FLOWS.md](docs/FLOWS.md) — 行情/交易/订阅/重连信息流
 - [docs/STATE_MACHINES.md](docs/STATE_MACHINES.md) — 进程、订单、连接状态机
 - [docs/PROTOCOLS.md](docs/PROTOCOLS.md) — IPC/REST/WS 协议
+- [docs/IPC_TLS.md](docs/IPC_TLS.md) — 跨机 TCP TLS/mTLS、证书和 IPC 安全
 - [docs/CONFIG.md](docs/CONFIG.md) — 配置模型、IPC 组、serve/cache 和 include
 - [docs/OPERATIONS.md](docs/OPERATIONS.md) — 构建、运行、验收、诊断
 
@@ -190,7 +191,7 @@ docs/             架构、模块、信息流、状态机、运维、专题
 ## 当前状态
 
 - 最新 Release：`v0.4.0`（错误处理重构、C++23 GCC 14 构建、12 个 assets）；
-- `ctest`：373/373（2 项 TqMdNetwork 网络测试按环境跳过）；
+- `ctest`：377/377（2 项 TqMdNetwork 网络测试按环境跳过）；
 - Python：21/21；Web typecheck/test/build 和 Playwright E2E 通过；
 - 本地 Clang 23 与 GCC 16.2.1 构建通过；
 - 错误处理：公共 API 使用 expected/noexcept，详见 [docs/ERROR_HANDLING.md](docs/ERROR_HANDLING.md)；

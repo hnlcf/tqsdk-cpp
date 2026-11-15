@@ -46,6 +46,7 @@ add_library(tqsdk_core SHARED
     src/api/tq_api_order.cpp
     src/ipc/uds_channel.cpp
     src/ipc/tcp_channel.cpp
+    src/ipc/tls_channel.cpp
     src/ipc/ipc_session.cpp
     src/ipc/ipc_client.cpp
     src/ipc/remote_md_gateway.cpp
@@ -325,6 +326,7 @@ if(TQSDK_BUILD_TESTS)
         tests/data/entity_store_test.cpp
         tests/ipc/uds_channel_test.cpp
         tests/ipc/tcp_channel_test.cpp
+        tests/ipc/tls_channel_test.cpp
         tests/ipc/protocol_test.cpp
         tests/ipc/protocol_fuzz_test.cpp
         tests/ipc/protocol_e2e_test.cpp

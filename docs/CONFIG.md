@@ -54,7 +54,7 @@ tcp_port = 4321
 # UDS：
 # transport = "uds"
 # socket = "/tmp/tqsdk-gw-a.sock"
-encoding = "json"
+encoding = "msgpack"
 handshake_timeout_ms = 5000
 heartbeat_interval_ms = 5000
 heartbeat_timeout_ms = 15000
@@ -82,6 +82,9 @@ ipc = "gw-b"
 ```
 
 node 不配置 md/td，每个账户固定构造 Remote MD + Remote TD；两者共用该 IPC 组。
+
+TCP 默认使用 MessagePack；跨机 TCP 必须启用 mTLS，配置与证书见
+[IPC_TLS.md](IPC_TLS.md)。
 
 也支持入口内联组字典：
 
@@ -248,7 +251,12 @@ node 的 `RemoteAuthService` 缓存该快照，InstrumentCatalog 下载合约目
 Bearer token。node 不需要账号密码，也不创建 TqAuth；node 配置中出现
 `[tq_auth]` 会直接报 `invalid_value`。
 
-## 10. 验证
+## 10. TCP TLS
+
+跨机 TCP 必须使用 mTLS；UDS 不需要 TLS。规则、证书配置和测试见
+[IPC_TLS.md](IPC_TLS.md)。
+
+## 11. 验证
 
 ```bash
 ctest --test-dir build-ui -R 'TqApiConfigTest|TqApiFactoryTest' --output-on-failure

@@ -37,6 +37,22 @@ enum class IpcTransport {
     Tcp
 };
 
+struct IpcTlsIdentity {
+    std::string cert_file;
+    std::string key_file;
+};
+
+struct IpcTlsConfig {
+    bool           enabled = false;
+    std::string    ca_file;
+    std::string    server_name;
+    bool           verify_peer         = true;
+    bool           require_client_cert = true;
+    std::string    min_version         = "1.3";
+    IpcTlsIdentity gateway;
+    IpcTlsIdentity node;
+};
+
 /// 一组 gw/node IPC 交互的完整配置。
 struct IpcConfig {
     std::string        name      = "gw";
@@ -44,7 +60,8 @@ struct IpcConfig {
     std::string        socket    = "/tmp/tqsdk-gw.sock";
     std::string        tcp_host  = "127.0.0.1";
     uint16_t           tcp_port  = 0;
-    ipc::FrameEncoding encoding  = ipc::FrameEncoding::Json;
+    ipc::FrameEncoding encoding  = ipc::FrameEncoding::MessagePack;
+    IpcTlsConfig       tls;
 
     std::chrono::milliseconds handshake_timeout{std::chrono::seconds(5)};
     std::chrono::milliseconds heartbeat_interval{std::chrono::seconds(5)};

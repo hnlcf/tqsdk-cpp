@@ -6,12 +6,16 @@
 #include "tqsdk/config/config_error.h"
 #include "tqsdk/config/model.h"
 #include "tqsdk/gateway/gateway_error.h"
+#include "tqsdk/ipc/tls_channel.h"
 #include "tqsdk/tqapi.h"
 
 namespace tqsdk {
 
 /// 用一组 IPC 端点构造 node 侧 Remote 引擎配置。
 EngineConfig make_remote_engine_config(const IpcConfig& ipc, std::string account_id);
+
+/// 从配置角色证书生成 IPC TLS options。
+ipc::TlsOptions make_ipc_tls_options(const IpcConfig& ipc, bool gateway);
 
 /// 远程引擎 + 同一条 IPC 上的附属服务。
 struct EngineRuntime {

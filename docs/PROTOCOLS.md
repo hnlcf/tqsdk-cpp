@@ -14,8 +14,8 @@
 ```
 
 - `length` 包含 type + encoding + payload；
-- 默认 `encoding=JSON`；
-- payload 是强类型 body 的编码。
+- 默认 `encoding=MessagePack`；可显式切回 JSON；
+- payload 是强类型 body 的编码。TCP 跨机必须使用 TLS/mTLS，见 [IPC_TLS.md](IPC_TLS.md)。
 
 ### FrameType
 

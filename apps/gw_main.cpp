@@ -15,6 +15,7 @@
 #include "tqsdk/ipc/gateway_server.h"
 #include "tqsdk/ipc/ipc_session.h"
 #include "tqsdk/ipc/tcp_channel.h"
+#include "tqsdk/ipc/tls_channel.h"
 #include "tqsdk/ipc/uds_channel.h"
 #include "tqsdk/util/log.h"
 #include "tqsdk/util/spawn_logged.h"
@@ -353,9 +354,12 @@ int main(int argc, char** argv) {
                     cfg.engine.ipc.tcp_host,
                     tcp_acc->local_endpoint().port());
 
+        const auto tls_enabled = cfg.engine.ipc.tls.enabled;
+        const auto tls_options = make_ipc_tls_options(cfg.engine.ipc, true);
         co_spawn_logged(
             ex,
-            [tcp_acc, ex, on_accept, live_servers, live_mutex]() -> asio::awaitable<void> {
+            [tcp_acc, ex, on_accept, live_servers, live_mutex, tls_enabled, tls_options]()
+                -> asio::awaitable<void> {
                 for (;;) {
                     boost::system::error_code ec;
                     auto                      sock = co_await tcp_acc->async_accept(
@@ -368,8 +372,19 @@ int main(int argc, char** argv) {
                         continue;
                     }
                     SPDLOG_INFO("[gw] accepted TCP connection");
-                    auto ch = std::make_unique<ipc::TcpChannel>(std::move(sock));
-                    on_accept(std::move(ch), live_servers, live_mutex);
+                    if (tls_enabled) {
+                        auto tls = co_await ipc::TlsChannel::accept(std::move(sock), tls_options);
+                        if (!tls) {
+                            SPDLOG_WARN("[gw] TLS handshake failed: {} ({})",
+                                        tls.error().detail,
+                                        ipc::ipc_error_name(tls.error().code));
+                            continue;
+                        }
+                        on_accept(std::move(*tls), live_servers, live_mutex);
+                    } else {
+                        auto ch = std::make_unique<ipc::TcpChannel>(std::move(sock));
+                        on_accept(std::move(ch), live_servers, live_mutex);
+                    }
                 }
             },
             "gw.accept.tcp");

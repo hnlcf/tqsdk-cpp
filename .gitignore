@@ -76,3 +76,4 @@ config/*.env
 
 # local config directory (copy of config/ with real credentials)
 config.local/
+config/pki/

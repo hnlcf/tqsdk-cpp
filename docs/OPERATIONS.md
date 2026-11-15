@@ -133,6 +133,9 @@ ipc = "gw-b"
 `[td].kind = "tq"`、`auto_url = true`，账户参数在 `shared/tq.toml`。
 详细 include/覆盖规则和本地凭据见 [CONFIG.md](CONFIG.md)。
 
+IPC 默认使用 MessagePack。跨机 TCP 必须启用 `[ipc.tls]`；非 loopback TCP
+未配置 TLS 会在启动阶段被拒绝。mTLS 证书和测试见 [IPC_TLS.md](IPC_TLS.md)。
+
 ### TD-only soak
 
 TD-only 时把 **gw** 的 `[md].kind` 设为 `"none"`；node 仍只通过 IPC 连接，

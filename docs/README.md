@@ -14,6 +14,7 @@
 | [FLOWS.md](FLOWS.md) | 行情/交易/订阅/重连信息流 |
 | [STATE_MACHINES.md](STATE_MACHINES.md) | 进程、连接、订单、交易日状态机 |
 | [PROTOCOLS.md](PROTOCOLS.md) | IPC 帧、REST、WebSocket 协议 |
+| [IPC_TLS.md](IPC_TLS.md) | TCP TLS/mTLS、证书和跨机 IPC 安全 |
 | [ERROR_HANDLING.md](ERROR_HANDLING.md) | `std::expected`、错误边界、异常隔离和日志 |
 | [TQ_PROTOCOL.md](TQ_PROTOCOL.md) | TQ OTG 全部 aid、消息结构、TqTdGateway |
 | [TQ_AUTH.md](TQ_AUTH.md) | 快期账户认证、token 和动态 URL |

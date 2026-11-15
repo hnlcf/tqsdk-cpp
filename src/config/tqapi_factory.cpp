@@ -7,6 +7,7 @@
 #include "tqsdk/ipc/remote_md_gateway.h"
 #include "tqsdk/ipc/remote_td_gateway.h"
 #include "tqsdk/ipc/tcp_channel.h"
+#include "tqsdk/ipc/tls_channel.h"
 #include "tqsdk/ipc/uds_channel.h"
 #include "tqsdk/util/spawn_logged.h"
 
@@ -171,15 +172,46 @@ const toml::table& require_table(const toml::table& root, std::string_view name)
 
 // ---------- 结构解析 ----------
 
+IpcTlsIdentity parse_tls_identity(const toml::table& t) {
+    IpcTlsIdentity identity;
+    identity.cert_file = get_str(t, "cert_file", identity.cert_file);
+    identity.key_file  = get_str(t, "key_file", identity.key_file);
+    return identity;
+}
+
+IpcTlsConfig parse_tls_config(const toml::table& t) {
+    IpcTlsConfig cfg;
+    cfg.enabled             = get_bool(t, "enabled", cfg.enabled);
+    cfg.ca_file             = get_str(t, "ca_file", cfg.ca_file);
+    cfg.server_name         = get_str(t, "server_name", cfg.server_name);
+    cfg.verify_peer         = get_bool(t, "verify_peer", cfg.verify_peer);
+    cfg.require_client_cert = get_bool(t, "require_client_cert", cfg.require_client_cert);
+    cfg.min_version         = get_str(t, "min_version", cfg.min_version);
+    if (const auto* gateway = t.get("gateway"); gateway != nullptr && gateway->is_table()) {
+        cfg.gateway = parse_tls_identity(*gateway->as_table());
+    }
+    if (const auto* node = t.get("node"); node != nullptr && node->is_table()) {
+        cfg.node = parse_tls_identity(*node->as_table());
+    }
+    return cfg;
+}
+
+bool is_loopback_host(std::string_view host) {
+    return host == "127.0.0.1" || host == "::1" || host == "localhost";
+}
+
 IpcConfig parse_ipc_config(const toml::table& t, std::string_view fallback_name) {
     IpcConfig cfg;
-    cfg.name              = get_str(t, "name", std::string(fallback_name));
-    cfg.transport         = parse_transport(get_str(t, "transport", "uds"));
-    cfg.socket            = get_str(t, "socket", cfg.socket);
-    cfg.tcp_host          = get_str(t, "tcp_host", cfg.tcp_host);
-    const auto tcp_port   = get_int(t, "tcp_port", cfg.tcp_port);
-    cfg.tcp_port          = static_cast<uint16_t>(std::clamp<int64_t>(tcp_port, 0, 65535));
-    cfg.encoding          = parse_encoding(get_str(t, "encoding", "json"));
+    cfg.name            = get_str(t, "name", std::string(fallback_name));
+    cfg.transport       = parse_transport(get_str(t, "transport", "uds"));
+    cfg.socket          = get_str(t, "socket", cfg.socket);
+    cfg.tcp_host        = get_str(t, "tcp_host", cfg.tcp_host);
+    const auto tcp_port = get_int(t, "tcp_port", cfg.tcp_port);
+    cfg.tcp_port        = static_cast<uint16_t>(std::clamp<int64_t>(tcp_port, 0, 65535));
+    cfg.encoding        = parse_encoding(get_str(t, "encoding", "msgpack"));
+    if (const auto* tls = t.get("tls"); tls != nullptr && tls->is_table()) {
+        cfg.tls = parse_tls_config(*tls->as_table());
+    }
     cfg.handshake_timeout = std::chrono::milliseconds(
         std::max<int64_t>(0, get_int(t, "handshake_timeout_ms", cfg.handshake_timeout.count())));
     cfg.heartbeat_interval = std::chrono::milliseconds(
@@ -195,6 +227,26 @@ IpcConfig parse_ipc_config(const toml::table& t, std::string_view fallback_name)
         (cfg.tcp_host.empty() || tcp_port <= 0 || tcp_port > 65535)) {
         fail_parse(config::ConfigErrorCode::invalid_value,
                    fmt::format("[ipc] '{}' requires tcp_host and tcp_port", cfg.name));
+    }
+    if (cfg.transport == IpcTransport::Tcp && !cfg.tls.enabled && !is_loopback_host(cfg.tcp_host)) {
+        fail_parse(config::ConfigErrorCode::invalid_value,
+                   fmt::format("[ipc] '{}' non-loopback tcp requires [ipc.tls]", cfg.name));
+    }
+    if (cfg.transport == IpcTransport::Uds && cfg.tls.enabled) {
+        fail_parse(config::ConfigErrorCode::invalid_value,
+                   fmt::format("[ipc] '{}' tls is only valid for tcp", cfg.name));
+    }
+    if (cfg.tls.enabled) {
+        if (cfg.tls.ca_file.empty() || cfg.tls.server_name.empty()) {
+            fail_parse(config::ConfigErrorCode::invalid_value,
+                       fmt::format("[ipc.tls] '{}' requires ca_file and server_name", cfg.name));
+        }
+        if (cfg.tls.gateway.cert_file.empty() || cfg.tls.gateway.key_file.empty() ||
+            cfg.tls.node.cert_file.empty() || cfg.tls.node.key_file.empty()) {
+            fail_parse(config::ConfigErrorCode::invalid_value,
+                       fmt::format("[ipc.tls] '{}' requires gateway/node cert_file and key_file",
+                                   cfg.name));
+        }
     }
     return cfg;
 }
@@ -746,23 +798,51 @@ NodeConfig build_node_config(toml::table                              root,
 
 // ---------- IPC channel ----------
 
-std::unique_ptr<ipc::IIpcChannel> connect_channel(asio::io_context& ctx, const IpcConfig& cfg) {
-    if (cfg.transport == IpcTransport::Uds) {
-        if (cfg.socket.empty()) {
-            fail_parse(config::ConfigErrorCode::invalid_value,
-                       "uds transport requires socket path");
-            return nullptr;
+asio::awaitable<ipc::IpcResult<std::unique_ptr<ipc::IIpcChannel>>>
+connect_channel(asio::io_context& ctx, const IpcConfig& cfg) {
+    try {
+        if (cfg.transport == IpcTransport::Uds) {
+            if (cfg.socket.empty()) {
+                co_return std::unexpected(ipc::IpcFailure{ipc::IpcErrorCode::connect,
+                                                          "uds transport requires socket path"});
+            }
+            co_return std::unique_ptr<ipc::IIpcChannel>(ipc::UdsChannel::connect(ctx, cfg.socket));
         }
-        return ipc::UdsChannel::connect(ctx, cfg.socket);
+        if (cfg.tcp_host.empty() || cfg.tcp_port == 0) {
+            co_return std::unexpected(ipc::IpcFailure{ipc::IpcErrorCode::connect,
+                                                      "tcp transport requires host and port"});
+        }
+        if (cfg.tls.enabled) {
+            auto channel = co_await ipc::TlsChannel::connect(
+                ctx, cfg.tcp_host, cfg.tcp_port, make_ipc_tls_options(cfg, false));
+            if (!channel) {
+                co_return std::unexpected(channel.error());
+            }
+            co_return std::move(*channel);
+        }
+        co_return std::unique_ptr<ipc::IIpcChannel>(
+            ipc::TcpChannel::connect(ctx, cfg.tcp_host, cfg.tcp_port));
+    } catch (const std::exception& e) {
+        co_return std::unexpected(ipc::IpcFailure{ipc::IpcErrorCode::connect,
+                                                  fmt::format("connect failed: {}", e.what())});
     }
-    if (cfg.tcp_host.empty() || cfg.tcp_port == 0) {
-        fail_parse(config::ConfigErrorCode::invalid_value, "tcp transport requires host and port");
-        return nullptr;
-    }
-    return ipc::TcpChannel::connect(ctx, cfg.tcp_host, cfg.tcp_port);
 }
 
 } // namespace
+
+ipc::TlsOptions make_ipc_tls_options(const IpcConfig& ipc, bool gateway) {
+    ipc::TlsOptions options;
+    options.ca_file             = ipc.tls.ca_file;
+    options.server_name         = ipc.tls.server_name;
+    options.min_version         = ipc.tls.min_version;
+    options.verify_peer         = ipc.tls.verify_peer;
+    options.require_client_cert = ipc.tls.require_client_cert;
+    options.handshake_timeout   = ipc.handshake_timeout;
+    const auto& identity        = gateway ? ipc.tls.gateway : ipc.tls.node;
+    options.cert_file           = identity.cert_file;
+    options.key_file            = identity.key_file;
+    return options;
+}
 
 EngineConfig make_remote_engine_config(const IpcConfig& ipc, std::string account_id) {
     EngineConfig cfg;
@@ -799,12 +879,11 @@ make_engine_runtime_impl(asio::io_context&           ctx,
         auto endpoint        = cfg.ipc;
         auto session_factory = [&ctx, ex, endpoint, opts]()
             -> asio::awaitable<ipc::IpcResult<std::unique_ptr<ipc::IpcSession>>> {
-            auto channel = connect_channel(ctx, endpoint);
-            if (!channel) {
-                co_return std::unexpected(
-                    ipc::IpcFailure{ipc::IpcErrorCode::connect, "cannot create IPC channel"});
+            auto channel_result = co_await connect_channel(ctx, endpoint);
+            if (!channel_result) {
+                co_return std::unexpected(channel_result.error());
             }
-            auto session = std::make_unique<ipc::IpcSession>(std::move(channel), ex, opts);
+            auto session = std::make_unique<ipc::IpcSession>(std::move(*channel_result), ex, opts);
             auto started = co_await session->start();
             if (!started) {
                 co_return std::unexpected(started.error());

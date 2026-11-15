@@ -413,3 +413,57 @@ TEST(TqApiConfigTest, NodeRejectsTqAuthSection) {
     EXPECT_EQ(cfg.error().code, config::ConfigErrorCode::invalid_value);
     EXPECT_NE(cfg.error().detail.find("tq_auth"), std::string::npos);
 }
+
+TEST(TqApiConfigTest, NonLoopbackTcpRequiresTls) {
+    const auto cfg = parse_gw_config(R"(
+        [gateway]
+        ipc = "gw-a"
+        [ipc.gw-a]
+        transport = "tcp"
+        tcp_host = "0.0.0.0"
+        tcp_port = 19001
+        [md]
+        kind = "none"
+        [td]
+        kind = "none"
+    )");
+    ASSERT_FALSE(cfg);
+    EXPECT_EQ(cfg.error().code, config::ConfigErrorCode::invalid_value);
+    EXPECT_NE(cfg.error().detail.find("ipc.tls"), std::string::npos);
+}
+
+TEST(TqApiConfigTest, ParsesMutualTlsConfig) {
+    const auto cfg = parse_gw_config(R"(
+        [gateway]
+        ipc = "gw-a"
+        [ipc.gw-a]
+        name = "gw-a"
+        transport = "tcp"
+        tcp_host = "10.0.0.10"
+        tcp_port = 19001
+        encoding = "msgpack"
+        [ipc.gw-a.tls]
+        enabled = true
+        ca_file = "/etc/tqsdk/pki/ca.pem"
+        server_name = "gw-a.internal"
+        verify_peer = true
+        require_client_cert = true
+        min_version = "1.3"
+        [ipc.gw-a.tls.gateway]
+        cert_file = "/etc/tqsdk/pki/gw.pem"
+        key_file = "/etc/tqsdk/pki/gw.key"
+        [ipc.gw-a.tls.node]
+        cert_file = "/etc/tqsdk/pki/node.pem"
+        key_file = "/etc/tqsdk/pki/node.key"
+        [md]
+        kind = "none"
+        [td]
+        kind = "none"
+    )");
+    ASSERT_TRUE(cfg);
+    EXPECT_EQ(cfg->engine.ipc.encoding, ipc::FrameEncoding::MessagePack);
+    EXPECT_TRUE(cfg->engine.ipc.tls.enabled);
+    EXPECT_EQ(cfg->engine.ipc.tls.server_name, "gw-a.internal");
+    EXPECT_EQ(cfg->engine.ipc.tls.gateway.cert_file, "/etc/tqsdk/pki/gw.pem");
+    EXPECT_EQ(cfg->engine.ipc.tls.node.key_file, "/etc/tqsdk/pki/node.key");
+}

@@ -97,7 +97,11 @@ public:
 
     void close() noexcept override {
         boost::system::error_code ec;
-        auto                      _ = sock_.close(ec);
+        if constexpr (requires { sock_.next_layer(); }) {
+            sock_.next_layer().close(ec);
+        } else {
+            sock_.close(ec);
+        }
     }
 
     Socket& socket() noexcept { return sock_; }
