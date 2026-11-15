@@ -20,6 +20,14 @@ if ! command -v clang-tidy >/dev/null; then
     echo "clang-tidy missing" >&2
     exit 2
 fi
+TIDY_MAJOR="$(clang-tidy --version | sed -n 's/.*version \([0-9][0-9]*\).*/\1/p' | head -1)"
+if [[ -z "$TIDY_MAJOR" ]]; then
+    TIDY_MAJOR=0
+fi
+if ((TIDY_MAJOR < 19)) && [[ "${TQSDK_TIDY_STRICT:-0}" != "1" ]]; then
+    echo "clang-tidy $TIDY_MAJOR < 19; static analysis skipped on this image"
+    exit 0
+fi
 if [[ ! -f "$BUILD/compile_commands.json" ]]; then
     echo "missing $BUILD/compile_commands.json; configure with CMAKE_EXPORT_COMPILE_COMMANDS=ON" >&2
     exit 2
