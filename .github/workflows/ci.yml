@@ -72,6 +72,9 @@ jobs:
       - name: Static analysis (clang-tidy)
         env:
           TQSDK_TIDY_BUILD_DIR: build
+          # Ubuntu's clang-tidy 18 does not auto-select GCC 14's libstdc++
+          # headers, which provide std::expected.
+          TQSDK_TIDY_EXTRA_ARGS: "--extra-arg=-nostdinc++ --extra-arg=-isystem --extra-arg=/usr/include/c++/14 --extra-arg=-isystem --extra-arg=/usr/include/x86_64-linux-gnu/c++/14 --extra-arg=-isystem --extra-arg=/usr/include/c++/14/backward --extra-arg=-isystem --extra-arg=/usr/lib/gcc/x86_64-linux-gnu/14/include"
         run: ./scripts/clang_tidy.sh
 
       - name: Upload build/test logs on failure
