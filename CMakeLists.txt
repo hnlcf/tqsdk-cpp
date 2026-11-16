@@ -93,7 +93,9 @@ add_library(tqsdk_core SHARED
     src/auth/tq_auth.cpp
     src/auth/dynamic_endpoint.cpp
     src/auth/remote_auth_service.cpp
+    src/ipc/remote_metrics_service.cpp
     src/gateway/gateway_host.cpp
+    src/gateway/metrics_service.cpp
     src/gateway/tq_auth_service.cpp
     src/trading/holiday_calendar.cpp
     src/trading/risk_manager.cpp
@@ -343,6 +345,7 @@ if(TQSDK_BUILD_TESTS)
         tests/util/json_value_test.cpp
         tests/util/http_download_test.cpp
         tests/util/metrics_test.cpp
+        tests/gateway/metrics_service_test.cpp
         tests/util/serde_test.cpp
         tests/util/spawn_logged_test.cpp
         tests/util/log_test.cpp

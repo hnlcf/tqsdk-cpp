@@ -345,11 +345,29 @@ run/live/logs/              运行日志
 ```text
 /healthz          进程是否启动
 /readyz           md/td 连接、snapshot、phase
-/metrics          readiness + md/td + IPC + process metrics（auth/tls/md 计数）
+/metrics          readiness + md/td + IPC + process metrics + gateway 快照
 /catalog/status   catalog 是否加载
 /holiday/status   holiday 缓存是否加载
 node/gw logs      IPC/CTP/查询错误
 ```
+
+## 7.1 指标架构
+
+gw 的计数不通过 IPC 热路径发送：
+
+```text
+业务线程 -> metrics registry（固定热点键使用 atomic）
+                         │  低频快照
+                         ▼
+gw MetricsService "snapshot"
+                         │  node 每 5s 拉取并缓存
+                         ▼
+node /metrics.gateway
+```
+
+已知热点键（auth/md/tls）不再经过全局 mutex；未知键走低频 fallback map。
+`gateway` 字段包含 gw 的 `process`、`md`、`td` 指标；如果 node 刚刚启动、
+首次快照尚未返回，该字段可能暂时缺失，不影响 `/readyz` 和交易。
 
 ## 8. 恢复
 

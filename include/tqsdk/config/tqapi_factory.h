@@ -6,6 +6,7 @@
 #include "tqsdk/config/config_error.h"
 #include "tqsdk/config/model.h"
 #include "tqsdk/gateway/gateway_error.h"
+#include "tqsdk/ipc/remote_metrics_service.h"
 #include "tqsdk/ipc/tls_channel.h"
 #include "tqsdk/tqapi.h"
 
@@ -19,8 +20,9 @@ ipc::TlsOptions make_ipc_tls_options(const IpcConfig& ipc, bool gateway);
 
 /// 远程引擎 + 同一条 IPC 上的附属服务。
 struct EngineRuntime {
-    std::unique_ptr<TqApi>                   api;
-    std::shared_ptr<auth::RemoteAuthService> auth;
+    std::unique_ptr<TqApi>                     api;
+    std::shared_ptr<auth::RemoteAuthService>   auth;
+    std::shared_ptr<ipc::RemoteMetricsService> metrics;
 };
 
 /// 依据运行时引擎配置构造一个 TqApi。

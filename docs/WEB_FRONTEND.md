@@ -93,6 +93,7 @@ ATM 行权价由后端 Black-Scholes 计算结果驱动，选中合约显示 Gre
 - `/accounts` 多账户列表、默认账户、余额/可用/保证金/风险度；
 - `/tick-cache/status` 的 accepted/written/pending/dropped；
 - `/kline-cache/status` 的写入状态和文件路径；
+- `/metrics` 的 gw 进程快照（pid、uptime、auth、md 重连/错误）；
 - 常用 REST 端点速查。
 
 ## 3. 数据流

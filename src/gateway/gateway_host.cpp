@@ -1,6 +1,7 @@
 #include "tqsdk/gateway/gateway_host.h"
 
 #include "tqsdk/auth/tq_auth.h"
+#include "tqsdk/gateway/metrics_service.h"
 #include "tqsdk/gateway/tq_auth_service.h"
 
 namespace tqsdk {
@@ -14,6 +15,7 @@ GatewayHost::GatewayHost(std::unique_ptr<MarketDataGateway> md,
     // 即使 TqAuth 未启用也注册服务：node 可以读取 enabled=false 的一致快照，
     // 不需要猜测 gw 是否配置了认证。
     services_.add(std::make_unique<TqAuthService>(std::move(auth), ex));
+    services_.add(std::make_unique<MetricsService>(md_.get(), td_.get()));
 }
 
 GatewayHost::~GatewayHost() {

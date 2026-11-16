@@ -39,15 +39,16 @@ using namespace tqsdk;
 
 // 持有运行期全部对象，保证生命周期覆盖 io.run()。
 struct NodeRuntime {
-    std::shared_ptr<auth::RemoteAuthService> remote_auth;
-    std::shared_ptr<InstrumentCatalog>       catalog;
-    std::shared_ptr<KlineStore>              kline_store;
-    std::shared_ptr<TickStore>               tick_store;
-    std::shared_ptr<audit::Log>              audit;
-    std::shared_ptr<ContinuousTable>         continuous;
-    std::shared_ptr<TqApi>                   api;
-    std::shared_ptr<MultiAccountManager>     accounts;
-    std::unique_ptr<serve::HttpServer>       http;
+    std::shared_ptr<auth::RemoteAuthService>   remote_auth;
+    std::shared_ptr<ipc::RemoteMetricsService> remote_metrics;
+    std::shared_ptr<InstrumentCatalog>         catalog;
+    std::shared_ptr<KlineStore>                kline_store;
+    std::shared_ptr<TickStore>                 tick_store;
+    std::shared_ptr<audit::Log>                audit;
+    std::shared_ptr<ContinuousTable>           continuous;
+    std::shared_ptr<TqApi>                     api;
+    std::shared_ptr<MultiAccountManager>       accounts;
+    std::unique_ptr<serve::HttpServer>         http;
 };
 
 } // namespace
@@ -169,9 +170,10 @@ int main(int argc, char** argv) {
             io.stop();
             co_return;
         }
-        auto primary    = std::shared_ptr<TqApi>(std::move(runtime_result->api));
-        rt->api         = primary;
-        rt->remote_auth = std::move(runtime_result->auth);
+        auto primary       = std::shared_ptr<TqApi>(std::move(runtime_result->api));
+        rt->api            = primary;
+        rt->remote_auth    = std::move(runtime_result->auth);
+        rt->remote_metrics = std::move(runtime_result->metrics);
 
         // auth 属于 gw；node 只取快照。只有确实需要下载目录时才单独申请
         // catalog token，避免把 token 暴露给不需要它的 node。
@@ -191,6 +193,9 @@ int main(int argc, char** argv) {
                             snap.user_name);
             }
             rt->remote_auth->start();
+        }
+        if (rt->remote_metrics) {
+            rt->remote_metrics->start();
         }
         if (cfg.cache.instruments.enabled) {
             rt->catalog =
@@ -313,6 +318,9 @@ int main(int argc, char** argv) {
     }
     if (rt->remote_auth) {
         rt->remote_auth->stop();
+    }
+    if (rt->remote_metrics) {
+        rt->remote_metrics->stop();
     }
     if (rt->accounts) {
         rt->accounts->close();

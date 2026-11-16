@@ -188,6 +188,7 @@ account_key = ""           # 默认等于 account_id
 ```bash
 ctest --test-dir build-ui -R TqProtocol --output-on-failure
 ctest --test-dir build-ui -R "TqApiConfigTest|TqApiFactoryTest" --output-on-failure
+python3 scripts/tq_td_simnow_acceptance.py --orders --yes --symbol DCE.v2701
 ```
 
 `TqProtocol` 覆盖：

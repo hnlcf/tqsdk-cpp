@@ -961,7 +961,10 @@ make_engine_runtime_impl(asio::io_context&           ctx,
         auto c = client;
         runtime.api->add_close_hook([c]() { c->stop(); });
         if (expose_auth) {
-            runtime.auth = std::make_shared<auth::RemoteAuthService>(client, ex);
+            runtime.auth    = std::make_shared<auth::RemoteAuthService>(client, ex);
+            runtime.metrics = std::make_shared<ipc::RemoteMetricsService>(client, ex);
+            runtime.api->set_gateway_metrics_provider(
+                [metrics = runtime.metrics]() { return metrics->snapshot(); });
         }
     }
     runtime.api->start();

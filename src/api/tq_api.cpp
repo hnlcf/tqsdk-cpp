@@ -191,7 +191,17 @@ nlohmann::json TqApi::metrics_json() const {
     }
     j["kline_store"] = kline_cache_status();
     j["process"]     = metrics::snapshot();
+    if (gateway_metrics_provider_) {
+        auto gateway = gateway_metrics_provider_();
+        if (gateway.is_object() && !gateway.empty()) {
+            j["gateway"] = std::move(gateway);
+        }
+    }
     return j;
+}
+
+void TqApi::set_gateway_metrics_provider(std::function<nlohmann::json()> provider) {
+    gateway_metrics_provider_ = std::move(provider);
 }
 
 nlohmann::json TqApi::kline_cache_status() const {

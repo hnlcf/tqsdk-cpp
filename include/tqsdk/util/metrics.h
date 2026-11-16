@@ -2,16 +2,20 @@
 
 #include "tqsdk/pch.h"
 
+#include <atomic>
+
 namespace tqsdk {
 namespace metrics {
 
 /// 进程级轻量指标注册表。键名使用稳定的层级命名，例如
 /// `auth.requests` / `tls.client_handshake_failures`。
 ///
-/// 设计取舍：
-///   - 不引入 Prometheus 依赖；
-///   - 所有操作线程安全，调用方可在 io/worker 线程直接计数；
-///   - `/metrics` 以 JSON 返回完整快照，便于 curl、脚本和后续适配器消费。
+/// 性能约束：
+///   - 已知热点键使用固定槽位 + atomic，不进入全局 mutex；
+///   - 未知键使用带 mutex 的 fallback map，兼容扩展指标；
+///   - `/metrics` 只在抓取时读取快照，不给每个行情/交易事件增加 IPC。
+///
+/// 这不是度量服务本身；gw 侧通过 `MetricsService` 把快照暴露给 node。
 void           inc(std::string_view key, uint64_t delta = 1);
 void           set(std::string_view key, int64_t value);
 nlohmann::json snapshot();

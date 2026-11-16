@@ -58,6 +58,8 @@ public:
     }
     nlohmann::json readiness_json() const;
     nlohmann::json metrics_json() const;
+    /// 注入 gw 侧指标快照回调。回调应返回缓存的 JSON，不能在行情热路径执行 IPC。
+    void           set_gateway_metrics_provider(std::function<nlohmann::json()> provider);
     nlohmann::json kline_cache_status() const;
 
     // 注册一个在 close() 时同步执行的清理钩子（按注册顺序调用）。
@@ -170,6 +172,7 @@ private:
 
     std::vector<std::function<void()>> close_hooks_;
     TickSink                           tick_sink_;
+    std::function<nlohmann::json()>    gateway_metrics_provider_;
 
     std::uint64_t                                               next_update_hook_id_ = 0;
     std::vector<std::pair<UpdateHookId, std::function<void()>>> update_hooks_;

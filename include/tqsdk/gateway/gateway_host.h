@@ -16,7 +16,8 @@ class TqAuth;
 ///     ├─ MarketDataGateway   (专用高频行情帧)
 ///     ├─ TradingGateway      (专用交易帧)
 ///     └─ GatewayServiceRegistry
-///           └─ TqAuthService (ServiceRequest/Response)
+///           ├─ TqAuthService (ServiceRequest/Response)
+///           └─ MetricsService (低频快照服务)
 ///
 /// 连接层 GatewayIpcServer 只持有 GatewayHost，不直接感知 TqAuth。
 class GatewayHost {

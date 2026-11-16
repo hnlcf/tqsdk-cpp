@@ -86,7 +86,7 @@ Base URL 默认 `http://127.0.0.1:18081`。
 |---|---|---|
 | GET | `/healthz` | `{"ok":true}` |
 | GET | `/readyz` | readiness + md/td + `phase` + `expected_disconnect` |
-| GET | `/metrics` | readiness + md/td + IPC + process counters + kline cache |
+| GET | `/metrics` | readiness + md/td + IPC + process counters + gateway snapshot + kline cache |
 | GET | `/holiday/status` | holiday URLs/cache/date count/version |
 | GET | `/catalog/status` | catalog loaded/source/count |
 | GET | `/catalog/instruments` | `{instruments,count,catalog}` |

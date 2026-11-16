@@ -56,6 +56,20 @@ python3 scripts/simnow_acceptance.py --orders --dry-run
 
 `--orders` 必须同时带 `--yes`，否则拒绝执行。
 
+### 3.1 CTP 交易偏移矩阵
+
+在交易时段、node 已连接 SimNow 时执行：
+
+```bash
+NODE_URL=http://127.0.0.1:18083 \
+SYMBOL=DCE.v2701 \
+./scripts/ctp_trade_matrix.sh
+```
+
+覆盖 `OPEN / CLOSE / CLOSETODAY / CLOSEYESTERDAY`。每个场景使用远离盘口的
+限价单并撤单，不使用市价单。脚本会先检查 `td.phase=open`，休市/午休直接
+拒绝执行，避免把柜台闭市错误当成交易失败。
+
 ## 4. 市价/对价
 
 市价和对价可能成交并产生持仓，默认关闭：
@@ -142,6 +156,17 @@ python3 scripts/simnow_acceptance.py \
 
 注意：TQ OTG 对 `volume=0` 的错误单可能返回终态但 `is_error=false`，错误原因
 放在 `last_msg`（例如 `CTP:报单字段有误`）。脚本已兼容这种返回形式。
+
+TQ TD 的隔离进程回归可以直接运行：
+
+```bash
+python3 scripts/tq_td_simnow_acceptance.py \
+  --orders --yes \
+  --symbol DCE.v2701
+```
+
+它会从 `config/simnow_b.env` 读取 SimNow 账户、从 `config/live.local.env`
+读取 TqAuth 账户，在临时 0700 目录启动 gw/node，不把凭据写入仓库。
 
 ## 8. 双账户
 
