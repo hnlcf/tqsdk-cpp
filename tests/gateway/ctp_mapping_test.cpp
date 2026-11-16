@@ -166,6 +166,20 @@ TEST(CtpConvert, AccountPositionDepth) {
     EXPECT_DOUBLE_EQ(pj["margin_long"], 7600.0);
     EXPECT_DOUBLE_EQ(pj["volume_multiple"], 10.0);
 
+    // YdPosition 是交易日开始时的静态值；平昨后 Position 已经减少，
+    // 但 YdPosition 不会减少。当前昨仓必须从 Position - TodayPosition 得到。
+    PositionAgg                     after_close_agg;
+    CThostFtdcInvestorPositionField after_close{};
+    after_close.PosiDirection = THOST_FTDC_PD_Short;
+    after_close.Position      = 1;
+    after_close.TodayPosition = 0;
+    after_close.YdPosition    = 2;
+    add_position(after_close_agg, after_close, spec);
+    auto after_close_json = position_json("rb2610", after_close_agg, spec);
+    EXPECT_EQ(after_close_json["volume_short"], 1);
+    EXPECT_EQ(after_close_json["volume_short_today"], 0);
+    EXPECT_EQ(after_close_json["volume_short_his"], 1);
+
     CThostFtdcDepthMarketDataField depth{};
     set_field(depth.ExchangeID, sizeof(depth.ExchangeID), "SHFE");
     set_field(depth.InstrumentID, sizeof(depth.InstrumentID), "rb2610");

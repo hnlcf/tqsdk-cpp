@@ -394,14 +394,19 @@ inline void add_position(PositionAgg&                           agg,
     if (p.PosiDirection == THOST_FTDC_PD_Long) {
         agg.volume_long += static_cast<uint64_t>(std::max(0, p.Position));
         agg.volume_long_today += static_cast<uint64_t>(std::max(0, p.TodayPosition));
-        agg.volume_long_his += static_cast<uint64_t>(std::max(0, p.YdPosition));
+        // YdPosition 是交易日开始时的静态昨仓，不随日间平昨变化；
+        // 当前昨仓必须由 Position - TodayPosition 计算。
+        agg.volume_long_his += static_cast<uint64_t>(
+            std::max(0, p.Position - std::max(0, p.TodayPosition)));
         agg.cost_long += p.OpenCost;
         agg.margin_long += p.UseMargin;
         agg.profit_long += p.PositionProfit;
     } else if (p.PosiDirection == THOST_FTDC_PD_Short) {
         agg.volume_short += static_cast<uint64_t>(std::max(0, p.Position));
         agg.volume_short_today += static_cast<uint64_t>(std::max(0, p.TodayPosition));
-        agg.volume_short_his += static_cast<uint64_t>(std::max(0, p.YdPosition));
+        // 同上：当前昨仓 = Position - TodayPosition。
+        agg.volume_short_his += static_cast<uint64_t>(
+            std::max(0, p.Position - std::max(0, p.TodayPosition)));
         agg.cost_short += p.OpenCost;
         agg.margin_short += p.UseMargin;
         agg.profit_short += p.PositionProfit;

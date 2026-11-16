@@ -83,6 +83,11 @@ python3 scripts/ctp_close_position_probe.py \
 订单，并重新读取 `/positions` 验证数量确实减少。`CLOSEYESTERDAY` 没有历史
 持仓时会直接拒绝，不会伪造减仓结果。
 
+2026-11-16 实测：A 账户 `CZCE.MA701` 平昨 1 手，`volume_short` 60 -> 59，
+成交价为盘口限价；B 账户 `DCE.v2701` 平今 1 手，99 -> 98。CTP 的
+`YdPosition` 是静态昨仓，不能作为当前昨仓；本项目已改为
+`Position - TodayPosition` 计算并增加回归测试。
+
 ## 4. 市价/对价
 
 市价和对价可能成交并产生持仓，默认关闭：

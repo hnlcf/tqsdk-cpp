@@ -384,15 +384,19 @@ CTP 行情回调只保证动态行情字段，静态规格以合约目录为准�
 
 ## 11. 持仓历史字段
 
-CTP `InvestorPositionField.YdPosition` 现在映射为：
+CTP `InvestorPositionField` 的当前昨仓不能直接使用 `YdPosition`：
 
 ```text
-volume_long_his
-volume_short_his
+YdPosition     交易日开始时的静态昨仓，日间不随平昨变化
+Position       当前总持仓
+TodayPosition  当前今仓
+当前昨仓        max(0, Position - TodayPosition)
 ```
 
-并保留 `volume_long_today` / `volume_short_today`。这是平昨判断和 UI 持仓拆分
-的基础；已有测试覆盖 `CtpConvert.AccountPositionDepth`。
+`volume_long_his` / `volume_short_his` 现在按 `Position - TodayPosition` 汇总，
+并保留 `volume_long_today` / `volume_short_today`。这是平昨判断、可用平仓数量和
+UI 持仓拆分的基础；`CtpConvert.AccountPositionDepth` 覆盖了平昨后 `YdPosition`
+不变而 `Position` 减少的场景。
 
 ## 12. 交易日/结算阶段
 
