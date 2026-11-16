@@ -56,7 +56,7 @@ tqsdk_core      # 兼容 umbrella
 
 - `tqsdk-gw` 不链接 `tqsdk_node`；
 - `tqsdk-node` 不链接 gateway host 或 CTP；
-- `tqsdk_node config` 的 in-process sim/tq factory 归入 tqsdk_node；
+- in-process sim/tq factory 归入 tqsdk_node；
 - `tqsdk_config` 只包含共享 TOML 解析，链接 base/ipc；
 - 新增 `ComponentBoundary` CTest 校验动态库依赖方向。
 
@@ -82,7 +82,10 @@ src/node/config/node_engine_factory.cpp
 - Web build：通过
 - Playwright E2E：8/8
 - 安装目录 `tqsdk-gw --version` / `tqsdk-node --version`：通过
-- 容器镜像 `tqsdk:0.4.1`：构建通过，`TQSDK_ROLE=all` 使用本地 SimTd
+- 容器镜像 `tqsdk:0.4.1`：构建通过，`TQSDK_ROLE=all` 使用本地 SimTd；
+  `/healthz` 和 `/api/accounts` smoke 通过
+- Sanitizer：ASan/UBSan/TSan 的 402 个 C++ 测试通过；Python 21/21 在显式
+  sanitizer runtime preload 下通过
 - 编译产物组件库：base/ipc/adapters/gateway/node/config/backtest/core
 - 编译 warning：0（显式处理 `IpcResult` 的 nodiscard 返回值）
 - SimNow B 压力测试：partial fill 39/39、cancel race 5/5、资金拒绝、风控拒绝均通过

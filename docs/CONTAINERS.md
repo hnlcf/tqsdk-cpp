@@ -106,8 +106,8 @@ podman run -d --name tqsdk-live \
   tqsdk:0.4.1
 ```
 
-当前环境已验证 `/api/quote/SHFE.rb2701` 返回实时买一/卖一，页面显示行情和盘口。
-注意该配置连接公开 Tq MD，不包含真实 CTP 交易账号。
+该可选演示需要同时挂载 `gw-live.toml` 和 `node-live.toml`；默认镜像 smoke
+只覆盖本地 SimTd。该配置连接公开 Tq MD，不包含真实 CTP 交易账号。
 
 ## 5. 生产运行
 
