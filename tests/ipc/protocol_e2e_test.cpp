@@ -41,7 +41,7 @@ TEST(ProtocolE2E, UdsJsonFullHandshakeAndCommand) {
         EXPECT_EQ(hello.role, IpcRole::Gateway);
         EXPECT_EQ(hello.version, kIpcProtocolVersion);
         auto [enc1, p1] = encode_frame<FrameType::HelloAck>(HelloAckBody{true, ""});
-        co_await ch.async_send(FrameType::HelloAck, enc1, ConstSlice{p1});
+        (void)co_await ch.async_send(FrameType::HelloAck, enc1, ConstSlice{p1});
 
         // 2) 收 Subscribe
         auto f2 = (co_await ch.async_recv()).value();
@@ -53,13 +53,13 @@ TEST(ProtocolE2E, UdsJsonFullHandshakeAndCommand) {
         EXPECT_EQ(sub.symbols.size(), 1u);
         EXPECT_EQ(sub.symbols[0], "SHFE.rb2610");
         auto [enc2, p2] = encode_frame<FrameType::SubscribeAck>(SubscribeAckBody{true, ""});
-        co_await ch.async_send(FrameType::SubscribeAck, enc2, ConstSlice{p2});
+        (void)co_await ch.async_send(FrameType::SubscribeAck, enc2, ConstSlice{p2});
 
         // 3) 推一条行情
         MarketDataPushBody md;
         md.data         = {{"quotes", {{"SHFE.rb2610", {{"last_price", 3800.0}}}}}};
         auto [enc3, p3] = encode_frame<FrameType::MarketDataPush>(md);
-        co_await ch.async_send(FrameType::MarketDataPush, enc3, ConstSlice{p3});
+        (void)co_await ch.async_send(FrameType::MarketDataPush, enc3, ConstSlice{p3});
 
         // 4) 收 Command（下单）
         auto f4 = (co_await ch.async_recv()).value();
@@ -77,7 +77,7 @@ TEST(ProtocolE2E, UdsJsonFullHandshakeAndCommand) {
         ack.ack.success  = true;
         ack.ack.order_id = cmd.rid;
         auto [enc4, p4]  = encode_frame<FrameType::CommandAck>(ack);
-        co_await ch.async_send(FrameType::CommandAck, enc4, ConstSlice{p4});
+        (void)co_await ch.async_send(FrameType::CommandAck, enc4, ConstSlice{p4});
         ch.close();
     });
 
@@ -85,7 +85,7 @@ TEST(ProtocolE2E, UdsJsonFullHandshakeAndCommand) {
         auto ch = UdsChannel::connect(io, path);
 
         auto [e1, b1] = encode_frame<FrameType::Hello>(HelloBody{1, IpcRole::Gateway, "gw"});
-        co_await ch->async_send(FrameType::Hello, e1, ConstSlice{b1});
+        (void)co_await ch->async_send(FrameType::Hello, e1, ConstSlice{b1});
         auto r1 = (co_await ch->async_recv()).value();
         if (!r1.has_value()) {
             ADD_FAILURE() << "cli: no HelloAck";
@@ -96,7 +96,7 @@ TEST(ProtocolE2E, UdsJsonFullHandshakeAndCommand) {
         SubscribeBody sub;
         sub.symbols   = {"SHFE.rb2610"};
         auto [e2, b2] = encode_frame<FrameType::Subscribe>(sub);
-        co_await ch->async_send(FrameType::Subscribe, e2, ConstSlice{b2});
+        (void)co_await ch->async_send(FrameType::Subscribe, e2, ConstSlice{b2});
         auto r2 = (co_await ch->async_recv()).value();
         if (!r2.has_value()) {
             ADD_FAILURE() << "cli: no SubscribeAck";
@@ -122,7 +122,7 @@ TEST(ProtocolE2E, UdsJsonFullHandshakeAndCommand) {
         cmd.insert.limit_price   = 3799.0;
         cmd.insert.volume        = 3;
         auto [e4, b4]            = encode_frame<FrameType::Command>(cmd);
-        co_await ch->async_send(FrameType::Command, e4, ConstSlice{b4});
+        (void)co_await ch->async_send(FrameType::Command, e4, ConstSlice{b4});
         auto r4 = (co_await ch->async_recv()).value();
         if (!r4.has_value()) {
             ADD_FAILURE() << "cli: no CommandAck";
@@ -174,7 +174,7 @@ TEST(ProtocolE2E, TcpMsgpackHandshake) {
         EXPECT_EQ(f->encoding, kEnc);
         EXPECT_EQ(decode_as<FrameType::Hello>(*f).name, "tcp-gw");
         auto [e, b] = encode_frame<FrameType::HelloAck>(HelloAckBody{true, ""}, kEnc);
-        co_await ch.async_send(FrameType::HelloAck, e, ConstSlice{b});
+        (void)co_await ch.async_send(FrameType::HelloAck, e, ConstSlice{b});
 
         auto f2 = (co_await ch.async_recv()).value();
         if (!f2.has_value()) {
@@ -185,7 +185,7 @@ TEST(ProtocolE2E, TcpMsgpackHandshake) {
         EXPECT_EQ(sub.klines.size(), 1u);
         EXPECT_EQ(sub.klines[0].view_width, 100);
         auto [e2, b2] = encode_frame<FrameType::SubscribeAck>(SubscribeAckBody{true, ""}, kEnc);
-        co_await ch.async_send(FrameType::SubscribeAck, e2, ConstSlice{b2});
+        (void)co_await ch.async_send(FrameType::SubscribeAck, e2, ConstSlice{b2});
         ch.close();
     });
 
@@ -194,7 +194,7 @@ TEST(ProtocolE2E, TcpMsgpackHandshake) {
 
         auto [e, b] =
             encode_frame<FrameType::Hello>(HelloBody{1, IpcRole::Gateway, "tcp-gw"}, kEnc);
-        co_await ch->async_send(FrameType::Hello, e, ConstSlice{b});
+        (void)co_await ch->async_send(FrameType::Hello, e, ConstSlice{b});
         auto r = (co_await ch->async_recv()).value();
         if (!r.has_value()) {
             ADD_FAILURE() << "cli: no HelloAck";
@@ -205,7 +205,7 @@ TEST(ProtocolE2E, TcpMsgpackHandshake) {
         SubscribeBody sub;
         sub.klines    = {{"DCE.i2601", 60'000'000'000LL, 100}};
         auto [e2, b2] = encode_frame<FrameType::Subscribe>(sub, kEnc);
-        co_await ch->async_send(FrameType::Subscribe, e2, ConstSlice{b2});
+        (void)co_await ch->async_send(FrameType::Subscribe, e2, ConstSlice{b2});
         auto r2 = (co_await ch->async_recv()).value();
         if (!r2.has_value()) {
             ADD_FAILURE() << "cli: no SubscribeAck";
@@ -259,7 +259,7 @@ TEST(ProtocolE2E, UdsManyFramesStream) {
             MarketDataPushBody md;
             md.data     = {{"i", i}};
             auto [e, b] = encode_frame<FrameType::MarketDataPush>(md);
-            co_await ch->async_send(FrameType::MarketDataPush, e, ConstSlice{b});
+            (void)co_await ch->async_send(FrameType::MarketDataPush, e, ConstSlice{b});
         }
         ch->close();
     });

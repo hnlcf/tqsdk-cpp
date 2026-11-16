@@ -78,7 +78,7 @@ if (( ! SKIP_BUILD )); then
             -DTQSDK_BUILD_TESTS=OFF \
             -DTQSDK_BUILD_APPS=ON
     fi
-    cmake --build "$BUILD" --target tqsdk-gw tqsdk-node tqsdk_backtest -j "${TQSDK_PACKAGE_JOBS:-4}"
+    cmake --build "$BUILD" --target tqsdk-gw tqsdk-node tqsdk_backtest tqsdk_core -j "${TQSDK_PACKAGE_JOBS:-4}"
 fi
 
 if (( ! SKIP_WEB )); then

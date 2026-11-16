@@ -102,12 +102,12 @@ TEST(IpcProxyTest, SubscribeReachesNode) {
 
     IpcSession node_sess(std::move(pair.srv), io.get_executor(), node_opt());
     auto       node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess.start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
 
     auto gw_session =
         std::make_unique<IpcSession>(std::move(pair.cli), io.get_executor(), gw_opt());
     auto gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await gw_session->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await gw_session->start(); });
 
     test::wait_all(io, std::chrono::seconds(2), node_start, gw_start);
     node_start.get();
@@ -121,7 +121,7 @@ TEST(IpcProxyTest, SubscribeReachesNode) {
             co_return;
         }
         got_sub = decode_as<FrameType::Subscribe>(*opt);
-        co_await node_sess.send_body<FrameType::SubscribeAck>(SubscribeAckBody{true, ""});
+        (void)co_await node_sess.send_body<FrameType::SubscribeAck>(SubscribeAckBody{true, ""});
     });
 
     IpcClient       client(std::move(gw_session), io.get_executor());
@@ -157,11 +157,11 @@ TEST(IpcProxyTest, MarketDataPushDelivered) {
 
     IpcSession node_sess(std::move(pair.srv), io.get_executor(), node_opt());
     auto       node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess.start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
 
     GwSide g = build_gw_side(io, std::move(pair.cli));
     auto   gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await g.session->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await g.session->start(); });
 
     test::wait_all(io, std::chrono::seconds(2), node_start, gw_start);
     node_start.get();
@@ -173,12 +173,12 @@ TEST(IpcProxyTest, MarketDataPushDelivered) {
         MarketDataPushBody d;
         d.kind = MdPushKind::Diff;
         d.data = {{"quotes", {{"SHFE.rb2610", {{"last_price", 3811.0}}}}}};
-        co_await node_sess.send_body<FrameType::MarketDataPush>(d);
+        (void)co_await node_sess.send_body<FrameType::MarketDataPush>(d);
 
         MarketDataPushBody k;
         k.kind = MdPushKind::Kline;
         k.data = {{"klines", {{"SHFE.rb2610", {{"last_bar", {{"close", 3812.0}}}}}}}};
-        co_await node_sess.send_body<FrameType::MarketDataPush>(k);
+        (void)co_await node_sess.send_body<FrameType::MarketDataPush>(k);
     });
 
     // 代理侧消费两条事件
@@ -220,11 +220,11 @@ TEST(IpcProxyTest, InsertOrderRoundtrip) {
 
     IpcSession node_sess(std::move(pair.srv), io.get_executor(), node_opt());
     auto       node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess.start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
 
     GwSide g = build_gw_side(io, std::move(pair.cli));
     auto   gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await g.session->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await g.session->start(); });
 
     test::wait_all(io, std::chrono::seconds(2), node_start, gw_start);
     node_start.get();
@@ -240,7 +240,7 @@ TEST(IpcProxyTest, InsertOrderRoundtrip) {
         }
         got_cmd = decode_as<FrameType::Command>(*opt);
         CommandAck ack{true, got_cmd->rid, ""};
-        co_await node_sess.send_body<FrameType::CommandAck>(CommandAckBody{ack});
+        (void)co_await node_sess.send_body<FrameType::CommandAck>(CommandAckBody{ack});
     });
 
     InsertOrderReq req;
@@ -289,11 +289,11 @@ TEST(IpcProxyTest, CancelOrderRoundtrip) {
 
     IpcSession node_sess(std::move(pair.srv), io.get_executor(), node_opt());
     auto       node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess.start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
 
     GwSide g = build_gw_side(io, std::move(pair.cli));
     auto   gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await g.session->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await g.session->start(); });
     test::wait_all(io, std::chrono::seconds(2), node_start, gw_start);
     node_start.get();
     gw_start.get();
@@ -306,7 +306,7 @@ TEST(IpcProxyTest, CancelOrderRoundtrip) {
             co_return;
         }
         got_cmd = decode_as<FrameType::Command>(*opt);
-        co_await node_sess.send_body<FrameType::CommandAck>(
+        (void)co_await node_sess.send_body<FrameType::CommandAck>(
             CommandAckBody{CommandAck{true, got_cmd->cancel.order_id, ""}});
     });
 
@@ -341,18 +341,18 @@ TEST(IpcProxyTest, GatewayEventDelivered) {
 
     IpcSession node_sess(std::move(pair.srv), io.get_executor(), node_opt());
     auto       node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess.start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
 
     GwSide g = build_gw_side(io, std::move(pair.cli));
     auto   gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await g.session->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await g.session->start(); });
     test::wait_all(io, std::chrono::seconds(2), node_start, gw_start);
     node_start.get();
     gw_start.get();
     finish_gw_side(g, io);
 
     auto node_pusher = test::spawn_joined(io, [&]() -> asio::awaitable<void> {
-        co_await node_sess.send_body<FrameType::GatewayEvent>(
+        (void)co_await node_sess.send_body<FrameType::GatewayEvent>(
             GatewayEventBody{GatewayEventKind::Disconnected, "server closed"});
     });
 
@@ -383,11 +383,11 @@ TEST(IpcProxyTest, CommandAckTimeout) {
 
     IpcSession node_sess(std::move(pair.srv), io.get_executor(), node_opt());
     auto       node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess.start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
 
     GwSide g = build_gw_side(io, std::move(pair.cli));
     auto   gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await g.session->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await g.session->start(); });
     test::wait_all(io, std::chrono::seconds(2), node_start, gw_start);
     node_start.get();
     gw_start.get();
@@ -434,11 +434,11 @@ TEST(IpcProxyTest, ConcurrentCommandsMatchedByRid) {
 
     IpcSession node_sess(std::move(pair.srv), io.get_executor(), node_opt());
     auto       node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess.start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
 
     GwSide g = build_gw_side(io, std::move(pair.cli));
     auto   gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await g.session->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await g.session->start(); });
     test::wait_all(io, std::chrono::seconds(2), node_start, gw_start);
     node_start.get();
     gw_start.get();
@@ -457,7 +457,7 @@ TEST(IpcProxyTest, ConcurrentCommandsMatchedByRid) {
         }
         // 逆序回 ack，验证按 rid 关联而非到达顺序
         for (auto it = rids.rbegin(); it != rids.rend(); ++it) {
-            co_await node_sess.send_body<FrameType::CommandAck>(
+            (void)co_await node_sess.send_body<FrameType::CommandAck>(
                 CommandAckBody{CommandAck{true, *it, ""}});
         }
     });

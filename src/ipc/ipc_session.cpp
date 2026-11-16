@@ -132,7 +132,7 @@ asio::awaitable<bool> IpcSession::dispatch_frame(ReceivedFrame frame) {
             SPDLOG_WARN("IpcSession[{}]: bad Hello: {}", opts_.local_name, e.what());
         }
         if (!decode_ok) {
-            co_await send_body<FrameType::HelloAck>(HelloAckBody{false, std::string("bad hello")});
+            (void)co_await send_body<FrameType::HelloAck>(HelloAckBody{false, std::string("bad hello")});
             co_return false;
         }
         const bool version_ok = (hello.version == kIpcProtocolVersion);
@@ -144,10 +144,10 @@ asio::awaitable<bool> IpcSession::dispatch_frame(ReceivedFrame frame) {
                         err,
                         hello.version,
                         magic_enum::enum_name(hello.role));
-            co_await send_body<FrameType::HelloAck>(HelloAckBody{false, err});
+            (void)co_await send_body<FrameType::HelloAck>(HelloAckBody{false, err});
             co_return false;
         }
-        co_await send_body<FrameType::HelloAck>(HelloAckBody{true, ""});
+        (void)co_await send_body<FrameType::HelloAck>(HelloAckBody{true, ""});
         SPDLOG_INFO("IpcSession[{}]: peer '{}' ({}) handshake ok",
                     opts_.local_name,
                     hello.name,
@@ -171,7 +171,7 @@ asio::awaitable<bool> IpcSession::dispatch_frame(ReceivedFrame frame) {
         co_return true;
     }
     case FrameType::Heartbeat:
-        co_await send_body<FrameType::HeartbeatAck>(HeartbeatBody{});
+        (void)co_await send_body<FrameType::HeartbeatAck>(HeartbeatBody{});
         co_return true;
     case FrameType::HeartbeatAck:
         co_return true; // 看门狗已在上面刷新
@@ -236,7 +236,7 @@ asio::awaitable<void> IpcSession::heartbeat_loop() {
     while (!closed_) {
         if (ready_) {
             try {
-                co_await send_body<FrameType::Heartbeat>(HeartbeatBody{});
+                (void)co_await send_body<FrameType::Heartbeat>(HeartbeatBody{});
             } catch (...) {
                 // 发送失败：连接多半已坏，read_loop/看门狗会处理
                 co_return;

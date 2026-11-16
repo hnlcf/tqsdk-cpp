@@ -53,7 +53,7 @@ void RemoteTdGateway::install_handlers() {
                 body.md_next_seq = 0;
                 body.td_next_seq = gap.expected;
                 try {
-                    co_await client_.send_resume(body);
+                    (void)co_await client_.send_resume(body);
                 } catch (const std::exception& e) {
                     SPDLOG_WARN("[RemoteTd] resume request failed: {}", e.what());
                 }

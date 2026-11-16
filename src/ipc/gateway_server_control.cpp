@@ -50,13 +50,13 @@ asio::awaitable<void> GatewayIpcServer::handle_resume(const ReceivedFrame& frame
         }
     }
 
-    co_await session_->send_body<FrameType::ResumeAck>(ack);
+    (void)co_await session_->send_body<FrameType::ResumeAck>(ack);
 
     for (const auto& f : md_replay) {
-        co_await session_->send(f.type, ConstSlice{f.payload});
+        (void)co_await session_->send(f.type, ConstSlice{f.payload});
     }
     for (const auto& f : td_replay) {
-        co_await session_->send(f.type, ConstSlice{f.payload});
+        (void)co_await session_->send(f.type, ConstSlice{f.payload});
     }
 
     if (ack.td_snapshot_required) {
@@ -187,7 +187,7 @@ asio::awaitable<void> GatewayIpcServer::handle_service_request(const ReceivedFra
     }
     if (!decode_ok) {
         try {
-            co_await session_->send_body<FrameType::ServiceResponse>(decode_error);
+            (void)co_await session_->send_body<FrameType::ServiceResponse>(decode_error);
         } catch (const std::exception& send_error) {
             SPDLOG_WARN("[Gw.service] send decode error failed: {}", send_error.what());
         }
@@ -197,7 +197,7 @@ asio::awaitable<void> GatewayIpcServer::handle_service_request(const ReceivedFra
     if (host_ == nullptr) {
         ServiceResponse response{
             request.rid, false, json::object(), "gateway host is not attached"};
-        co_await session_->send_body<FrameType::ServiceResponse>(response);
+        (void)co_await session_->send_body<FrameType::ServiceResponse>(response);
         co_return;
     }
 
@@ -206,7 +206,7 @@ asio::awaitable<void> GatewayIpcServer::handle_service_request(const ReceivedFra
     auto response = co_await host_->services().dispatch(request);
     co_await asio::dispatch(ex_, asio::use_awaitable);
     try {
-        co_await session_->send_body<FrameType::ServiceResponse>(response);
+        (void)co_await session_->send_body<FrameType::ServiceResponse>(response);
     } catch (const std::exception& e) {
         SPDLOG_WARN("[Gw.service] send ServiceResponse failed: {}", e.what());
         co_return;
@@ -286,7 +286,7 @@ asio::awaitable<void> GatewayIpcServer::handle_subscribe(const ReceivedFrame& fr
     }
 
     try {
-        co_await session_->send_body<FrameType::SubscribeAck>(ack);
+        (void)co_await session_->send_body<FrameType::SubscribeAck>(ack);
     } catch (const std::exception& e) {
         SPDLOG_WARN("[Gw.control] send SubscribeAck failed: {}", e.what());
     }
@@ -359,7 +359,7 @@ asio::awaitable<void> GatewayIpcServer::handle_command(const ReceivedFrame& fram
     }
 
     try {
-        co_await session_->send_body<FrameType::CommandAck>(CommandAckBody{ack});
+        (void)co_await session_->send_body<FrameType::CommandAck>(CommandAckBody{ack});
     } catch (const std::exception& e) {
         SPDLOG_WARN("[Gw.control] send CommandAck failed: {}", e.what());
     }

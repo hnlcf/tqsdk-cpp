@@ -192,7 +192,7 @@ docs/             架构、模块、信息流、状态机、运维、专题
 
 ## 当前状态
 
-- 最新 Release：`v0.4.0`（错误处理重构、C++23 GCC 14 构建、12 个 assets）；
+- 最新 Release：`v0.4.1`（源码/组件库重构、include 归属整理、配置 factory 拆分）；
 - `ctest`：403/403（2 项 TqMdNetwork 网络测试按环境跳过）；
 - Python：21/21；Web typecheck/test/build 和 Playwright E2E 8 条通过；
 - 本地 Clang 23 与 GCC 16.2.1 构建通过；

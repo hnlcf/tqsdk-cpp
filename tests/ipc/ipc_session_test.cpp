@@ -74,9 +74,9 @@ TEST(IpcSessionTest, HandshakeReadyOnBothSides) {
     IpcSession cli_sess(std::move(pair.cli), io.get_executor(), default_cli_opt());
 
     auto srv_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await srv_sess.start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await srv_sess.start(); });
     auto cli_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await cli_sess.start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await cli_sess.start(); });
 
     test::wait_all(io, std::chrono::seconds(2), srv_start, cli_start);
     try {
@@ -109,9 +109,9 @@ TEST(IpcSessionTest, BusinessFrameDelivered) {
     IpcSession cli_sess(std::move(pair.cli), io.get_executor(), default_cli_opt());
 
     auto srv_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await srv_sess.start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await srv_sess.start(); });
     auto cli_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await cli_sess.start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await cli_sess.start(); });
     test::wait_all(io, std::chrono::seconds(2), srv_start, cli_start);
     try {
         srv_start.get();
@@ -126,7 +126,7 @@ TEST(IpcSessionTest, BusinessFrameDelivered) {
 
     std::optional<ReceivedFrame> got;
     auto                         sender   = test::spawn_joined(io, [&]() -> asio::awaitable<void> {
-        co_await cli_sess.send_body<FrameType::MarketDataPush>(md);
+        (void)co_await cli_sess.send_body<FrameType::MarketDataPush>(md);
     });
     auto                         receiver = test::spawn_joined(
         io, [&]() -> asio::awaitable<void> { got = co_await srv_sess.incoming().async_receive(); });
@@ -213,9 +213,9 @@ TEST(IpcSessionTest, HeartbeatKeepsAlive) {
     IpcSession cli_sess(std::move(pair.cli), io.get_executor(), opt2);
 
     auto srv_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await srv_sess.start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await srv_sess.start(); });
     auto cli_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await cli_sess.start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await cli_sess.start(); });
     test::wait_all(io, std::chrono::seconds(1), srv_start, cli_start);
     try {
         srv_start.get();
@@ -250,9 +250,9 @@ TEST(IpcSessionTest, GoodbyeClosesPeer) {
     IpcSession cli_sess(std::move(pair.cli), io.get_executor(), default_cli_opt());
 
     auto srv_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await srv_sess.start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await srv_sess.start(); });
     auto cli_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await cli_sess.start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await cli_sess.start(); });
     test::wait_all(io, std::chrono::seconds(2), srv_start, cli_start);
     try {
         srv_start.get();
@@ -262,7 +262,7 @@ TEST(IpcSessionTest, GoodbyeClosesPeer) {
     }
 
     auto sender = test::spawn_joined(io, [&]() -> asio::awaitable<void> {
-        co_await cli_sess.send_body<FrameType::Goodbye>(GoodbyeBody{"done"});
+        (void)co_await cli_sess.send_body<FrameType::Goodbye>(GoodbyeBody{"done"});
     });
     test::wait_all(io, std::chrono::seconds(2), sender);
     sender.rethrow_if_error();
@@ -303,13 +303,13 @@ TEST(IpcSessionTest, HeartbeatTimeoutCloses) {
     auto peer_hello = test::spawn_joined(io, [&]() -> asio::awaitable<void> {
         auto hello_bytes = encode_body(HelloBody{kIpcProtocolVersion, IpcRole::Gateway, "silent"},
                                        srv_opt.encoding);
-        co_await peer->async_send(FrameType::Hello, srv_opt.encoding, ConstSlice{hello_bytes});
+        (void)co_await peer->async_send(FrameType::Hello, srv_opt.encoding, ConstSlice{hello_bytes});
         auto ack = (co_await peer->async_recv()).value(); // 读掉 HelloAck
         (void)ack;
     });
 
     auto srv_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await srv_sess.start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await srv_sess.start(); });
 
     test::wait_all(io, std::chrono::seconds(2), srv_start, peer_hello);
     srv_start.get();

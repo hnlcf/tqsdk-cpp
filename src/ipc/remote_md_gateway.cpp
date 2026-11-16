@@ -61,7 +61,7 @@ asio::awaitable<void> RemoteMdGateway::stop() {
 asio::awaitable<void> RemoteMdGateway::subscribe(const std::vector<std::string>& symbols) {
     SubscribeBody body;
     body.symbols = symbols;
-    co_await client_.subscribe(body);
+    (void)co_await client_.subscribe(body);
     for (const auto& s : symbols) {
         symbols_.insert(s);
     }
@@ -71,7 +71,7 @@ asio::awaitable<void>
 RemoteMdGateway::subscribe_kline(const std::string& symbol, int64_t duration_ns, int view_width) {
     SubscribeBody body;
     body.klines.push_back(KlineSub{symbol, duration_ns, view_width});
-    co_await client_.subscribe(body);
+    (void)co_await client_.subscribe(body);
     klines_[std::make_pair(symbol, duration_ns)] = view_width;
 }
 
@@ -90,7 +90,7 @@ asio::awaitable<void> RemoteMdGateway::resync() {
     }
     SPDLOG_INFO(
         "[RemoteMd] resync: {} symbols, {} klines", body.symbols.size(), body.klines.size());
-    co_await client_.subscribe(body);
+    (void)co_await client_.subscribe(body);
 }
 
 asio::awaitable<void>
@@ -104,7 +104,7 @@ RemoteMdGateway::release(const std::vector<std::string>&                     sym
         body.klines.push_back(KlineSub{symbol, duration_ns, 0});
     }
     if (!body.symbols.empty() || !body.klines.empty()) {
-        co_await client_.subscribe(body);
+        (void)co_await client_.subscribe(body);
     }
     for (const auto& s : symbols) {
         symbols_.erase(s);

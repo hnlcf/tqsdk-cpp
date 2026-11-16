@@ -32,7 +32,8 @@
 | [CI.md](CI.md) | CI、sanitizer、短 soak 和回归门禁 |
 | [SOAK_PERF.md](SOAK_PERF.md) | 长稳工具、通过标准、CTP session soak |
 | [PERFORMANCE_BASELINE.md](PERFORMANCE_BASELINE.md) | HTTP/WS/WASM 可重复性能基线 |
-| [RELEASE_0.4.0.md](RELEASE_0.4.0.md) | 当前 0.4.0 release 说明 |
+| [RELEASE_0.4.1.md](RELEASE_0.4.1.md) | 当前 0.4.1 release 说明 |
+| [RELEASE_0.4.0.md](RELEASE_0.4.0.md) | 历史 0.4.0 release 说明 |
 
 ## 3. 交易、CTP 与验收
 

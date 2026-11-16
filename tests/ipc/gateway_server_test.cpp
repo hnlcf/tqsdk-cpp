@@ -105,13 +105,13 @@ TEST(GatewayIpcServerTest, RoutesAuthServiceSnapshot) {
                                      io.get_executor(),
                                      opt(IpcRole::Gateway, "gw-auth", FrameEncoding::MessagePack));
     auto gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await gw_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await gw_sess->start(); });
     auto node_sess =
         std::make_unique<IpcSession>(std::move(pair.cli),
                                      io.get_executor(),
                                      opt(IpcRole::Node, "node-auth", FrameEncoding::MessagePack));
     auto node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess->start(); });
     test::wait_all(io, std::chrono::seconds(2), gw_start, node_start);
     gw_start.get();
     node_start.get();
@@ -162,13 +162,13 @@ TEST(GatewayIpcServerTest, MessagePackCommandRoundtrip) {
         io.get_executor(),
         opt(IpcRole::Gateway, "gw-msgpack", FrameEncoding::MessagePack));
     auto gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await gw_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await gw_sess->start(); });
     auto node_sess = std::make_unique<IpcSession>(
         std::move(pair.cli),
         io.get_executor(),
         opt(IpcRole::Node, "node-msgpack", FrameEncoding::MessagePack));
     auto node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess->start(); });
     test::wait_all(io, std::chrono::seconds(2), gw_start, node_start);
     gw_start.get();
     node_start.get();
@@ -210,13 +210,13 @@ TEST(GatewayIpcServerTest, InsertOrderRoundtripAndFill) {
     auto gw_sess = std::make_unique<IpcSession>(
         std::move(pair.srv), io.get_executor(), opt(IpcRole::Gateway, "gw"));
     auto gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await gw_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await gw_sess->start(); });
 
     // ---- node 侧 ----
     auto node_sess = std::make_unique<IpcSession>(
         std::move(pair.cli), io.get_executor(), opt(IpcRole::Node, "node"));
     auto node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess->start(); });
 
     test::wait_all(io, std::chrono::seconds(2), gw_start, node_start);
     gw_start.get();
@@ -283,11 +283,11 @@ TEST(GatewayIpcServerTest, DuplicateCommandReusesCachedAck) {
     auto gw_sess = std::make_unique<IpcSession>(
         std::move(pair.srv), io.get_executor(), opt(IpcRole::Gateway, "gw"));
     auto gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await gw_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await gw_sess->start(); });
     auto node_sess = std::make_unique<IpcSession>(
         std::move(pair.cli), io.get_executor(), opt(IpcRole::Node, "node"));
     auto node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess->start(); });
 
     test::wait_all(io, std::chrono::seconds(2), gw_start, node_start);
     gw_start.get();
@@ -316,8 +316,8 @@ TEST(GatewayIpcServerTest, DuplicateCommandReusesCachedAck) {
         }
     });
     auto                    sender = test::spawn_joined(io, [&]() -> asio::awaitable<void> {
-        co_await node_sess->send_body<FrameType::Command>(body);
-        co_await node_sess->send_body<FrameType::Command>(body);
+        (void)co_await node_sess->send_body<FrameType::Command>(body);
+        (void)co_await node_sess->send_body<FrameType::Command>(body);
     });
 
     test::wait_all(io, std::chrono::seconds(3), sender, reader);
@@ -354,12 +354,12 @@ TEST(GatewayIpcServerTest, CancelOrderRoundtrip) {
     auto gw_sess = std::make_unique<IpcSession>(
         std::move(pair.srv), io.get_executor(), opt(IpcRole::Gateway, "gw"));
     auto gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await gw_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await gw_sess->start(); });
 
     auto node_sess = std::make_unique<IpcSession>(
         std::move(pair.cli), io.get_executor(), opt(IpcRole::Node, "node"));
     auto node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess->start(); });
 
     test::wait_all(io, std::chrono::seconds(2), gw_start, node_start);
     gw_start.get();
@@ -474,12 +474,12 @@ TEST(GatewayIpcServerTest, DisconnectReleasesSubscriptions) {
     auto gw_sess = std::make_unique<IpcSession>(
         std::move(pair.srv), io.get_executor(), opt(IpcRole::Gateway, "gw"));
     auto gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await gw_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await gw_sess->start(); });
 
     auto node_sess = std::make_unique<IpcSession>(
         std::move(pair.cli), io.get_executor(), opt(IpcRole::Node, "node"));
     auto node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess->start(); });
 
     test::wait_all(io, std::chrono::seconds(2), gw_start, node_start);
     gw_start.get();
@@ -540,12 +540,12 @@ TEST(GatewayIpcServerTest, ReleaseFrameUpdatesConnectionRefCounts) {
     auto gw_sess = std::make_unique<IpcSession>(
         std::move(pair.srv), io.get_executor(), opt(IpcRole::Gateway, "gw"));
     auto gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await gw_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await gw_sess->start(); });
 
     auto node_sess = std::make_unique<IpcSession>(
         std::move(pair.cli), io.get_executor(), opt(IpcRole::Node, "node"));
     auto node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess->start(); });
 
     test::wait_all(io, std::chrono::seconds(2), gw_start, node_start);
     gw_start.get();
@@ -617,12 +617,12 @@ TEST(GatewayIpcServerTest, SequenceNumbersAndResumeReplay) {
     auto gw_sess = std::make_unique<IpcSession>(
         std::move(pair.srv), io.get_executor(), opt(IpcRole::Gateway, "gw"));
     auto gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await gw_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await gw_sess->start(); });
 
     auto node_sess = std::make_unique<IpcSession>(
         std::move(pair.cli), io.get_executor(), opt(IpcRole::Node, "node"));
     auto node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess->start(); });
 
     test::wait_all(io, std::chrono::seconds(2), gw_start, node_start);
     gw_start.get();
@@ -643,7 +643,7 @@ TEST(GatewayIpcServerTest, SequenceNumbersAndResumeReplay) {
     auto task = test::spawn_joined(io, [&]() -> asio::awaitable<void> {
         SubscribeBody sub;
         sub.symbols = {"SHFE.rb2610"};
-        co_await node_sess->send_body<FrameType::Subscribe>(sub);
+        (void)co_await node_sess->send_body<FrameType::Subscribe>(sub);
 
         auto ack_frame = co_await node_sess->incoming().async_receive();
         if (ack_frame.has_value()) {
@@ -673,7 +673,7 @@ TEST(GatewayIpcServerTest, SequenceNumbersAndResumeReplay) {
         resume.epoch       = epoch1;
         resume.md_next_seq = 2;
         resume.td_next_seq = 0;
-        co_await node_sess->send_body<FrameType::Resume>(resume);
+        (void)co_await node_sess->send_body<FrameType::Resume>(resume);
 
         auto ra = co_await node_sess->incoming().async_receive();
         if (ra.has_value()) {
@@ -719,12 +719,12 @@ TEST(IpcClientTest, DetectsMdSequenceGap) {
     auto server_sess = std::make_unique<IpcSession>(
         std::move(pair.srv), io.get_executor(), opt(IpcRole::Gateway, "gw"));
     auto server_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await server_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await server_sess->start(); });
 
     auto client_sess = std::make_unique<IpcSession>(
         std::move(pair.cli), io.get_executor(), opt(IpcRole::Node, "node"));
     auto client_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await client_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await client_sess->start(); });
 
     test::wait_all(io, std::chrono::seconds(2), server_start, client_start);
     server_start.get();
@@ -745,12 +745,12 @@ TEST(IpcClientTest, DetectsMdSequenceGap) {
         MarketDataPushBody p1;
         p1.meta = StreamMeta{"epoch-test", 1};
         p1.data = nlohmann::json{{"quotes", {{"SHFE.rb2610", {{"last_price", 3800.0}}}}}};
-        co_await server_sess->send_body<FrameType::MarketDataPush>(p1);
+        (void)co_await server_sess->send_body<FrameType::MarketDataPush>(p1);
 
         MarketDataPushBody p3;
         p3.meta = StreamMeta{"epoch-test", 3};
         p3.data = nlohmann::json{{"quotes", {{"SHFE.rb2610", {{"volume", 42}}}}}};
-        co_await server_sess->send_body<FrameType::MarketDataPush>(p3);
+        (void)co_await server_sess->send_body<FrameType::MarketDataPush>(p3);
     });
     test::wait_all(io, std::chrono::seconds(2), sender);
     sender.rethrow_if_error();
@@ -794,14 +794,14 @@ TEST(IpcClientTest, ReconnectsAndResumes) {
                                                  io.get_executor(),
                                                  opt(IpcRole::Gateway, "gw1"));
                 peer1 = s1;
-                co_await s1->start();
+                (void)co_await s1->start();
 
                 for (uint64_t seq = 1; seq <= 2; ++seq) {
                     MarketDataPushBody p;
                     p.meta = StreamMeta{"epoch-r", seq};
                     p.data = nlohmann::json{
                         {"quotes", {{"SHFE.rb2610", {{"last_price", 3800.0 + seq}}}}}};
-                    co_await s1->send_body<FrameType::MarketDataPush>(p);
+                    (void)co_await s1->send_body<FrameType::MarketDataPush>(p);
                 }
                 // 给客户端读循环一点时间消费 seq=1/2，避免 close 与 TCP 读取竞态。
                 asio::steady_timer drain_timer(io);
@@ -815,7 +815,7 @@ TEST(IpcClientTest, ReconnectsAndResumes) {
                                                  io.get_executor(),
                                                  opt(IpcRole::Gateway, "gw2"));
                 peer2 = s2;
-                co_await s2->start();
+                (void)co_await s2->start();
 
                 auto f = co_await s2->incoming().async_receive();
                 if (f.has_value() && f->type == FrameType::Resume) {
@@ -828,12 +828,12 @@ TEST(IpcClientTest, ReconnectsAndResumes) {
                 ack.epoch       = resume_epoch;
                 ack.md_replay   = true;
                 ack.md_from_seq = resume_md_seq;
-                co_await s2->send_body<FrameType::ResumeAck>(ack);
+                (void)co_await s2->send_body<FrameType::ResumeAck>(ack);
 
                 MarketDataPushBody p3;
                 p3.meta = StreamMeta{resume_epoch, 3};
                 p3.data = nlohmann::json{{"quotes", {{"SHFE.rb2610", {{"last_price", 3803.0}}}}}};
-                co_await s2->send_body<FrameType::MarketDataPush>(p3);
+                (void)co_await s2->send_body<FrameType::MarketDataPush>(p3);
                 s2->close();
             } catch (const std::exception& e) {
                 server_error = e.what();
@@ -916,11 +916,11 @@ TEST(GatewayIpcServerTest, ResumeEpochMismatchTriggersTradeSnapshot) {
     auto gw_sess = std::make_unique<IpcSession>(
         std::move(pair.srv), io.get_executor(), opt(IpcRole::Gateway, "gw"));
     auto gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await gw_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await gw_sess->start(); });
     auto node_sess = std::make_unique<IpcSession>(
         std::move(pair.cli), io.get_executor(), opt(IpcRole::Node, "node"));
     auto node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess->start(); });
     test::wait_all(io, std::chrono::seconds(2), gw_start, node_start);
     gw_start.get();
     node_start.get();
@@ -937,7 +937,7 @@ TEST(GatewayIpcServerTest, ResumeEpochMismatchTriggersTradeSnapshot) {
         resume.epoch       = "old-epoch";
         resume.md_next_seq = 7;
         resume.td_next_seq = 5;
-        co_await node_sess->send_body<FrameType::Resume>(resume);
+        (void)co_await node_sess->send_body<FrameType::Resume>(resume);
 
         auto ack_frame = co_await node_sess->incoming().async_receive();
         if (ack_frame.has_value()) {
@@ -988,10 +988,10 @@ TEST(GatewayIpcServerTest, EventBusBroadcastsToAllConnections) {
     auto node2 = std::make_unique<IpcSession>(
         std::move(pair2.cli), io.get_executor(), opt(IpcRole::Node, "node2"));
 
-    auto t1 = test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await gw1->start(); });
-    auto t2 = test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await gw2->start(); });
-    auto t3 = test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node1->start(); });
-    auto t4 = test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node2->start(); });
+    auto t1 = test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await gw1->start(); });
+    auto t2 = test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await gw2->start(); });
+    auto t3 = test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node1->start(); });
+    auto t4 = test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node2->start(); });
     test::wait_all(io, std::chrono::seconds(2), t1, t2, t3, t4);
     t1.get();
     t2.get();
@@ -1018,10 +1018,10 @@ TEST(GatewayIpcServerTest, EventBusBroadcastsToAllConnections) {
     auto task = test::spawn_joined(io, [&]() -> asio::awaitable<void> {
         SubscribeBody sub1;
         sub1.symbols = {"SHFE.rb2610"};
-        co_await node1->send_body<FrameType::Subscribe>(sub1);
+        (void)co_await node1->send_body<FrameType::Subscribe>(sub1);
         SubscribeBody sub2;
         sub2.symbols = {"DCE.i2601"};
-        co_await node2->send_body<FrameType::Subscribe>(sub2);
+        (void)co_await node2->send_body<FrameType::Subscribe>(sub2);
 
         auto a1 = co_await node1->incoming().async_receive();
         if (a1.has_value()) {
@@ -1130,13 +1130,13 @@ TEST(GatewayIpcServerTest, RemoteAuthServiceCachesGatewaySnapshot) {
         io.get_executor(),
         opt(IpcRole::Gateway, "gw-remote-auth", FrameEncoding::MessagePack));
     auto gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await gw_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await gw_sess->start(); });
     auto node_sess = std::make_unique<IpcSession>(
         std::move(pair.cli),
         io.get_executor(),
         opt(IpcRole::Node, "node-remote-auth", FrameEncoding::MessagePack));
     auto node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess->start(); });
     test::wait_all(io, std::chrono::seconds(2), gw_start, node_start);
     gw_start.get();
     node_start.get();
@@ -1198,13 +1198,13 @@ TEST(GatewayIpcServerTest, RemoteMetricsServiceSnapshotsGatewayProcess) {
         io.get_executor(),
         opt(IpcRole::Gateway, "gw-remote-metrics", FrameEncoding::MessagePack));
     auto gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await gw_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await gw_sess->start(); });
     auto node_sess = std::make_unique<IpcSession>(
         std::move(pair.cli),
         io.get_executor(),
         opt(IpcRole::Node, "node-remote-metrics", FrameEncoding::MessagePack));
     auto node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess->start(); });
     test::wait_all(io, std::chrono::seconds(2), gw_start, node_start);
     gw_start.get();
     node_start.get();
@@ -1341,11 +1341,11 @@ TEST(GatewayIpcServerTest, ServiceUnknownAndTimeoutAreReported) {
     auto gw_sess = std::make_unique<IpcSession>(
         std::move(pair.srv), io.get_executor(), opt(IpcRole::Gateway, "gw-service"));
     auto gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await gw_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await gw_sess->start(); });
     auto node_sess = std::make_unique<IpcSession>(
         std::move(pair.cli), io.get_executor(), opt(IpcRole::Node, "node-service"));
     auto node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess->start(); });
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess->start(); });
     test::wait_all(io, std::chrono::seconds(2), gw_start, node_start);
     gw_start.get();
     node_start.get();

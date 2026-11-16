@@ -14,7 +14,7 @@ asio::awaitable<void> GatewayIpcServer::send_md_push(MarketDataPushBody body) {
     const auto enc     = session_->encoding();
     auto       payload = encode_body(body, enc);
     md_stream_.record(body.meta.seq, FrameType::MarketDataPush, enc, payload);
-    co_await session_->send(FrameType::MarketDataPush, ConstSlice{payload});
+    (void)co_await session_->send(FrameType::MarketDataPush, ConstSlice{payload});
 }
 
 asio::awaitable<void> GatewayIpcServer::send_td_push(TradePushBody body) {
@@ -22,7 +22,7 @@ asio::awaitable<void> GatewayIpcServer::send_td_push(TradePushBody body) {
     const auto enc     = session_->encoding();
     auto       payload = encode_body(body, enc);
     td_stream_.record(body.meta.seq, FrameType::TradePush, enc, payload);
-    co_await session_->send(FrameType::TradePush, ConstSlice{payload});
+    (void)co_await session_->send(FrameType::TradePush, ConstSlice{payload});
 }
 
 asio::awaitable<void> GatewayIpcServer::send_td_snapshot() {
@@ -39,7 +39,7 @@ asio::awaitable<void> GatewayIpcServer::send_td_snapshot() {
     const auto enc     = session_->encoding();
     auto       payload = encode_body(body, enc);
     td_stream_.record(body.meta.seq, FrameType::TradeSnapshot, enc, payload);
-    co_await session_->send(FrameType::TradeSnapshot, ConstSlice{payload});
+    (void)co_await session_->send(FrameType::TradeSnapshot, ConstSlice{payload});
 }
 
 asio::awaitable<void> GatewayIpcServer::wait_stop(asio::steady_timer& t) {
@@ -95,11 +95,11 @@ asio::awaitable<void> GatewayIpcServer::md_pump() {
                 break;
             }
             case MarketDataEvent::Kind::Disconnected:
-                co_await session_->send_body<FrameType::GatewayEvent>(
+                (void)co_await session_->send_body<FrameType::GatewayEvent>(
                     GatewayEventBody{GatewayEventKind::Disconnected, std::string{}});
                 break;
             case MarketDataEvent::Kind::Error:
-                co_await session_->send_body<FrameType::GatewayEvent>(
+                (void)co_await session_->send_body<FrameType::GatewayEvent>(
                     GatewayEventBody{GatewayEventKind::Error, ev->error_msg});
                 break;
             }
@@ -152,18 +152,18 @@ asio::awaitable<void> GatewayIpcServer::td_pump() {
                 const auto enc     = session_->encoding();
                 auto       payload = encode_body(body, enc);
                 td_stream_.record(body.meta.seq, FrameType::TradeSnapshot, enc, payload);
-                co_await session_->send(FrameType::TradeSnapshot, ConstSlice{payload});
+                (void)co_await session_->send(FrameType::TradeSnapshot, ConstSlice{payload});
                 break;
             }
             case TradeEvent::Kind::Ack:
                 // 命令 ack 已在 handle_command 中同步返回 CommandAck，这里不重复上推。
                 break;
             case TradeEvent::Kind::Disconnected:
-                co_await session_->send_body<FrameType::GatewayEvent>(
+                (void)co_await session_->send_body<FrameType::GatewayEvent>(
                     GatewayEventBody{GatewayEventKind::Disconnected, std::string{}});
                 break;
             case TradeEvent::Kind::Error:
-                co_await session_->send_body<FrameType::GatewayEvent>(
+                (void)co_await session_->send_body<FrameType::GatewayEvent>(
                     GatewayEventBody{GatewayEventKind::Error, ev->error_msg});
                 break;
             }

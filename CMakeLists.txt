@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(tqsdk_cpp VERSION 0.4.0 LANGUAGES CXX)
+project(tqsdk_cpp VERSION 0.4.1 LANGUAGES CXX)
 
 # 包名/版本来由 CMake 生成，避免 C++/脚本/安装包各写一份。
 set(TQSDK_PACKAGE_NAME  "tqsdk-cpp")
@@ -48,6 +48,7 @@ set(TQSDK_BASE_SOURCES
     src/base/util/audit.cpp
     src/base/util/machine_id.cpp
     src/base/util/http_download.cpp
+    src/base/trading/holiday_calendar.cpp
     src/base/core_anchor.cpp
 )
 set(TQSDK_IPC_SOURCES
@@ -107,7 +108,6 @@ set(TQSDK_NODE_SOURCES
     src/node/option/option_analytics.cpp
     src/node/multiaccount/multi_account_manager.cpp
     src/node/auth/remote_auth_service.cpp
-    src/node/trading/holiday_calendar.cpp
     src/node/trading/risk_manager.cpp
     src/node/trading/order_tasks.cpp
     src/node/trading/trading_status.cpp
@@ -459,7 +459,7 @@ if(TQSDK_BUILD_TESTS)
                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/process/gateway_shutdown_test.py
                     --gw $<TARGET_FILE:tqsdk-gw>
                     --node $<TARGET_FILE:tqsdk-node>)
-        set_tests_properties(GatewayProcessShutdown PROPERTIES TIMEOUT 60)
+        set_tests_properties(GatewayProcessShutdown PROPERTIES TIMEOUT 60 RESOURCE_LOCK tqsdk_process_binaries)
 
         add_test(
             NAME CrossHostTls
@@ -468,7 +468,7 @@ if(TQSDK_BUILD_TESTS)
                     --gw $<TARGET_FILE:tqsdk-gw>
                     --node $<TARGET_FILE:tqsdk-node>
                     --auto-cross-host)
-        set_tests_properties(CrossHostTls PROPERTIES TIMEOUT 60)
+        set_tests_properties(CrossHostTls PROPERTIES TIMEOUT 60 RESOURCE_LOCK tqsdk_process_binaries)
 
         add_test(
             NAME ConfigPublishRegression
@@ -478,7 +478,7 @@ if(TQSDK_BUILD_TESTS)
                     --node $<TARGET_FILE:tqsdk-node>
                     --source ${CMAKE_CURRENT_SOURCE_DIR}
                     --build ${CMAKE_CURRENT_BINARY_DIR})
-        set_tests_properties(ConfigPublishRegression PROPERTIES TIMEOUT 60)
+        set_tests_properties(ConfigPublishRegression PROPERTIES TIMEOUT 60 RESOURCE_LOCK tqsdk_process_binaries)
     endif()
 endif()
 
