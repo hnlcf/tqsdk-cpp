@@ -45,7 +45,7 @@ artifacts/ubsan/ubsan.log
 
 ## 3. 当前本地结果
 
-- CTest：399/399（2 项 TqMdNetwork 网络测试按环境跳过）；
+- CTest：402/402（2 项 TqMdNetwork 网络测试按环境跳过）；
 - 新增进程级 `GatewayProcessShutdown`、TLS/mTLS 矩阵、auth service RPC、MessagePack Gateway、TQ MD reconnect、配置集成/负向测试；
 - ASan / TSan / UBSan：`scripts/*_job.sh` 支持 `TQSDK_SANITIZER_CTP=OFF`
   的 CI 构建、离线复用
@@ -58,7 +58,7 @@ artifacts/ubsan/ubsan.log
 - Static analysis：CI 使用 `clang-tidy-21` 执行 `./scripts/clang_tidy.sh`，当前全部 `src/apps` 通过；
 - `ConfigPublishRegression` 校验 install 配置、run_live/soak/multi-account 生成配置。
 - Python：21/21；
-- Web：typecheck/test/build 通过；Playwright E2E 3 项；
+- Web：typecheck/test/build 通过；Playwright E2E 8 项；
 - 本地 Clang 与 GCC 构建均通过；
 - `check_secrets.py`：PASS。
 
