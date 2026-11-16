@@ -1,69 +1,58 @@
-#!/ usr / bin / env python3
-""
-    "Run the TQ TD + SimNow acceptance path in an isolated two-process setup.
+#!/usr/bin/env python3
+"""TQ TD + SimNow isolated acceptance runner.
 
-    TQ TD uses two               credentials : *a
-                                 TqAuth(快期)
-account from config / live.local.env to resolve the OTG URL;
-  * a SimNow futures account from config/simnow_b.env for req_login.
-
-The generated TOML and logs live in a 0700 temporary directory.  This script
-does not write credentials to the repository.  It reuses the same safe
-read-only/limit-cancel probe as the CTP acceptance script.
+Credentials are read from config/simnow_b.env (futures account) and
+config/live.local.env (TqAuth account). Generated TOML/config files are kept in
+a 0700 temporary directory and are never written into the repository.
 """
 
 from __future__ import annotations
 
 import argparse
-import http.client
 import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
-REQUIRED_CTP = (
-    "CTP_USER_ID",
-    "CTP_PASSWORD",
-)
-REQUIRED_TQ = ("TQ_AUTH_USER", "TQ_AUTH_PASSWORD", "TQ_AUTH_URL")
+CTP_KEYS = ("CTP_USER_ID", "CTP_PASSWORD")
+TQ_KEYS = ("TQ_AUTH_USER", "TQ_AUTH_PASSWORD", "TQ_AUTH_URL")
 
 
-def load_env(path: Path, required: tuple[str, ...] = ()) -> dict[str, str]:
-    values: dict[str, str] = {}
+def load_env(path: Path, required: tuple[str, ...]) -> dict[str, str]:
+    data: dict[str, str] = {}
     for raw in path.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
-        if not line or line.startswith("#"):
+        if not line or line.startswith("#") or "=" not in line:
             continue
         if line.startswith("export "):
-            line = line[7:].lstrip()
-        if "=" not in line:
-            continue
+            line = line[7:].strip()
         key, value = line.split("=", 1)
         value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
             value = value[1:-1]
-        values[key.strip()] = value
-    missing = [key for key in required if not values.get(key)]
+        data[key.strip()] = value
+    missing = [key for key in required if not data.get(key)]
     if missing:
         raise SystemExit(f"{path}: missing {', '.join(missing)}")
-    return values
+    return data
 
 
 def free_port() -> int:
-    import socket
-
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return int(sock.getsockname()[1])
 
 
-def write_private(path: Path, text: str) -> None:
+def private_file(path: Path, text: str) -> None:
     path.write_text(text + "\n", encoding="utf-8")
     path.chmod(0o600)
 
@@ -149,42 +138,41 @@ threads = 2
 '''
     gw_path = work / "gw.toml"
     node_path = work / "node.toml"
-    write_private(gw_path, gw)
-    write_private(node_path, node)
+    private_file(gw_path, gw)
+    private_file(node_path, node)
     return gw_path, node_path
 
 
-def wait_tcp_port(port: int, timeout: float) -> None:
-    import socket
-
+def wait_tcp(port: int, timeout: float) -> None:
     deadline = time.monotonic() + timeout
     last: Exception | None = None
     while time.monotonic() < deadline:
         try:
-            with socket
-      .create_connection(("127.0.0.1", port), timeout = 0.5)
-          : return except OSError as exc
-          : last = exc time
-                       .sleep(0.1) raise RuntimeError(f "gateway port {port} did not open: {last}")
-
-                           def wait_ready(port : int, timeout : float)
-                       ->None
-          : deadline = time.monotonic() + timeout last = "" while time.monotonic() < deadline : try
-          : conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
-            conn.request("GET", "/readyz")
-            response = conn.getresponse()
-            body = response.read().decode("utf-8", "replace")
-            conn.close()
-            last = f"{response.status} {body}"
-            if response.status == 200 and json.loads(body or "{}").get("ready"):
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
                 return
-        except (OSError, ValueError, json.JSONDecodeError) as exc:
+        except OSError as exc:
+            last = exc
+            time.sleep(0.1)
+    raise RuntimeError(f"gateway port {port} did not open: {last}")
+
+
+def wait_ready(port: int, timeout: float) -> None:
+    deadline = time.monotonic() + timeout
+    last = ""
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/readyz", timeout=2) as response:
+                body = response.read().decode("utf-8", "replace")
+                last = f"{response.status} {body}"
+                if response.status == 200 and json.loads(body).get("ready"):
+                    return
+        except (OSError, ValueError) as exc:
             last = str(exc)
         time.sleep(0.5)
     raise RuntimeError(f"TQ TD node did not become ready: {last}")
 
 
-def stop(procs: list[subprocess.Popen]) -> None:
+def stop(procs: list[subprocess.Popen[Any]]) -> None:
     for proc in procs:
         try:
             os.killpg(proc.pid, signal.SIGTERM)
@@ -193,11 +181,10 @@ def stop(procs: list[subprocess.Popen]) -> None:
     deadline = time.monotonic() + 8
     for proc in procs:
         try:
-            proc
-                  .wait(timeout = max(0.5,
-                                      deadline - time.monotonic())) except subprocess.TimeoutExpired
-                      : try
-                      : os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=max(0.5, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
 
@@ -208,11 +195,9 @@ def main() -> int:
     parser.add_argument("--ctp-env", type=Path, default=ROOT / "config/simnow_b.env")
     parser.add_argument("--tq-env", type=Path, default=ROOT / "config/live.local.env")
     parser.add_argument("--symbol", default="DCE.v2701")
-    parser.add_argument("--gw-port", type=int, default=0)
-    parser.add_argument("--node-port", type=int, default=0)
     parser.add_argument("--timeout", type=float, default=120.0)
-    parser.add_argument("--orders", action="store_true", help="run reversible 1-lot order probe")
-    parser.add_argument("--yes", action="store_true", help="confirm SimNow write probe")
+    parser.add_argument("--orders", action="store_true")
+    parser.add_argument("--yes", action="store_true")
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--out-dir", type=Path, default=ROOT / "artifacts/tq_td_simnow")
     args = parser.parse_args()
@@ -221,47 +206,46 @@ def main() -> int:
 
     gw_bin = args.bin_dir / "tqsdk-gw"
     node_bin = args.bin_dir / "tqsdk-node"
-    for binary in (gw_bin, node_bin):
-        if not os.access(binary, os.X_OK):
-            raise SystemExit(f"missing executable: {binary}")
+    for path in (gw_bin, node_bin):
+        if not os.access(path, os.X_OK):
+            raise SystemExit(f"missing executable: {path}")
 
-    ctp = load_env(args.ctp_env, REQUIRED_CTP)
-    tq = load_env(args.tq_env)
-    missing_tq = [key for key in REQUIRED_TQ if not tq.get(key)]
-    if missing_tq:
-        raise SystemExit(f"{args.tq_env}: missing {', '.join(missing_tq)}")
+    ctp = load_env(args.ctp_env, CTP_KEYS)
+    tq = load_env(args.tq_env, TQ_KEYS)
     if tq.get("TQ_AUTH_ENABLED", "1").lower() not in {"1", "true", "on", "yes"}:
         raise SystemExit("TQ_AUTH_ENABLED is not enabled")
 
-    gw_port = args.gw_port or free_port()
-    node_port = args.node_port or free_port()
+    gw_port = free_port()
+    node_port = free_port()
     work = Path(tempfile.mkdtemp(prefix="tqsdk-tq-td-simnow-"))
     work.chmod(0o700)
-    logs: dict[str, Path] = {}
-    procs: list[subprocess.Popen] = []
-    rc = 1
+    procs: list[subprocess.Popen[Any]] = []
     try:
         gw_cfg, node_cfg = make_configs(work, ctp, tq, gw_port, node_port, args.symbol)
-        for name, binary, config in (
-            ("gw", gw_bin, gw_cfg),
-            ("node", node_bin, node_cfg),
-        ):
-            logs[name] = work / f"{name}.log"
-            output = logs[name].open("w", encoding="utf-8")
-            procs.append(
-                subprocess.Popen(
-                    [str(binary), "-c", str(config)],
-                    cwd=str(ROOT),
-                    stdout=output,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                )
+        gw_log = (work / "gw.log").open("w", encoding="utf-8")
+        procs.append(
+            subprocess.Popen(
+                [str(gw_bin), "-c", str(gw_cfg)],
+                cwd=str(ROOT),
+                stdout=gw_log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
             )
-            if name == "gw":
-                wait_tcp_port(gw_port, args.timeout)
+        )
+        wait_tcp(gw_port, args.timeout)
+        node_log = (work / "node.log").open("w", encoding="utf-8")
+        procs.append(
+            subprocess.Popen(
+                [str(node_bin), "-c", str(node_cfg)],
+                cwd=str(ROOT),
+                stdout=node_log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        )
         wait_ready(node_port, args.timeout)
 
-        cmd = [
+        command = [
             sys.executable,
             str(ROOT / "scripts/simnow_acceptance.py"),
             "--node-url",
@@ -273,24 +257,22 @@ def main() -> int:
             str(work / "reports"),
         ]
         if args.orders:
-            cmd += ["--orders", "--yes"]
-        result = subprocess.run(cmd, cwd=str(ROOT), text=True, capture_output=True)
+            command += ["--orders", "--yes"]
+        result = subprocess.run(command, cwd=str(ROOT), text=True, capture_output=True)
         print(result.stdout, end="")
         if result.stderr:
             print(result.stderr, end="", file=sys.stderr)
-        rc = result.returncode
 
         args.out_dir.mkdir(parents=True, exist_ok=True)
-        stamp = time.strftime("%Y%m%d_%H%M%S")
-        destination = args.out_dir / f"tq_td_simnow_{stamp}"
+        destination = args.out_dir / f"tq_td_simnow_{time.strftime('%Y%m%d_%H%M%S')}"
         destination.mkdir(parents=True, exist_ok=True)
-        for source in [*logs.values(), *(work / "reports").glob("*")]:
+        for source in [work / "gw.log", work / "node.log", *(work / "reports").glob("*")]:
             if source.exists():
                 target = destination / source.name
                 shutil.copy2(source, target)
                 target.chmod(0o600)
         print(f"report: {destination}")
-        return rc
+        return result.returncode
     finally:
         stop(procs)
         if not args.keep:

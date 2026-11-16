@@ -96,6 +96,10 @@ ATM 行权价由后端 Black-Scholes 计算结果驱动，选中合约显示 Gre
 - `/metrics` 的 gw 进程快照（pid、uptime、auth、md 重连/错误）；
 - 常用 REST 端点速查。
 
+Playwright 还包含 `e2e/visual.spec.ts` 的运维页暗色视觉基线
+（`e2e/visual.spec.ts-snapshots/`）；动态账户和状态栏区域在截图时被 mask，
+避免把实时余额/时间写进基线。
+
 ## 3. 数据流
 
 ```text

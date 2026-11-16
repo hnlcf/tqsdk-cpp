@@ -70,6 +70,19 @@ SYMBOL=DCE.v2701 \
 限价单并撤单，不使用市价单。脚本会先检查 `td.phase=open`，休市/午休直接
 拒绝执行，避免把柜台闭市错误当成交易失败。
 
+真实减仓需要显式执行，并会检查平今/平昨可用数量：
+
+```bash
+python3 scripts/ctp_close_position_probe.py \
+  --node-url http://127.0.0.1:18083 \
+  --symbol DCE.v2701 --side short \
+  --offset CLOSETODAY --volume 1 --yes
+```
+
+脚本只接受正数手数，使用盘口限价而不是市价；如果未成交会撤销遗留的 GFD
+订单，并重新读取 `/positions` 验证数量确实减少。`CLOSEYESTERDAY` 没有历史
+持仓时会直接拒绝，不会伪造减仓结果。
+
 ## 4. 市价/对价
 
 市价和对价可能成交并产生持仓，默认关闭：

@@ -55,6 +55,7 @@ IPC 组在 `config/ipc/<key>.toml`，gw 用 `[gateway].ipc`、node 用
 | `test_simnow_acceptance.py` | `simnow_acceptance.py` 的 hermetic smoke test |
 | `simnow_dual_acceptance.py` | 双 SimNow 账户进程级验收 |
 | `ctp_trade_matrix.sh` | CTP/SimNow OPEN/CLOSE/CLOSETODAY/CLOSEYESTERDAY 交易矩阵 |
+| `ctp_close_position_probe.py` | 显式减仓并验证持仓数量变化 |
 | `tq_td_simnow_acceptance.py` | TQ TD + SimNow 隔离进程验收 |
 | `multi_account_acceptance.py` | 双 Sim gw 多账户路由验收 |
 | `ctp_recovery_test.sh` | gateway/node 重启恢复与快照一致性 |
