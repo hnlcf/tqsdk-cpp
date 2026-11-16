@@ -96,9 +96,15 @@ ATM 行权价由后端 Black-Scholes 计算结果驱动，选中合约显示 Gre
 - `/metrics` 的 gw 进程快照（pid、uptime、auth、md 重连/错误）；
 - 常用 REST 端点速查。
 
-Playwright 还包含 `e2e/visual.spec.ts` 的运维页暗色视觉基线
-（`e2e/visual.spec.ts-snapshots/`）；动态账户和状态栏区域在截图时被 mask，
-避免把实时余额/时间写进基线。
+Playwright 包含四组暗色视觉基线：
+
+```text
+e2e/visual.spec.ts         运维页
+e2e/visual-views.spec.ts   交易终端 / 期货列表 / 期权链
+```
+
+基线位于对应的 `*-snapshots/` 目录；测试使用固定 API 数据和固定时钟，
+动态账户、状态栏、更新时间等区域在截图时 mask，避免把实时余额/时间写进基线。
 
 ## 3. 数据流
 

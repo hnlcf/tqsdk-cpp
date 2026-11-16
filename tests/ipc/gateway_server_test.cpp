@@ -10,6 +10,7 @@
 #include "tqsdk/ipc/ipc_client.h"
 #include "tqsdk/ipc/ipc_session.h"
 #include "tqsdk/ipc/remote_md_gateway.h"
+#include "tqsdk/ipc/remote_metrics_service.h"
 #include "tqsdk/ipc/remote_td_gateway.h"
 #include "tqsdk/ipc/tcp_channel.h"
 #include "tqsdk/ipc/uds_channel.h"
@@ -1171,6 +1172,70 @@ TEST(GatewayIpcServerTest, RemoteAuthServiceCachesGatewaySnapshot) {
     EXPECT_EQ(snapshot.expire_days, 7);
     EXPECT_EQ(remote.authorization_header(), "Bearer remote-token");
     EXPECT_EQ(remote.user_agent(), "remote-agent");
+
+    remote.stop();
+    client->stop();
+    server->close();
+    test::drive_for(io, std::chrono::milliseconds(50));
+    ::unlink(path.c_str());
+}
+
+// MetricsService 通过真实 IPC 控制面返回快照；node 侧 RemoteMetricsService
+// 第一次 refresh 后即可读取 process.pid/uptime，不需要任何行情/交易流量。
+TEST(GatewayIpcServerTest, RemoteMetricsServiceSnapshotsGatewayProcess) {
+    const std::string path = make_uds_path("remote-metrics");
+    asio::io_context  io;
+    auto              pair = make_uds_pair(io, path);
+
+    auto auth = std::make_shared<TqAuth>(TqAuth::Config{});
+    GatewayHost host(std::unique_ptr<MarketDataGateway>{},
+                     std::unique_ptr<TradingGateway>{},
+                     auth,
+                     io.get_executor());
+
+    auto gw_sess = std::make_unique<IpcSession>(
+        std::move(pair.srv),
+        io.get_executor(),
+        opt(IpcRole::Gateway, "gw-remote-metrics", FrameEncoding::MessagePack));
+    auto gw_start =
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await gw_sess->start(); });
+    auto node_sess = std::make_unique<IpcSession>(
+        std::move(pair.cli),
+        io.get_executor(),
+        opt(IpcRole::Node, "node-remote-metrics", FrameEncoding::MessagePack));
+    auto node_start =
+        test::spawn_joined(io, [&]() -> asio::awaitable<void> { co_await node_sess->start(); });
+    test::wait_all(io, std::chrono::seconds(2), gw_start, node_start);
+    gw_start.get();
+    node_start.get();
+
+    auto server = std::make_shared<GatewayIpcServer>(std::move(gw_sess),
+                                                     &host,
+                                                     io.get_executor(),
+                                                     io.get_executor(),
+                                                     GatewayIpcServer::Options{});
+    server->start();
+    auto client = std::make_shared<IpcClient>(std::move(node_sess), io.get_executor());
+    client->start();
+    RemoteMetricsService remote(client, io.get_executor());
+
+    bool refreshed = false;
+    auto task      = test::spawn_joined(io, [&]() -> asio::awaitable<void> {
+        auto result = co_await remote.refresh();
+        if (!result) {
+            throw std::runtime_error(result.error().detail);
+        }
+        refreshed = true;
+    });
+    test::wait_all(io, std::chrono::seconds(3), task);
+    task.get();
+    ASSERT_TRUE(refreshed);
+    const auto snapshot = remote.snapshot();
+    ASSERT_TRUE(snapshot.contains("process"));
+    EXPECT_GT(snapshot["process"]["pid"].get<std::int64_t>(), 0);
+    EXPECT_GE(snapshot["process"]["uptime_ms"].get<std::int64_t>(), 0);
+    EXPECT_FALSE(snapshot.contains("md"));
+    EXPECT_FALSE(snapshot.contains("td"));
 
     remote.stop();
     client->stop();

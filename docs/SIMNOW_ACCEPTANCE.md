@@ -83,6 +83,18 @@ python3 scripts/ctp_close_position_probe.py \
 订单，并重新读取 `/positions` 验证数量确实减少。`CLOSEYESTERDAY` 没有历史
 持仓时会直接拒绝，不会伪造减仓结果。
 
+部分成交、撤单竞态、资金和风控拒绝使用：
+
+```bash
+python3 scripts/ctp_stress_probe.py \
+  --node-url http://127.0.0.1:18083 \
+  --symbol DCE.v2701 \
+  --partial-fill --cancel-race --funds --risk --yes
+```
+
+该脚本通过可见盘口深度构造部分成交；其他订单使用远月限价，并在退出前
+撤单/确认终态。不要在 A soak 账户上执行。
+
 2026-11-16 实测：A 账户 `CZCE.MA701` 平昨 1 手，`volume_short` 60 -> 59，
 成交价为盘口限价；B 账户 `DCE.v2701` 平今 1 手，99 -> 98。CTP 的
 `YdPosition` 是静态昨仓，不能作为当前昨仓；本项目已改为
