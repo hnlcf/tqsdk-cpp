@@ -416,6 +416,11 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, default=120.0)
     parser.add_argument("--symbol", default="DCE.v2701")
     parser.add_argument("--orders", action="store_true", help="run reversible 1-lot write probes")
+    parser.add_argument(
+        "--order-accounts",
+        default="A,B",
+        help="comma-separated accounts used for write probes (default: A,B)",
+    )
     parser.add_argument("--yes", action="store_true", help="explicitly confirm SimNow write probes")
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--out-dir", type=Path, default=ROOT / "artifacts/simnow_dual")
@@ -466,8 +471,15 @@ def main() -> int:
             report[f"ws_{account}"] = asyncio.run(ws_snapshot(args.node_port, account))
 
         if args.orders:
+            requested = {
+                item.strip().upper() for item in args.order_accounts.split(",") if item.strip()
+            }
+            unknown = requested - {"A", "B"}
+            if unknown:
+                raise RuntimeError(f"unknown order account(s): {sorted(unknown)}")
+            report["order_accounts"] = sorted(requested)
             report["orders"] = [
-                order_probe(args.node_port, account, args.symbol) for account in ("A", "B")
+                order_probe(args.node_port, account, args.symbol) for account in sorted(requested)
             ]
             report["profile"] = "read-only+reversible-1-lot-write-probe"
             if not all(item.get("ok") for item in report["orders"]):

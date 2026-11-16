@@ -80,6 +80,16 @@ python3 scripts/simnow_dual_acceptance.py \
   --symbol DCE.v2701
 ```
 
+如果某个账户已有保证金占用、无法再开仓，可只对另一个账户做写探针：
+
+```bash
+python3 scripts/simnow_dual_acceptance.py \
+  --orders --yes --order-accounts B \
+  --symbol DCE.v2701
+```
+
+这样仍会验证 A/B 两个账户的可读性，以及 B 的订单不会出现在 A。
+
 固定约束：
 
 - 每个账户只下 1 手；
