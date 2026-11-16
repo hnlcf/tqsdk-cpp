@@ -192,6 +192,17 @@ int main(int argc, char** argv) {
 
     // 真实网关（进程生命周期内常驻，被所有连接共享）。
     auto md = make_real_md(md_cfg, cfg.engine.ctp, ex);
+    // 实盘 TQ OTG 要求认证账号的 grants 包含期货资金账号；SimNow 端点较宽松，
+    // 但真实柜台会在 WebSocket 登录后直接断开。必须在获取动态 TD URL 前完成
+    // update-grant-accounts。
+    if (cfg.engine.td.kind == TdKind::Tq && cfg.tq_auth.enabled &&
+        cfg.engine.td.tq.td_url.empty()) {
+        if (tq_auth->add_account(cfg.engine.td.tq.account_id)) {
+            SPDLOG_INFO("[gw] TqAuth account grant updated");
+        } else {
+            SPDLOG_WARN("[gw] TqAuth add_account failed: {}", tq_auth->last_error());
+        }
+    }
     auto td = make_real_td(cfg.engine.td, cfg.engine.ctp, tq_auth, ex);
 
     // 若交易网关是 Sim：按配置灌入合约规格与初始撮合价，使其可直接撮合。

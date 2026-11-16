@@ -168,6 +168,14 @@ account_key = ""           # 默认等于 account_id
 - `TqTdGateway` 当前由 gw 进程构造；node 仍通过 remote IPC 访问；
 - 2026-11-16 已用 `TqAuth`（快期账号）+ SimNow 期货账户完成真实连接验收：
   登录、账户/持仓/订单/成交截面、TQ 行情、限价单、撤单、错误单和进程重启恢复；
+- 真实期货公司还要求 `req_login.client_system_info`（CTP 穿透式监管采集）。
+  `TqTdGateway` 会动态调用 CTP 的 `CTP_GetSystemInfo`，成功时发送 base64
+  结果；采集返回非 0 时不会伪造或上传残缺信息，登录会被 TQ OTG 关闭；
+- 2026-11-16 对真实期货公司的实测：TqAuth 登录、account grant 和动态 URL
+  成功，但本机 `CTP_GetSystemInfo` 返回 `rc=448`（DMI/`/dev/mem`/硬件信息
+  不完整），TQ OTG 在收到不带 `client_system_info` 的 `req_login` 后直接断开。
+  因此真实账户登录需要一台能完成 CTP 穿透式采集的主机，而不是只需更换
+  broker_name；
 - TQ OTG 转发 CTP 的错误单时，可能返回
   `status=FINISHED + is_error=false + last_msg=CTP:报单字段有误`；
   `simnow_acceptance.py` 同时识别这种终态拒绝，避免把正常错误链路误判为失败；

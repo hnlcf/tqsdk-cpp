@@ -484,3 +484,20 @@ ctest --test-dir build-ui -R CtpQueryPipeline --output-on-failure
 真实交易周的只读持续验证、每日对账和报单边界见
 [SIMNOW_ACCEPTANCE.md](SIMNOW_ACCEPTANCE.md)。该验证必须跨真实结算日
 执行，不能用 SimTd 24h soak 替代。
+
+
+## 穿透式监管采集提示
+
+启动 gw 时如果看到：
+
+```text
+lshw: 未找到命令
+/sys/firmware/dmi/tables/smbios_entry_point: Permission denied
+Can't read memory from /dev/mem
+tailscale0: No such file or directory
+```
+
+这是 CTP 官方 SDK 的硬件/网卡采集输出，不是 tqsdk 的业务日志。真实期货公司
+通过 TQ OTG 登录时，CTP 采集结果必须完整；`CTP_GetSystemInfo` 返回非 0 时
+不应伪造 `client_system_info`。应使用能正常访问 DMI/硬件的受控主机运行 gw，
+不要把进程简单提升为 root 作为默认方案。

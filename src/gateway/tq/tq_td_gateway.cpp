@@ -4,7 +4,14 @@
 #include "tqsdk/util/machine_id.h"
 #include "tqsdk/util/spawn_logged.h"
 
+#include <openssl/evp.h>
 #include <openssl/ssl.h>
+
+#if defined(__linux__)
+    #include <dlfcn.h>
+#endif
+
+#include <array>
 
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
@@ -22,6 +29,56 @@ namespace {
 
 std::string enum_text(auto value) {
     return std::string(magic_enum::enum_name(value));
+}
+
+/// CTP 穿透式监管客户端信息。真实期货公司通过 TQ OTG 登录时，服务端要求
+/// req_login.client_system_info；SimNow 端点不强制。CTP 采集接口不在官方
+/// ThostFtdcTraderApi.h 中，而是由 libthosttraderapi_se.so 额外导出，因此这里
+/// 用 dlopen 动态调用，避免让只跑 TQ 的 tqsdk-node 链接 CTP。
+std::string ctp_client_system_info() {
+#if defined(__linux__)
+    constexpr const char* kSymbol = "_Z17CTP_GetSystemInfoPcRi";
+    using GetSystemInfoFn         = int (*)(char*, int&);
+
+    void* handle = ::dlopen("libthosttraderapi_se.so", RTLD_LAZY | RTLD_LOCAL);
+    bool  owned  = handle != nullptr;
+    if (handle == nullptr) {
+        handle = ::dlopen(nullptr, RTLD_LAZY);
+    }
+    if (handle == nullptr) {
+        return {};
+    }
+    auto* function = reinterpret_cast<GetSystemInfoFn>(::dlsym(handle, kSymbol));
+    if (function == nullptr) {
+        if (owned) {
+            ::dlclose(handle);
+        }
+        return {};
+    }
+
+    std::array<char, 4096> raw{};
+    int                    length = 0;
+    const int              rc     = function(raw.data(), length);
+    // Do not dlclose when owned: the CTP library may be shared with the CTP
+    // gateway and its data-collection state is not guaranteed to survive unload.
+    if (rc != 0 || length <= 0 || length > static_cast<int>(raw.size())) {
+        SPDLOG_WARN("[TqTd] CTP system info collection failed: rc={} len={}", rc, length);
+        return {};
+    }
+
+    std::string encoded(4 * ((length + 2) / 3) + 1, '\0');
+    const int   encoded_len = EVP_EncodeBlock(reinterpret_cast<unsigned char*>(encoded.data()),
+                                              reinterpret_cast<const unsigned char*>(raw.data()),
+                                              length);
+    if (encoded_len <= 0) {
+        return {};
+    }
+    encoded.resize(static_cast<std::size_t>(encoded_len));
+    SPDLOG_INFO("[TqTd] CTP system info collected: {} bytes", length);
+    return encoded;
+#else
+    return {};
+#endif
 }
 
 } // namespace
@@ -134,7 +191,17 @@ asio::awaitable<void> TqTdGateway::connect_loop() {
             co_await connect_once();
         } catch (const std::exception& e) {
             if (!stopped_.load(std::memory_order_acquire)) {
-                SPDLOG_WARN("[TqTd] connection ended: {}", e.what());
+                std::string close_reason;
+                int         close_code = 0;
+                if (ws_) {
+                    const auto reason = ws_->reason();
+                    close_code        = static_cast<int>(reason.code);
+                    close_reason      = reason.reason;
+                }
+                SPDLOG_WARN("[TqTd] connection ended: {} (ws_code={}, ws_reason={})",
+                            e.what(),
+                            close_code,
+                            close_reason);
             }
         }
         ws_.reset();
@@ -216,6 +283,9 @@ asio::awaitable<void> TqTdGateway::connect_once() {
     login.client_app_id = std::string(kClientAppId);
     if (auto mac = util::machine_mac_address(); !mac.empty()) {
         login.client_mac_address = std::move(mac);
+    }
+    if (auto system_info = ctp_client_system_info(); !system_info.empty()) {
+        login.client_system_info = std::move(system_info);
     }
     login.broker_id =
         opts_.broker_id.empty() ? std::nullopt : std::optional<std::string>{opts_.broker_id};

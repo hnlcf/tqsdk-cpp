@@ -137,7 +137,7 @@ target_link_libraries(tqsdk_core PUBLIC
 )
 
 # SQLiteCpp 只服务于 node 的 K 线缓存实现，不进入公共头文件/安装依赖。
-target_link_libraries(tqsdk_core PRIVATE SQLiteCpp)
+target_link_libraries(tqsdk_core PRIVATE SQLiteCpp ${CMAKE_DL_LIBS})
 
 # ---------- Python ctypes binding (C ABI) ----------
 # Keep the C++ BacktestEngine as the implementation and expose a small stable

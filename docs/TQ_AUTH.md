@@ -118,7 +118,9 @@ mode = "real"
 ```
 
 注意：登录 + token 刷新 + 合约目录 Bearer 下载、`TqTdGateway` 动态 TD URL 都已
-接入；`get_md_url` / `add_account` 也已作为公共能力保留。
+接入；`get_md_url` / `add_account` 也已作为公共能力保留。真实期货账户走 TQ TD
+时，gw 会在获取动态 TD URL 前调用 `add_account` 更新 grant；SimNow 端点对
+grant 较宽松，真实柜台则会校验。
 
 ## 6. 期货公司 TD URL 元数据
 
