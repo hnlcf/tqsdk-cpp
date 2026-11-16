@@ -40,92 +40,80 @@ if(TQSDK_BUILD_TESTS)
     find_package(GTest CONFIG REQUIRED)
 endif()
 
-# ---------- 核心动态库（不链接 CTP；node/backtest 只依赖本库） ----------
-add_library(tqsdk_core SHARED
-    src/api/tq_api.cpp
-    src/api/tq_api_order.cpp
+# ---------- 组件库 ----------
+# 源码按所有权分组，避免 gw 进程把 node/serve 实现编译进来，反之亦然。
+set(TQSDK_BASE_SOURCES
+    src/base/util/metrics.cpp
+    src/base/util/log.cpp
+    src/base/util/audit.cpp
+    src/base/util/machine_id.cpp
+    src/base/util/http_download.cpp
+    src/base/core_anchor.cpp
+)
+set(TQSDK_IPC_SOURCES
     src/ipc/uds_channel.cpp
     src/ipc/tcp_channel.cpp
     src/ipc/tls_channel.cpp
-    src/util/metrics.cpp
     src/ipc/ipc_session.cpp
     src/ipc/ipc_client.cpp
     src/ipc/remote_md_gateway.cpp
     src/ipc/remote_td_gateway.cpp
-    src/ipc/gateway_server.cpp
     src/ipc/gateway_service.cpp
     src/ipc/gateway_subscription_book.cpp
-    src/ipc/gateway_server_pumps.cpp
-    src/ipc/gateway_server_control.cpp
-    src/serve/http_server.cpp
-    src/serve/http_routes.cpp
-    src/serve/http_routes_task_risk.cpp
-    src/serve/http_routes_catalog.cpp
-    src/serve/http_routes_market.cpp
-    src/serve/http_routes_trading.cpp
-    src/serve/account_router.cpp
-    src/serve/snapshot_service.cpp
-    src/instrument/instrument_catalog.cpp
-    src/serve/ws_stream.cpp
-    src/serve/ws_entity_filter.cpp
-    src/serve/json_convert.cpp
-    src/config/tqapi_factory.cpp
-    src/data/diff_merge_engine.cpp
-    src/data/diff_merge_quotes.cpp
-    src/data/diff_merge_trade.cpp
-    src/data/diff_merge_positions.cpp
-    src/data/diff_merge_klines.cpp
-    src/data/kline_store.cpp
-    src/data/tick_store.cpp
-    src/data/continuous_table.cpp
-    src/data/data_downloader.cpp
-    src/option/option_analytics.cpp
-    src/multiaccount/multi_account_manager.cpp
-    src/backtest/backtest_engine.cpp
-    src/gateway/sim/sim_td_gateway.cpp
-    src/gateway/tq/tq_md_protocol.cpp
-    src/gateway/tq/tq_md_gateway.cpp
-    src/gateway/tq/tq_td_gateway.cpp
-    src/util/log.cpp
-    src/util/audit.cpp
-    src/util/machine_id.cpp
-    src/util/http_download.cpp
-    src/auth/tq_auth.cpp
-    src/auth/dynamic_endpoint.cpp
-    src/auth/remote_auth_service.cpp
     src/ipc/remote_metrics_service.cpp
+)
+set(TQSDK_ADAPTER_SOURCES
+    src/adapters/sim/sim_td_gateway.cpp
+    src/adapters/tq/tq_md_protocol.cpp
+    src/adapters/tq/tq_md_gateway.cpp
+    src/adapters/tq/tq_td_gateway.cpp
+)
+set(TQSDK_GATEWAY_SOURCES
     src/gateway/gateway_host.cpp
     src/gateway/metrics_service.cpp
     src/gateway/tq_auth_service.cpp
-    src/trading/holiday_calendar.cpp
-    src/trading/risk_manager.cpp
-    src/trading/order_tasks.cpp
-    src/trading/trading_status.cpp
-    # src/data/data_manager.cpp
-    # src/data/diff_merge_engine.cpp
-    # src/channel/channel.cpp
-    # src/gateway/tq_md_gateway.cpp
-    # src/gateway/tq_td_gateway.cpp
-    # src/gateway/sim_md_gateway.cpp
+    src/gateway/auth/tq_auth.cpp
+    src/gateway/auth/dynamic_endpoint.cpp
+    # 这些是 gw 侧连接服务；依赖 GatewayHost，归 gateway。
+    src/ipc/gateway_server.cpp
+    src/ipc/gateway_server_pumps.cpp
+    src/ipc/gateway_server_control.cpp
+)
+set(TQSDK_NODE_SOURCES
+    src/node/api/tq_api.cpp
+    src/node/api/tq_api_order.cpp
+    src/node/data/diff_merge_engine.cpp
+    src/node/data/diff_merge_quotes.cpp
+    src/node/data/diff_merge_trade.cpp
+    src/node/data/diff_merge_positions.cpp
+    src/node/data/diff_merge_klines.cpp
+    src/node/data/kline_store.cpp
+    src/node/data/tick_store.cpp
+    src/node/data/continuous_table.cpp
+    src/node/data/data_downloader.cpp
+    src/node/serve/http_server.cpp
+    src/node/serve/http_routes.cpp
+    src/node/serve/http_routes_task_risk.cpp
+    src/node/serve/http_routes_catalog.cpp
+    src/node/serve/http_routes_market.cpp
+    src/node/serve/http_routes_trading.cpp
+    src/node/serve/account_router.cpp
+    src/node/serve/snapshot_service.cpp
+    src/node/serve/ws_stream.cpp
+    src/node/serve/ws_entity_filter.cpp
+    src/node/serve/json_convert.cpp
+    src/node/instrument/instrument_catalog.cpp
+    src/node/option/option_analytics.cpp
+    src/node/multiaccount/multi_account_manager.cpp
+    src/node/auth/remote_auth_service.cpp
+    src/node/trading/holiday_calendar.cpp
+    src/node/trading/risk_manager.cpp
+    src/node/trading/order_tasks.cpp
+    src/node/trading/trading_status.cpp
+    src/backtest/backtest_engine.cpp
 )
 
-target_precompile_headers(tqsdk_core PRIVATE include/tqsdk/pch.h)
-
-# 保留 TRACE/DEBUG 级日志语句（运行时再按级别过滤）。
-# 未定义时 spdlog 默认 SPDLOG_LEVEL_INFO，会把 SPDLOG_TRACE/DEBUG 编译期剔除。
-target_compile_definitions(tqsdk_core PUBLIC SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_TRACE)
-
-target_include_directories(tqsdk_core PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/generated>
-    $<INSTALL_INTERFACE:include>
-)
-set_target_properties(tqsdk_core PROPERTIES
-    VERSION ${PROJECT_VERSION}
-    SOVERSION 0
-)
-
-target_link_libraries(tqsdk_core PUBLIC
+set(TQSDK_COMMON_LIBS
     Boost::asio
     Boost::beast
     OpenSSL::SSL
@@ -138,9 +126,54 @@ target_link_libraries(tqsdk_core PUBLIC
     CLI11::CLI11
 )
 
-# SQLiteCpp 只服务于 node 的 K 线缓存实现，不进入公共头文件/安装依赖。
-target_link_libraries(tqsdk_core PRIVATE SQLiteCpp ${CMAKE_DL_LIBS})
+function(tqsdk_component target)
+    target_include_directories(${target} PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/generated>
+        $<INSTALL_INTERFACE:include>)
+    target_compile_definitions(${target} PUBLIC SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_TRACE)
+    target_precompile_headers(${target} PRIVATE include/tqsdk/pch.h)
+    target_link_libraries(${target} PUBLIC ${TQSDK_COMMON_LIBS})
+    set_target_properties(${target} PROPERTIES
+        VERSION ${PROJECT_VERSION}
+        SOVERSION 0)
+endfunction()
 
+add_library(tqsdk_base SHARED ${TQSDK_BASE_SOURCES})
+tqsdk_component(tqsdk_base)
+
+add_library(tqsdk_ipc SHARED ${TQSDK_IPC_SOURCES})
+tqsdk_component(tqsdk_ipc)
+target_link_libraries(tqsdk_ipc PUBLIC tqsdk_base)
+
+add_library(tqsdk_adapters SHARED ${TQSDK_ADAPTER_SOURCES})
+tqsdk_component(tqsdk_adapters)
+target_link_libraries(tqsdk_adapters PUBLIC tqsdk_base tqsdk_ipc)
+
+add_library(tqsdk_gateway SHARED ${TQSDK_GATEWAY_SOURCES})
+tqsdk_component(tqsdk_gateway)
+target_link_libraries(tqsdk_gateway PUBLIC tqsdk_base tqsdk_ipc tqsdk_adapters)
+
+add_library(tqsdk_node SHARED ${TQSDK_NODE_SOURCES})
+tqsdk_component(tqsdk_node)
+target_link_libraries(tqsdk_node PUBLIC tqsdk_base tqsdk_ipc PRIVATE SQLiteCpp)
+
+# config 解析器编译两份：gw 版本不引用 node factory；node 版本保留本地
+# sim/tq 引擎构造。这样 tqsdk-gw 不再间接依赖 tqsdk_node。
+add_library(tqsdk_gateway_config SHARED src/config/tqapi_factory.cpp)
+tqsdk_component(tqsdk_gateway_config)
+target_compile_definitions(tqsdk_gateway_config PRIVATE TQSDK_GATEWAY_CONFIG_ONLY=1)
+target_link_libraries(tqsdk_gateway_config PUBLIC tqsdk_base tqsdk_ipc)
+
+add_library(tqsdk_node_config SHARED src/config/tqapi_factory.cpp)
+tqsdk_component(tqsdk_node_config)
+target_link_libraries(tqsdk_node_config PUBLIC tqsdk_base tqsdk_ipc tqsdk_adapters tqsdk_node)
+
+# 兼容目标：保留旧调用方/单测使用的 tqsdk_core 名称，但不再吞掉所有源文件。
+add_library(tqsdk_core SHARED src/base/core_anchor.cpp)
+tqsdk_component(tqsdk_core)
+target_link_libraries(tqsdk_core PUBLIC tqsdk_base tqsdk_ipc tqsdk_adapters tqsdk_gateway tqsdk_node
+                                         tqsdk_gateway_config tqsdk_node_config)
 # ---------- Python ctypes binding (C ABI) ----------
 # Keep the C++ BacktestEngine as the implementation and expose a small stable
 # C ABI. Python loads this library with ctypes, so no pybind11/CPython headers
@@ -151,7 +184,7 @@ if(TQSDK_BUILD_PYTHON_BINDING)
     target_include_directories(tqsdk_backtest PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include>)
-    target_link_libraries(tqsdk_backtest PRIVATE tqsdk_core)
+    target_link_libraries(tqsdk_backtest PRIVATE tqsdk_node tqsdk_base)
     set_target_properties(tqsdk_backtest PROPERTIES
         BUILD_RPATH "$ORIGIN"
         INSTALL_RPATH "$ORIGIN"
@@ -250,8 +283,7 @@ if(TQSDK_ENABLE_CTP)
     )
 
     # CTP 是 gw 进程的插件式运行时，单独成一个动态库。
-    # tqsdk-node / tqsdk_backtest 只链接 tqsdk_core，因此不会把 CTP SDK
-    # 或其静态初始化代码带入数据服务进程。
+    # CTP 运行时保持独立；node 不链接 tqsdk_ctp。
     add_library(tqsdk_ctp SHARED
         src/gateway/ctp/ctp_td_gateway.cpp
         src/gateway/ctp/ctp_td_orders.cpp
@@ -264,7 +296,7 @@ if(TQSDK_ENABLE_CTP)
     )
     target_precompile_headers(tqsdk_ctp PRIVATE include/tqsdk/pch.h)
     target_link_libraries(tqsdk_ctp
-        PUBLIC tqsdk_core
+        PUBLIC tqsdk_base tqsdk_ipc
         PRIVATE ctp_trader ctp_md
     )
     target_compile_definitions(tqsdk_ctp PUBLIC TQSDK_ENABLE_CTP=1)
@@ -286,13 +318,19 @@ if(TQSDK_BUILD_APPS)
     add_executable(tqsdk-gw apps/gw_main.cpp)
     # gw 是唯一需要 CTP 的进程；node 不链接 tqsdk_ctp。
     if(TQSDK_ENABLE_CTP)
-        target_link_libraries(tqsdk-gw PRIVATE tqsdk_core tqsdk_ctp)
+        target_link_libraries(tqsdk-gw PRIVATE tqsdk_adapters tqsdk_gateway tqsdk_gateway_config tqsdk_ctp)
     else()
-        target_link_libraries(tqsdk-gw PRIVATE tqsdk_core)
+        target_link_libraries(tqsdk-gw PRIVATE tqsdk_adapters tqsdk_gateway tqsdk_gateway_config)
     endif()
 
     add_executable(tqsdk-node apps/node_main.cpp)
-    target_link_libraries(tqsdk-node PRIVATE tqsdk_core)
+    target_link_libraries(tqsdk-node PRIVATE tqsdk_node tqsdk_node_config)
+
+    if(UNIX AND TQSDK_BUILD_TESTS)
+        add_test(NAME ComponentBoundary
+                 COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_component_boundaries.sh
+                         ${CMAKE_CURRENT_BINARY_DIR})
+    endif()
 endif()
 
 
@@ -452,10 +490,12 @@ endif()
 # ==========================================================
 # 安装规则
 # ==========================================================
-# 让安装后的 bin 能找到 ../lib 下的 libtqsdk_core.so，
-# 让 lib 下的 libtqsdk_core.so 能找到同目录的 CTP SDK 动态库。
+# 组件库都安装在 lib 下；可执行文件通过 ../lib 找到它们，
+# lib 下的组件库可找到同目录的 CTP SDK 动态库。
 if(UNIX)
-    set_target_properties(tqsdk_core PROPERTIES INSTALL_RPATH "$ORIGIN")
+    set_target_properties(tqsdk_core tqsdk_base tqsdk_ipc tqsdk_adapters tqsdk_gateway tqsdk_node
+                          tqsdk_gateway_config tqsdk_node_config
+                          PROPERTIES INSTALL_RPATH "$ORIGIN")
     if(TQSDK_ENABLE_CTP)
         set_target_properties(tqsdk_ctp PROPERTIES INSTALL_RPATH "$ORIGIN")
     endif()
@@ -469,7 +509,8 @@ if(TQSDK_BUILD_APPS)
             RUNTIME DESTINATION bin)
 endif()
 
-install(TARGETS tqsdk_core
+install(TARGETS tqsdk_core tqsdk_base tqsdk_ipc tqsdk_adapters tqsdk_gateway tqsdk_node
+        tqsdk_gateway_config tqsdk_node_config
         EXPORT tqsdkTargets
         ARCHIVE DESTINATION lib
         LIBRARY DESTINATION lib

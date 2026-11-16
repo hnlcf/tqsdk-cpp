@@ -89,7 +89,14 @@ TQSDK_RPMBUILD=/path/to/rpmbuild ./scripts/package_release.sh --formats rpm
 ```text
 /usr/bin/tqsdk-gw
 /usr/bin/tqsdk-node
-/usr/lib/libtqsdk_core.so*              # tqsdk-libs
+/usr/lib/libtqsdk_core.so*              # tqsdk-libs，兼容 umbrella
+/usr/lib/libtqsdk_base.so*              # tqsdk-libs，共享基础层
+/usr/lib/libtqsdk_ipc.so*               # tqsdk-libs，共享 IPC
+/usr/lib/libtqsdk_adapters.so*          # tqsdk-libs，sim/tq 适配器
+/usr/lib/libtqsdk_gateway.so*           # tqsdk-libs，gw host/services
+/usr/lib/libtqsdk_gateway_config.so*    # tqsdk-libs，gw 配置工厂
+/usr/lib/libtqsdk_node.so*              # tqsdk-libs，node 核心
+/usr/lib/libtqsdk_node_config.so*       # tqsdk-libs，node 配置工厂
 /usr/lib/libtqsdk_ctp.so*               # tqsdk-libs，仅 gw 使用的 CTP 网关
 /usr/lib/libtqsdk_backtest.so*          # tqsdk-libs
 /usr/lib/libthost*.so*                  # tqsdk-libs，CTP runtime

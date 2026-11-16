@@ -201,5 +201,5 @@ python3 scripts/tq_td_simnow_acceptance.py --orders --yes --symbol DCE.v2701
 - `MachineId` 覆盖本机 MAC 格式。
 
 ```text
-本地最终结果：CTest 402/402（2 项网络测试按环境跳过），Python 21/21。
+本地最终结果：CTest 403/403（2 项网络测试按环境跳过），Python 21/21。
 ```

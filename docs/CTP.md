@@ -41,8 +41,9 @@ cmake -S . -B build-ctp -G Ninja \
 cmake --build build-ctp -j
 ```
 
-CTP 源码现在编入独立的 **`libtqsdk_ctp.so`**。`tqsdk_core` 不包含 CTP
-符号，也不链接 `thost*.so`；只有 `tqsdk-gw` 链接 `libtqsdk_ctp.so`。
+CTP 源码现在编入独立的 **`libtqsdk_ctp.so`**。`tqsdk_core` 只是兼容
+umbrella，不包含 CTP 符号，也不链接 `thost*.so`；只有 `tqsdk-gw` 链接
+`libtqsdk_ctp.so`。
 因此 `tqsdk-node`、Python backtest 库和 Web 数据面不会加载 CTP SDK，也不会
 触发 CTP 的静态初始化代码。
 
@@ -59,6 +60,13 @@ cmake --build build-ctp --target package
 bin/tqsdk-gw
 bin/tqsdk-node
 lib/libtqsdk_core.so
+lib/libtqsdk_base.so
+lib/libtqsdk_ipc.so
+lib/libtqsdk_adapters.so
+lib/libtqsdk_gateway.so
+lib/libtqsdk_gateway_config.so
+lib/libtqsdk_node.so
+lib/libtqsdk_node_config.so
 lib/libtqsdk_ctp.so
 lib/libthosttraderapi_se.so
 lib/libthostmduserapi_se.so
@@ -68,9 +76,9 @@ share/tqsdk/config/{gw,node}.toml
 share/doc/tqsdk/...
 ```
 
-- `libtqsdk_core.so` 不依赖 `libthost*.so`；`libtqsdk_ctp.so` 才依赖它们；
+- 组件库不依赖 `libthost*.so`；只有 `libtqsdk_ctp.so` 依赖它们；
 - `libtqsdk_ctp.so` 的 `DT_NEEDED` 只记录 `libthost*.so` 文件名，不写构建机绝对路径；
-- 安装 RPATH：`libtqsdk_core.so`/`libtqsdk_ctp.so` 使用 `$ORIGIN`，可执行文件使用
+- 安装 RPATH：组件库/`libtqsdk_ctp.so` 使用 `$ORIGIN`，可执行文件使用
   `$ORIGIN/../lib`，解压即可运行；
 - CTP SDK 头文件一并安装到 `include/`，下游可继续使用 CTP 网关头文件。
 
@@ -265,7 +273,7 @@ CTP API 自带前置重连。网关在 `OnFrontDisconnected`：
   - 高优先级报单/成交任务优先于查询回调执行；
 - `tests/ipc/gateway_server_test.cpp::DuplicateCommandReusesCachedAck`
   - 同一 `<op>:<rid>` 发送两次，网关只调用一次交易网关，两次都回同一 ack；
-- `-DTQSDK_ENABLE_CTP=ON` 全量构建：`libtqsdk_core.so` + `libtqsdk_ctp.so` +
+- `-DTQSDK_ENABLE_CTP=ON` 全量构建：base/ipc/adapters/gateway/node 组件库 + `libtqsdk_ctp.so` +
   `tqsdk-gw`（只有 gw 链接 CTP；node/backtest 不链接）；
 - CTP 网关进程启动/停止 smoke：指向不可达前置，确认 `Init/Release`、
   event loop 退出正常；

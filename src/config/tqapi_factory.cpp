@@ -846,6 +846,7 @@ ipc::TlsOptions make_ipc_tls_options(const IpcConfig& ipc, bool gateway) {
     return options;
 }
 
+#if !defined(TQSDK_GATEWAY_CONFIG_ONLY)
 EngineConfig make_remote_engine_config(const IpcConfig& ipc, std::string account_id) {
     EngineConfig cfg;
     cfg.ipc      = ipc;
@@ -1002,6 +1003,8 @@ try_make_tqapi(asio::io_context&           ctx,
                std::shared_ptr<KlineStore> kline_store) noexcept {
     co_return co_await make_tqapi(ctx, cfg, std::move(core_ex), std::move(kline_store));
 }
+
+#endif
 
 config::ConfigResult<GatewayConfig> parse_gw_config(std::string_view toml_text) noexcept {
     toml::table      root;

@@ -55,11 +55,11 @@ KlineRegistry          klines
 ### DiffMergeEngine
 
 ```text
-src/data/diff_merge_engine.cpp     顶层路由
-src/data/diff_merge_quotes.cpp
-src/data/diff_merge_trade.cpp
-src/data/diff_merge_positions.cpp
-src/data/diff_merge_klines.cpp
+src/node/data/diff_merge_engine.cpp     顶层路由
+src/node/data/diff_merge_quotes.cpp
+src/node/data/diff_merge_trade.cpp
+src/node/data/diff_merge_positions.cpp
+src/node/data/diff_merge_klines.cpp
 ```
 
 职责：把 JSON diff 合并进强类型实体并设置字段 dirty 位。
@@ -67,7 +67,7 @@ src/data/diff_merge_klines.cpp
 
 ### KlineStore
 
-`include/tqsdk/data/kline_store.h`、`src/data/kline_store.cpp`
+`include/tqsdk/data/kline_store.h`、`src/node/data/kline_store.cpp`
 
 - SQLite 持久化；
 - 独立异步 writer；
@@ -150,7 +150,7 @@ gateway_subscription_book.h 连接级订阅引用账本
 command_ack_cache.h     Command 幂等缓存
 event_bus.h            多 node 扇出
 stream_seq.h            seq/replay
-auth/remote_auth_service.* node 侧 TqAuth 只读 IPC 代理
+node/auth/remote_auth_service.* node 侧 TqAuth 只读 IPC 代理
 gateway/gateway_host.*     顶层 GatewayHost(md/td + services)
 gateway/tq_auth_service.*  gw 侧 TqAuth worker 服务
 ```
@@ -158,7 +158,7 @@ gateway/tq_auth_service.*  gw 侧 TqAuth worker 服务
 `GatewaySubscriptionBook` 让 quote/K 线共享 symbol 引用计数，且显式 subscribe
 幂等；`CommandAckCache` 防止 ACK 超时重发导致重复报单。
 
-## 6. TqApi `src/api/`
+## 6. TqApi `src/node/api/`
 
 ```text
 tq_api.cpp         生命周期、md_loop/td_loop、wait_update、订阅、K线
@@ -231,7 +231,7 @@ apps/node_main.cpp     Remote 网关 + TqApi + serve + catalog/cache
 ## 11. Web 前端 `web/`
 
 ```text
-web/src/api/client.ts           REST/WS、重连、订阅
+web/src/node/api/client.ts           REST/WS、重连、订阅
 web/src/chart/                  K线、分时、指标
 web/src/components/             自选/下单/盘口/分笔/交易表/顶栏
 web/src/pages/                  期货列表、期权链
@@ -247,12 +247,12 @@ web/src/lib/                    localStorage、格式化
 |---|---|---|
 | domain | pch/types | gateway/serve/ipc |
 | channel | Asio | 业务模块 |
-| gateway | domain/channel | serve/UI |
+| gateway | base/adapters/ipc | node/serve/UI |
 | data | domain/channel | HTTP/UI |
-| ipc | gateway/protocol | UI |
-| tqapi | gateway/data/ipc | serve |
-| serve | tqapi/data | UI |
-| web | 仅 REST/WS | tqsdk_core |
+| ipc | base/protocol | UI |
+| node | base/adapters/ipc/data | gateway host/UI |
+| serve | node/data | UI |
+| web | 仅 REST/WS | C++ 组件库 |
 
 ## 13. 测试对应
 

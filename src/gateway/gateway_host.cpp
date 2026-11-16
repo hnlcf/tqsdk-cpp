@@ -1,6 +1,6 @@
 #include "tqsdk/gateway/gateway_host.h"
 
-#include "tqsdk/auth/tq_auth.h"
+#include "tqsdk/gateway/auth/tq_auth.h"
 #include "tqsdk/gateway/metrics_service.h"
 #include "tqsdk/gateway/tq_auth_service.h"
 

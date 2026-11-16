@@ -11,6 +11,7 @@
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 进程拓扑、分层、数据所有权、线程模型 |
 | [MODULES.md](MODULES.md) | 模块职责、关键文件和依赖方向 |
+| [../src/README.md](../src/README.md) | 源码所有权、组件库和依赖方向 |
 | [FLOWS.md](FLOWS.md) | 行情/交易/订阅/重连信息流 |
 | [STATE_MACHINES.md](STATE_MACHINES.md) | 进程、连接、订单、交易日状态机 |
 | [PROTOCOLS.md](PROTOCOLS.md) | IPC 帧、REST、WebSocket 协议 |

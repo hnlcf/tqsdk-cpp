@@ -91,7 +91,7 @@ GET /kline/KQ.m@DCE.jm/86400000000000?adjust=back    # 后复权
 
 ```text
 include/tqsdk/data/continuous_table.h
-src/data/continuous_table.cpp
+src/node/data/continuous_table.cpp
 tests/data/continuous_table_test.cpp
 ```
 

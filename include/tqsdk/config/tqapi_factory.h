@@ -2,7 +2,7 @@
 
 #include "tqsdk/pch.h"
 
-#include "tqsdk/auth/remote_auth_service.h"
+#include "tqsdk/node/auth/remote_auth_service.h"
 #include "tqsdk/config/config_error.h"
 #include "tqsdk/config/model.h"
 #include "tqsdk/gateway/gateway_error.h"

@@ -1,6 +1,6 @@
-#include "tqsdk/auth/dynamic_endpoint.h"
+#include "tqsdk/gateway/auth/dynamic_endpoint.h"
 
-#include "tqsdk/auth/tq_auth.h"
+#include "tqsdk/gateway/auth/tq_auth.h"
 
 #include <charconv>
 

@@ -1,6 +1,6 @@
 #include "tqsdk/pch.h"
 
-#include "tqsdk/auth/dynamic_endpoint.h"
+#include "tqsdk/gateway/auth/dynamic_endpoint.h"
 
 #include <gtest/gtest.h>
 

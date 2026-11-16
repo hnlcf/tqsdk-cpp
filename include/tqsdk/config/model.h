@@ -2,7 +2,7 @@
 
 #include "tqsdk/pch.h"
 
-#include "tqsdk/auth/tq_auth.h"
+#include "tqsdk/gateway/auth/tq_auth.h"
 #include "tqsdk/constants.h"
 #include "tqsdk/data/continuous_table.h"
 #include "tqsdk/data/kline_store.h"

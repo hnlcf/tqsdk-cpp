@@ -1,7 +1,7 @@
 #include "tqsdk/pch.h"
 
-#include "tqsdk/auth/remote_auth_service.h"
-#include "tqsdk/auth/tq_auth.h"
+#include "tqsdk/node/auth/remote_auth_service.h"
+#include "tqsdk/gateway/auth/tq_auth.h"
 #include "tqsdk/gateway/gateway_host.h"
 #include "tqsdk/gateway/market_data_gateway.h"
 #include "tqsdk/gateway/sim/sim_td_gateway.h"

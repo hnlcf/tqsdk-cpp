@@ -1,4 +1,4 @@
-#include "tqsdk/auth/tq_auth.h"
+#include "tqsdk/gateway/auth/tq_auth.h"
 
 #include "tqsdk/util/http_download.h"
 

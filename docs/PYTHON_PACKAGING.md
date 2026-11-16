@@ -88,7 +88,7 @@ tqsdk-py / Python wheel
 
 C++ / 系统包（CMake、DEB、RPM、TGZ）
   ├── tqsdk-backtest          libtqsdk_backtest.so
-  ├── tqsdk-core              libtqsdk_core.so
+  ├── tqsdk-core              libtqsdk_node.so / libtqsdk_base.so
   └── tqsdk-gw / tqsdk-node
 ```
 
@@ -135,7 +135,7 @@ uv pip install dist/tqsdk_py-0.1.0-py3-none-any.whl
 
 如果希望**一个平台 wheel 同时带 native 回测库**，应单独做平台 wheel：
 
-- 把 `libtqsdk_backtest.so` 和 `libtqsdk_core.so` 放入
+- 把 `libtqsdk_backtest.so` 和 `libtqsdk_node.so / libtqsdk_base.so` 放入
   `python/tqsdk_py/lib/`；
 - wheel tag 不能用 `py3-none-any`，必须按平台/ABI 构建；
 - `find_library()` 增加 package-local `lib/` 搜索；

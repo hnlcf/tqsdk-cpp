@@ -1,4 +1,4 @@
-#include "tqsdk/auth/remote_auth_service.h"
+#include "tqsdk/node/auth/remote_auth_service.h"
 
 #include "tqsdk/util/spawn_logged.h"
 

@@ -152,7 +152,7 @@ JSON 形如：
 C++ 的对应实现在：
 
 ```text
-src/auth/tq_auth.cpp  TqAuth::get_td_url()
+src/gateway/auth/tq_auth.cpp  TqAuth::get_td_url()
 include/tqsdk/constants.h  kTqBrokerUrlPrefix
 ```
 

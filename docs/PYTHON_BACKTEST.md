@@ -35,7 +35,7 @@ cmake --build build --target tqsdk_backtest
 build/libtqsdk_backtest.so
 ```
 
-`tqsdk_backtest` 会自动链接 `libtqsdk_core.so`，构建目录的 RPATH 已设为 `$ORIGIN`。
+`tqsdk_backtest` 会自动链接 `libtqsdk_node.so` / `libtqsdk_base.so` 等组件库，构建目录的 RPATH 已设为 `$ORIGIN`。
 
 安装包中会安装：
 

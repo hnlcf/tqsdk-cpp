@@ -200,3 +200,25 @@ CTP SPI 回调线程只做 **TaskQueue 入队**，不直接执行 Asio/DataManag
 - [STATE_MACHINES.md](STATE_MACHINES.md)
 - [PROTOCOLS.md](PROTOCOLS.md)
 - [OPERATIONS.md](OPERATIONS.md)
+
+## Component ownership and libraries
+
+Source ownership is defined in `src/README.md`. The build now exposes:
+
+```text
+tqsdk_base       shared domain/util/channel primitives
+tqsdk_ipc        shared IPC transport/session/client and remote gateways
+tqsdk_adapters   sim/tq gateway adapters shared by gw and node local modes
+tqsdk_gateway    GatewayHost, services and TqAuth; never links node
+tqsdk_node       TqApi/data/serve/catalog/option/task/risk
+tqsdk_gateway_config  gateway-only config parsing/factory
+tqsdk_node_config     node config + in-process engine factory
+tqsdk_backtest   BacktestEngine and C ABI
+tqsdk_core       compatibility umbrella only
+```
+
+`tqsdk-gw` links `tqsdk_gateway`, `tqsdk_adapters` and the gateway config
+library. `tqsdk-node` links `tqsdk_node`, `tqsdk_adapters` and the node config
+library. The component targets are shared libraries; `tqsdk_core` is only a
+compatibility umbrella and is not required by either app. The old `tqsdk_core` target is retained for downstream compatibility
+and unit tests, but is not the preferred integration target for new code.

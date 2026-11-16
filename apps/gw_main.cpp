@@ -1,7 +1,7 @@
 #include "tqsdk/pch.h"
 
-#include "tqsdk/auth/dynamic_endpoint.h"
-#include "tqsdk/auth/tq_auth.h"
+#include "tqsdk/gateway/auth/dynamic_endpoint.h"
+#include "tqsdk/gateway/auth/tq_auth.h"
 #include "tqsdk/config/tqapi_factory.h"
 #include "tqsdk/gateway/gateway_host.h"
 #include "tqsdk/gateway/sim/sim_td_gateway.h"
