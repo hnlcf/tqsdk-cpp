@@ -49,6 +49,9 @@ gw)
     ;;
 all)
     start_gw
+    # Give the local gw one event-loop turn to bind the IPC endpoint before
+    # node starts; node exits on connection refusal by design.
+    sleep 2
     start_node
     start_nginx
     wait "$NGINX_PID"
