@@ -1,9 +1,9 @@
 #pragma once
 
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/gateway/trading_gateway.h" // InsertOrderReq / CancelOrderReq / CommandAck
-#include "codec.h"                         // 序列化抽象（JSON / MessagePack ...）
+#include "tqsdk/base/gateway/trading_gateway.h" // InsertOrderReq / CancelOrderReq / CommandAck
+#include "codec.h"                              // 序列化抽象（JSON / MessagePack ...）
 #include "frame.h"
 
 namespace tqsdk {

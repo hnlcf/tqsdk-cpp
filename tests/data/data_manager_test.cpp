@@ -1,6 +1,6 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/data/data_manager.h"
+#include "tqsdk/node/data/data_manager.h"
 
 #include "support/test_helpers.h"
 

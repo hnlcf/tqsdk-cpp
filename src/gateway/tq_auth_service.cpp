@@ -1,7 +1,7 @@
 #include "tqsdk/gateway/tq_auth_service.h"
 
+#include "tqsdk/base/util/metrics.h"
 #include "tqsdk/gateway/auth/tq_auth.h"
-#include "tqsdk/util/metrics.h"
 
 namespace tqsdk {
 

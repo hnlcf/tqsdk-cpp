@@ -1,8 +1,8 @@
 #pragma once
 
+#include "tqsdk/base/gateway/market_data_gateway.h"
 #include "tqsdk/gateway/ctp/ctp_config.h"
 #include "tqsdk/gateway/ctp/ctp_spi_impl.h"
-#include "tqsdk/gateway/market_data_gateway.h"
 
 #include <boost/asio/steady_timer.hpp>
 

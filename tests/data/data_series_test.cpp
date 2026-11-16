@@ -1,8 +1,8 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/data/data_downloader.h"
-#include "tqsdk/data/data_series.h"
-#include "tqsdk/data/tick_series.h"
+#include "tqsdk/node/data/data_downloader.h"
+#include "tqsdk/node/data/data_series.h"
+#include "tqsdk/node/data/tick_series.h"
 
 #include <gtest/gtest.h>
 

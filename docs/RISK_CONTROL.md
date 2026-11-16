@@ -20,7 +20,7 @@ REST /order
 ## 2. 规则接口
 
 ```cpp
-#include "tqsdk/trading/risk_manager.h"
+#include "tqsdk/node/trading/risk_manager.h"
 
 class RiskRule {
 public:

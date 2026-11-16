@@ -90,7 +90,7 @@ GET /kline/KQ.m@DCE.jm/86400000000000?adjust=back    # 后复权
 实现和单元测试：
 
 ```text
-include/tqsdk/data/continuous_table.h
+include/tqsdk/node/data/continuous_table.h
 src/node/data/continuous_table.cpp
 tests/data/continuous_table_test.cpp
 ```

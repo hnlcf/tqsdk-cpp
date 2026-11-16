@@ -1,7 +1,7 @@
 # 配置模型
 
 配置模型集中定义在 `include/tqsdk/config/model.h`，加载器在
-`include/tqsdk/config/tqapi_factory.h`。不再保留旧的 `TqApiConfig`、`GwConfig`
+`include/tqsdk/config/parse.h`、`include/tqsdk/node/config/node_engine_factory.h`。不再保留旧的 `TqApiConfig`、`GwConfig`
 三套重复结构，也不再兼容旧 `[listen]`、node `[md]/[td] remote` 或
 `gw_host/gw_port` 配置。
 

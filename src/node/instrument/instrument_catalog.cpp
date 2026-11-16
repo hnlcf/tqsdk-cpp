@@ -1,9 +1,9 @@
-#include "tqsdk/instrument/instrument_catalog.h"
+#include "tqsdk/node/instrument/instrument_catalog.h"
 
-#include "tqsdk/auth/auth_token_source.h"
+#include "tqsdk/base/auth/auth_token_source.h"
 
-#include "tqsdk/util/http_download.h"
-#include "tqsdk/util/json_value.h"
+#include "tqsdk/base/util/http_download.h"
+#include "tqsdk/base/util/json_value.h"
 
 #include <fstream>
 

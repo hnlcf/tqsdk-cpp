@@ -144,15 +144,16 @@ Tq 行情  /  CTP TD  /  Sim TD
 
 ```text
 include/tqsdk/
-  channel/        Asio 异步 Channel
-  domain/         Quote/Order/Trade/Position/Account/Kline
-  data/           DataManager、DiffMerge、KlineStore
-  gateway/        MarketDataGateway / TradingGateway 及 Tq/CTP/Sim/Mock
-  ipc/            IPC frame、session/client/server、Remote 网关
-  serve/          Router、HTTP、WebSocket、快照投影
-  trading/        TradingCalendar、HolidayCalendar、订单归一化
-  instrument/     合约目录
-  config/         TOML/环境配置
+  base/           共享 domain/channel/util/types/constants、gateway 抽象
+  ipc/            共享 IPC frame/session/client、TLS、Remote 网关
+  adapters/       sim/tq/mock 适配器（gw + node 本地模式共享）
+  gateway/        gw 专用 GatewayHost、服务、TqAuth、CTP
+  node/           node/backtest：TqApi、data、serve、catalog、option、trading
+  config/         共享 TOML 解析
+  node/config/    node engine factory（属于 node）
+  backtest/       回测引擎和 C ABI
+  tqapi.h         node API 的公共 facade
+  version.h.in    版本生成模板
 src/              对应实现
 apps/             gw_main、node_main
 web/              TQSDK Board：SolidJS + pnpm + Lightweight Charts

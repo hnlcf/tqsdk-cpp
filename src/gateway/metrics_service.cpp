@@ -1,8 +1,8 @@
 #include "tqsdk/gateway/metrics_service.h"
 
-#include "tqsdk/gateway/market_data_gateway.h"
-#include "tqsdk/gateway/trading_gateway.h"
-#include "tqsdk/util/metrics.h"
+#include "tqsdk/base/gateway/market_data_gateway.h"
+#include "tqsdk/base/gateway/trading_gateway.h"
+#include "tqsdk/base/util/metrics.h"
 
 #include <unistd.h>
 

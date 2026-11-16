@@ -1,9 +1,9 @@
 #pragma once
 
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/gateway/market_data_gateway.h"
-#include "tqsdk/gateway/trading_gateway.h"
+#include "tqsdk/base/gateway/market_data_gateway.h"
+#include "tqsdk/base/gateway/trading_gateway.h"
 #include "tqsdk/ipc/gateway_service.h"
 
 namespace tqsdk {

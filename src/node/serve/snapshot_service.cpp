@@ -1,7 +1,7 @@
-#include "tqsdk/serve/snapshot_service.h"
+#include "tqsdk/node/serve/snapshot_service.h"
 
-#include "tqsdk/serve/json_convert.h"
-#include "tqsdk/tqapi.h"
+#include "tqsdk/node/api/tqapi.h"
+#include "tqsdk/node/serve/json_convert.h"
 
 namespace tqsdk::serve {
 

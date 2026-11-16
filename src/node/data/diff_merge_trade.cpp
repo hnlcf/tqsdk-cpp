@@ -1,7 +1,7 @@
-#include "tqsdk/data/diff_merge_engine.h"
-#include "tqsdk/data/field_table.h"
-#include "tqsdk/domain/enum_util.h"
-#include "tqsdk/types.h"
+#include "tqsdk/base/domain/enum_util.h"
+#include "tqsdk/base/types.h"
+#include "tqsdk/node/data/diff_merge_engine.h"
+#include "tqsdk/node/data/field_table.h"
 
 namespace tqsdk {
 

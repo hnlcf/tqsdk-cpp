@@ -1,6 +1,6 @@
-#include "tqsdk/tqapi.h"
+#include "tqsdk/node/api/tqapi.h"
 
-#include "tqsdk/trading/order_normalizer.h"
+#include "tqsdk/node/trading/order_normalizer.h"
 
 namespace tqsdk {
 

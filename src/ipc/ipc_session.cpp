@@ -1,7 +1,7 @@
 #include "tqsdk/ipc/ipc_session.h"
 
-#include "tqsdk/types.h"
-#include "tqsdk/util/spawn_logged.h"
+#include "tqsdk/base/types.h"
+#include "tqsdk/base/util/spawn_logged.h"
 
 namespace tqsdk {
 namespace ipc {

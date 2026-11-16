@@ -1,9 +1,9 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/data/tick_store.h"
-#include "tqsdk/gateway/mock/mock_md_gateway.h"
-#include "tqsdk/gateway/mock/mock_td_gateway.h"
-#include "tqsdk/serve/http_server.h"
+#include "tqsdk/adapters/mock/mock_md_gateway.h"
+#include "tqsdk/adapters/mock/mock_td_gateway.h"
+#include "tqsdk/node/data/tick_store.h"
+#include "tqsdk/node/serve/http_server.h"
 
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>

@@ -1,9 +1,9 @@
 #pragma once
 
-#include "tqsdk/auth/auth_error.h"
-#include "tqsdk/auth/auth_token_source.h"
-#include "tqsdk/constants.h"
-#include "tqsdk/pch.h"
+#include "tqsdk/base/auth/auth_error.h"
+#include "tqsdk/base/auth/auth_token_source.h"
+#include "tqsdk/base/constants.h"
+#include "tqsdk/base/pch.h"
 
 #include <mutex>
 

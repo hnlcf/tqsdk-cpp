@@ -153,7 +153,7 @@ C++ 的对应实现在：
 
 ```text
 src/gateway/auth/tq_auth.cpp  TqAuth::get_td_url()
-include/tqsdk/constants.h  kTqBrokerUrlPrefix
+include/tqsdk/base/constants.h  kTqBrokerUrlPrefix
 ```
 
 ### 6.1 broker_name

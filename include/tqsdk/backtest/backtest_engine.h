@@ -1,8 +1,8 @@
 #pragma once
 
-#include "tqsdk/domain/tick.h"
-#include "tqsdk/pch.h"
-#include "tqsdk/types.h"
+#include "tqsdk/base/domain/tick.h"
+#include "tqsdk/base/pch.h"
+#include "tqsdk/base/types.h"
 
 namespace tqsdk {
 

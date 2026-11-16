@@ -1,6 +1,6 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/gateway/tq/tq_md_gateway.h"
+#include "tqsdk/adapters/tq/tq_md_gateway.h"
 
 #include <boost/beast/ssl.hpp>
 #include <boost/beast/websocket.hpp>

@@ -1,9 +1,9 @@
 #pragma once
 
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/channel/channel.h"
-#include "tqsdk/util/spawn_logged.h"
+#include "tqsdk/base/channel/channel.h"
+#include "tqsdk/base/util/spawn_logged.h"
 
 #include <boost/asio/experimental/awaitable_operators.hpp>
 

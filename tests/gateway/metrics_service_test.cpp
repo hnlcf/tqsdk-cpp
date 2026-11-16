@@ -1,6 +1,6 @@
 #include "tqsdk/gateway/metrics_service.h"
 
-#include "tqsdk/util/metrics.h"
+#include "tqsdk/base/util/metrics.h"
 
 #include <gtest/gtest.h>
 

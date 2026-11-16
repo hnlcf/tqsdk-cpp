@@ -11,9 +11,9 @@ md diff -> DiffMergeEngine -> Quote
                                └─ DataSeries<Tick>
 ```
 
-- `include/tqsdk/domain/tick.h`：Tick 字段与 Quote 的稳定映射；
-- `include/tqsdk/data/data_series.h`：固定容量窗口；
-- `include/tqsdk/data/tick_series.h`：按合约去重后的 tick 窗口；
+- `include/tqsdk/base/domain/tick.h`：Tick 字段与 Quote 的稳定映射；
+- `include/tqsdk/node/data/data_series.h`：固定容量窗口；
+- `include/tqsdk/node/data/tick_series.h`：按合约去重后的 tick 窗口；
 - `DataManager::ticks`：独立 registry，不参与交易对账清空。
 
 ## 2. TqApi

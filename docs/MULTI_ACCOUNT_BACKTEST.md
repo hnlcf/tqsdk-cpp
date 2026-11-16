@@ -2,7 +2,7 @@
 
 ## 1. MultiAccountManager
 
-`include/tqsdk/multiaccount/multi_account_manager.h` 用“每账户独立 TqApi”的方式
+`include/tqsdk/node/multiaccount/multi_account_manager.h` 用“每账户独立 TqApi”的方式
 保证账户隔离：
 
 ```cpp

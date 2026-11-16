@@ -1,9 +1,9 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/gateway/sim/sim_td_gateway.h"
-#include "tqsdk/tqapi.h"
-#include "tqsdk/trading/order_tasks.h"
-#include "tqsdk/trading/risk_manager.h"
+#include "tqsdk/adapters/sim/sim_td_gateway.h"
+#include "tqsdk/node/api/tqapi.h"
+#include "tqsdk/node/trading/order_tasks.h"
+#include "tqsdk/node/trading/risk_manager.h"
 
 #include "support/test_helpers.h"
 

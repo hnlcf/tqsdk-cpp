@@ -1,4 +1,4 @@
-#include "tqsdk/data/tick_store.h"
+#include "tqsdk/node/data/tick_store.h"
 
 #include <SQLiteCpp/SQLiteCpp.h>
 

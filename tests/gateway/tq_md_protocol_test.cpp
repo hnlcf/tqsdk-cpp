@@ -1,6 +1,6 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/gateway/tq/tq_md_protocol.h"
+#include "tqsdk/adapters/tq/tq_md_protocol.h"
 
 using namespace tqsdk;
 using json = nlohmann::json;

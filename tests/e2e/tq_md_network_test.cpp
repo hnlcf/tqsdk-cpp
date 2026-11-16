@@ -1,7 +1,7 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/gateway/tq/tq_md_gateway.h"
-#include "tqsdk/tqapi.h"
+#include "tqsdk/adapters/tq/tq_md_gateway.h"
+#include "tqsdk/node/api/tqapi.h"
 
 #include "support/test_helpers.h"
 

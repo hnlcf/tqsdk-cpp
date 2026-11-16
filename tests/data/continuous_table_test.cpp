@@ -1,6 +1,6 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/data/continuous_table.h"
+#include "tqsdk/node/data/continuous_table.h"
 
 #include <gtest/gtest.h>
 

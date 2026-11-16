@@ -1,6 +1,6 @@
 #pragma once
 
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
 namespace tqsdk::config {
 

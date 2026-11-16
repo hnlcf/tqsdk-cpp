@@ -64,9 +64,8 @@ lib/libtqsdk_base.so
 lib/libtqsdk_ipc.so
 lib/libtqsdk_adapters.so
 lib/libtqsdk_gateway.so
-lib/libtqsdk_gateway_config.so
 lib/libtqsdk_node.so
-lib/libtqsdk_node_config.so
+lib/libtqsdk_config.so
 lib/libtqsdk_ctp.so
 lib/libthosttraderapi_se.so
 lib/libthostmduserapi_se.so

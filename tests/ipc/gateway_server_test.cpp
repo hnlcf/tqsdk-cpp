@@ -1,10 +1,9 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/node/auth/remote_auth_service.h"
+#include "tqsdk/adapters/sim/sim_td_gateway.h"
+#include "tqsdk/base/gateway/market_data_gateway.h"
 #include "tqsdk/gateway/auth/tq_auth.h"
 #include "tqsdk/gateway/gateway_host.h"
-#include "tqsdk/gateway/market_data_gateway.h"
-#include "tqsdk/gateway/sim/sim_td_gateway.h"
 #include "tqsdk/gateway/tq_auth_service.h"
 #include "tqsdk/ipc/gateway_server.h"
 #include "tqsdk/ipc/ipc_client.h"
@@ -14,6 +13,7 @@
 #include "tqsdk/ipc/remote_td_gateway.h"
 #include "tqsdk/ipc/tcp_channel.h"
 #include "tqsdk/ipc/uds_channel.h"
+#include "tqsdk/node/auth/remote_auth_service.h"
 
 #include "support/test_helpers.h"
 
@@ -1187,7 +1187,7 @@ TEST(GatewayIpcServerTest, RemoteMetricsServiceSnapshotsGatewayProcess) {
     asio::io_context  io;
     auto              pair = make_uds_pair(io, path);
 
-    auto auth = std::make_shared<TqAuth>(TqAuth::Config{});
+    auto        auth = std::make_shared<TqAuth>(TqAuth::Config{});
     GatewayHost host(std::unique_ptr<MarketDataGateway>{},
                      std::unique_ptr<TradingGateway>{},
                      auth,

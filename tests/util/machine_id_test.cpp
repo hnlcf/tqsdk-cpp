@@ -1,6 +1,6 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/util/machine_id.h"
+#include "tqsdk/base/util/machine_id.h"
 
 #include <gtest/gtest.h>
 

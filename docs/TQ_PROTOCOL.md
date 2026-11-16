@@ -36,7 +36,7 @@ tqsdk/tradeable/otg/tqaccount.py
 C++ 定义在：
 
 ```text
-include/tqsdk/gateway/tq/tq_protocol.h
+include/tqsdk/adapters/tq/tq_protocol.h
 ```
 
 ### 客户端 -> 服务端

@@ -1,7 +1,7 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/trading/order_normalizer.h"
-#include "tqsdk/trading/risk_manager.h"
+#include "tqsdk/node/trading/order_normalizer.h"
+#include "tqsdk/node/trading/risk_manager.h"
 
 #include <gtest/gtest.h>
 

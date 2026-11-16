@@ -1,6 +1,6 @@
 #include "tqsdk/ipc/gateway_server.h"
 
-#include "tqsdk/util/spawn_logged.h"
+#include "tqsdk/base/util/spawn_logged.h"
 
 #include <boost/asio/experimental/awaitable_operators.hpp>
 

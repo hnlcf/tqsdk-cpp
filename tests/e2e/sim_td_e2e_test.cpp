@@ -1,7 +1,7 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/gateway/sim/sim_td_gateway.h"
-#include "tqsdk/tqapi.h"
+#include "tqsdk/adapters/sim/sim_td_gateway.h"
+#include "tqsdk/node/api/tqapi.h"
 
 #include "support/test_helpers.h"
 

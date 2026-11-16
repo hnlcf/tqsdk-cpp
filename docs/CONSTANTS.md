@@ -4,7 +4,7 @@
 
 - 运行期可调参数放 TOML/env，不放头文件；
 - 代码内共享的默认值、容量、协议上限集中到
-  `include/tqsdk/constants.h`；
+  `include/tqsdk/base/constants.h`；
 - 常量使用 `inline constexpr`，避免 ODR 和重复定义；
 - 新增默认值先判断是否有跨模块共享价值，再决定是否进入 constants。
 
@@ -28,7 +28,7 @@
 ## 3. 使用示例
 
 ```cpp
-#include "tqsdk/constants.h"
+#include "tqsdk/base/constants.h"
 
 TickSeries series("SHFE.rb2701", tqsdk::constants::kDefaultTickCapacity);
 ```

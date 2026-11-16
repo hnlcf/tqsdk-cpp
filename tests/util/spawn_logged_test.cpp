@@ -1,6 +1,6 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/util/spawn_logged.h"
+#include "tqsdk/base/util/spawn_logged.h"
 
 #include "support/test_helpers.h"
 

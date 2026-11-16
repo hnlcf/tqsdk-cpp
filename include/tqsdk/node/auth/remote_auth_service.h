@@ -1,8 +1,8 @@
 #pragma once
 
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/auth/auth_token_source.h"
+#include "tqsdk/base/auth/auth_token_source.h"
 #include "tqsdk/ipc/ipc_client.h"
 
 namespace tqsdk {

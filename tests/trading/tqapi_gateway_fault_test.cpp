@@ -1,6 +1,6 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/tqapi.h"
+#include "tqsdk/node/api/tqapi.h"
 
 namespace asio = boost::asio;
 

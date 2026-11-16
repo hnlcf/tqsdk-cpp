@@ -1,6 +1,6 @@
 #include "tqsdk/node/auth/remote_auth_service.h"
 
-#include "tqsdk/util/spawn_logged.h"
+#include "tqsdk/base/util/spawn_logged.h"
 
 namespace tqsdk {
 namespace auth {

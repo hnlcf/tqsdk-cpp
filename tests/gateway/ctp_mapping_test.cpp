@@ -1,8 +1,8 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
 #include "tqsdk/gateway/ctp/ctp_convert.h"
 #include "tqsdk/gateway/ctp/ctp_task_queue.h"
-#include "tqsdk/trading/order_normalizer.h"
+#include "tqsdk/node/trading/order_normalizer.h"
 
 #include "support/test_helpers.h"
 

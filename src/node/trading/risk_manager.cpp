@@ -1,4 +1,4 @@
-#include "tqsdk/trading/risk_manager.h"
+#include "tqsdk/node/trading/risk_manager.h"
 
 #include <ctime>
 

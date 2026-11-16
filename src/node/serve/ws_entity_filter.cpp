@@ -1,8 +1,8 @@
-#include "tqsdk/serve/ws_entity_filter.h"
+#include "tqsdk/node/serve/ws_entity_filter.h"
 
-#include "tqsdk/instrument/instrument_catalog.h"
-#include "tqsdk/serve/snapshot_service.h"
-#include "tqsdk/tqapi.h"
+#include "tqsdk/node/api/tqapi.h"
+#include "tqsdk/node/instrument/instrument_catalog.h"
+#include "tqsdk/node/serve/snapshot_service.h"
 
 namespace tqsdk::serve {
 

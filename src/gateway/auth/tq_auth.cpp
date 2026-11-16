@@ -1,6 +1,6 @@
 #include "tqsdk/gateway/auth/tq_auth.h"
 
-#include "tqsdk/util/http_download.h"
+#include "tqsdk/base/util/http_download.h"
 
 #include <nlohmann/json.hpp>
 

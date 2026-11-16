@@ -1,6 +1,6 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/msg.h"
+#include "tqsdk/base/msg.h"
 
 #include "support/test_helpers.h"
 

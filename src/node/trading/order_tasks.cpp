@@ -1,6 +1,6 @@
-#include "tqsdk/trading/order_tasks.h"
+#include "tqsdk/node/trading/order_tasks.h"
 
-#include "tqsdk/tqapi.h"
+#include "tqsdk/node/api/tqapi.h"
 
 #include <boost/asio/co_spawn.hpp>
 #include <boost/asio/detached.hpp>

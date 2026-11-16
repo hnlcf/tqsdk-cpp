@@ -1,8 +1,8 @@
-#include "tqsdk/gateway/tq/tq_td_gateway.h"
+#include "tqsdk/adapters/tq/tq_td_gateway.h"
 
-#include "tqsdk/util/log.h"
-#include "tqsdk/util/machine_id.h"
-#include "tqsdk/util/spawn_logged.h"
+#include "tqsdk/base/util/log.h"
+#include "tqsdk/base/util/machine_id.h"
+#include "tqsdk/base/util/spawn_logged.h"
 
 #include <openssl/evp.h>
 #include <openssl/ssl.h>

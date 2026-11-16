@@ -1,14 +1,14 @@
 #pragma once
 
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/gateway/market_data_gateway.h"
-#include "tqsdk/gateway/trading_gateway.h"
+#include "tqsdk/base/gateway/market_data_gateway.h"
+#include "tqsdk/base/gateway/trading_gateway.h"
+#include "tqsdk/base/util/spawn_logged.h"
 #include "tqsdk/ipc/ipc_error.h"
 #include "tqsdk/ipc/ipc_session.h"
 #include "tqsdk/ipc/protocol.h"
 #include "tqsdk/ipc/stream_seq.h"
-#include "tqsdk/util/spawn_logged.h"
 
 namespace tqsdk {
 namespace ipc {

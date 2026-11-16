@@ -1,7 +1,7 @@
-#include "tqsdk/gateway/sim/sim_td_gateway.h"
+#include "tqsdk/adapters/sim/sim_td_gateway.h"
 
-#include "tqsdk/domain/enum_util.h"
-#include "tqsdk/domain/sentinel.h"
+#include "tqsdk/base/domain/enum_util.h"
+#include "tqsdk/base/domain/sentinel.h"
 
 namespace tqsdk {
 

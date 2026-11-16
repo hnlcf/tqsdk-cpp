@@ -1,4 +1,4 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
 #include "tqsdk/gateway/auth/dynamic_endpoint.h"
 

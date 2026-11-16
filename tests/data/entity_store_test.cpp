@@ -1,7 +1,7 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/data/entity_store.h"
-#include "tqsdk/domain/quote.h"
+#include "tqsdk/base/domain/quote.h"
+#include "tqsdk/node/data/entity_store.h"
 
 #include "support/test_helpers.h"
 

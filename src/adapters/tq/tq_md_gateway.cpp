@@ -1,9 +1,9 @@
-#include "tqsdk/gateway/tq/tq_md_gateway.h"
+#include "tqsdk/adapters/tq/tq_md_gateway.h"
 
-#include "tqsdk/gateway/tq/tq_md_protocol.h"
-#include "tqsdk/gateway/tq/tq_protocol.h"
-#include "tqsdk/util/metrics.h"
-#include "tqsdk/util/spawn_logged.h"
+#include "tqsdk/adapters/tq/tq_md_protocol.h"
+#include "tqsdk/adapters/tq/tq_protocol.h"
+#include "tqsdk/base/util/metrics.h"
+#include "tqsdk/base/util/spawn_logged.h"
 
 #include <cstdio>
 

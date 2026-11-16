@@ -1,12 +1,13 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
 #include "tqsdk/gateway/auth/dynamic_endpoint.h"
 #include "tqsdk/gateway/auth/tq_auth.h"
-#include "tqsdk/config/tqapi_factory.h"
+#include "tqsdk/config/parse.h"
+#include "tqsdk/ipc/tls_options.h"
 #include "tqsdk/gateway/gateway_host.h"
-#include "tqsdk/gateway/sim/sim_td_gateway.h"
-#include "tqsdk/gateway/tq/tq_md_gateway.h"
-#include "tqsdk/gateway/tq/tq_td_gateway.h"
+#include "tqsdk/adapters/sim/sim_td_gateway.h"
+#include "tqsdk/adapters/tq/tq_md_gateway.h"
+#include "tqsdk/adapters/tq/tq_td_gateway.h"
 
 #ifdef TQSDK_ENABLE_CTP
     #include "tqsdk/gateway/ctp/ctp_md_gateway.h"
@@ -17,8 +18,8 @@
 #include "tqsdk/ipc/tcp_channel.h"
 #include "tqsdk/ipc/tls_channel.h"
 #include "tqsdk/ipc/uds_channel.h"
-#include "tqsdk/util/log.h"
-#include "tqsdk/util/spawn_logged.h"
+#include "tqsdk/base/util/log.h"
+#include "tqsdk/base/util/spawn_logged.h"
 
 #include <boost/asio/signal_set.hpp>
 #include <unistd.h>

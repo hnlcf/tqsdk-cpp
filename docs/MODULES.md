@@ -6,7 +6,7 @@
 ## 1. 领域模型 `domain/`
 
 ```text
-include/tqsdk/domain/
+include/tqsdk/base/domain/
   quote.h       Quote + QuoteField bitset
   order.h       Order + OrderField
   trade.h       Trade + TradeField
@@ -38,7 +38,7 @@ include/tqsdk/domain/
 
 ### DataManager
 
-`include/tqsdk/data/data_manager.h`
+`include/tqsdk/node/data/data_manager.h`
 
 ```text
 EntityStore<Quote>    quotes
@@ -67,7 +67,7 @@ src/node/data/diff_merge_klines.cpp
 
 ### KlineStore
 
-`include/tqsdk/data/kline_store.h`、`src/node/data/kline_store.cpp`
+`include/tqsdk/node/data/kline_store.h`、`src/node/data/kline_store.cpp`
 
 - SQLite 持久化；
 - 独立异步 writer；
@@ -80,8 +80,8 @@ src/node/data/diff_merge_klines.cpp
 ### 接口
 
 ```text
-include/tqsdk/gateway/market_data_gateway.h
-include/tqsdk/gateway/trading_gateway.h
+include/tqsdk/base/gateway/market_data_gateway.h
+include/tqsdk/base/gateway/trading_gateway.h
 ```
 
 `TradingGateway` 关键方法：
@@ -99,7 +99,7 @@ session_phase
 
 ### Tq MD
 
-`gateway/tq/tq_md_gateway.*`、`tq_md_protocol.*`
+`adapters/tq/tq_md_gateway.*`、`tq_md_protocol.*`
 
 - WebSocket 行情；
 - 处理订阅引用、diff/Kline；
@@ -125,12 +125,12 @@ CTP 回调线程不执行业务；查询有 watchdog/generation，迟到响应�
 
 ### Sim
 
-`gateway/sim/sim_td_gateway.*`：本地撮合，支持部分成交/账户/持仓，
+`adapters/sim/sim_td_gateway.*`：本地撮合，支持部分成交/账户/持仓，
 用于回测和 e2e。
 
 ### Mock
 
-`gateway/mock/*`：测试用行情/网关注入。
+`adapters/mock/*`：测试用行情/网关注入。
 
 ## 5. IPC `ipc/`
 
@@ -163,7 +163,7 @@ gateway/tq_auth_service.*  gw 侧 TqAuth worker 服务
 ```text
 tq_api.cpp         生命周期、md_loop/td_loop、wait_update、订阅、K线
 tq_api_order.cpp   本地占位订单、价格归一化、insert/cancel ack 处理
-include/tqsdk/tqapi.h
+include/tqsdk/node/api/tqapi.h
 ```
 
 TqApi 是唯一门面：
@@ -206,11 +206,11 @@ util/http_download.*              低频同步 HTTP(S) GET
 
 ## 9. 配置 `config/`
 
-`src/config/tqapi_factory.cpp`：
+`src/config/config_parser.cpp`、`src/node/config/node_engine_factory.cpp`：
 
 - `include/tqsdk/config/model.h` 集中定义 `IpcConfig` / `EngineConfig` /
   `GatewayConfig` / `NodeConfig` / `ServeConfig` / `CacheConfig`；
-- `tqapi_factory` 负责 TOML 解析、include 合并、IPC 组解析；
+- `config_parser` 负责 TOML 解析、include 合并、IPC 组解析；`node_engine_factory` 负责远程/本地 TqApi 构造；
 - 选择网关 kind 并构造本地/远程 TqApi。
 
 配置文件入口：

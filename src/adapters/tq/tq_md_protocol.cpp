@@ -1,4 +1,4 @@
-#include "tqsdk/gateway/tq/tq_md_protocol.h"
+#include "tqsdk/adapters/tq/tq_md_protocol.h"
 
 namespace tqsdk {
 

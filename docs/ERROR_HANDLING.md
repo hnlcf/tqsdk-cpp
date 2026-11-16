@@ -114,7 +114,7 @@ C ABI（`backtest_c_api.cpp`）例外：异常绝不允许跨 C ABI，必须在�
 
 - `util::http_get/http_put/http_post_form` → `std::expected<std::string, HttpError>`
   并捕获 Boost/Beast/SSL 异常；
-- `config::load_gw_config/load_node_config/load_tqapi_config` 及
+- `config::load_gw_config/load_node_config`、`node_engine_factory` 及
   `try_parse_*` → `ConfigResult<T>`；
 - `gw_main/node_main` 不再用异常捕获配置错误，改为 expected 分支；
 - 新增 `try_make_tqapi()`，把 gateway 初始化异常隔离为 `GatewayError`；

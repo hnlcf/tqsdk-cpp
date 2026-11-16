@@ -211,14 +211,17 @@ tqsdk_ipc        shared IPC transport/session/client and remote gateways
 tqsdk_adapters   sim/tq gateway adapters shared by gw and node local modes
 tqsdk_gateway    GatewayHost, services and TqAuth; never links node
 tqsdk_node       TqApi/data/serve/catalog/option/task/risk
-tqsdk_gateway_config  gateway-only config parsing/factory
-tqsdk_node_config     node config + in-process engine factory
+tqsdk_config          shared config parsing
+node engine factory  `include/tqsdk/node/config/`, compiled into tqsdk_node
 tqsdk_backtest   BacktestEngine and C ABI
 tqsdk_core       compatibility umbrella only
 ```
 
-`tqsdk-gw` links `tqsdk_gateway`, `tqsdk_adapters` and the gateway config
-library. `tqsdk-node` links `tqsdk_node`, `tqsdk_adapters` and the node config
-library. The component targets are shared libraries; `tqsdk_core` is only a
-compatibility umbrella and is not required by either app. The old `tqsdk_core` target is retained for downstream compatibility
-and unit tests, but is not the preferred integration target for new code.
+`tqsdk-gw` links `tqsdk_gateway`, `tqsdk_adapters` and `tqsdk_config`.
+`tqsdk-node` links `tqsdk_node`, `tqsdk_adapters` and `tqsdk_config`; the node
+engine factory is compiled into `tqsdk_node`. The component targets are shared
+libraries; `tqsdk_core` is only a compatibility umbrella and is not required by
+either app. The old `tqsdk_core` target is retained for downstream
+compatibility and unit tests, but is not the preferred integration target for
+new code. The `ComponentBoundary` CTest checks that gw does not load node and
+that node does not load gateway or CTP.

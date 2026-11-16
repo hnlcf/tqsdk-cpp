@@ -1,7 +1,7 @@
 #include "tqsdk/gateway/ctp/ctp_td_gateway.h"
 
+#include "tqsdk/base/util/spawn_logged.h"
 #include "tqsdk/gateway/ctp/ctp_convert.h"
-#include "tqsdk/util/spawn_logged.h"
 
 namespace tqsdk {
 

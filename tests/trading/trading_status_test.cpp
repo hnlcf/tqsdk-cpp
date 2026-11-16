@@ -1,6 +1,6 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/trading/trading_status.h"
+#include "tqsdk/node/trading/trading_status.h"
 
 #include <gtest/gtest.h>
 

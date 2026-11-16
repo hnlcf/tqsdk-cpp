@@ -1,7 +1,7 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/types.h"
-#include "tqsdk/util/serde.h"
+#include "tqsdk/base/types.h"
+#include "tqsdk/base/util/serde.h"
 
 #include "support/test_helpers.h"
 

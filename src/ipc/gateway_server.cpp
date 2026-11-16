@@ -2,7 +2,7 @@
 
 #include "tqsdk/gateway/gateway_host.h"
 
-#include "tqsdk/util/spawn_logged.h"
+#include "tqsdk/base/util/spawn_logged.h"
 
 #include <boost/asio/experimental/awaitable_operators.hpp>
 

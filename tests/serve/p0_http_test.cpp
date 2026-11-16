@@ -1,8 +1,8 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/gateway/sim/sim_td_gateway.h"
-#include "tqsdk/serve/http_server.h"
-#include "tqsdk/tqapi.h"
+#include "tqsdk/adapters/sim/sim_td_gateway.h"
+#include "tqsdk/node/api/tqapi.h"
+#include "tqsdk/node/serve/http_server.h"
 
 namespace asio  = boost::asio;
 namespace beast = boost::beast;

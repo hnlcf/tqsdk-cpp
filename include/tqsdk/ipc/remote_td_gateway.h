@@ -1,8 +1,8 @@
 #pragma once
 
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/gateway/trading_gateway.h"
+#include "tqsdk/base/gateway/trading_gateway.h"
 #include "tqsdk/ipc/ipc_client.h"
 #include "tqsdk/ipc/protocol.h"
 

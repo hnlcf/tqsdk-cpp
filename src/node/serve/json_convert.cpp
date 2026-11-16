@@ -1,8 +1,8 @@
-#include "tqsdk/serve/json_convert.h"
+#include "tqsdk/node/serve/json_convert.h"
 
-#include "tqsdk/instrument/instrument_catalog.h"
+#include "tqsdk/node/instrument/instrument_catalog.h"
 
-#include "tqsdk/domain/enum_util.h"
+#include "tqsdk/base/domain/enum_util.h"
 
 namespace tqsdk {
 namespace serve {

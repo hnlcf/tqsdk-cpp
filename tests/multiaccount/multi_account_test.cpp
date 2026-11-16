@@ -1,7 +1,7 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/gateway/sim/sim_td_gateway.h"
-#include "tqsdk/multiaccount/multi_account_manager.h"
+#include "tqsdk/adapters/sim/sim_td_gateway.h"
+#include "tqsdk/node/multiaccount/multi_account_manager.h"
 
 #include "support/test_helpers.h"
 

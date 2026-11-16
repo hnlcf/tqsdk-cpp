@@ -1,12 +1,12 @@
 #pragma once
 
+#include "tqsdk/base/gateway/trading_gateway.h"
+#include "tqsdk/base/util/async_mutex.h"
 #include "tqsdk/gateway/ctp/ctp_config.h"
 #include "tqsdk/gateway/ctp/ctp_convert.h"
 #include "tqsdk/gateway/ctp/ctp_order_store.h"
 #include "tqsdk/gateway/ctp/ctp_query_pipeline.h"
 #include "tqsdk/gateway/ctp/ctp_spi_impl.h"
-#include "tqsdk/gateway/trading_gateway.h"
-#include "tqsdk/util/async_mutex.h"
 
 #include <boost/asio/steady_timer.hpp>
 

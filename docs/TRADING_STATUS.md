@@ -2,7 +2,7 @@
 
 ## 1. TradingStatus
 
-`include/tqsdk/trading/trading_status.h` 把 `TradingCalendar::Phase` 转成 API/UI
+`include/tqsdk/node/trading/trading_status.h` 把 `TradingCalendar::Phase` 转成 API/UI
 直接消费的状态：
 
 ```json

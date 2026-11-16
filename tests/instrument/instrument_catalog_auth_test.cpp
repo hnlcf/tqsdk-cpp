@@ -1,7 +1,7 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/auth/auth_token_source.h"
-#include "tqsdk/instrument/instrument_catalog.h"
+#include "tqsdk/base/auth/auth_token_source.h"
+#include "tqsdk/node/instrument/instrument_catalog.h"
 
 #include <unistd.h>
 #include <arpa/inet.h>

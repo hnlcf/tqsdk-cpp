@@ -1,9 +1,9 @@
 #pragma once
 
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/gateway/market_data_gateway.h"
-#include "tqsdk/gateway/trading_gateway.h"
+#include "tqsdk/base/gateway/market_data_gateway.h"
+#include "tqsdk/base/gateway/trading_gateway.h"
 #include "tqsdk/ipc/command_ack_cache.h"
 #include "tqsdk/ipc/event_bus.h"
 #include "tqsdk/ipc/gateway_subscription_book.h"

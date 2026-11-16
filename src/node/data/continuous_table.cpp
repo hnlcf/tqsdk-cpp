@@ -1,7 +1,7 @@
-#include "tqsdk/data/continuous_table.h"
+#include "tqsdk/node/data/continuous_table.h"
 
-#include "tqsdk/util/http_download.h"
-#include "tqsdk/util/log.h"
+#include "tqsdk/base/util/http_download.h"
+#include "tqsdk/base/util/log.h"
 
 #include <algorithm>
 #include <ctime>

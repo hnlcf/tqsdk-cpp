@@ -1,5 +1,6 @@
 #include "tqsdk/gateway/auth/tq_auth.h"
-#include "tqsdk/config/tqapi_factory.h"
+#include "tqsdk/config/parse.h"
+#include "tqsdk/node/config/node_engine_factory.h"
 
 #include <gtest/gtest.h>
 

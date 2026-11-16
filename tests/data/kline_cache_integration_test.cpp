@@ -1,8 +1,8 @@
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/data/kline_store.h"
-#include "tqsdk/gateway/mock/mock_md_gateway.h"
-#include "tqsdk/tqapi.h"
+#include "tqsdk/adapters/mock/mock_md_gateway.h"
+#include "tqsdk/node/api/tqapi.h"
+#include "tqsdk/node/data/kline_store.h"
 
 #include "support/test_helpers.h"
 
