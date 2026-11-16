@@ -214,10 +214,12 @@ for format in "${REQUESTED[@]}"; do
         if [[ -z "$ENGINE" ]]; then
             if command -v podman >/dev/null 2>&1; then ENGINE=podman; else ENGINE=docker; fi
         fi
+        REL_OUT=$(realpath --relative-to="$ROOT" "$OUT")
         "$ROOT/scripts/build_container.sh" \
             --engine "$ENGINE" \
+            --image "tqsdk:$VERSION" \
             --version "$VERSION" \
-            --release-dir "dist/stage/tqsdk-$VERSION" \
+            --release-dir "$REL_OUT/stage/tqsdk-$VERSION" \
             --archive "$OUT/tqsdk-image-$VERSION-$ARCH.tar.gz"
         ;;
     *)

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-ROLE=${TQSDK_ROLE:-node}
+ROLE=${TQSDK_ROLE:-all}
 NODE_CONFIG=${TQSDK_NODE_CONFIG:-/etc/tqsdk/node-sim.toml}
 GW_CONFIG=${TQSDK_GW_CONFIG:-/etc/tqsdk/gw-sim.toml}
 NODE_PID=

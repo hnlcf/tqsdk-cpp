@@ -1,11 +1,11 @@
 # Runtime image for the release tree produced by scripts/package_release.sh.
 # Build from the repository root:
-#   podman build -f deploy/container/Dockerfile -t tqsdk:0.1.0 .
+#   podman build -f deploy/container/Dockerfile -t tqsdk:0.4.1 .
 ARG BASE_IMAGE=registry.fedoraproject.org/fedora:44
 FROM ${BASE_IMAGE}
 
-ARG TQSDK_VERSION=0.4.0
-ARG RELEASE_DIR=dist/stage/tqsdk-0.1.0
+ARG TQSDK_VERSION=0.4.1
+ARG RELEASE_DIR=dist/stage/tqsdk-0.4.1
 
 LABEL org.opencontainers.image.title="TQSDK Board"
 LABEL org.opencontainers.image.description="TQSDK gateway/node and SolidJS web terminal"
@@ -33,6 +33,7 @@ COPY deploy/container/nginx.conf /etc/nginx/nginx.conf
 COPY deploy/container/node-sim.toml /etc/tqsdk/node-sim.toml
 COPY deploy/container/node-live.toml /etc/tqsdk/node-live.toml
 COPY deploy/container/gw-sim.toml /etc/tqsdk/gw-sim.toml
+COPY deploy/container/gw-live.toml /etc/tqsdk/gw-live.toml
 COPY deploy/container/entrypoint.sh /opt/tqsdk/entrypoint.sh
 RUN chmod 0755 /opt/tqsdk/entrypoint.sh \
     && chmod 0755 /opt/tqsdk/bin/tqsdk-gw /opt/tqsdk/bin/tqsdk-node \
@@ -40,7 +41,7 @@ RUN chmod 0755 /opt/tqsdk/entrypoint.sh \
 
 ENV PATH="/opt/tqsdk/bin:${PATH}" \
     LD_LIBRARY_PATH="/opt/tqsdk/lib" \
-    TQSDK_ROLE=node \
+    TQSDK_ROLE=all \
     TQSDK_NODE_CONFIG=/etc/tqsdk/node-sim.toml \
     TQSDK_GW_CONFIG=/etc/tqsdk/gw-sim.toml
 

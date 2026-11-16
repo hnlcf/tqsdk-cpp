@@ -53,17 +53,17 @@ dist/
   tqsdk_0.1.0_amd64.deb                 # gateway/node/web runtime
   tqsdk-libs_0.1.0_amd64.deb            # shared libraries
   tqsdk-dev_0.1.0_amd64.deb             # headers + CMake exports
-  tqsdk-0.1.0-1.x86_64.rpm
+  tqsdk-0.4.1-1.x86_64.rpm
   tqsdk-libs-0.1.0-1.x86_64.rpm
   tqsdk-devel-0.1.0-1.x86_64.rpm
-  tqsdk-0.1.0-linux-x86_64.tar.gz       # runnable runtime tree
+  tqsdk-0.4.1-linux-x86_64.tar.gz       # runnable runtime tree
   tqsdk-libs-0.1.0-linux-x86_64.tar.gz
   tqsdk-dev-0.1.0-linux-x86_64.tar.gz
   tqsdk-image-0.1.0-x86_64.tar.gz       # podman/docker image archive
   tqsdk_py-0.1.0-py3-none-any.whl       # uv-built Python package (if uv exists)
-  tqsdk-0.1.0.files.txt
+  tqsdk-0.4.1.files.txt
   SHA256SUMS
-  stage/tqsdk-0.1.0/
+  stage/tqsdk-0.4.1/
 ```
 
 指定版本：
@@ -141,7 +141,7 @@ Fedora/RHEL：
 
 ```bash
 sudo rpm -Uvh dist/tqsdk-libs-0.1.0-1.x86_64.rpm \
-             dist/tqsdk-0.1.0-1.x86_64.rpm
+             dist/tqsdk-0.4.1-1.x86_64.rpm
 # 开发时需要：
 sudo rpm -Uvh dist/tqsdk-devel-0.1.0-1.x86_64.rpm
 ```
@@ -170,13 +170,13 @@ for f in dist/tqsdk_0.1.0_amd64.deb dist/tqsdk-libs_0.1.0_amd64.deb dist/tqsdk-d
 done
 
 # RPM（三个包）
-for f in dist/tqsdk-0.1.0-1.x86_64.rpm dist/tqsdk-libs-0.1.0-1.x86_64.rpm dist/tqsdk-devel-0.1.0-1.x86_64.rpm; do
+for f in dist/tqsdk-0.4.1-1.x86_64.rpm dist/tqsdk-libs-0.1.0-1.x86_64.rpm dist/tqsdk-devel-0.1.0-1.x86_64.rpm; do
   rpm -qpR "$f"
   rpm -qpl "$f" | head
 done
 
 # 二进制 RPATH（应包含 $ORIGIN/../lib）
-readelf -d dist/stage/tqsdk-0.1.0/usr/bin/tqsdk-node | grep RUNPATH
+readelf -d dist/stage/tqsdk-0.4.1/usr/bin/tqsdk-node | grep RUNPATH
 
 # 包内 systemd 语法（安装前可做静态替换检查）
 ./scripts/verify_deploy.sh
@@ -190,8 +190,8 @@ readelf -d dist/stage/tqsdk-0.1.0/usr/bin/tqsdk-node | grep RUNPATH
 (cd dist && sha256sum -c SHA256SUMS)
 gh release create v0.1.0 \
   dist/tqsdk_0.1.0_amd64.deb dist/tqsdk-libs_0.1.0_amd64.deb dist/tqsdk-dev_0.1.0_amd64.deb \
-  dist/tqsdk-0.1.0-1.x86_64.rpm dist/tqsdk-libs-0.1.0-1.x86_64.rpm dist/tqsdk-devel-0.1.0-1.x86_64.rpm \
-  dist/tqsdk-0.1.0-linux-x86_64.tar.gz dist/tqsdk-libs-0.1.0-linux-x86_64.tar.gz \
+  dist/tqsdk-0.4.1-1.x86_64.rpm dist/tqsdk-libs-0.1.0-1.x86_64.rpm dist/tqsdk-devel-0.1.0-1.x86_64.rpm \
+  dist/tqsdk-0.4.1-linux-x86_64.tar.gz dist/tqsdk-libs-0.1.0-linux-x86_64.tar.gz \
   dist/tqsdk-dev-0.1.0-linux-x86_64.tar.gz \
   dist/tqsdk-image-0.1.0-x86_64.tar.gz \
   dist/tqsdk_py-0.1.0-py3-none-any.whl \
@@ -223,8 +223,8 @@ DEB/RPM 之外还提供 Docker/Podman 镜像入口：
   libs 只包含共享库和 CTP runtime；dev/devel 只包含头文件和 CMake 导出；
 - RPM 的开发包命名为 `tqsdk-devel`，DEB/TGZ 命名为 `tqsdk-dev`。
 - 本机 2026-11-11 已实际生成并验证：
-  `dist/tqsdk_0.1.0_amd64.deb`、`dist/tqsdk-0.1.0-1.x86_64.rpm`、
-  `dist/tqsdk-0.1.0-linux-x86_64.tar.gz`；DEB 通过 `dpkg-deb` 容器校验，
+  `dist/tqsdk_0.1.0_amd64.deb`、`dist/tqsdk-0.4.1-1.x86_64.rpm`、
+  `dist/tqsdk-0.4.1-linux-x86_64.tar.gz`；DEB 通过 `dpkg-deb` 容器校验，
   RPM 通过 `rpm -qpi/-qpl` 校验，包内 `tqsdk-node --version` 可执行。
 - `.deb`/`.rpm` 未签名；正式发布应在 CI 中使用 GPG 签名并发布到 apt/yum 仓库。
 - RPM 的 `rpmbuild` 必须完整安装 `rpm-build` 脚本；仅复制一个 `rpmbuild`

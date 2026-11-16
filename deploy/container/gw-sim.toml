@@ -1,30 +1,33 @@
-# Optional gw-only container role. Node-sim.toml does not consume this gw.
-[listen]
-transport = "tcp"
-tcp_host = "0.0.0.0"
-tcp_port = 4321
+# Container demo gateway: local SimTd over the loopback IPC endpoint.
+[gateway]
+ipc = "local"
 
-[ipc]
-encoding = "json"
+[ipc.local]
+transport = "tcp"
+tcp_host = "127.0.0.1"
+tcp_port = 4321
+encoding = "msgpack"
 handshake_timeout_ms = 5000
-heartbeat_interval_ms = 1000
-heartbeat_timeout_ms = 5000
-local_name = "tqsdk-gw-container"
+heartbeat_interval_ms = 5000
+heartbeat_timeout_ms = 15000
+name = "tqsdk-gw-container"
 
 [md]
 kind = "none"
 
 [td]
 kind = "sim"
+
+[td.sim]
 initial_balance = 1000000.0
 
-[td.specs."SHFE.rb2701"]
+[td.sim.specs."SHFE.rb2701"]
 volume_multiple = 10.0
 price_tick = 1.0
 margin_rate = 0.1
 commission_per_lot = 2.0
 
-[td.last_prices]
+[td.sim.last_prices]
 "SHFE.rb2701" = 3800.0
 
 [runtime]

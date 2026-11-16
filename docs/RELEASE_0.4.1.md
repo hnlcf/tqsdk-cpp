@@ -82,6 +82,7 @@ src/node/config/node_engine_factory.cpp
 - Web build：通过
 - Playwright E2E：8/8
 - 安装目录 `tqsdk-gw --version` / `tqsdk-node --version`：通过
+- 容器镜像 `tqsdk:0.4.1`：构建通过，`TQSDK_ROLE=all` 使用本地 SimTd
 - 编译产物组件库：base/ipc/adapters/gateway/node/config/backtest/core
 - 编译 warning：0（显式处理 `IpcResult` 的 nodiscard 返回值）
 - SimNow B 压力测试：partial fill 39/39、cancel race 5/5、资金拒绝、风控拒绝均通过

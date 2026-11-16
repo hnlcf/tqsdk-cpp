@@ -1,0 +1,42 @@
+# Optional live-market-data demo: public Tq MD + local SimTd.
+# This file uses the public MD endpoint only; do not put production trading
+# credentials in the image.
+[gateway]
+ipc = "live"
+
+[ipc.live]
+transport = "tcp"
+tcp_host = "127.0.0.1"
+tcp_port = 4321
+encoding = "msgpack"
+handshake_timeout_ms = 5000
+heartbeat_interval_ms = 5000
+heartbeat_timeout_ms = 15000
+name = "tqsdk-gw-live-container"
+
+[md]
+kind = "tq"
+
+[md.tq]
+host = "free-openmd.shinnytech.com"
+port = "443"
+path = "/t/md/front/mobile"
+auto_url = false
+
+[td]
+kind = "sim"
+
+[td.sim]
+initial_balance = 1000000.0
+
+[td.sim.specs."SHFE.rb2701"]
+volume_multiple = 10.0
+price_tick = 1.0
+margin_rate = 0.1
+commission_per_lot = 2.0
+
+[td.sim.last_prices]
+"SHFE.rb2701" = 3800.0
+
+[runtime]
+threads = 2

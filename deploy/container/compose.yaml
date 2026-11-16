@@ -1,11 +1,11 @@
 services:
   tqsdk:
-    image: tqsdk:0.1.0
+    image: tqsdk:0.4.1
     container_name: tqsdk-demo
     ports:
       - "8080:8080"
     environment:
-      TQSDK_ROLE: node
+      TQSDK_ROLE: all
       TQSDK_LOG_LEVEL: info
     volumes:
       - tqsdk-state:/var/lib/tqsdk

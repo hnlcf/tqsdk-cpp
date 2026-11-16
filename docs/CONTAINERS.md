@@ -19,7 +19,7 @@
 会生成：
 
 ```text
-dist/stage/tqsdk-0.1.0/
+dist/stage/tqsdk-0.4.1/
   usr/bin/tqsdk-gw
   usr/bin/tqsdk-node
   usr/lib/libtqsdk_*.so*
@@ -45,8 +45,8 @@ Docker：
 ```text
 podman/build -f deploy/container/Dockerfile
   --build-arg BASE_IMAGE=registry.fedoraproject.org/fedora:44
-  --build-arg RELEASE_DIR=dist/stage/tqsdk-0.1.0
-  -t tqsdk:0.1.0 .
+  --build-arg RELEASE_DIR=dist/stage/tqsdk-0.4.1
+  -t tqsdk:0.4.1 .
 ```
 
 Podman 使用 `--format docker`，以保留 `HEALTHCHECK` 元数据。
@@ -55,27 +55,27 @@ Podman 使用 `--format docker`，以保留 `HEALTHCHECK` 元数据。
 
 ```bash
 ./scripts/build_container.sh --engine podman \
-  --archive dist/tqsdk-image-0.1.0-x86_64.tar.gz
+  --archive dist/tqsdk-image-0.4.1-x86_64.tar.gz
 ```
 
 归档为 gzip 压缩的 docker-archive，可用：
 
 ```bash
-podman load -i dist/tqsdk-image-0.1.0-x86_64.tar.gz
+podman load -i dist/tqsdk-image-0.4.1-x86_64.tar.gz
 # 或
-docker load -i dist/tqsdk-image-0.1.0-x86_64.tar.gz
+docker load -i dist/tqsdk-image-0.4.1-x86_64.tar.gz
 ```
 
 `package_release.sh --formats deb,rpm,tgz,container` 会自动生成同名镜像 tgz。
 
 ## 3. 运行 Sim 演示
 
-默认 `TQSDK_ROLE=node`，node 自带 SimTd，不需要 gw/CTP/外网：
+默认 `TQSDK_ROLE=all`，同时启动 gw（本地 SimTd）和 node；不需要 CTP/外网：
 
 ```bash
 podman run -d --name tqsdk-demo \
   -p 8080:8080 \
-  tqsdk:0.1.0
+  tqsdk:0.4.1
 ```
 
 打开：
@@ -100,8 +100,10 @@ Sim 配置没有行情源，页面能加载但行情为空；这是预期行为�
 ```bash
 podman run -d --name tqsdk-live \
   -p 8080:8080 \
+  -e TQSDK_ROLE=all \
+  -e TQSDK_GW_CONFIG=/etc/tqsdk/gw-live.toml \
   -e TQSDK_NODE_CONFIG=/etc/tqsdk/node-live.toml \
-  tqsdk:0.1.0
+  tqsdk:0.4.1
 ```
 
 当前环境已验证 `/api/quote/SHFE.rb2701` 返回实时买一/卖一，页面显示行情和盘口。
@@ -120,15 +122,15 @@ podman run -d --name tqsdk-prod \
   -v /etc/tqsdk/node.toml:/etc/tqsdk/node.toml:ro,Z \
   -v /var/lib/tqsdk:/var/lib/tqsdk:Z \
   -v /var/log/tqsdk:/var/log/tqsdk:Z \
-  tqsdk:0.1.0
+  tqsdk:0.4.1
 ```
 
 `TQSDK_ROLE`：
 
 ```text
-node  启动 node + nginx（默认）
+node  只启动 node + nginx（连接外部 gw）
 gw    只启动 gw
-all   启动 gw + node + nginx；配置文件需自行组织
+all   启动 gw + node + nginx（默认；本地 Sim 演示）
 ```
 
 生产建议：
@@ -158,8 +160,8 @@ http://127.0.0.1:8080/
 ## 7. 发布
 
 ```bash
-podman tag tqsdk:0.1.0 registry.example.com/tqsdk:0.1.0
-podman push registry.example.com/tqsdk:0.1.0
+podman tag tqsdk:0.4.1 registry.example.com/tqsdk:0.4.1
+podman push registry.example.com/tqsdk:0.4.1
 ```
 
 发布前建议：
