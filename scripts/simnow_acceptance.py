@@ -455,6 +455,26 @@ class Acceptance:
     def record_order(self, scenario: str, payload: dict[str, Any], result: dict[str, Any]) -> None:
         self.report.order_results.append({"scenario": scenario, "payload": payload, "result": result})
 
+    @staticmethod
+    def is_terminal_reject(order: dict[str, Any] | None) -> bool:
+        """Recognize both gateway errors and CTP exchange rejections.
+
+        CTP normally produces ``is_error=true`` for an insert rejected before it
+        reaches the exchange.  TQ OTG forwards some exchange validation failures
+        as a FINISHED order with ``is_error=false`` and the CTP reason in
+        ``last_msg`` (for example ``CTP:报单字段有误``).  A deliberate invalid
+        acceptance order must accept both representations, otherwise the test
+        reports a false failure for a working TQ TD path.
+        """
+        if not isinstance(order, dict):
+            return False
+        if order.get("is_error"):
+            return True
+        if not (order.get("is_dead") or str(order.get("status")) == "FINISHED"):
+            return False
+        message = str(order.get("last_msg") or "")
+        return any(token in message for token in ("报单字段有误", "报单被拒绝", "被拒绝", "rejected", "invalid"))
+
     def cancel_and_wait(self, order_id: str) -> tuple[bool, str, Any]:
         response = self.http.delete(f"/order/{order_id}")
         evidence: dict[str, Any] = {"cancel_response": response.body}
@@ -535,12 +555,12 @@ class Acceptance:
             if error_id:
                 error_order = self.wait_order(error_id, self.args.order_timeout)
                 error_evidence["order_after_submit"] = error_order
-                if error_order is not None and error_order.get("is_error"):
+                if self.is_terminal_reject(error_order):
                     reject_passed = True
                     self.check(
                         "orders.reject",
                         PASS,
-                        f"错误单异步拒绝: {error_order.get('last_msg')}",
+                        f"错误单被拒绝: {error_order.get('last_msg') if error_order else 'terminal rejection'}",
                         error_evidence,
                     )
                 else:

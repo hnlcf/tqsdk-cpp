@@ -8,6 +8,7 @@ Run:
 from __future__ import annotations
 
 import http.server
+import importlib.util
 import json
 import subprocess
 import sys
@@ -125,6 +126,39 @@ def make_handler(state: FakeState):
 
 
 class AcceptanceScriptTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("simnow_acceptance", SCRIPT)
+        if spec is None or spec.loader is None:
+            raise RuntimeError("cannot load simnow_acceptance.py")
+        cls.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.module)
+
+    def test_terminal_reject_accepts_tq_exchange_error(self):
+        accept = self.module.Acceptance.is_terminal_reject
+        self.assertTrue(accept({"is_error": True, "is_dead": False}))
+        self.assertTrue(
+            accept(
+                {
+                    "is_error": False,
+                    "is_dead": True,
+                    "status": "FINISHED",
+                    "last_msg": "CTP:报单字段有误",
+                }
+            )
+        )
+        self.assertFalse(
+            accept(
+                {
+                    "is_error": False,
+                    "is_dead": True,
+                    "status": "FINISHED",
+                    "last_msg": "已撤单",
+                }
+            )
+        )
+        self.assertFalse(accept({"is_error": False, "is_dead": False, "status": "ALIVE"}))
+
     def test_read_and_trade_flow(self):
         state = FakeState()
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))

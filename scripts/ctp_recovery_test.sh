@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# CTP 恢复验收：直接启动 gw/node，分别重启 gateway 和 node，验证 node 存活、
-# readyz 恢复以及 account/positions/orders 快照一致。
+# CTP/TQ TD 恢复验收：直接启动 gw/node，分别重启 gateway 和 node，验证 node
+# 存活、readyz 恢复以及 account/positions/orders 快照一致。
 #
 # 用法（需先准备 run/live/gw.toml 和 node.toml，且 18081/14330 未被占用）：
 #   ./scripts/ctp_recovery_test.sh
@@ -65,7 +65,26 @@ start_gw() {
     fi
     echo "gw=$GW"
 }
+wait_gw_listen() {
+    local i
+    if ! command -v ss >/dev/null 2>&1; then
+        return 0
+    fi
+    for i in $(seq 1 300); do
+        if ss -ltn "sport = :$GW_PORT" 2>/dev/null | grep -q LISTEN; then
+            echo "gateway listening on $GW_PORT (${i}x100ms)"
+            return 0
+        fi
+        sleep 0.1
+    done
+    echo "gateway port $GW_PORT did not open" >&2
+    return 1
+}
 start_node() {
+    # TQ/TqAuth gateways may spend time in auth before binding IPC.  Starting
+    # node too early makes its one-shot initial connect fail, so wait for the
+    # gateway listener rather than coupling the recovery test to CTP startup.
+    wait_gw_listen || return 1
     "$NODE_BIN" -c "$NODE_CONFIG" >>"$NODE_LOG" 2>&1 &
     NODE=$!
     echo "node=$NODE"

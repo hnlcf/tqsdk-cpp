@@ -43,6 +43,11 @@ python3 scripts/simnow_acceptance.py \
 4. 撤单并等待终态；
 5. 提交 `volume=0` 错误单验证拒绝链路。
 
+CTP 通常在 `is_error=true` 时报告异步拒绝；TQ TD 转发到 CTP 后，部分错误会以
+`status=FINISHED + is_error=false + last_msg=CTP:报单字段有误` 的形式返回。
+验收脚本同时识别这两种终态拒绝，不会把 TQ TD 的正常错误链路误判为 PASS 或
+FAIL。
+
 只预览不提交：
 
 ```bash
@@ -103,7 +108,42 @@ NODE_CONFIG=/tmp/ctp_recovery_node.toml \
 ./scripts/ctp_recovery_test.sh
 ```
 
-## 7. 双账户
+## 7. TQ TD + SimNow
+
+TQ TD 与 CTP TD 是两条独立链路。SimNow 期货账户可以通过 TQ OTG 的
+`broker_name=simnow` 接入；`[tq_auth]` 仍需要快期账号，两者不能混用。
+
+生成隔离配置时：
+
+```toml
+[td]
+kind = "tq"
+
+[td.tq]
+broker_name = "simnow"
+account_id = "<SimNow 资金账号>"
+password = "<SimNow 密码>"
+td_url = ""                 # 空时由 TqAuth 动态解析
+
+[tq_auth]
+enabled = true
+user_name = "<快期账号>"
+password = "<快期密码>"
+```
+
+然后使用同一个 HTTP 验收脚本：
+
+```bash
+python3 scripts/simnow_acceptance.py \
+  --node-url http://127.0.0.1:18084 \
+  --symbol DCE.v2701 \
+  --orders --yes --metrics
+```
+
+注意：TQ OTG 对 `volume=0` 的错误单可能返回终态但 `is_error=false`，错误原因
+放在 `last_msg`（例如 `CTP:报单字段有误`）。脚本已兼容这种返回形式。
+
+## 8. 双账户
 
 真实双账户流程见 [SIMNOW_DUAL_ACCOUNT.md](SIMNOW_DUAL_ACCOUNT.md)：
 
@@ -114,7 +154,7 @@ python3 scripts/simnow_dual_acceptance.py --orders --yes --symbol DCE.v2701
 两个 Sim 网关的多账户路由验收见
 [MULTI_ACCOUNT_ACCEPTANCE.md](MULTI_ACCOUNT_ACCEPTANCE.md)。
 
-## 8. 连续交易时段
+## 9. 连续交易时段
 
 ```bash
 ./scripts/ctp_week_preflight.sh
@@ -133,7 +173,7 @@ CTP 账户在每日结算期间预期断线，不能把连续 24h 在线作为�
   -> 对账 account/positions/orders/trades
 ```
 
-## 9. 边界
+## 10. 边界
 
 - 验收脚本不启动 gw/node，复用 `run_live.sh` 或隔离配置；
 - 真实下单必须显式 `--yes`，不要把脚本存在当成验收通过；

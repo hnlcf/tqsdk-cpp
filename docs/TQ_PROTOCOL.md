@@ -165,11 +165,15 @@ account_key = ""           # 默认等于 account_id
 - 只实现 `wss://`；`sm://` 国密和 `zqotg://` 本地适配器暂不支持。
 - 尚未接入 `pre_insert_order` 的保证金预计算 API；消息结构已就绪。
 - `set_risk_management_rule` 仅 SSE/SZSE 股票风控场景；当前期货 gateway 不发送。
-- 真实 TQ 柜台仍需 SimNow/TQ 账户验收；消息层已有确定性单测。
 - `TqTdGateway` 当前由 gw 进程构造；node 仍通过 remote IPC 访问；
-- 2026-11-14 对 `wss://otg-simnow.shinnytech.com/trade` 做过只读握手冒烟：
-  握手返回 101，收到 `rtn_brokers`；当时 SimNow 交易时段已关闭，未继续完成
-  真实账户登录/报单验收。
+- 2026-11-16 已用 `TqAuth`（快期账号）+ SimNow 期货账户完成真实连接验收：
+  登录、账户/持仓/订单/成交截面、TQ 行情、限价单、撤单、错误单和进程重启恢复；
+- TQ OTG 转发 CTP 的错误单时，可能返回
+  `status=FINISHED + is_error=false + last_msg=CTP:报单字段有误`；
+  `simnow_acceptance.py` 同时识别这种终态拒绝，避免把正常错误链路误判为失败；
+- TQ OTG 会话在 gateway 立即重启时偶尔会先返回空截面，稍后重试即可恢复；
+  恢复验收脚本会先等待 IPC 端口监听，再启动 node；
+- `pre_insert_order` 保证金预计算、`sm://` 国密和 `zqotg://` 适配器仍未实现。
 
 ## 7. 测试
 
