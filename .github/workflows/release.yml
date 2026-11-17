@@ -75,8 +75,8 @@ jobs:
             -DTQSDK_ENABLE_CTP=ON \
             -DTQSDK_BUILD_APPS=ON \
             -DTQSDK_BUILD_EXAMPLES=OFF
-          cmake --build build-package -j 2 \
-            --target tqsdk-gw tqsdk-node tqsdk_backtest
+          cmake --build build-package -j $(nproc) \
+            --target tqsdk-gw tqsdk-node tqsdk_backtest tqsdk_core
 
       - name: Build Web terminal
         run: |
