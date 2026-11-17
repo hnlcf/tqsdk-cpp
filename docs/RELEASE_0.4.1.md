@@ -74,6 +74,16 @@ src/node/config/node_engine_factory.cpp
 网关只需要 `parse.h`；node 需要 `parse.h` + `node_engine_factory.h`。
 `make_ipc_tls_options` 下沉到 `ipc/tls_options.h`。
 
+### 配置与打包
+
+- `config/gw.toml`、`config/node.toml` 改为入口内联 `[ipc.<key>]`，与
+  `scripts/run_live.sh` 生成的配置形式一致；
+- 独立 `config/ipc/<key>.toml` 支持新的 `[ipc.<key>]` fragment，同时保留
+  历史 `[ipc]` fragment 兼容；
+- CMake install 和 `scripts/package_release.sh` 都会排除
+  `*.real.toml`，避免把本地真实凭据打进发布包；
+- `ConfigPublishRegression` 增加“安装包不得包含 `.real.toml`”断言。
+
 ## 验证
 
 - CTest：403/403（2 项 `TqMdNetwork` 网络测试按环境跳过）
