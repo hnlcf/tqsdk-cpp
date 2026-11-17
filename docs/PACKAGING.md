@@ -111,7 +111,7 @@ TQSDK_RPMBUILD=/path/to/rpmbuild ./scripts/package_release.sh --formats rpm
 /etc/tqsdk/gw.toml.example
 /etc/tqsdk/node.toml.example
 /etc/tqsdk/ipc/*.toml
-/etc/tqsdk/shared/*.toml
+/etc/tqsdk/shared/*.toml              # *.real.toml 永不打包
 /etc/tqsdk/tqsdk.env.example
 ```
 

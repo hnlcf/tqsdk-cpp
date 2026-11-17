@@ -666,14 +666,19 @@ config::ConfigResult<IpcConfig> resolve_ipc_group(const toml::table&           r
     if (!group_root) {
         return std::unexpected(std::move(group_root.error()));
     }
-    const auto& group_table = require_table(*group_root, "ipc");
-    if (group_table.empty()) {
+    const auto& group_root_table = require_table(*group_root, "ipc");
+    if (group_root_table.empty()) {
         return std::unexpected(config::ConfigError{
             config::ConfigErrorCode::invalid_value,
             fmt::format("ipc group '{}' must contain [ipc]", key),
         });
     }
-    return parse_ipc_config(group_table, key);
+    // Support both the historical standalone [ipc] fragment and the current
+    // owner-scoped [ipc.<key>] fragment.
+    if (const auto* scoped = group_root_table.get(key); scoped != nullptr && scoped->is_table()) {
+        return parse_ipc_config(*scoped->as_table(), key);
+    }
+    return parse_ipc_config(group_root_table, key);
 }
 
 config::ConfigResult<IpcConfig>

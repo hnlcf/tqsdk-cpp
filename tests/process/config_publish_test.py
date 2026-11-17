@@ -72,6 +72,8 @@ def main() -> int:
         for rel in ("gw.toml", "node.toml", "shared/cache.toml", "ipc/gw-a.toml"):
             if not (installed_config / rel).is_file():
                 raise RuntimeError(f"installed config missing: {rel}")
+        if list(installed_config.rglob("*.real.toml")):
+            raise RuntimeError("credential-bearing *.real.toml must not be installed")
         check_config(gw, installed_config, "installed gateway")
         check_config(node, installed_config, "installed node")
 

@@ -43,10 +43,11 @@ config/
 
 ## 3. IPC 组
 
-`config/ipc/<key>.toml` 只描述一组 gw/node 交互：
+`config/ipc/<key>.toml` 只描述一组 gw/node 交互。当前格式使用
+`[ipc.<key>]`（同时兼容历史 `[ipc]` fragment）：
 
 ```toml
-[ipc]
+[ipc.gw-a]
 name = "gw-a"
 transport = "tcp"
 tcp_host = "127.0.0.1"
@@ -86,7 +87,8 @@ node 不配置 md/td，每个账户固定构造 Remote MD + Remote TD；两者�
 TCP 默认使用 MessagePack；跨机 TCP 必须启用 mTLS，配置与证书见
 [IPC_TLS.md](IPC_TLS.md)。
 
-也支持入口内联组字典：
+也支持入口内联组字典；`config/gw.toml` 和 `config/node.toml` 默认使用这种
+与 `run/live` 生成文件一致的形式：
 
 ```toml
 [gateway]
@@ -201,7 +203,7 @@ refresh_interval_sec = 86400
 
 | 配置 | 文件/入口 |
 |---|---|
-| IPC name/transport/endpoint/超时 | `ipc/<key>.toml` |
+| IPC name/transport/endpoint/超时 | `ipc/<key>.toml` 或入口内联 `[ipc.<key>]` |
 | gw 监听、真实网关选择 | `gw.toml` + `[gateway].ipc` |
 | node 账户/IPC 选择 | `node.toml` + `[[accounts]]` |
 | TQ MD endpoint | `shared/tq_md.toml` | gw only |
@@ -229,7 +231,9 @@ chmod 600 config.local/shared/tq.toml config.local/shared/ctp.toml
 ./build-ui/tqsdk-node -c config.local
 ```
 
-`config.local/` 已 gitignore。
+`config.local/` 已 gitignore。不要使用 `cp -a config config.local` 后直接把
+包含真实凭据的 `*.real.toml` 打进包；发布脚本和 CMake install 都会排除
+`*.real.toml`，并保留 `.real.toml` 仅用于本地运行。
 
 ## 9. TqAuth 服务
 

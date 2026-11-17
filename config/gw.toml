@@ -1,8 +1,10 @@
 # tqsdk-gw 接入进程入口配置
 #
 # 启动目录模式：
-#   ./build-ui/tqsdk-gw -c config
-# 入口通过 gateway.ipc 选择一个 IPC 组（config/ipc/<key>.toml）。
+#   tqsdk-gw -c /etc/tqsdk
+# 入口通过 [gateway].ipc 选择一个 IPC 组；本示例直接内联 [ipc.gw-a]，
+# 与 run/live 生成的配置形式一致。
+#
 # 共享网关配置：
 #   shared/tq.toml    TqAuth、TQ TD 账户
 #   shared/tq_md.toml TQ MD 默认地址
@@ -11,10 +13,31 @@
 #
 # 切换网关只改 [md].kind / [td].kind：
 #   sim -> td.kind="sim"
-#   ctp -> td.kind="ctp"（需 -DTQSDK_ENABLE_CTP=ON）
+#   ctp -> td.kind="ctp"（需 TQSDK_ENABLE_CTP=ON）
 #   tq  -> td.kind="tq" 且 auto_url=true
 [gateway]
 ipc = "gw-a"
+
+[ipc.gw-a]
+name = "gw-a"
+transport = "tcp"
+tcp_host = "127.0.0.1"
+tcp_port = 4321
+encoding = "msgpack"
+handshake_timeout_ms = 5000
+heartbeat_interval_ms = 5000
+heartbeat_timeout_ms = 15000
+
+# 跨机 TCP 必须启用 TLS；示例见 config/ipc/gw-a.toml 的 TLS 注释。
+# [ipc.gw-a.tls]
+# enabled = true
+# ...
+# [ipc.gw-a.tls.gateway]
+# cert_file = "..."
+# key_file = "..."
+# [ipc.gw-a.tls.node]
+# cert_file = "..."
+# key_file = "..."
 
 [include]
 files = [

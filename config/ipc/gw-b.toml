@@ -1,5 +1,5 @@
 # Optional second IPC group for a second gw/account.
-[ipc]
+[ipc.gw-b]
 name = "gw-b"
 transport = "tcp"
 tcp_host = "127.0.0.1"

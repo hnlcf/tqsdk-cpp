@@ -2,7 +2,7 @@
 # gw listens on this endpoint; node accounts reference key "gw-a".
 #
 # encoding is MessagePack by default; JSON is still supported for debugging.
-[ipc]
+[ipc.gw-a]
 name = "gw-a"
 transport = "tcp"
 tcp_host = "127.0.0.1"

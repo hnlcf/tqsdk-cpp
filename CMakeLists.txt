@@ -563,7 +563,8 @@ endif()
 # 示例配置与文档；brokers.json 可能含柜台信息，不随包强制分发。
 install(DIRECTORY config/
         DESTINATION share/tqsdk/config
-        FILES_MATCHING PATTERN "*.toml")
+        FILES_MATCHING PATTERN "*.toml"
+        PATTERN "*.real.toml" EXCLUDE)
 install(DIRECTORY docs/
         DESTINATION share/doc/tqsdk
         FILES_MATCHING PATTERN "*.md")

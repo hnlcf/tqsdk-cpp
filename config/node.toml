@@ -1,9 +1,9 @@
 # tqsdk-node 数据服务进程入口配置
 #
 # 启动目录模式：
-#   ./build-ui/tqsdk-node -c config
-# node 不再配置 md/td；每个账户只选择一个 IPC 组。
-# IPC 组文件在 config/ipc/<key>.toml，包含 transport/endpoint/超时/name。
+#   tqsdk-node -c /etc/tqsdk
+# node 不配置 md/td；每个账户只选择一个 IPC 组。
+# 本示例直接内联 [ipc.gw-a]，与 run/live 生成的配置形式一致。
 [include]
 files = [
     "shared/cache.toml",
@@ -15,10 +15,27 @@ primary_account = "default"
 id = "default"
 ipc = "gw-a"
 
+[ipc.gw-a]
+name = "gw-a"
+transport = "tcp"
+tcp_host = "127.0.0.1"
+tcp_port = 4321
+encoding = "msgpack"
+handshake_timeout_ms = 5000
+heartbeat_interval_ms = 5000
+heartbeat_timeout_ms = 15000
+
 # 第二个账户/网关示例：
 # [[accounts]]
 # id = "account-b"
 # ipc = "gw-b"
+#
+# [ipc.gw-b]
+# name = "node-account-b"
+# transport = "tcp"
+# tcp_host = "127.0.0.1"
+# tcp_port = 4322
+# encoding = "msgpack"
 
 [serve]
 bind = "127.0.0.1"

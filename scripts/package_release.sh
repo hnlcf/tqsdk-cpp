@@ -116,11 +116,16 @@ mkdir -p "$STAGE/etc/tqsdk/shared" "$STAGE/etc/tqsdk/ipc"
 install -m 0644 "$ROOT/config/gw.toml" "$STAGE/etc/tqsdk/gw.toml.example"
 install -m 0644 "$ROOT/config/node.toml" "$STAGE/etc/tqsdk/node.toml.example"
 for shared in "$ROOT"/config/shared/*.toml; do
+    case "$shared" in
+        *.real.toml) continue ;;
+    esac
     install -m 0644 "$shared" "$STAGE/etc/tqsdk/shared/"
 done
 for ipc in "$ROOT"/config/ipc/*.toml; do
     install -m 0644 "$ipc" "$STAGE/etc/tqsdk/ipc/"
 done
+# Defense in depth: never ship local credential-bearing configs.
+find "$STAGE/etc/tqsdk" -type f -name '*.real.toml' -delete
 install -m 0640 "$ROOT/deploy/systemd/tqsdk.env.example" "$STAGE/etc/tqsdk/tqsdk.env.example"
 
 mkdir -p "$STAGE/usr/share/tqsdk/examples/caddy"
