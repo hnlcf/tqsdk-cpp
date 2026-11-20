@@ -63,6 +63,26 @@ std::uint64_t net_short(const Position* position) {
     return position == nullptr ? 0 : position->volume_short;
 }
 
+template <typename Predicate>
+asio::awaitable<void> cancel_matching_orders(TqApi&                   api,
+                                             Predicate&&            predicate,
+                                             BatchTradingResult&     result) {
+    std::vector<OrderId> ids;
+    for (const auto& [id, order] : api.data().orders) {
+        if (!order.is_dead && order.status == OrderStatus::ALIVE && predicate(order)) {
+            ids.push_back(id);
+        }
+    }
+    for (const auto& id : ids) {
+        auto ack = co_await api.cancel_order(CancelOrderReq{id, {}});
+        if (!ack.success) {
+            result.success = false;
+            result.errors.push_back(fmt::format("{}: {}", id, ack.error_msg));
+        }
+    }
+    co_return;
+}
+
 } // namespace
 
 PreInsertCheck TqApi::pre_insert_order(const InsertOrderReq& req) const {
@@ -177,10 +197,12 @@ asio::awaitable<BatchTradingResult> TqApi::cancel_all_orders() {
 asio::awaitable<BatchTradingResult> TqApi::flatten_positions(std::string symbol) {
     BatchTradingResult result;
     // One-click flatten must first remove live orders that could otherwise
-    // fill against the closing orders.
-    auto cancelled = co_await cancel_all_orders();
-    result.errors.insert(result.errors.end(), cancelled.errors.begin(), cancelled.errors.end());
-    result.success = cancelled.success;
+    // fill against the closing orders. Only orders for the selected symbol
+    // (or all symbols when empty) are touched.
+    co_await cancel_matching_orders(
+        *this,
+        [&](const Order& order) { return symbol.empty() || order.instrument_id == symbol; },
+        result);
     std::vector<std::string> symbols;
     for (const auto& [name, position] : data_.positions) {
         if ((!symbol.empty() && name != symbol) ||
@@ -233,6 +255,12 @@ asio::awaitable<BatchTradingResult> TqApi::roll_position(const RollPositionReque
         result.errors.push_back("source/destination quote or position unavailable");
         co_return result;
     }
+    co_await cancel_matching_orders(
+        *this,
+        [&](const Order& order) {
+            return order.instrument_id == req.from_symbol || order.instrument_id == req.to_symbol;
+        },
+        result);
     if (from_position->volume_long > 0 && from_position->volume_short > 0) {
         result.success = false;
         result.errors.push_back("rollover requires a single-direction source position");
@@ -282,9 +310,8 @@ asio::awaitable<BatchTradingResult> TqApi::reverse_position(const ReversePositio
     BatchTradingResult result;
     // Cancel live orders first; otherwise a resting close/open order can
     // combine with the reversal pair and produce an unintended position.
-    auto cancelled = co_await cancel_all_orders();
-    result.errors.insert(result.errors.end(), cancelled.errors.begin(), cancelled.errors.end());
-    result.success = cancelled.success;
+    co_await cancel_matching_orders(
+        *this, [&](const Order& order) { return order.instrument_id == req.symbol; }, result);
     const auto* position = position_for(*this, req.symbol);
     const auto* quote    = quote_for(*this, req.symbol);
     if (position == nullptr || quote == nullptr) {

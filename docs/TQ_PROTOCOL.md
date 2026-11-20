@@ -163,7 +163,9 @@ account_key = ""           # 默认等于 account_id
 ## 6.1 当前限制
 
 - 只实现 `wss://`；`sm://` 国密和 `zqotg://` 本地适配器暂不支持。
-- 尚未接入 `pre_insert_order` 的保证金预计算 API；消息结构已就绪。
+- 尚未接入 TQ OTG 的 `pre_insert_order` 保证金预计算 API；消息结构已就绪。
+  node 侧 `TqApi::pre_insert_order` / `POST /pre-insert` 是基于 quote、账户和持仓的
+  本地预检，不会向 OTG 发送请求，也不会伪造 OTG 返回。
 - `set_risk_management_rule` 仅 SSE/SZSE 股票风控场景；当前期货 gateway 不发送。
 - `TqTdGateway` 当前由 gw 进程构造；node 仍通过 remote IPC 访问；
 - 2026-11-16 已用 `TqAuth`（快期账号）+ SimNow 期货账户完成真实连接验收：
