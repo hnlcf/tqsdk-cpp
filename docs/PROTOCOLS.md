@@ -189,7 +189,8 @@ Base URL 默认 `http://127.0.0.1:18081`。
 ```
 
 交易 diff 只包含该客户端显式订阅的 topic，且相同订单/成交/持仓/账户 JSON
-不会重复发送。慢消费者队列达到 `max_queue` 时丢最旧消息。
+不会重复发送。慢消费者队列达到 `max_queue`/`max_queue_bytes` 时先丢最旧消息；
+累计丢弃达到 `slow_consumer_close_after` 后断开连接，客户端重连并重新取快照。
 
 ### Binary MessagePack
 
@@ -252,3 +253,9 @@ Web 前端只通过 node REST/WS 访问数据和交易，不链接 `tqsdk_core`�
 - K 线历史 REST + WS 增量合并，图表命令式更新；
 - 交易 topics 必须显式包含 `account/orders/trades/positions`；
 - `/readyz` 或 WS 未就绪时禁止报单。
+
+## WebSocket 背压
+
+`serve.ws` 支持 `max_queue`、`max_queue_bytes`、`slow_consumer_close_after`。
+慢消费者首先丢最旧增量，达到断开阈值后服务端关闭连接；客户端重连后会重新收到
+`welcome`、`subscribed` 和快照。`/metrics.ws` 暴露队列和慢断开计数。

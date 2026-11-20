@@ -32,8 +32,15 @@ struct WsOptions {
     /// 同时在线连接上限；超过后升级请求返回 503。
     std::size_t max_clients = constants::kDefaultWsMaxClients;
 
-    /// 单连接待发送队列上限；慢消费者丢最旧消息（行情可丢，避免拖垮进程）。
+    /// 单连接待发送队列消息数上限；慢消费者丢最旧消息（行情可丢，避免拖垮进程）。
     std::size_t max_queue = constants::kDefaultWsMaxQueue;
+
+    /// 单连接待发送队列字节上限；0 表示不限制。达到上限时先丢最旧消息。
+    std::size_t max_queue_bytes = constants::kDefaultWsMaxQueueBytes;
+
+    /// 累计丢弃消息达到该值后主动断开慢消费者，让客户端重连并重新取快照；
+    /// 0 表示只丢弃、不主动断开。
+    std::size_t slow_consumer_close_after = constants::kDefaultWsSlowCloseAfter;
 
     /// 数据面合并窗口：wait_update 后在 core strand 上短暂等待，把同一窗口
     /// 内的行情/交易变化合并为一帧 diff。0 表示不额外延迟（测试默认）。
@@ -109,6 +116,7 @@ public:
 
     bool             full() const;
     std::size_t      client_count() const;
+    nlohmann::json   metrics_json() const;
     const WsOptions& options() const noexcept { return options_; }
 
 private:
@@ -146,6 +154,11 @@ private:
     uint64_t                 next_client_id_ = 1;
     std::atomic<uint64_t>    seq_{0};
     mutable std::mutex       clients_mu_;
+    // 已断开连接的累计队列指标；未断开客户端由 metrics_json 实时汇总。
+    mutable std::atomic<uint64_t> closed_dropped_{0};
+    mutable std::atomic<uint64_t> closed_slow_{0};
+    mutable std::atomic<uint64_t> closed_peak_messages_{0};
+    mutable std::atomic<uint64_t> closed_peak_bytes_{0};
     const InstrumentCatalog* catalog_ = nullptr;
     // 防止 CTP 全量查询把未变化实体重复当成 diff 广播。
     mutable std::unordered_map<std::string, std::string>  last_order_json_;

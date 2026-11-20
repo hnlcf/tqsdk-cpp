@@ -1,5 +1,6 @@
 #include "tqsdk/node/serve/ws_stream.h"
 #include "tqsdk/node/serve/ws_entity_filter.h"
+#include "tqsdk/node/serve/ws_outbound_queue.h"
 
 #include "tqsdk/base/util/spawn_logged.h"
 #include "tqsdk/node/serve/json_convert.h"
@@ -38,7 +39,10 @@ struct WebSocketHub::Client : std::enable_shared_from_this<WebSocketHub::Client>
           client_ex_(std::move(client_ex)),
           hub_ex_(std::move(hub_ex)),
           wakeup_(client_ex_),
-          options_(std::move(options)) {
+          options_(std::move(options)),
+          queue_(options_.max_queue,
+                 options_.max_queue_bytes,
+                 options_.slow_consumer_close_after) {
         ws_.binary(binary_);
     }
 
@@ -64,14 +68,13 @@ struct WebSocketHub::Client : std::enable_shared_from_this<WebSocketHub::Client>
     }
 
     void post_json(json payload) {
-        std::string encoded;
-        if (binary_) {
-            auto bytes = json::to_msgpack(payload);
-            encoded.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-        } else {
-            encoded = payload.dump();
+        if (closed()) {
+            return;
         }
-        post_text(std::move(encoded));
+        auto self = shared_from_this();
+        asio::post(client_ex_, [self, payload = std::move(payload)]() mutable {
+            self->encode_and_enqueue(std::move(payload));
+        });
     }
 
     void post_text(std::string msg) {
@@ -83,24 +86,47 @@ struct WebSocketHub::Client : std::enable_shared_from_this<WebSocketHub::Client>
                    [self, msg = std::move(msg)]() mutable { self->enqueue_local(std::move(msg)); });
     }
 
-    /// 仅允许在 client_ex_ 上调用。队列满时丢最旧消息。
+    /// 仅允许在 client_ex_ 上调用。编码与入队都离开 hub core strand。
+    void encode_and_enqueue(json payload) {
+        if (closed()) {
+            return;
+        }
+        std::string encoded;
+        if (binary_) {
+            auto bytes = json::to_msgpack(payload);
+            encoded.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        } else {
+            encoded = payload.dump();
+        }
+        enqueue_local(std::move(encoded));
+    }
+
+    /// 仅允许在 client_ex_ 上调用。队列超限时丢最旧消息；持续慢消费则
+    /// 主动断开，客户端重连后通过 snapshot 重新建立一致状态。
     void enqueue_local(std::string msg) {
         if (closed()) {
             return;
         }
-        if (queue_.size() >= options_.max_queue) {
-            queue_.pop_front();
-            const auto dropped = ++dropped_;
-            if (dropped == 1 || dropped % 100 == 0) {
-                SPDLOG_WARN("[WsHub] client {} slow consumer, dropped={} messages", id_, dropped);
-            }
+        const auto before = queue_.snapshot().dropped;
+        const auto result = queue_.push(std::move(msg));
+        const auto after  = queue_.snapshot().dropped;
+        if (after > before && (after == 1 || after % 100 == 0)) {
+            SPDLOG_WARN("[WsHub] client {} slow consumer, dropped={} messages",
+                        id_, after);
         }
-        queue_.push_back(std::move(msg));
+        if (result == WsOutboundQueue::PushResult::CloseSlowConsumer) {
+            SPDLOG_WARN("[WsHub] client {} slow consumer, closing after {} drops",
+                        id_, after);
+            shutdown();
+            return;
+        }
         try {
             wakeup_.cancel();
         } catch (...) {
         }
     }
+
+    WsOutboundQueue::Snapshot queue_snapshot() const noexcept { return queue_.snapshot(); }
 
     /// 可从任意线程调用：置 closed 并把真正的 socket close post 到客户端 strand。
     void shutdown() noexcept {
@@ -121,6 +147,7 @@ struct WebSocketHub::Client : std::enable_shared_from_this<WebSocketHub::Client>
         if (socket_closed_.exchange(true, std::memory_order_acq_rel)) {
             return;
         }
+        queue_.clear();
         try {
             wakeup_.cancel();
         } catch (...) {
@@ -169,9 +196,8 @@ struct WebSocketHub::Client : std::enable_shared_from_this<WebSocketHub::Client>
         auto                      self = shared_from_this();
         boost::system::error_code ec;
         while (!closed()) {
-            if (!queue_.empty()) {
-                std::string msg = std::move(queue_.front());
-                queue_.pop_front();
+            if (auto next = queue_.pop()) {
+                std::string msg = std::move(*next);
                 ec.clear();
                 co_await ws_.async_write(asio::buffer(msg),
                                          asio::redirect_error(asio::use_awaitable, ec));
@@ -272,10 +298,9 @@ struct WebSocketHub::Client : std::enable_shared_from_this<WebSocketHub::Client>
     asio::steady_timer          wakeup_;
     WsOptions                   options_;
     bool                        binary_ = false;
-    std::deque<std::string>     queue_;
+    WsOutboundQueue             queue_;
     std::atomic<bool>           closed_{false};
     std::atomic<bool>           socket_closed_{false};
-    uint64_t                    dropped_ = 0;
 };
 
 // ============================================================================
@@ -352,6 +377,56 @@ bool WebSocketHub::full() const {
 std::size_t WebSocketHub::client_count() const {
     std::lock_guard lock(clients_mu_);
     return clients_.size();
+}
+
+nlohmann::json WebSocketHub::metrics_json() const {
+    std::size_t clients = 0;
+    uint64_t    queued_messages = 0;
+    uint64_t    queued_bytes    = 0;
+    uint64_t    dropped         = 0;
+    uint64_t    slow_closes     = 0;
+    uint64_t    peak_messages   = 0;
+    uint64_t    peak_bytes      = 0;
+
+    {
+        std::lock_guard lock(clients_mu_);
+        clients = clients_.size();
+        for (const auto& [id, client] : clients_) {
+            (void)id;
+            if (!client) {
+                continue;
+            }
+            const auto snapshot = client->queue_snapshot();
+            queued_messages += snapshot.queued_messages;
+            queued_bytes += snapshot.queued_bytes;
+            dropped += snapshot.dropped;
+            slow_closes += snapshot.slow_closes;
+            peak_messages = std::max(peak_messages, snapshot.peak_messages);
+            peak_bytes    = std::max(peak_bytes, snapshot.peak_bytes);
+        }
+    }
+
+    dropped += closed_dropped_.load(std::memory_order_relaxed);
+    slow_closes += closed_slow_.load(std::memory_order_relaxed);
+    peak_messages = std::max(peak_messages,
+                             closed_peak_messages_.load(std::memory_order_relaxed));
+    peak_bytes = std::max(peak_bytes, closed_peak_bytes_.load(std::memory_order_relaxed));
+
+    return nlohmann::json{
+        {"clients", clients},
+        {"max_clients", options_.max_clients},
+        {"queued_messages", queued_messages},
+        {"queued_bytes", queued_bytes},
+        {"peak_queue_messages", peak_messages},
+        {"peak_queue_bytes", peak_bytes},
+        {"dropped_total", dropped},
+        {"slow_disconnects", slow_closes},
+        {"max_queue", options_.max_queue},
+        {"max_queue_bytes", options_.max_queue_bytes},
+        {"slow_consumer_close_after", options_.slow_consumer_close_after},
+        {"coalesce_ms", options_.coalesce.count()},
+        {"binary_default", options_.binary},
+    };
 }
 
 asio::awaitable<void> WebSocketHub::accept(asio::ip::tcp::socket            socket,
@@ -581,6 +656,26 @@ asio::awaitable<void> WebSocketHub::remove_client(uint64_t id) {
         client = std::move(it->second);
         clients_.erase(it);
         total = clients_.size();
+    }
+
+    const auto queue_stats = client->queue_snapshot();
+    closed_dropped_.fetch_add(queue_stats.dropped, std::memory_order_relaxed);
+    closed_slow_.fetch_add(queue_stats.slow_closes, std::memory_order_relaxed);
+    auto peak_messages = closed_peak_messages_.load(std::memory_order_relaxed);
+    while (queue_stats.peak_messages > peak_messages &&
+           !closed_peak_messages_.compare_exchange_weak(
+               peak_messages,
+               queue_stats.peak_messages,
+               std::memory_order_relaxed,
+               std::memory_order_relaxed)) {
+    }
+    auto peak_bytes = closed_peak_bytes_.load(std::memory_order_relaxed);
+    while (queue_stats.peak_bytes > peak_bytes &&
+           !closed_peak_bytes_.compare_exchange_weak(
+               peak_bytes,
+               queue_stats.peak_bytes,
+               std::memory_order_relaxed,
+               std::memory_order_relaxed)) {
     }
 
     std::vector<std::string>                     release_symbols;

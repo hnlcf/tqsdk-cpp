@@ -24,6 +24,8 @@ inline constexpr std::size_t kDefaultTickPending      = 50'000;
 // ---- HTTP / WebSocket ----
 inline constexpr std::size_t kDefaultWsMaxClients   = 256;
 inline constexpr std::size_t kDefaultWsMaxQueue     = 1'024;
+inline constexpr std::size_t kDefaultWsMaxQueueBytes = 16u * 1024u * 1024u;
+inline constexpr std::size_t kDefaultWsSlowCloseAfter = 2'048;
 inline constexpr std::size_t kMaxHttpBodyBytes      = 1u << 20; // 1 MiB
 inline constexpr int         kDefaultWsHeartbeatSec = 30;
 

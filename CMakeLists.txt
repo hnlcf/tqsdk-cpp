@@ -399,6 +399,7 @@ if(TQSDK_BUILD_TESTS)
         tests/serve/ws_fuzz_test.cpp
         tests/serve/ws_stream_test.cpp
         tests/serve/ws_entity_filter_test.cpp
+        tests/serve/ws_outbound_queue_test.cpp
         tests/serve/catalog_http_test.cpp
         tests/serve/threading_test.cpp
         tests/serve/readiness_test.cpp

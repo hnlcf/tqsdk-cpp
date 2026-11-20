@@ -45,7 +45,7 @@ artifacts/ubsan/ubsan.log
 
 ## 3. 当前本地结果
 
-- CTest：405/405（2 项 TqMdNetwork 网络测试按环境跳过）；
+- CTest：410/410（2 项 TqMdNetwork 网络测试按环境跳过）；
 - 新增进程级 `GatewayProcessShutdown`、TLS/mTLS 矩阵、auth service RPC、MessagePack Gateway、TQ MD reconnect、配置集成/负向测试；
 - ASan / TSan / UBSan：`scripts/*_job.sh` 支持 `TQSDK_SANITIZER_CTP=OFF`
   的 CI 构建、离线复用

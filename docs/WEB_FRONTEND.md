@@ -235,3 +235,19 @@ CTP 验收。
 - 期权希腊字母/波动率；
 - WebSocket 压缩或二进制行情；
 - 前端端到端 Playwright 测试。
+
+## 实时流背压与慢消费者
+
+`/stream` 每个连接有独立有界发送队列，服务端不会让一个不读取 socket 的浏览器
+无限占用内存：
+
+- `max_queue`：待发送消息数上限；
+- `max_queue_bytes`：待发送字节上限，默认 16 MiB；
+- `slow_consumer_close_after`：累计丢弃消息达到阈值后主动断开连接，客户端会自动
+  重连并重新取 snapshot，避免在丢失增量后继续展示不一致状态；
+- 队列满时优先丢弃最旧消息；短时突发不会立即断连；
+- 编码在客户端 strand 执行，不阻塞 hub/core 的行情广播。
+
+`/metrics` 的 `ws` 节点包含 `clients`、`queued_messages`、`queued_bytes`、
+`peak_queue_bytes`、`dropped_total`、`slow_disconnects` 等字段，可用于确认是否
+需要调整窗口或定位慢客户端。

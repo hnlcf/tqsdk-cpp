@@ -15,6 +15,7 @@ namespace beast = boost::beast;
 namespace {
 
 namespace beast_ws = boost::beast::websocket;
+namespace http     = boost::beast::http;
 
 /// 极简 WebSocket 测试客户端：连接 / 收发文本 JSON / 关闭。
 class WsClient {
@@ -391,6 +392,8 @@ TEST(WsStreamConfig, ParseServeWsSection) {
         heartbeat_interval_ms = 1500
         max_clients = 7
         max_queue = 9
+        max_queue_bytes = 4096
+        slow_consumer_close_after = 17
         coalesce_ms = 12
         binary = true
     )")
@@ -402,6 +405,8 @@ TEST(WsStreamConfig, ParseServeWsSection) {
     EXPECT_EQ(cfg.serve.ws.heartbeat_interval, std::chrono::milliseconds(1500));
     EXPECT_EQ(cfg.serve.ws.max_clients, 7u);
     EXPECT_EQ(cfg.serve.ws.max_queue, 9u);
+    EXPECT_EQ(cfg.serve.ws.max_queue_bytes, 4096u);
+    EXPECT_EQ(cfg.serve.ws.slow_consumer_close_after, 17u);
     EXPECT_EQ(cfg.serve.ws.coalesce, std::chrono::milliseconds(12));
     EXPECT_TRUE(cfg.serve.ws.binary);
 }
@@ -428,4 +433,41 @@ TEST(WsStream, DefaultSubscriptionIsMarketDataOnly) {
     }());
     EXPECT_TRUE(ack_topics_empty);
     EXPECT_TRUE(no_trading_topics);
+}
+
+
+// /metrics 暴露 WS 队列和慢消费者计数，便于 soak/前端诊断。
+TEST(WsStream, MetricsIncludesOutboundQueue) {
+    WsFixture f;
+    json      metrics;
+    test::run_coro(f.ctx, [&]() -> asio::awaitable<void> {
+        WsClient c(f.ctx);
+        co_await c.connect("127.0.0.1", f.port, "/stream");
+        (void)co_await c.read_json(); // welcome
+        co_await c.send_json(
+            json{{"op", "subscribe"}, {"symbols", {"SHFE.rb2610"}}, {"topics", json::array()}});
+        (void)co_await c.read_json(); // subscribed
+        (void)co_await c.read_json(); // snapshot
+
+        asio::ip::tcp::socket sock(f.ctx);
+        co_await sock.async_connect(
+            asio::ip::tcp::endpoint{asio::ip::make_address("127.0.0.1"), f.port},
+            asio::use_awaitable);
+        http::request<http::string_body> req{http::verb::get, "/metrics", 11};
+        req.set(http::field::host, "127.0.0.1");
+        req.set(http::field::connection, "close");
+        co_await http::async_write(sock, req, asio::use_awaitable);
+        beast::flat_buffer buffer;
+        http::response<http::string_body> response;
+        co_await http::async_read(sock, buffer, response, asio::use_awaitable);
+        metrics = json::parse(response.body());
+        boost::system::error_code ec;
+        sock.close(ec);
+        co_await c.close();
+    }());
+
+    ASSERT_EQ(metrics["ws"]["clients"], 1u);
+    EXPECT_GE(metrics["ws"]["max_queue"].get<std::size_t>(), 1u);
+    EXPECT_GE(metrics["ws"]["max_queue_bytes"].get<std::size_t>(), 1u);
+    EXPECT_GE(metrics["ws"]["slow_consumer_close_after"].get<std::size_t>(), 1u);
 }

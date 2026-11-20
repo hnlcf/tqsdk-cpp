@@ -34,7 +34,9 @@ asio::awaitable<Response> HttpServer::RouteHandlers::readyz() {
 }
 
 asio::awaitable<ServeResult<json>> HttpServer::RouteHandlers::metrics() {
-    co_return api_->metrics_json();
+    auto out = api_->metrics_json();
+    out["ws"] = owner.ws_metrics_json();
+    co_return out;
 }
 
 asio::awaitable<ServeResult<json>> HttpServer::RouteHandlers::accounts() {

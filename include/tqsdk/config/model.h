@@ -135,6 +135,8 @@ struct ServeWs {
     std::chrono::milliseconds heartbeat_interval{std::chrono::seconds(30)};
     std::size_t               max_clients = 256;
     std::size_t               max_queue   = 1024;
+    std::size_t               max_queue_bytes = 16u * 1024u * 1024u;
+    std::size_t               slow_consumer_close_after = 2'048;
     std::chrono::milliseconds coalesce{0};
     /// 默认发送 binary MessagePack；客户端也可用 ?encoding=msgpack 覆盖。
     bool binary = false;

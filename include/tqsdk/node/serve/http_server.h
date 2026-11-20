@@ -245,6 +245,9 @@ private:
     /// data_ex_ so the map is serialized with client/subscription mutations.
     std::shared_ptr<WebSocketHub> ensure_ws_hub(const AccountScope& scope);
 
+    /// Aggregate WS queue/slow-consumer metrics for `/metrics`.
+    nlohmann::json ws_metrics_json() const;
+
     /// 路由 handler 集合；把大 lambda 从 setup_routes 中移出。
     struct RouteHandlers;
     std::shared_ptr<RouteHandlers> route_handlers_;

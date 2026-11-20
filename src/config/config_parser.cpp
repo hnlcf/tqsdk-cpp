@@ -406,6 +406,11 @@ ServeConfig parse_serve(const toml::table& root) {
                 std::max<int64_t>(1, get_int(w, "max_clients", cfg.ws.max_clients)));
             cfg.ws.max_queue = static_cast<std::size_t>(
                 std::max<int64_t>(1, get_int(w, "max_queue", cfg.ws.max_queue)));
+            cfg.ws.max_queue_bytes = static_cast<std::size_t>(
+                std::max<int64_t>(0, get_int(w, "max_queue_bytes", cfg.ws.max_queue_bytes)));
+            cfg.ws.slow_consumer_close_after = static_cast<std::size_t>(
+                std::max<int64_t>(0, get_int(w, "slow_consumer_close_after",
+                                             cfg.ws.slow_consumer_close_after)));
             cfg.ws.coalesce = std::chrono::milliseconds(
                 std::max<int64_t>(0, get_int(w, "coalesce_ms", cfg.ws.coalesce.count())));
             cfg.ws.binary = get_bool(w, "binary", cfg.ws.binary);

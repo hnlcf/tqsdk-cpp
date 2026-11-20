@@ -47,6 +47,8 @@ path = "/stream"
 heartbeat_interval_ms = 30000
 max_clients = 256
 max_queue = 1024
+max_queue_bytes = 16777216
+slow_consumer_close_after = 2048
 # 可被客户端 ?encoding=msgpack 覆盖
 binary = false
 

@@ -83,6 +83,31 @@ std::shared_ptr<WebSocketHub> HttpServer::ensure_ws_hub(const AccountScope& scop
     return hub;
 }
 
+nlohmann::json HttpServer::ws_metrics_json() const {
+    auto out = ws_->metrics_json();
+    out["account_hubs"] = 0;
+    std::lock_guard lock(ws_hubs_mu_);
+    for (const auto& [id, hub] : ws_hubs_) {
+        (void)id;
+        if (!hub || hub == ws_) {
+            continue;
+        }
+        const auto metrics = hub->metrics_json();
+        out["account_hubs"] = out.value("account_hubs", uint64_t{0}) + 1;
+        for (const char* key : {"clients",
+                                "queued_messages",
+                                "queued_bytes",
+                                "dropped_total",
+                                "slow_disconnects"}) {
+            out[key] = out.value(key, uint64_t{0}) + metrics.value(key, uint64_t{0});
+        }
+        for (const char* key : {"peak_queue_messages", "peak_queue_bytes"}) {
+            out[key] = std::max(out.value(key, uint64_t{0}), metrics.value(key, uint64_t{0}));
+        }
+    }
+    return out;
+}
+
 void HttpServer::drop_account_hub(std::string_view account_id) {
     std::shared_ptr<WebSocketHub> retired;
     {
