@@ -44,6 +44,8 @@ public:
 
     /// 账户/持仓/委托/成交快照聚合；键为 account_id。
     nlohmann::json snapshot() const;
+    /// 跨账户组合视图：账户汇总 + 按账户拆分的持仓列表。
+    nlohmann::json portfolio() const;
 
 private:
     mutable std::mutex                                    mutex_;

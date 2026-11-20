@@ -51,6 +51,16 @@ struct HttpServer::RouteHandlers {
     asio::awaitable<ServeResult<json>> positions(Query<AccountQuery> query);
     asio::awaitable<ServeResult<json>> insert_order(Query<AccountQuery> query,
                                                     InsertOrderReq      request);
+    asio::awaitable<ServeResult<json>> pre_insert_order(Query<AccountQuery> query,
+                                                        InsertOrderReq      request);
+    asio::awaitable<ServeResult<json>> cancel_all_orders(Query<AccountQuery> query);
+    asio::awaitable<ServeResult<json>> flatten_positions(Query<AccountQuery> query,
+                                                         FlattenRequest      request);
+    asio::awaitable<ServeResult<json>> roll_position(Query<AccountQuery> query,
+                                                     RollPositionRequest request);
+    asio::awaitable<ServeResult<json>> reverse_position(Query<AccountQuery> query,
+                                                        ReversePositionRequest request);
+    asio::awaitable<ServeResult<json>> portfolio();
     asio::awaitable<ServeResult<json>> cancel_order(std::string         order_id,
                                                     Query<AccountQuery> query);
     asio::awaitable<ServeResult<json>> target_create(Query<AccountQuery> query,

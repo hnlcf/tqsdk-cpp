@@ -204,4 +204,52 @@ nlohmann::json MultiAccountManager::snapshot() const {
     return out;
 }
 
+
+
+nlohmann::json MultiAccountManager::portfolio() const {
+    const auto snapshot_json = snapshot();
+    auto       accounts      = nlohmann::json::object();
+    auto       positions     = nlohmann::json::array();
+    double     balance = 0.0, available = 0.0, margin = 0.0, float_profit = 0.0,
+           close_profit = 0.0, commission = 0.0;
+
+    auto add = [](double& total, const nlohmann::json& value) {
+        if (value.is_number()) {
+            total += value.get<double>();
+        }
+    };
+
+    for (const auto& [account_id, value] : snapshot_json.items()) {
+        accounts[account_id] = value;
+        if (!value.contains("account")) {
+            continue;
+        }
+        const auto& account = value["account"];
+        add(balance, account.value("balance", nlohmann::json(nullptr)));
+        add(available, account.value("available", nlohmann::json(nullptr)));
+        add(margin, account.value("margin", nlohmann::json(nullptr)));
+        add(float_profit, account.value("float_profit", nlohmann::json(nullptr)));
+        add(close_profit, account.value("close_profit", nlohmann::json(nullptr)));
+        add(commission, account.value("commission", nlohmann::json(nullptr)));
+        if (value.contains("positions")) {
+            for (const auto& position : value["positions"]) {
+                auto row = position;
+                row["account_id"] = account_id;
+                positions.push_back(std::move(row));
+            }
+        }
+    }
+
+    return nlohmann::json{
+        {"accounts", std::move(accounts)},
+        {"positions", std::move(positions)},
+        {"totals", nlohmann::json{{"balance", balance},
+                                  {"available", available},
+                                  {"margin", margin},
+                                  {"float_profit", float_profit},
+                                  {"close_profit", close_profit},
+                                  {"commission", commission}}},
+    };
+}
+
 } // namespace tqsdk

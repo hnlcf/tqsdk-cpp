@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -37,6 +38,12 @@ public:
         uint64_t queued_bytes    = 0;
     };
 
+    enum class Priority : uint8_t {
+        Market = 0,  ///< quote/kline diff: droppable
+        Trading = 1, ///< account/order/trade/position diff: prefer over market
+        Control = 2, ///< welcome/subscribed/ack/error/snapshot: never silently dropped
+    };
+
     enum class PushResult {
         Enqueued,
         CloseSlowConsumer,
@@ -52,9 +59,16 @@ public:
     /// Enqueue one already-encoded message. If the queue exceeds its limits,
     /// the oldest messages are dropped first. Reaching slow_close_after drops
     /// requests the client to close/reconnect so it can obtain a fresh snapshot.
-    PushResult push(std::string msg) {
+    PushResult push(std::string msg, Priority priority = Priority::Market) {
         const auto incoming = static_cast<std::size_t>(msg.size());
         if (max_bytes_ != 0 && incoming > max_bytes_) {
+            // A single oversized frame cannot be made safe by dropping older
+            // data. Control frames are never silently lost; ask the caller to
+            // close and let the client reconnect.
+            if (priority == Priority::Control) {
+                stats_.slow_closes.fetch_add(1, std::memory_order_relaxed);
+                return PushResult::CloseSlowConsumer;
+            }
             note_drop();
             return close_if_slow();
         }
@@ -62,16 +76,24 @@ public:
         while (!queue_.empty() &&
                (queue_.size() >= max_messages_ ||
                 (max_bytes_ != 0 && bytes_ + incoming > max_bytes_))) {
-            pop_front_locked();
+            if (!drop_one_low_priority()) {
+                // Only control frames remain. Do not silently lose them.
+                stats_.slow_closes.fetch_add(1, std::memory_order_relaxed);
+                return PushResult::CloseSlowConsumer;
+            }
             note_drop();
         }
         if (max_bytes_ != 0 && bytes_ + incoming > max_bytes_) {
+            if (priority == Priority::Control) {
+                stats_.slow_closes.fetch_add(1, std::memory_order_relaxed);
+                return PushResult::CloseSlowConsumer;
+            }
             note_drop();
             return close_if_slow();
         }
 
         bytes_ += incoming;
-        queue_.push_back(std::move(msg));
+        queue_.push_back(Entry{std::move(msg), priority});
         stats_.enqueued.fetch_add(1, std::memory_order_relaxed);
         stats_.queued_messages.store(queue_.size(), std::memory_order_relaxed);
         stats_.queued_bytes.store(bytes_, std::memory_order_relaxed);
@@ -83,9 +105,9 @@ public:
         if (queue_.empty()) {
             return std::nullopt;
         }
-        auto out = std::move(queue_.front());
-        queue_.pop_front();
+        auto out = std::move(queue_.front().bytes);
         bytes_ -= out.size();
+        queue_.pop_front();
         stats_.dequeued.fetch_add(1, std::memory_order_relaxed);
         stats_.queued_messages.store(queue_.size(), std::memory_order_relaxed);
         stats_.queued_bytes.store(bytes_, std::memory_order_relaxed);
@@ -137,11 +159,33 @@ private:
         if (queue_.empty()) {
             return;
         }
-        bytes_ -= queue_.front().size();
+        bytes_ -= queue_.front().bytes.size();
         queue_.pop_front();
         stats_.dequeued.fetch_add(1, std::memory_order_relaxed);
         stats_.queued_messages.store(queue_.size(), std::memory_order_relaxed);
         stats_.queued_bytes.store(bytes_, std::memory_order_relaxed);
+    }
+
+    /// Drop the oldest market frame first, then the oldest trading frame.
+    /// Control frames are never selected.
+    bool drop_one_low_priority() noexcept {
+        auto find = [&](Priority priority) {
+            return std::find_if(queue_.begin(), queue_.end(), [priority](const Entry& entry) {
+                return entry.priority == priority;
+            });
+        };
+        auto it = find(Priority::Market);
+        if (it == queue_.end()) {
+            it = find(Priority::Trading);
+        }
+        if (it == queue_.end()) {
+            return false;
+        }
+        bytes_ -= it->bytes.size();
+        queue_.erase(it);
+        stats_.queued_messages.store(queue_.size(), std::memory_order_relaxed);
+        stats_.queued_bytes.store(bytes_, std::memory_order_relaxed);
+        return true;
     }
 
     void update_peaks() noexcept {
@@ -166,7 +210,11 @@ private:
     std::size_t               max_messages_;
     std::size_t               max_bytes_;
     std::size_t               slow_close_after_;
-    std::deque<std::string>   queue_;
+    struct Entry {
+        std::string bytes;
+        Priority    priority = Priority::Market;
+    };
+    std::deque<Entry>         queue_;
     std::size_t               bytes_ = 0;
     Stats                     stats_;
 };

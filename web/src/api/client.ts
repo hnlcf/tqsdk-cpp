@@ -522,6 +522,90 @@ export async function cancelOrder(orderId: string, account?: string) {
   );
 }
 
+export async function cancelAllOrders(account?: string) {
+  return requestJson<{ success?: boolean; order_ids?: string[]; errors?: string[] }>(
+    accountPath("/orders/cancel-all", account),
+    { method: "POST" },
+  );
+}
+
+export async function flattenPositions(symbol?: string, account?: string) {
+  return requestJson<{ success?: boolean; order_ids?: string[]; errors?: string[] }>(
+    accountPath("/positions/flatten", account),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ symbol: symbol ?? "" }),
+    },
+  );
+}
+
+export async function rollPosition(
+  fromSymbol: string,
+  toSymbol: string,
+  volume: number,
+  account?: string,
+) {
+  return requestJson<{ success?: boolean; order_ids?: string[]; errors?: string[] }>(
+    accountPath("/positions/roll", account),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from_symbol: fromSymbol,
+        to_symbol: toSymbol,
+        volume,
+      }),
+    },
+  );
+}
+
+export async function reversePosition(symbol: string, account?: string) {
+  return requestJson<{ success?: boolean; order_ids?: string[]; errors?: string[] }>(
+    accountPath("/positions/reverse", account),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ symbol }),
+    },
+  );
+}
+
+export async function preInsertOrder(body: InsertOrderRequest, account?: string) {
+  return requestJson<{
+    ok?: boolean;
+    error?: string;
+    price?: number | null;
+    margin?: number | null;
+    commission?: number | null;
+    available?: number | null;
+    max_volume?: number;
+  }>(accountPath("/pre-insert", account), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export interface PortfolioTotals {
+  balance: number;
+  available: number;
+  margin: number;
+  float_profit?: number;
+  close_profit?: number;
+  commission?: number;
+}
+
+export interface PortfolioResponse {
+  accounts: Record<string, unknown>;
+  positions: Array<Record<string, unknown>>;
+  totals: PortfolioTotals;
+}
+
+export async function getPortfolio() {
+  return requestJson<PortfolioResponse>("/portfolio");
+}
+
 export interface KlineSubscription {
   symbol: string;
   duration_ns: number;

@@ -95,6 +95,8 @@ TEST(MultiAccountHttp, RoutesTradingAndSnapshotsByAccount) {
     json     b_positions_body;
     unsigned a_positions_status = 0;
     json     a_positions_body;
+    unsigned portfolio_status = 0;
+    json     portfolio_body;
     asio::co_spawn(
         io,
         [&]() -> asio::awaitable<void> {
@@ -125,6 +127,12 @@ TEST(MultiAccountHttp, RoutesTradingAndSnapshotsByAccount) {
                 io.get_executor(), server.port(), http::verb::get, "/positions?account=A");
             a_positions_status = r4.first;
             a_positions_body   = std::move(r4.second);
+
+            auto r5 = co_await request_json(
+                io.get_executor(), server.port(), http::verb::get, "/portfolio");
+            portfolio_status = r5.first;
+            portfolio_body   = std::move(r5.second);
+
             co_return;
         },
         [&](std::exception_ptr ep) {
@@ -147,6 +155,11 @@ TEST(MultiAccountHttp, RoutesTradingAndSnapshotsByAccount) {
     EXPECT_EQ(b_positions_body["positions"]["SHFE.rb2701"]["volume_long"], 1);
     EXPECT_EQ(a_positions_status, 200u);
     EXPECT_FALSE(a_positions_body["positions"].contains("SHFE.rb2701"));
+    EXPECT_EQ(portfolio_status, 200u) << portfolio_body.dump();
+    EXPECT_EQ(portfolio_body["accounts"].size(), 2u);
+    ASSERT_EQ(portfolio_body["positions"].size(), 1u);
+    EXPECT_EQ(portfolio_body["positions"][0]["account_id"], "B");
+
 
     io.restart();
     server.stop();

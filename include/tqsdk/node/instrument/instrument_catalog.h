@@ -3,6 +3,7 @@
 #include "tqsdk/base/constants.h"
 #include "tqsdk/base/pch.h"
 
+#include <limits>
 #include <shared_mutex>
 
 namespace tqsdk {
@@ -43,6 +44,11 @@ public:
         double      open_interest   = 0.0;
         double      volume_multiple = 0.0;
         double      price_tick      = 0.0;
+        /// 交易所/柜台公布的每手保证金与手续费；目录缺失时保留 NaN/0 由预检回退。
+        double      margin          = std::numeric_limits<double>::quiet_NaN();
+        double      commission      = std::numeric_limits<double>::quiet_NaN();
+        double      margin_rate     = std::numeric_limits<double>::quiet_NaN();
+        double      commission_rate = std::numeric_limits<double>::quiet_NaN();
         int         price_decs      = 0;
         int         delivery_year   = 0;
         int         delivery_month  = 0;

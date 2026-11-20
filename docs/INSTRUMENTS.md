@@ -33,6 +33,10 @@
     "open_interest": 1855764,
     "volume_multiple": 10.0,
     "price_tick": 1.0,
+    "margin": 3800.0,
+    "commission": 2.0,
+    "margin_rate": 0.1,
+    "commission_rate": 0.0,
     "price_decs": 0,
     "expired": false
   }
@@ -81,6 +85,8 @@ refresh_interval_sec = 21600
 initial_delay_sec = 60
 ```
 
+- `margin` / `commission`：柜台或目录提供的每手保证金/手续费；
+- `margin_rate` / `commission_rate`：可选的比率字段；
 - `file`：本地文件；不存在时依次尝试 `symbol.json`、`latest.json`
 - `url`：后台下载地址；可改成 `latest.json`
 - `refresh_interval_sec`：下载刷新周期，默认 6 小时

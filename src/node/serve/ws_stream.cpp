@@ -62,19 +62,34 @@ struct WebSocketHub::Client : std::enable_shared_from_this<WebSocketHub::Client>
     /// 可从 hub core strand 或客户端 strand 调用；实际入队 post 到客户端 strand。
     template <typename Message>
     void send(Message msg) {
-        json payload;
+        const auto priority = priority_for(msg);
+        json       payload;
         to_json(payload, WsServerMessage{std::move(msg)});
-        post_json(std::move(payload));
+        post_json(std::move(payload), priority);
     }
 
-    void post_json(json payload) {
+    template <typename Message>
+    static WsOutboundQueue::Priority priority_for(const Message& msg) {
+        if constexpr (std::is_same_v<Message, WsDiff>) {
+            const bool trading = msg.data.contains("account") || msg.data.contains("orders") ||
+                                 msg.data.contains("trades") || msg.data.contains("positions");
+            return trading ? WsOutboundQueue::Priority::Trading
+                           : WsOutboundQueue::Priority::Market;
+        } else {
+            // welcome/subscribed/unsubscribed/snapshot/pong/error are control.
+            return WsOutboundQueue::Priority::Control;
+        }
+    }
+
+    void post_json(json payload, WsOutboundQueue::Priority priority) {
         if (closed()) {
             return;
         }
         auto self = shared_from_this();
-        asio::post(client_ex_, [self, payload = std::move(payload)]() mutable {
-            self->encode_and_enqueue(std::move(payload));
-        });
+        asio::post(client_ex_,
+                   [self, payload = std::move(payload), priority]() mutable {
+                       self->encode_and_enqueue(std::move(payload), priority);
+                   });
     }
 
     void post_text(std::string msg) {
@@ -83,11 +98,13 @@ struct WebSocketHub::Client : std::enable_shared_from_this<WebSocketHub::Client>
         }
         auto self = shared_from_this();
         asio::post(client_ex_,
-                   [self, msg = std::move(msg)]() mutable { self->enqueue_local(std::move(msg)); });
+                   [self, msg = std::move(msg)]() mutable {
+                       self->enqueue_local(std::move(msg), WsOutboundQueue::Priority::Market);
+                   });
     }
 
     /// 仅允许在 client_ex_ 上调用。编码与入队都离开 hub core strand。
-    void encode_and_enqueue(json payload) {
+    void encode_and_enqueue(json payload, WsOutboundQueue::Priority priority) {
         if (closed()) {
             return;
         }
@@ -98,17 +115,17 @@ struct WebSocketHub::Client : std::enable_shared_from_this<WebSocketHub::Client>
         } else {
             encoded = payload.dump();
         }
-        enqueue_local(std::move(encoded));
+        enqueue_local(std::move(encoded), priority);
     }
 
     /// 仅允许在 client_ex_ 上调用。队列超限时丢最旧消息；持续慢消费则
     /// 主动断开，客户端重连后通过 snapshot 重新建立一致状态。
-    void enqueue_local(std::string msg) {
+    void enqueue_local(std::string msg, WsOutboundQueue::Priority priority) {
         if (closed()) {
             return;
         }
         const auto before = queue_.snapshot().dropped;
-        const auto result = queue_.push(std::move(msg));
+        const auto result = queue_.push(std::move(msg), priority);
         const auto after  = queue_.snapshot().dropped;
         if (after > before && (after == 1 || after % 100 == 0)) {
             SPDLOG_WARN("[WsHub] client {} slow consumer, dropped={} messages",

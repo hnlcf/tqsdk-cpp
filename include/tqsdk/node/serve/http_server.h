@@ -84,6 +84,13 @@ inline void from_json(const json& j, RiskRuleRequest& r) {
     r.window_ms = j.value("window_ms", std::uint64_t{1000});
 }
 
+struct FlattenRequest {
+    std::string symbol;
+};
+inline void from_json(const nlohmann::json& j, FlattenRequest& r) {
+    r.symbol = j.value("symbol", std::string{});
+}
+
 /// 账户选择查询参数：`?account=default`。
 struct AccountQuery {
     std::string account;

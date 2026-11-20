@@ -142,3 +142,34 @@ ctest --test-dir build-ui -R OrderTasks --output-on-failure
 - 在途委托不重复下单；
 - InsertOrderTask 补单至全成；
 - RiskRule 在网关前拒绝订单。
+
+## 6. 预检、全撤、平仓、移仓和反手
+
+这些是账户级运维操作，当前通过 `TqApi` 和 REST 暴露：
+
+```text
+TqApi::pre_insert_order(req)       # 本地估算，不下单
+TqApi::cancel_all_orders()         # 撤销当前账户所有 ALIVE 委托
+TqApi::flatten_positions(symbol)   # 平掉指定/全部持仓
+TqApi::roll_position(req)          # 同方向移仓
+TqApi::reverse_position(req)       # 多翻空/空翻多
+```
+
+对应 REST：
+
+```text
+POST /pre-insert
+POST /orders/cancel-all
+POST /positions/flatten
+POST /positions/roll
+POST /positions/reverse
+GET  /portfolio
+```
+
+预检优先使用 quote 的 `margin`/`commission`；缺失时按价格、合约乘数和 10%
+保证金率做保守估算，不能替代柜台最终校验。
+
+移仓和反手当前是顺序提交的“平旧 + 开新”订单对，不是交易所原子组合单：
+旧仓尚未成交时新仓也可能已发出，且两腿都受账户可用资金和风控约束。实盘使用
+时应先检查 `/pre-insert`、确认旧单成交，再处理新仓；后续可升级为等待旧腿
+终态的 RollTask/ReverseTask。

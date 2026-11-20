@@ -18,7 +18,7 @@ TEST(InstrumentCatalog, LoadsFuturesOptionsAndProducts) {
     {
         std::ofstream out(path);
         out << R"({
-          "SHFE.rb2701": {"class":"FUTURE","instrument_id":"SHFE.rb2701","exchange_id":"SHFE","ins_id":"rb2701","ins_name":"螺纹钢2701","product_id":"rb","product_short_name":"螺纹钢","volume_multiple":10,"price_tick":1,"price_decs":0,"expired":false},
+          "SHFE.rb2701": {"class":"FUTURE","instrument_id":"SHFE.rb2701","exchange_id":"SHFE","ins_id":"rb2701","ins_name":"螺纹钢2701","product_id":"rb","product_short_name":"螺纹钢","volume_multiple":10,"price_tick":1,"margin":3800,"commission":2,"margin_rate":0.1,"price_decs":0,"expired":false},
           "SHFE.rb2701C3000": {"class":"FUTURE_OPTION","instrument_id":"SHFE.rb2701C3000","exchange_id":"SHFE","ins_id":"rb2701C3000","ins_name":"rb2701C3000","product_id":"rbC","product_short_name":"螺纹钢期权","option_class":"CALL","strike_price":3000,"underlying_symbol":"SHFE.rb2701","volume_multiple":10,"price_tick":1,"price_decs":0,"expire_datetime":1800000000,"expired":false},
           "SHFE.rb2701P3000": {"class":"FUTURE_OPTION","instrument_id":"SHFE.rb2701P3000","exchange_id":"SHFE","ins_id":"rb2701P3000","ins_name":"rb2701P3000","product_id":"rbP","product_short_name":"螺纹钢期权","option_class":"PUT","strike_price":3000,"underlying_symbol":"SHFE.rb2701","volume_multiple":10,"price_tick":1,"price_decs":0,"expire_datetime":1800000000,"expired":false},
           "CZCE.SR709": {"class":"FUTURE","instrument_id":"CZCE.SR709","exchange_id":"CZCE","ins_id":"SR709","ins_name":"白糖709","product_id":"SR","expired":false},
@@ -47,6 +47,9 @@ TEST(InstrumentCatalog, LoadsFuturesOptionsAndProducts) {
     }());
     ASSERT_EQ(rb.size(), 1u);
     EXPECT_EQ(rb.front().instrument_id, "SHFE.rb2701");
+    EXPECT_DOUBLE_EQ(rb.front().margin, 3800.0);
+    EXPECT_DOUBLE_EQ(rb.front().commission, 2.0);
+    EXPECT_DOUBLE_EQ(rb.front().margin_rate, 0.1);
 
     auto options = catalog.option_contracts("SHFE.rb2701", 10);
     ASSERT_EQ(options.size(), 2u);

@@ -11,6 +11,7 @@
 #include "tqsdk/node/data/diff_merge_engine.h"
 #include "tqsdk/node/data/kline_store.h"
 #include "tqsdk/node/trading/risk_manager.h"
+#include "tqsdk/node/trading/trading_operations.h"
 
 namespace tqsdk {
 
@@ -130,6 +131,18 @@ public:
     asio::awaitable<Order*>     insert_order(const InsertOrderReq&  req,
                                              std::optional<OrderId> order_id = std::nullopt);
     asio::awaitable<CommandAck> cancel_order(const CancelOrderReq& req);
+
+    // ---- 本地交易预检/批量运维 ----
+    /// 基于当前 quote/account/position 做保证金、手续费和可开手数预估；不下单。
+    PreInsertCheck pre_insert_order(const InsertOrderReq& req) const;
+    /// 撤销当前账户全部活动委托。
+    asio::awaitable<BatchTradingResult> cancel_all_orders();
+    /// 平掉全部仓位；symbol 为空表示全部合约。
+    asio::awaitable<BatchTradingResult> flatten_positions(std::string symbol = {});
+    /// 同一方向从一个合约移到另一个合约。
+    asio::awaitable<BatchTradingResult> roll_position(const RollPositionRequest& req);
+    /// 把净持仓反向（多翻空或空翻多），数量不变。
+    asio::awaitable<BatchTradingResult> reverse_position(const ReversePositionRequest& req);
 
     // ---- 内部数据访问（测试/调试用）----
     DataManager&       data() noexcept { return data_; }

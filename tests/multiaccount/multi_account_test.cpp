@@ -100,6 +100,14 @@ TEST(MultiAccount, RoutesOrdersByAccountAndAggregatesSnapshots) {
     EXPECT_DOUBLE_EQ(snap["A"]["account"]["balance"].get<double>(), 999'999.0);
     EXPECT_DOUBLE_EQ(snap["B"]["account"]["balance"].get<double>(), 1'999'999.0);
 
+    const auto portfolio = manager.portfolio();
+    EXPECT_EQ(portfolio["positions"].size(), 2u);
+    EXPECT_DOUBLE_EQ(portfolio["totals"]["balance"].get<double>(), 2'999'998.0);
+    const auto expected_available =
+        snap["A"]["account"]["available"].get<double>() +
+        snap["B"]["account"]["available"].get<double>();
+    EXPECT_DOUBLE_EQ(portfolio["totals"]["available"].get<double>(), expected_available);
+
     manager.close();
     test::pump(io, 20);
 }

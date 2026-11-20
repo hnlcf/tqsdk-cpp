@@ -78,6 +78,15 @@ nlohmann::json InstrumentCatalog::to_json(const Instrument& i) {
         {"open_interest", i.open_interest},
         {"volume_multiple", i.volume_multiple},
         {"price_tick", i.price_tick},
+        {"margin", std::isfinite(i.margin) ? nlohmann::json(i.margin)
+                                            : nlohmann::json(nullptr)},
+        {"commission", std::isfinite(i.commission) ? nlohmann::json(i.commission)
+                                                    : nlohmann::json(nullptr)},
+        {"margin_rate", std::isfinite(i.margin_rate) ? nlohmann::json(i.margin_rate)
+                                                      : nlohmann::json(nullptr)},
+        {"commission_rate", std::isfinite(i.commission_rate)
+                                 ? nlohmann::json(i.commission_rate)
+                                 : nlohmann::json(nullptr)},
         {"price_decs", i.price_decs},
         {"delivery_year", i.delivery_year},
         {"delivery_month", i.delivery_month},
@@ -132,6 +141,10 @@ bool InstrumentCatalog::load_from_file(const std::string& path) {
         i.open_interest      = json_value::number_or(value, "open_interest");
         i.volume_multiple    = json_value::number_or(value, "volume_multiple");
         i.price_tick         = json_value::number_or(value, "price_tick");
+        i.margin             = json_value::number_or(value, "margin", i.margin);
+        i.commission         = json_value::number_or(value, "commission", i.commission);
+        i.margin_rate        = json_value::number_or(value, "margin_rate", i.margin_rate);
+        i.commission_rate    = json_value::number_or(value, "commission_rate", i.commission_rate);
         i.price_decs = static_cast<int>(json_value::integer_or(value, "price_decs", i.price_decs));
         i.delivery_year =
             static_cast<int>(json_value::integer_or(value, "delivery_year", i.delivery_year));

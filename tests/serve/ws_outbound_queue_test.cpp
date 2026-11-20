@@ -58,3 +58,31 @@ TEST(WsOutboundQueue, OversizedMessageIsDropped) {
     EXPECT_EQ(stats.queued_messages, 0u);
     EXPECT_EQ(stats.queued_bytes, 0u);
 }
+
+TEST(WsOutboundQueue, NeverDropsControlFramesFirst) {
+    tqsdk::serve::WsOutboundQueue queue(2, 100, 0);
+    using P = tqsdk::serve::WsOutboundQueue::Priority;
+    EXPECT_EQ(queue.push("control-1", P::Control),
+              tqsdk::serve::WsOutboundQueue::PushResult::Enqueued);
+    EXPECT_EQ(queue.push("market-1", P::Market),
+              tqsdk::serve::WsOutboundQueue::PushResult::Enqueued);
+    EXPECT_EQ(queue.push("control-2", P::Control),
+              tqsdk::serve::WsOutboundQueue::PushResult::Enqueued);
+    EXPECT_EQ(queue.snapshot().dropped, 1u);
+    auto first = queue.pop();
+    ASSERT_TRUE(first.has_value());
+    EXPECT_EQ(*first, "control-1");
+    auto second = queue.pop();
+    ASSERT_TRUE(second.has_value());
+    EXPECT_EQ(*second, "control-2");
+}
+
+TEST(WsOutboundQueue, ControlBacklogClosesInsteadOfDropping) {
+    tqsdk::serve::WsOutboundQueue queue(1, 100, 0);
+    using P = tqsdk::serve::WsOutboundQueue::Priority;
+    EXPECT_EQ(queue.push("control-1", P::Control),
+              tqsdk::serve::WsOutboundQueue::PushResult::Enqueued);
+    EXPECT_EQ(queue.push("control-2", P::Control),
+              tqsdk::serve::WsOutboundQueue::PushResult::CloseSlowConsumer);
+    EXPECT_EQ(queue.snapshot().slow_closes, 1u);
+}

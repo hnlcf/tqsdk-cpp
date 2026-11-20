@@ -85,6 +85,7 @@ void HttpServer::setup_routes() {
         {http::verb::get, "/healthz", make_entry([handlers]() { return handlers->healthz(); })},
         {http::verb::get, "/readyz", make_entry([handlers]() { return handlers->readyz(); })},
         {http::verb::get, "/metrics", make_entry([handlers]() { return handlers->metrics(); })},
+        {http::verb::get, "/portfolio", make_entry([handlers]() { return handlers->portfolio(); })},
         {http::verb::get, "/accounts", make_entry([handlers]() { return handlers->accounts(); })},
         {http::verb::get, "/holiday/status", make_entry([handlers]() {
              return handlers->holiday_status();
@@ -158,6 +159,31 @@ void HttpServer::setup_routes() {
          "/order",
          make_entry([handlers](Query<AccountQuery> query, InsertOrderReq request) {
              return handlers->insert_order(std::move(query), std::move(request));
+         })},
+        {http::verb::post,
+         "/pre-insert",
+         make_entry([handlers](Query<AccountQuery> query, InsertOrderReq request) {
+             return handlers->pre_insert_order(std::move(query), std::move(request));
+         })},
+        {http::verb::post,
+         "/orders/cancel-all",
+         make_entry([handlers](Query<AccountQuery> query) {
+             return handlers->cancel_all_orders(std::move(query));
+         })},
+        {http::verb::post,
+         "/positions/flatten",
+         make_entry([handlers](Query<AccountQuery> query, FlattenRequest request) {
+             return handlers->flatten_positions(std::move(query), std::move(request));
+         })},
+        {http::verb::post,
+         "/positions/roll",
+         make_entry([handlers](Query<AccountQuery> query, RollPositionRequest request) {
+             return handlers->roll_position(std::move(query), std::move(request));
+         })},
+        {http::verb::post,
+         "/positions/reverse",
+         make_entry([handlers](Query<AccountQuery> query, ReversePositionRequest request) {
+             return handlers->reverse_position(std::move(query), std::move(request));
          })},
         {http::verb::delete_,
          "/order/{id}",

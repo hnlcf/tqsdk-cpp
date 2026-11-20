@@ -84,6 +84,7 @@ set(TQSDK_GATEWAY_SOURCES
 set(TQSDK_NODE_SOURCES
     src/node/api/tq_api.cpp
     src/node/api/tq_api_order.cpp
+    src/node/api/tq_api_operations.cpp
     src/node/data/diff_merge_engine.cpp
     src/node/data/diff_merge_quotes.cpp
     src/node/data/diff_merge_trade.cpp
@@ -411,6 +412,7 @@ if(TQSDK_BUILD_TESTS)
         tests/trading/trading_status_test.cpp
         tests/trading/risk_manager_test.cpp
         tests/trading/order_tasks_test.cpp
+        tests/trading/trading_operations_test.cpp
         tests/trading/tqapi_gateway_fault_test.cpp
         tests/e2e/tq_md_network_test.cpp
     )

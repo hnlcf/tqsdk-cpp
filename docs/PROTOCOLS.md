@@ -259,3 +259,18 @@ Web 前端只通过 node REST/WS 访问数据和交易，不链接 `tqsdk_core`�
 `serve.ws` 支持 `max_queue`、`max_queue_bytes`、`slow_consumer_close_after`。
 慢消费者首先丢最旧增量，达到断开阈值后服务端关闭连接；客户端重连后会重新收到
 `welcome`、`subscribed` 和快照。`/metrics.ws` 暴露队列和慢断开计数。
+
+## 交易运维 REST
+
+```text
+POST /pre-insert             # 保证金/手续费/最大可开手数预检，不下单
+POST /orders/cancel-all      # 撤销当前账户活动委托
+POST /positions/flatten      # 平掉全部或指定合约持仓
+POST /positions/roll         # 同一方向移仓
+POST /positions/reverse      # 反手
+GET  /portfolio              # 多账户组合权益和持仓
+```
+
+`pre-insert` 使用 quote 的每手保证金/手续费；缺失时使用保守的 10% 保证金估算。
+移仓/反手是立即提交的“平旧 + 开新”订单对，不保证两腿原子成交；实盘应结合
+行情、风控和订单状态确认。
