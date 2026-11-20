@@ -1,4 +1,4 @@
-import { For, Show, createSignal } from "solid-js";
+import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import type { AccountSnapshot, PositionSnapshot, PreInsertCheck, Quote } from "../api/client";
 import { formatMoney, formatPrice } from "../lib/format";
 
@@ -164,6 +164,30 @@ export default function OrderTicketPanel(props: Props) {
       setPreflightBusy(false);
     }
   }
+
+  onMount(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.altKey || event.ctrlKey || event.metaKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      const key = event.key.toLowerCase();
+      if (key === "b") {
+        event.preventDefault();
+        void submit(ACTIONS[0]);
+      } else if (key === "s") {
+        event.preventDefault();
+        void submit(ACTIONS[1]);
+      } else if (key === "q") {
+        event.preventDefault();
+        void preflight();
+      } else if (/^[1-4]$/.test(key)) {
+        event.preventDefault();
+        void submit(ACTIONS[Number(key) - 1]);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    onCleanup(() => window.removeEventListener("keydown", onKeyDown));
+  });
 
   return (
     <aside class="panel ticket">
@@ -333,6 +357,7 @@ export default function OrderTicketPanel(props: Props) {
       </div>
 
       <p class="ticket-message">{message()}</p>
+      <p class="hotkey-hint">Alt+B 买开 · Alt+S 卖开 · Alt+1–4 快捷指令 · Alt+Q 预检</p>
       <Show when={!props.ready}>
         <div class="ticket-lock">node /readyz 未就绪或 WebSocket 断开时禁止报单。</div>
       </Show>

@@ -76,7 +76,7 @@ export default function App() {
   const initialWatchlists = readWatchlists();
   const [view, setView] = createSignal<View>(initialView());
   const [theme, setTheme] = createSignal<Theme>(readTheme());
-  const { layout, startResize } = useWorkspaceLayout();
+  const { layout, preset, presets, applyPreset, startResize } = useWorkspaceLayout();
   const [watchlistGroups, setWatchlistGroups] = createSignal<WatchlistGroup[]>(
     initialWatchlists.groups,
   );
@@ -219,6 +219,15 @@ export default function App() {
       side,
     };
     setTape((previous) => [row, ...previous].slice(0, 80));
+  }
+
+  function popoutTerminal() {
+    const url = new URL(window.location.href);
+    url.searchParams.set("symbol", selected());
+    url.searchParams.set("view", "terminal");
+    if (theme() === "light") url.searchParams.set("theme", "light");
+    else url.searchParams.delete("theme");
+    window.open(url.toString(), "_blank", "noopener,noreferrer,width=1280,height=900");
   }
 
   function selectSymbol(symbol: string) {
@@ -408,6 +417,15 @@ export default function App() {
         account={displayAccount()}
         accounts={accounts()}
         selectedAccount={selectedAccount()}
+        layoutPreset={preset()}
+        layoutPresets={Object.entries(presets).map(([value, preset]) => ({
+          value,
+          label: preset.label,
+          description: preset.description,
+        }))}
+        onLayoutPreset={(value) => {
+          if (value !== "custom") applyPreset(value as keyof typeof presets);
+        }}
         onAccount={setSelectedAccount}
         onView={setView}
         onTheme={() => setTheme(theme() === "dark" ? "light" : "dark")}
@@ -462,6 +480,7 @@ export default function App() {
               continuousMain={selected().startsWith("KQ.m@")}
               adjust={chartAdjust()}
               onAdjust={setAdjustMode}
+              onPopout={popoutTerminal}
             />
             <div
               class="panel-resizer vertical"

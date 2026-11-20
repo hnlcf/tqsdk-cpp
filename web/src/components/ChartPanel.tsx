@@ -37,6 +37,7 @@ interface Props {
   continuousMain?: boolean;
   adjust?: KlineAdjust;
   onAdjust?: (mode: KlineAdjust) => void;
+  onPopout?: () => void;
 }
 
 export default function ChartPanel(props: Props) {
@@ -172,6 +173,11 @@ export default function ChartPanel(props: Props) {
             </label>
           </Show>
           <span class="wasm-toolbar-badge">WASM {activeWasm()}</span>
+          <Show when={props.onPopout}>
+            <button type="button" class="tool-button" title="在新窗口打开当前合约" onClick={() => props.onPopout?.()}>
+              新窗口
+            </button>
+          </Show>
           <button type="button" class="tool-button indicator-settings-trigger" onClick={() => setSettingsOpen(true)}>
             指标设置
           </button>

@@ -193,6 +193,8 @@ async function mockApi(page: Page, surfaceRows: boolean) {
       };
     } else if (path === "/pre-insert") {
       body = { ok: true, margin: 380, commission: 2, available: 900000, max_volume: 100 };
+    } else if (path === "/order") {
+      body = { success: true, order_id: "r-hotkey", error: "" };
     } else if (path === "/positions/reverse") {
       body = { success: true, order_ids: ["r-reverse-close", "r-reverse-open"], errors: [] };
     } else if (path === "/positions/roll") {
@@ -240,6 +242,29 @@ test("trading UI preflights, reverses and flattens", async ({ page }) => {
   await page.getByRole("button", { name: "保证金预检" }).click();
   await expect(page.locator(".ticket-message")).toContainText("预检通过");
   expect(requests.some((item) => item.path === "/pre-insert")).toBe(true);
+
+  await page.keyboard.press("Alt+q");
+  await expect
+    .poll(() => requests.filter((item) => item.path === "/pre-insert").length)
+    .toBeGreaterThanOrEqual(2);
+  await page.keyboard.press("Alt+b");
+  await expect.poll(() => requests.some((item) => item.path === "/order")).toBe(true);
+
+  await page.locator(".column-settings-trigger").click();
+  const columnDialog = page.getByRole("dialog", { name: "持仓列设置" });
+  await expect(columnDialog).toBeVisible();
+  await columnDialog.getByRole("checkbox", { name: "保证金" }).uncheck();
+  await expect(page.locator(".positions-table th", { hasText: "保证金" })).toHaveCount(0);
+  await columnDialog.getByRole("button", { name: "完成" }).click();
+  await page.reload();
+  await expect(page.locator(".positions-table")).toContainText("SHFE.rb2701");
+  await expect(page.locator(".positions-table th", { hasText: "保证金" })).toHaveCount(0);
+
+  await page.locator(".layout-select select").selectOption("research");
+  const watchWidth = await page
+    .locator(".workspace")
+    .evaluate((element) => getComputedStyle(element).getPropertyValue("--watchlist-width").trim());
+  expect(watchWidth).toBe("300px");
 
   await page.getByRole("button", { name: "反手" }).click();
   await expect(page.getByRole("dialog", { name: "反手 SHFE.rb2701" })).toBeVisible();

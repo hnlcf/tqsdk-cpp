@@ -1,8 +1,12 @@
 import { createEffect, createSignal, onCleanup } from "solid-js";
 import {
   readWorkspaceLayout,
+  readWorkspacePreset,
   saveWorkspaceLayout,
+  saveWorkspacePreset,
+  WORKSPACE_PRESETS,
   type WorkspaceLayout,
+  type WorkspacePreset,
 } from "../lib/storage";
 
 export type ResizeKind = "watchlist" | "rightRail" | "table";
@@ -62,6 +66,7 @@ export function applyResize(
  */
 export function useWorkspaceLayout() {
   const [layout, setLayout] = createSignal<WorkspaceLayout>(readWorkspaceLayout());
+  const [preset, setPreset] = createSignal<WorkspacePreset | "custom">(readWorkspacePreset());
   let resize: {
     kind: ResizeKind;
     startX: number;
@@ -88,6 +93,8 @@ export function useWorkspaceLayout() {
     window.removeEventListener("pointerup", stopResize);
     window.removeEventListener("pointercancel", stopResize);
     saveWorkspaceLayout(layout());
+    setPreset("custom");
+    saveWorkspacePreset("custom");
   };
 
   const startResize = (kind: ResizeKind, event: PointerEvent) => {
@@ -104,6 +111,14 @@ export function useWorkspaceLayout() {
     window.addEventListener("pointercancel", stopResize);
   };
 
+  function applyPreset(name: WorkspacePreset) {
+    const next = WORKSPACE_PRESETS[name];
+    setPreset(name);
+    setLayout({ ...next.layout });
+    saveWorkspacePreset(name);
+    saveWorkspaceLayout(next.layout);
+  }
+
   createEffect(() => saveWorkspaceLayout(layout()));
   onCleanup(() => {
     window.removeEventListener("pointermove", resizeMove);
@@ -111,5 +126,5 @@ export function useWorkspaceLayout() {
     window.removeEventListener("pointercancel", stopResize);
   });
 
-  return { layout, startResize };
+  return { layout, preset, presets: WORKSPACE_PRESETS, applyPreset, startResize };
 }

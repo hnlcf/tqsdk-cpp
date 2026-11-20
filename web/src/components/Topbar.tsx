@@ -11,6 +11,9 @@ interface Props {
   account?: AccountSnapshot;
   accounts?: AccountsResponse;
   selectedAccount: string;
+  layoutPreset: string;
+  layoutPresets: Array<{ value: string; label: string; description: string }>;
+  onLayoutPreset: (preset: string) => void;
   onAccount: (account: string) => void;
   onView: (view: View) => void;
   onTheme: () => void;
@@ -105,6 +108,22 @@ export default function Topbar(props: Props) {
           <strong>{formatMoney(props.account?.float_profit)}</strong>
         </div>
       </div>
+
+      <label class="layout-select">
+        <span>布局</span>
+        <select
+          aria-label="布局模板"
+          value={props.layoutPreset}
+          onChange={(event) => props.onLayoutPreset(event.currentTarget.value)}
+        >
+          <Show when={props.layoutPreset === "custom"}>
+            <option value="custom" disabled>自定义</option>
+          </Show>
+          <For each={props.layoutPresets}>
+            {(preset) => <option value={preset.value} title={preset.description}>{preset.label}</option>}
+          </For>
+        </select>
+      </label>
 
       <button
         type="button"

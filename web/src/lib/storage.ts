@@ -153,6 +153,8 @@ export function createWatchlistGroup(name: string, symbols: string[] = []): Watc
 
 export function readSelected(): string {
   try {
+    const query = new URLSearchParams(window.location.search).get("symbol");
+    if (query && query.includes(".")) return query;
     return window.localStorage.getItem(KEY_SELECTED) || DEFAULT_WATCHLIST[0];
   } catch {
     return DEFAULT_WATCHLIST[0];
@@ -207,7 +209,36 @@ export interface WorkspaceLayout {
   tableHeight: number;
 }
 
+export type WorkspacePreset = "standard" | "research" | "trading" | "compact";
+
+export const WORKSPACE_PRESETS: Record<
+  WorkspacePreset,
+  { label: string; description: string; layout: WorkspaceLayout }
+> = {
+  standard: {
+    label: "标准",
+    description: "均衡的看盘与下单布局",
+    layout: { watchlistWidth: 236, rightRailWidth: 294, tableHeight: 260 },
+  },
+  research: {
+    label: "研究",
+    description: "更宽的图表和自选列表",
+    layout: { watchlistWidth: 300, rightRailWidth: 250, tableHeight: 180 },
+  },
+  trading: {
+    label: "交易",
+    description: "更宽的下单面板和持仓表",
+    layout: { watchlistWidth: 190, rightRailWidth: 390, tableHeight: 360 },
+  },
+  compact: {
+    label: "紧凑",
+    description: "小屏幕或单屏多窗口",
+    layout: { watchlistWidth: 180, rightRailWidth: 240, tableHeight: 180 },
+  },
+};
+
 const KEY_WORKSPACE_LAYOUT = "tqsdk.workspace.layout.v1";
+const KEY_WORKSPACE_PRESET = "tqsdk.workspace.preset.v1";
 export const DEFAULT_WORKSPACE_LAYOUT: WorkspaceLayout = {
   watchlistWidth: 236,
   rightRailWidth: 294,
@@ -241,6 +272,26 @@ export function readWorkspaceLayout(): WorkspaceLayout {
 
 export function saveWorkspaceLayout(layout: WorkspaceLayout): void {
   writeJson(KEY_WORKSPACE_LAYOUT, layout);
+}
+
+export function readWorkspacePreset(): WorkspacePreset | "custom" {
+  try {
+    const raw = window.localStorage.getItem(KEY_WORKSPACE_PRESET);
+    if (raw === "standard" || raw === "research" || raw === "trading" || raw === "compact") {
+      return raw;
+    }
+  } catch {
+    // ignore
+  }
+  return "standard";
+}
+
+export function saveWorkspacePreset(preset: WorkspacePreset | "custom"): void {
+  try {
+    window.localStorage.setItem(KEY_WORKSPACE_PRESET, preset);
+  } catch {
+    // ignore
+  }
 }
 
 
