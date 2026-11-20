@@ -56,5 +56,8 @@ pub fn start_runtime(app: &AppHandle) -> Result<StartedRuntime, BootstrapError> 
         token: supervisor.token().to_string(),
         runtime: supervisor.status(),
     };
-    Ok(StartedRuntime { supervisor, response })
+    Ok(StartedRuntime {
+        supervisor,
+        response,
+    })
 }

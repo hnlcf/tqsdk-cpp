@@ -118,6 +118,7 @@ apps/desktop/target/release/bundle/rpm/
 | `validate_extension` | 校验 manifest、哈希、签名和 ABI |
 | `install_extension` | 原子安装扩展目录到 app data |
 | `compute_indicator` | 在 wasmtime 中运行 indicator 扩展 |
+| `run_strategy_event` | 在 wasmtime 中投递 strategy 事件并读取动作 |
 
 命令实现见 `src-tauri/src/commands.rs`。Tauri capabilities 只开放实际需要的
 core/dialog/log/shell 能力。

@@ -1,3 +1,4 @@
+use serde::Serialize;
 use std::path::Path;
 use tqsdk_wasm_abi::{MAX_BARS, Tqw1Header};
 use wasmtime::{Config, Engine, Instance, Memory, Module, Store};
@@ -190,7 +191,7 @@ mod tests {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StrategyAction {
     pub kind: u32,
     pub payload: Vec<u8>,

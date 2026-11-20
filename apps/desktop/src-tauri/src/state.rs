@@ -8,7 +8,10 @@ pub struct DesktopState {
 
 impl DesktopState {
     pub fn current(&self) -> Result<Option<BootstrapResponse>, String> {
-        let mut guard = self.runtime.lock().map_err(|_| "runtime lock poisoned".to_string())?;
+        let mut guard = self
+            .runtime
+            .lock()
+            .map_err(|_| "runtime lock poisoned".to_string())?;
         let Some(runtime) = guard.as_mut() else {
             return Ok(None);
         };
@@ -20,7 +23,10 @@ impl DesktopState {
     }
 
     pub fn store(&self, runtime: StartedRuntime) -> Result<(), String> {
-        let mut guard = self.runtime.lock().map_err(|_| "runtime lock poisoned".to_string())?;
+        let mut guard = self
+            .runtime
+            .lock()
+            .map_err(|_| "runtime lock poisoned".to_string())?;
         if guard.is_some() {
             return Err("runtime is already running".into());
         }
@@ -29,7 +35,10 @@ impl DesktopState {
     }
 
     pub fn status(&self) -> Result<crate::supervisor::RuntimeStatus, String> {
-        let mut guard = self.runtime.lock().map_err(|_| "runtime lock poisoned".to_string())?;
+        let mut guard = self
+            .runtime
+            .lock()
+            .map_err(|_| "runtime lock poisoned".to_string())?;
         guard
             .as_mut()
             .map(|runtime| runtime.supervisor.status())

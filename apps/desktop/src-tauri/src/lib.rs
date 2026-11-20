@@ -8,8 +8,7 @@ use state::DesktopState;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 fn setup_error(message: impl Into<String>) -> tauri::Error {
-    let error: Box<dyn std::error::Error> =
-        Box::new(std::io::Error::other(message.into()));
+    let error: Box<dyn std::error::Error> = Box::new(std::io::Error::other(message.into()));
     tauri::Error::Setup(error.into())
 }
 
@@ -30,9 +29,9 @@ pub fn run() {
             let script = match crate::bootstrap::start_runtime(app.handle()) {
                 Ok(started) => {
                     let bootstrap = started.response.clone();
-                    state.store(started).map_err(|error| {
-                        setup_error(format!("runtime state: {error}"))
-                    })?;
+                    state
+                        .store(started)
+                        .map_err(|error| setup_error(format!("runtime state: {error}")))?;
                     format!(
                         "window.__TQSDK_DESKTOP_BOOTSTRAP__ = {};",
                         serde_json::to_string(&bootstrap)
@@ -53,11 +52,12 @@ pub fn run() {
                     format!("window.__TQSDK_DESKTOP_ERROR__ = {message};")
                 }
             };
-            let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("TQSDK Board")
-                .inner_size(1440.0, 900.0)
-                .min_inner_size(1024.0, 640.0)
-                .initialization_script(&script);
+            let builder =
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                    .title("TQSDK Board")
+                    .inner_size(1440.0, 900.0)
+                    .min_inner_size(1024.0, 640.0)
+                    .initialization_script(&script);
             builder.build()?;
             Ok(())
         })
@@ -72,6 +72,7 @@ pub fn run() {
             commands::validate_extension,
             commands::install_extension,
             commands::compute_indicator,
+            commands::run_strategy_event,
         ])
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {

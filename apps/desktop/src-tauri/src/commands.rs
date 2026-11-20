@@ -102,7 +102,11 @@ pub fn desktop_http(request: DesktopHttpRequest) -> Result<DesktopHttpResponse, 
     }
     let status = response.status();
     let body = response.into_string().map_err(|error| error.to_string())?;
-    Ok(DesktopHttpResponse { status, headers, body })
+    Ok(DesktopHttpResponse {
+        status,
+        headers,
+        body,
+    })
 }
 
 #[tauri::command]
@@ -144,4 +148,15 @@ pub fn compute_indicator(
     output_count: usize,
 ) -> Result<ComputeReport, String> {
     extensions::compute_indicator(&app, &id, bars, params, output_count)
+}
+
+#[tauri::command]
+pub fn run_strategy_event(
+    app: AppHandle,
+    id: String,
+    event_kind: u32,
+    payload: Vec<u8>,
+    output_capacity: usize,
+) -> Result<Vec<tqsdk_wasm_host::sandbox::StrategyAction>, String> {
+    extensions::run_strategy(&app, &id, event_kind, &payload, output_capacity)
 }

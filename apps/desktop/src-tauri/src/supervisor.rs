@@ -60,7 +60,9 @@ fn executable_name(base: &str) -> String {
 }
 
 fn env_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
 }
 
 fn resource_root(resource_dir: &Path) -> PathBuf {
@@ -90,7 +92,11 @@ fn configure_library_path(command: &mut Command, resource_dir: &Path) {
     command.env(key, value);
 }
 
-fn candidate_binary(paths: &RuntimePaths, base: &str, env_name: &str) -> Result<PathBuf, SupervisorError> {
+fn candidate_binary(
+    paths: &RuntimePaths,
+    base: &str,
+    env_name: &str,
+) -> Result<PathBuf, SupervisorError> {
     if let Some(path) = env_path(env_name) {
         if path.is_file() {
             return Ok(path);
@@ -120,7 +126,9 @@ fn candidate_binary(paths: &RuntimePaths, base: &str, env_name: &str) -> Result<
 fn parse_u16_assignment(text: &str, key: &str) -> Option<u16> {
     for line in text.lines() {
         let line = line.split('#').next().unwrap_or("").trim();
-        let Some((name, value)) = line.split_once('=') else { continue };
+        let Some((name, value)) = line.split_once('=') else {
+            continue;
+        };
         if name.trim() == key {
             return value.trim().parse::<u16>().ok();
         }
@@ -183,14 +191,23 @@ fn wait_http(port: u16, token: &str, timeout: Duration) -> Result<u16, Superviso
     Err(SupervisorError::NotReady(timeout))
 }
 
-fn render_template(template: &str, ipc_port: u16, http_port: u16) -> Result<String, SupervisorError> {
+fn render_template(
+    template: &str,
+    ipc_port: u16,
+    http_port: u16,
+) -> Result<String, SupervisorError> {
     // The gateway template only needs IPC_PORT; the node template uses both.
     Ok(template
         .replace("{{IPC_PORT}}", &ipc_port.to_string())
         .replace("{{HTTP_PORT}}", &http_port.to_string()))
 }
 
-fn copy_or_render(template_path: &Path, target: &Path, ipc_port: u16, http_port: u16) -> Result<(), SupervisorError> {
+fn copy_or_render(
+    template_path: &Path,
+    target: &Path,
+    ipc_port: u16,
+    http_port: u16,
+) -> Result<(), SupervisorError> {
     let template = fs::read_to_string(template_path)
         .map_err(|_| SupervisorError::MissingResource(template_path.display().to_string()))?;
     let rendered = render_template(&template, ipc_port, http_port)?;
@@ -338,7 +355,7 @@ impl Supervisor {
             Duration::from_millis(300),
         )
         .map(|status| format!("http-{status}"))
-            .unwrap_or_else(|| "unreachable".into());
+        .unwrap_or_else(|| "unreachable".into());
         RuntimeStatus {
             api_base: self.api_base(),
             http_port: self.http_port,
@@ -377,7 +394,8 @@ mod tests {
     fn template_replaces_only_present_placeholders() {
         let gw = render_template("tcp_port = {{IPC_PORT}}", 1234, 18080).unwrap();
         assert_eq!(gw, "tcp_port = 1234");
-        let node = render_template("tcp_port={{IPC_PORT}}\nport={{HTTP_PORT}}", 1234, 18080).unwrap();
+        let node =
+            render_template("tcp_port={{IPC_PORT}}\nport={{HTTP_PORT}}", 1234, 18080).unwrap();
         assert!(node.contains("1234"));
         assert!(node.contains("18080"));
     }

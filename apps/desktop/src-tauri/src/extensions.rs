@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 use tqsdk_wasm_host::manifest::ExtensionInfo;
 use tqsdk_wasm_host::registry::{validate_extension_dir, ExtensionRegistry};
-use tqsdk_wasm_host::sandbox::{SandboxLimits, WasmIndicatorHost};
+use tqsdk_wasm_host::sandbox::{
+    SandboxLimits, StrategyAction, WasmIndicatorHost, WasmStrategyHost,
+};
 
 fn extension_roots(app: &AppHandle) -> Result<Vec<PathBuf>, String> {
     let data = app
@@ -71,8 +73,8 @@ pub fn install(app: &AppHandle, source: &Path) -> Result<ExtensionInfo, String> 
     std::fs::rename(&staging, &target).map_err(|error| error.to_string())?;
     // Re-read the installed copy, not the source, so the returned hash/path
     // describe exactly what was registered.
-    let info = tqsdk_wasm_host::manifest::read_manifest(&target)
-        .map_err(|error| error.to_string())?;
+    let info =
+        tqsdk_wasm_host::manifest::read_manifest(&target).map_err(|error| error.to_string())?;
     Ok(info)
 }
 
@@ -109,5 +111,29 @@ pub fn compute_indicator(
     let outputs = host
         .compute(&fixed, &params, output_count)
         .map_err(|error| error.to_string())?;
-    Ok(ComputeReport { extension: extension.id, outputs })
+    Ok(ComputeReport {
+        extension: extension.id,
+        outputs,
+    })
+}
+
+pub fn run_strategy(
+    app: &AppHandle,
+    id: &str,
+    event_kind: u32,
+    payload: &[u8],
+    output_capacity: usize,
+) -> Result<Vec<StrategyAction>, String> {
+    let registry = ExtensionRegistry::new(extension_roots(app)?);
+    let extension = registry
+        .find(id)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("extension not found: {id}"))?;
+    if extension.kind != "strategy" {
+        return Err(format!("{} is not a strategy", extension.id));
+    }
+    let host = WasmStrategyHost::load(&extension.wasm_path, SandboxLimits::default())
+        .map_err(|error| error.to_string())?;
+    host.run_event(event_kind, payload, output_capacity)
+        .map_err(|error| error.to_string())
 }
