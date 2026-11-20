@@ -117,6 +117,11 @@ void HttpServer::setup_routes() {
          make_entry([handlers](std::string underlying, Query<OptionAnalyticsQuery> query) {
              return handlers->option_analytics(std::move(underlying), std::move(query));
          })},
+        {http::verb::get,
+         "/option/surface/{underlying}",
+         make_entry([handlers](std::string underlying, Query<OptionAnalyticsQuery> query) {
+             return handlers->option_surface(std::move(underlying), std::move(query));
+         })},
         {http::verb::get, "/kline-cache/status", make_entry([handlers]() {
              return handlers->kline_cache_status();
          })},

@@ -208,8 +208,10 @@ util/http_download.*              低频同步 HTTP(S) GET
 
 `src/config/config_parser.cpp`、`src/node/config/node_engine_factory.cpp`：
 
-- `include/tqsdk/config/model.h` 集中定义 `IpcConfig` / `EngineConfig` /
-  `GatewayConfig` / `NodeConfig` / `ServeConfig` / `CacheConfig`；
+- `include/tqsdk/config/common.h` 定义共享 `IpcConfig` / `EngineConfig`；
+- `gateway_model.h` 定义 `GatewayConfig`（含 CTP/TqAuth）；
+- `node_model.h` 定义 `NodeConfig` / `ServeConfig` / `CacheConfig`；
+- `model.h` 保留兼容聚合；
 - `config_parser` 负责 TOML 解析、include 合并、IPC 组解析；`node_engine_factory` 负责远程/本地 TqApi 构造；
 - 选择网关 kind 并构造本地/远程 TqApi。
 
@@ -265,3 +267,12 @@ tests/serve/         router/REST/WS/filter/snapshot/readiness
 tests/e2e/           Sim/Mock 全链路
 web/src/**/*.test.ts  指标/session 单测
 ```
+
+
+## 13. 账户上下文与交易服务
+
+- `AccountContext` 绑定账户 id、`TqApi`、`DataManager` 和账户级快照；
+  `MultiAccountManager` 以 context 为生命周期单元；
+- `TqTradingService` 从 `TqApi` 门面中抽出订单、预检、全撤/平仓/移仓/反手；
+  `TqApi` 保留公开转发，避免路由层直接依赖交易实现；
+- `TqApi` 的行情消费/生命周期仍在 `TqApi`，后续可继续拆出 data/session 服务。

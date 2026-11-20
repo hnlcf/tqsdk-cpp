@@ -759,7 +759,7 @@ GatewayConfig build_gateway_config(toml::table root, IpcConfig ipc) {
     cfg.engine.ipc = std::move(ipc);
     cfg.engine.md  = parse_md(root);
     cfg.engine.td  = parse_td(root);
-    cfg.engine.ctp = parse_ctp(root);
+    cfg.ctp = parse_ctp(root);
     cfg.tq_auth    = parse_tq_auth(root);
     cfg.runtime    = parse_runtime(root);
 

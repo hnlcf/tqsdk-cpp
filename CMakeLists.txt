@@ -85,6 +85,8 @@ set(TQSDK_NODE_SOURCES
     src/node/api/tq_api.cpp
     src/node/api/tq_api_order.cpp
     src/node/api/tq_api_operations.cpp
+    src/node/api/tq_trading_service.cpp
+    src/node/account/account_context.cpp
     src/node/data/diff_merge_engine.cpp
     src/node/data/diff_merge_quotes.cpp
     src/node/data/diff_merge_trade.cpp

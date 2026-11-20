@@ -415,6 +415,62 @@ export function getOptionChain(underlying: string, signal?: AbortSignal) {
   );
 }
 
+export interface OptionSurfaceRow {
+  instrument_id: string;
+  right: "CALL" | "PUT";
+  strike: number;
+  time_to_expiry: number;
+  market_price: number | null;
+  implied_volatility: number | null;
+  price: number;
+  intrinsic: number;
+  time_value: number;
+  greeks: OptionGreeks;
+}
+
+export interface OptionSurfaceExpiry {
+  expire_datetime: number;
+  time_to_expiry: number;
+  atm_strike: number;
+  rows: OptionSurfaceRow[];
+}
+
+export interface OptionSurface {
+  underlying: string;
+  spot: number;
+  rate: number;
+  dividend: number;
+  model: "european" | "american";
+  steps: number;
+  expiries: OptionSurfaceExpiry[];
+}
+
+export async function getOptionSurface(
+  underlying: string,
+  params: {
+    spot?: number;
+    rate?: number;
+    dividend?: number;
+    vol?: number;
+    model?: "european" | "american";
+    steps?: number;
+  } = {},
+  signal?: AbortSignal,
+): Promise<OptionSurface> {
+  const query = new URLSearchParams();
+  if (params.spot !== undefined && Number.isFinite(params.spot)) query.set("spot", String(params.spot));
+  if (params.rate !== undefined) query.set("rate", String(params.rate));
+  if (params.dividend !== undefined) query.set("dividend", String(params.dividend));
+  if (params.vol !== undefined) query.set("vol", String(params.vol));
+  if (params.model) query.set("model", params.model);
+  if (params.steps !== undefined) query.set("steps", String(params.steps));
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return requestJson<OptionSurface>(
+    `/option/surface/${encodeURIComponent(underlying)}${suffix}`,
+    { signal },
+  );
+}
+
 export async function getOptionAnalytics(
   underlying: string,
   params: { spot?: number; rate?: number; dividend?: number; vol?: number; window?: number } = {},

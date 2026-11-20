@@ -37,6 +37,8 @@ struct HttpServer::RouteHandlers {
     asio::awaitable<ServeResult<json>> option_chain(std::string underlying);
     asio::awaitable<ServeResult<json>> option_analytics(std::string                 underlying,
                                                         Query<OptionAnalyticsQuery> query);
+    asio::awaitable<ServeResult<json>> option_surface(std::string                 underlying,
+                                                      Query<OptionAnalyticsQuery> query);
     asio::awaitable<ServeResult<json>> kline_cache_status();
     asio::awaitable<ServeResult<json>> tick_cache_status();
     asio::awaitable<ServeResult<json>> quote(std::string symbol);

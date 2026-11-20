@@ -67,3 +67,53 @@ TEST(OptionAnalytics, ChainContainsCallsAndPutsNearAtm) {
 }
 
 } // namespace
+
+TEST(OptionAnalytics, BinomialConvergesToBlackScholesForEuropean) {
+    auto spec = atm(OptionRight::CALL);
+    const auto european = binomial_option(spec, OptionExerciseStyle::European, 500);
+    const auto closed   = black_scholes(spec);
+    EXPECT_NEAR(european.price, closed.price, 0.02);
+    EXPECT_GT(european.price, 0.0);
+}
+
+TEST(OptionAnalytics, AmericanPutHasEarlyExercisePremium) {
+    OptionSpec spec;
+    spec.spot           = 50.0;
+    spec.strike         = 100.0;
+    spec.time_to_expiry = 1.0;
+    spec.risk_free_rate = 0.05;
+    spec.dividend_yield = 0.0;
+    spec.volatility     = 0.2;
+    spec.right          = OptionRight::PUT;
+    const auto american = binomial_option(spec, OptionExerciseStyle::American, 300);
+    const auto european = black_scholes(spec);
+    EXPECT_GT(american.price, european.price);
+    EXPECT_GT(american.greeks.delta, -1.0);
+    EXPECT_LT(american.greeks.delta, 0.0);
+}
+
+TEST(OptionAnalytics, AmericanImpliedVolatilityRoundTrips) {
+    auto spec = atm(OptionRight::CALL);
+    const auto theoretical = binomial_option(spec, OptionExerciseStyle::American, 200).price;
+    const auto iv = implied_volatility(
+        theoretical, spec, OptionExerciseStyle::American, 1e-6, 100, 200);
+    ASSERT_TRUE(iv.has_value());
+    EXPECT_NEAR(*iv, spec.volatility, 5e-3);
+}
+
+TEST(OptionAnalytics, SurfaceIncludesExpiriesAndImpliedVolatility) {
+    auto spec = atm(OptionRight::CALL);
+    OptionSurfaceInput input;
+    input.instrument_id = "TEST.OPT.C100";
+    input.right = OptionRight::CALL;
+    input.strike = 100.0;
+    input.time_to_expiry = 0.5;
+    auto pricing_spec = spec;
+    pricing_spec.time_to_expiry = input.time_to_expiry;
+    input.market_price = black_scholes(pricing_spec).price;
+    const auto surface = compute_option_surface(
+        100.0, 0.05, 0.0, 0.2, {input}, OptionExerciseStyle::European, 100);
+    ASSERT_EQ(surface.size(), 1u);
+    EXPECT_TRUE(surface[0].implied_volatility.has_value());
+    EXPECT_NEAR(*surface[0].implied_volatility, 0.2, 1e-4);
+}

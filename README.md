@@ -24,8 +24,10 @@ C++23 期货数据与交易基础设施，目标是把 TqSdk 的“异步数据�
 - 高级报单 FAK/FOK、市价/对价/五档价、TargetPosTask/InsertOrderTask、RiskManager 风控；
 - 报单前保证金/手续费预检、全撤、一键平仓、移仓和反手操作；
 - 多账户组合视图（权益/可用/保证金/跨账户持仓聚合，`GET /portfolio`）；
+- 配置模型按 common/gateway/node 角色拆分，`TqTradingService` 与 `AccountContext` 分离；
 - WS 控制消息优先、慢消费者有界队列和 `/metrics.ws`；
-- Tick/DataSeries/DataDownloader、期权 ATM+Greeks、TradingStatus/动态 URL、多账户与回测；
+- Tick/DataSeries/DataDownloader、期权 ATM+Greeks、美式二叉树、隐含波动率曲面、
+  TradingStatus/动态 URL、多账户与回测；
 - 合约目录、节假日日历、统一市场 SQLite 缓存（K 线 + tick）；
 - CTP SimNow 验收、交易时段 soak、故障注入；
 - TQ OTG 消息结构、TqTdGateway 登录/peek/重连/报单协议；
@@ -196,7 +198,7 @@ docs/             架构、模块、信息流、状态机、运维、专题
 ## 当前状态
 
 - 最新 Release：`v0.4.1`（源码/组件库重构、include 归属整理、配置 factory 拆分）；
-- `ctest`：415/415（2 项 TqMdNetwork 网络测试按环境跳过）；
+- `ctest`：419/419（2 项 TqMdNetwork 网络测试按环境跳过）；
 - Python：21/21；Web typecheck/test/build 和 Playwright E2E 8 条通过；
 - 本地 Clang 23 与 GCC 16.2.1 构建通过；
 - 错误处理：公共 API 使用 expected/noexcept，详见 [docs/ERROR_HANDLING.md](docs/ERROR_HANDLING.md)；

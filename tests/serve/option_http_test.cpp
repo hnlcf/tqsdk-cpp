@@ -93,6 +93,28 @@ TEST(OptionHttp, OptionAnalyticsReturnsAtmAndGreeks) {
     EXPECT_TRUE(body["rows"][0].contains("price"));
     EXPECT_EQ(body["rows"][0]["right"], "CALL");
 
+    io.restart();
+    unsigned surface_status = 0;
+    nlohmann::json surface_body;
+    asio::co_spawn(
+        io,
+        [&]() -> asio::awaitable<void> {
+            auto result = co_await get_json(
+                io.get_executor(),
+                server.port(),
+                "/option/surface/SHFE.rb2701?spot=3000&rate=0.02&vol=0.2&model=american&steps=40");
+            surface_status = result.first;
+            surface_body   = std::move(result.second);
+            io.stop();
+        },
+        asio::detached);
+    io.run();
+    EXPECT_EQ(surface_status, 200u) << surface_body.dump();
+    ASSERT_TRUE(surface_body["expiries"].is_array());
+    EXPECT_EQ(surface_body["expiries"].size(), 1u);
+    EXPECT_EQ(surface_body["model"], "american");
+    EXPECT_GT(surface_body["expiries"][0]["rows"].size(), 0u);
+
     server.stop();
     api.close();
     io.restart();

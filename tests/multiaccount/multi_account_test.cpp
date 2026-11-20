@@ -100,6 +100,13 @@ TEST(MultiAccount, RoutesOrdersByAccountAndAggregatesSnapshots) {
     EXPECT_DOUBLE_EQ(snap["A"]["account"]["balance"].get<double>(), 999'999.0);
     EXPECT_DOUBLE_EQ(snap["B"]["account"]["balance"].get<double>(), 1'999'999.0);
 
+    auto context = manager.find_context("A");
+    ASSERT_NE(context, nullptr);
+    EXPECT_EQ(context->id(), "A");
+    EXPECT_TRUE(context->ready());
+    EXPECT_EQ(context->account_snapshot()["account_id"], "A");
+    EXPECT_EQ(context->positions_snapshot().size(), 1u);
+
     const auto portfolio = manager.portfolio();
     EXPECT_EQ(portfolio["positions"].size(), 2u);
     EXPECT_DOUBLE_EQ(portfolio["totals"]["balance"].get<double>(), 2'999'998.0);

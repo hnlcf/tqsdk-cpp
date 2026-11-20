@@ -3,11 +3,19 @@
 namespace tqsdk {
 
 bool MultiAccountManager::add_account(AccountId account_id, std::shared_ptr<TqApi> api) {
-    if (account_id.empty() || !api) {
+    if (!api) {
+        return false;
+    }
+    auto context = std::make_shared<AccountContext>(account_id, std::move(api));
+    return add_account(std::move(account_id), std::move(context));
+}
+
+bool MultiAccountManager::add_account(AccountId account_id, std::shared_ptr<AccountContext> context) {
+    if (account_id.empty() || !context || !context->valid()) {
         return false;
     }
     std::lock_guard lock(mutex_);
-    const bool      inserted = accounts_.try_emplace(account_id, std::move(api)).second;
+    const bool inserted = accounts_.try_emplace(account_id, std::move(context)).second;
     if (inserted && default_account_id_.empty()) {
         default_account_id_ = account_id;
     }
@@ -15,8 +23,8 @@ bool MultiAccountManager::add_account(AccountId account_id, std::shared_ptr<TqAp
 }
 
 bool MultiAccountManager::remove_account(const AccountId& account_id) {
-    std::shared_ptr<TqApi> retiring;
-    AccountRemovedHandler  handler;
+    std::shared_ptr<AccountContext> retiring;
+    AccountRemovedHandler            handler;
     {
         std::lock_guard lock(mutex_);
         auto            it = accounts_.find(account_id);
@@ -27,7 +35,7 @@ bool MultiAccountManager::remove_account(const AccountId& account_id) {
         retiring = std::move(it->second);
         accounts_.erase(it);
         // Retain until io_context drain; see close().
-        retired_apis_.push_back(retiring);
+        retired_contexts_.push_back(retiring);
     }
     // Stop downstream clients before the API disappears.
     if (handler) {
@@ -36,8 +44,8 @@ bool MultiAccountManager::remove_account(const AccountId& account_id) {
         } catch (...) {
         }
     }
-    if (retiring) {
-        retiring->close();
+    if (retiring && retiring->api_ptr()) {
+        retiring->api_ptr()->close();
     }
     return true;
 }
@@ -48,6 +56,11 @@ void MultiAccountManager::set_account_removed_handler(AccountRemovedHandler hand
 }
 
 std::shared_ptr<TqApi> MultiAccountManager::find_account(const AccountId& account_id) const {
+    auto context = find_context(account_id);
+    return context ? context->api_ptr() : nullptr;
+}
+
+std::shared_ptr<AccountContext> MultiAccountManager::find_context(const AccountId& account_id) const {
     std::lock_guard lock(mutex_);
     auto            it = accounts_.find(account_id);
     return it == accounts_.end() ? nullptr : it->second;
@@ -88,8 +101,8 @@ asio::awaitable<CommandAck> MultiAccountManager::cancel_order(const AccountId&  
 }
 
 void MultiAccountManager::close() {
-    std::vector<std::pair<AccountId, std::shared_ptr<TqApi>>> closing;
-    AccountRemovedHandler                                     handler;
+    std::vector<std::pair<AccountId, std::shared_ptr<AccountContext>>> closing;
+    AccountRemovedHandler                                              handler;
     {
         std::lock_guard lock(mutex_);
         closing.reserve(accounts_.size());
@@ -99,19 +112,19 @@ void MultiAccountManager::close() {
         }
         accounts_.clear();
         default_account_id_.clear();
-        for (const auto& [id, api] : closing) {
-            retired_apis_.push_back(api);
+        for (const auto& [id, context] : closing) {
+            retired_contexts_.push_back(context);
         }
     }
-    for (const auto& [id, api] : closing) {
+    for (const auto& [id, context] : closing) {
         if (handler) {
             try {
                 handler(id);
             } catch (...) {
             }
         }
-        if (api) {
-            api->close();
+        if (context && context->api_ptr()) {
+            context->api_ptr()->close();
         }
     }
 }
@@ -183,23 +196,24 @@ nlohmann::json trades_json(const TqApi& api) {
 } // namespace
 
 nlohmann::json MultiAccountManager::snapshot() const {
-    std::vector<std::pair<AccountId, std::shared_ptr<TqApi>>> copy;
+    std::vector<std::pair<AccountId, std::shared_ptr<AccountContext>>> copy;
     {
         std::lock_guard lock(mutex_);
         copy.reserve(accounts_.size());
-        for (const auto& [id, api] : accounts_) {
-            copy.emplace_back(id, api);
+        for (const auto& [id, context] : accounts_) {
+            copy.emplace_back(id, context);
         }
     }
     std::sort(
         copy.begin(), copy.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
 
     auto out = nlohmann::json::object();
-    for (const auto& [id, api] : copy) {
-        out[id] = nlohmann::json{{"account", account_json(*api)},
-                                 {"positions", positions_json(*api)},
-                                 {"orders", orders_json(*api)},
-                                 {"trades", trades_json(*api)}};
+    for (const auto& [id, context] : copy) {
+        const auto& api = *context->api();
+        out[id] = nlohmann::json{{"account", account_json(api)},
+                                 {"positions", positions_json(api)},
+                                 {"orders", orders_json(api)},
+                                 {"trades", trades_json(api)}};
     }
     return out;
 }

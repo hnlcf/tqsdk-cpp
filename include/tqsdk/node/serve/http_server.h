@@ -127,6 +127,8 @@ struct OptionAnalyticsQuery {
     std::string dividend;
     std::string vol;
     std::string window;
+    std::string model;
+    std::string steps;
 };
 inline void from_json(const json& j, OptionAnalyticsQuery& q) {
     q.spot     = j.value("spot", std::string{});
@@ -134,6 +136,8 @@ inline void from_json(const json& j, OptionAnalyticsQuery& q) {
     q.dividend = j.value("dividend", std::string{});
     q.vol      = j.value("vol", std::string{});
     q.window   = j.value("window", std::string{});
+    q.model    = j.value("model", std::string{});
+    q.steps    = j.value("steps", std::string{});
 }
 
 /// `/quotes?symbols=A,B,C` 的批量行情查询参数。

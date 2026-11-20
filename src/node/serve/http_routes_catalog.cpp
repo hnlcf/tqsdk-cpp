@@ -204,3 +204,120 @@ asio::awaitable<ServeResult<json>> HttpServer::RouteHandlers::kline_cache_status
 
 } // namespace serve
 } // namespace tqsdk
+
+namespace tqsdk {
+namespace serve {
+
+asio::awaitable<ServeResult<json>>
+HttpServer::RouteHandlers::option_surface(std::string                 underlying,
+                                          Query<OptionAnalyticsQuery> query) {
+    if (catalog_ == nullptr) {
+        co_return make_serve_error(http::status::service_unavailable, catalog_not_ready());
+    }
+    const auto contracts = catalog_->option_contracts(underlying, 20000);
+    if (contracts.empty()) {
+        co_return make_serve_error(http::status::not_found,
+                                   json{{"error", "option chain not found"}});
+    }
+
+    auto   spot_opt = json_value::detail::parse_double(query.value.spot);
+    double spot     = spot_opt.value_or(kUnknownDouble);
+    if (!std::isfinite(spot)) {
+        spot = api_->get_quote(underlying).last_price;
+    }
+    if (!std::isfinite(spot) || spot <= 0.0) {
+        co_return make_serve_error(
+            http::status::bad_request,
+            json{{"error", "spot is required or underlying quote unavailable"}});
+    }
+    const double rate =
+        json_value::detail::parse_double(query.value.rate).value_or(0.0);
+    const double dividend =
+        json_value::detail::parse_double(query.value.dividend).value_or(0.0);
+    const double fallback_vol =
+        json_value::detail::parse_double(query.value.vol).value_or(0.2);
+    const auto style = query.value.model == "american" ? OptionExerciseStyle::American
+                                                        : OptionExerciseStyle::European;
+    const int steps = static_cast<int>(std::clamp<int64_t>(
+        json_value::detail::parse_integer<int64_t>(query.value.steps).value_or(120), 10, 1000));
+    const double now_sec =
+        std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+
+    struct ExpiryGroup {
+        double                             expire = 0.0;
+        double                             t      = 0.0;
+        std::vector<OptionSurfaceInput>    inputs;
+        std::vector<double>                strikes;
+    };
+    std::map<std::string, ExpiryGroup> groups;
+    for (const auto& contract : contracts) {
+        if (contract.strike_price <= 0.0) {
+            continue;
+        }
+        const double t = contract.expire_datetime > now_sec
+                             ? (contract.expire_datetime - now_sec) / (365.25 * 86400.0)
+                             : 1e-6;
+        const auto key = fmt::format("{:.0f}", contract.expire_datetime);
+        auto& group    = groups[key];
+        group.expire   = contract.expire_datetime;
+        group.t        = t;
+        OptionSurfaceInput input;
+        input.instrument_id = contract.instrument_id;
+        input.right = contract.option_class == "CALL" ? OptionRight::CALL : OptionRight::PUT;
+        input.strike = contract.strike_price;
+        input.time_to_expiry = t;
+        const auto quote = api_->get_quote(contract.instrument_id);
+        if (std::isfinite(quote.last_price) && quote.last_price > 0.0) {
+            input.market_price = quote.last_price;
+        }
+        group.inputs.push_back(input);
+        group.strikes.push_back(input.strike);
+    }
+
+    json expiries = json::array();
+    for (auto& [_, group] : groups) {
+        std::sort(group.strikes.begin(), group.strikes.end());
+        group.strikes.erase(std::unique(group.strikes.begin(), group.strikes.end()),
+                            group.strikes.end());
+        const auto points = compute_option_surface(
+            spot, rate, dividend, fallback_vol, group.inputs, style, steps);
+        json rows = json::array();
+        for (const auto& point : points) {
+            const auto& v = point.valuation;
+            rows.push_back(json{
+                {"instrument_id", point.input.instrument_id},
+                {"right", point.input.right == OptionRight::CALL ? "CALL" : "PUT"},
+                {"strike", point.input.strike},
+                {"time_to_expiry", point.input.time_to_expiry},
+                {"market_price",
+                 std::isfinite(point.input.market_price) ? json(point.input.market_price)
+                                                         : json(nullptr)},
+                {"implied_volatility", point.implied_volatility ? json(*point.implied_volatility)
+                                                                : json(nullptr)},
+                {"price", v.price},
+                {"intrinsic", v.intrinsic},
+                {"time_value", v.time_value},
+                {"greeks", json{{"delta", v.greeks.delta},
+                                {"gamma", v.greeks.gamma},
+                                {"vega", v.greeks.vega},
+                                {"theta", v.greeks.theta},
+                                {"rho", v.greeks.rho}}},
+            });
+        }
+        expiries.push_back(json{{"expire_datetime", group.expire},
+                                {"time_to_expiry", group.t},
+                                {"atm_strike", atm_strike(spot, group.strikes).value_or(0.0)},
+                                {"rows", std::move(rows)}});
+    }
+
+    co_return json{{"underlying", underlying},
+                   {"spot", spot},
+                   {"rate", rate},
+                   {"dividend", dividend},
+                   {"model", style == OptionExerciseStyle::American ? "american" : "european"},
+                   {"steps", steps},
+                   {"expiries", std::move(expiries)}};
+}
+
+} // namespace serve
+} // namespace tqsdk

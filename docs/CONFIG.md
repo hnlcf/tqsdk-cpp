@@ -1,23 +1,31 @@
 # 配置模型
 
-配置模型集中定义在 `include/tqsdk/config/model.h`，加载器在
-`include/tqsdk/config/parse.h`、`include/tqsdk/node/config/node_engine_factory.h`。不再保留旧的 `TqApiConfig`、`GwConfig`
-三套重复结构，也不再兼容旧 `[listen]`、node `[md]/[td] remote` 或
-`gw_host/gw_port` 配置。
+配置模型按角色拆分：
+
+```text
+include/tqsdk/config/common.h         共享 IPC/行情/交易引擎配置
+include/tqsdk/config/gateway_model.h  gw 配置（CTP、TqAuth、runtime）
+include/tqsdk/config/node_model.h     node 配置（serve/cache/accounts/audit）
+include/tqsdk/config/model.h          兼容聚合入口
+```
+
+加载器在 `include/tqsdk/config/parse.h`、`include/tqsdk/node/config/node_engine_factory.h`。
+不再保留旧的 `TqApiConfig`、`GwConfig` 三套重复结构，也不再兼容旧
+`[listen]`、node `[md]/[td] remote` 或 `gw_host/gw_port` 配置。
 
 ## 1. 三层模型
 
 ```text
 IpcConfig       一组 gw/node IPC 交互
-EngineConfig    运行时引擎：ipc + md + td + ctp
-GatewayConfig   gw：engine + tq_auth + runtime
+EngineConfig    运行时引擎：ipc + md + td（不含柜台叶子配置）
+GatewayConfig   gw：engine + ctp + tq_auth + runtime
 NodeConfig      node：accounts + serve + cache + audit + runtime
 ```
 
 - `EngineConfig` 是 `make_tqapi()` 的输入，不是独立配置文件入口；
 - `GatewayConfig` 和 `NodeConfig` 才是 gw/node 的 app 配置；
-- 所有 app 配置字段都在 `model.h`，实现类自己的 `Config` 只作为叶子类型组合，
-  不再散落在入口解析代码里。
+- `model.h` 只做兼容聚合；新代码按角色 include，避免 node 间接依赖 CTP 配置；
+- 实现类自己的 `Config` 只作为叶子类型组合，不再散落在入口解析代码里。
 
 ## 2. 启动与目录
 

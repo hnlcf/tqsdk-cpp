@@ -15,6 +15,8 @@
 
 namespace tqsdk {
 
+class TqTradingService;
+
 /// TqApi 是对用户暴露的唯一门面。
 ///
 /// 生命周期语义（阶段 2 定死）：
@@ -173,7 +175,6 @@ private:
     std::atomic<bool>     started_{false};
     std::atomic<bool>     closed_{false};
     bool                  cleared_once_ = false; // 首轮 wait 前无需清位
-    std::atomic<uint64_t> order_seq_{0};
     std::atomic<bool>     md_ready_{false};
     std::atomic<bool>     td_ready_{false};
     std::atomic<bool>     md_connected_{false};
@@ -190,6 +191,7 @@ private:
     std::uint64_t                                               next_update_hook_id_ = 0;
     std::vector<std::pair<UpdateHookId, std::function<void()>>> update_hooks_;
     RiskManager                                                 risk_;
+    std::unique_ptr<TqTradingService>                           trading_;
 };
 
 } // namespace tqsdk
