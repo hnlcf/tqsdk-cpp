@@ -15,8 +15,9 @@ OUT=${TQSDK_UI_OUT:-$ROOT/artifacts/web_ui_live_$(date +%Y%m%d_%H%M%S)}
 LOG="$OUT/vite.log"
 mkdir -p "$OUT"
 
-if ! curl -fsS -m 3 "$NODE_URL/readyz" >/dev/null 2>&1; then
-    echo "node is not ready: $NODE_URL/readyz" >&2
+NODE_HTTP=$(curl -sS -m 3 -o /dev/null -w '%{http_code}' "$NODE_URL/readyz" 2>/dev/null || true)
+if [ "$NODE_HTTP" = "000" ]; then
+    echo "node is unreachable: $NODE_URL/readyz" >&2
     exit 2
 fi
 if curl -fsS -m 1 "http://127.0.0.1:$WEB_PORT" >/dev/null 2>&1; then

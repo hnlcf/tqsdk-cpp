@@ -27,6 +27,7 @@ interface Props {
   ready: boolean;
   decimals: number;
   price: number;
+  sideHint?: "BUY" | "SELL" | "";
   onPriceChange: (price: number) => void;
   onSubmit: (order: TicketOrder) => Promise<string>;
   onPreflight?: (order: TicketOrder) => Promise<PreInsertCheck>;
@@ -218,6 +219,13 @@ export default function OrderTicketPanel(props: Props) {
         </div>
       </Show>
 
+      <Show when={props.sideHint}>
+        <div class="ticket-side-hint">
+          盘口带入：<strong>{props.sideHint === "BUY" ? "买入" : "卖出"}</strong>
+          <span>点击盘口价位可更新限价</span>
+        </div>
+      </Show>
+
       <div class="order-form">
         <label class="field">
           <span>价格类型</span>
@@ -277,6 +285,7 @@ export default function OrderTicketPanel(props: Props) {
                 −
               </button>
               <input
+                aria-label="下单价格"
                 type="number"
                 min={tick()}
                 step={tick()}
@@ -297,6 +306,7 @@ export default function OrderTicketPanel(props: Props) {
               −
             </button>
             <input
+              aria-label="下单数量"
               type="number"
               min="1"
               value={volume()}

@@ -199,6 +199,40 @@ test("live market simulation: streaming quotes and real user interactions", asyn
   expect(await page.locator(".table-scroll tbody tr").count()).toBeLessThan(100);
   await page.getByRole("button", { name: /持仓/ }).click();
 
+  if ((await page.evaluate(() => document.documentElement.dataset.density)) !== "compact") {
+    await page.getByLabel("切换密度").click();
+  }
+  expect(await page.evaluate(() => document.documentElement.dataset.density)).toBe("compact");
+  await page.getByLabel("切换专注图表").click();
+  await expect(page.locator(".watchlist")).toBeHidden();
+  await expect(page.locator(".trading-area")).toBeHidden();
+  await page.getByLabel("切换专注图表").click();
+  await expect(page.locator(".watchlist")).toBeVisible();
+  await page.getByLabel("切换密度").click();
+  expect(await page.evaluate(() => document.documentElement.dataset.density)).toBe("standard");
+
+  await page.getByLabel("图表网格").selectOption("2x2");
+  await expect(page.locator(".grid-cell")).toHaveCount(4);
+  await page.getByLabel("图表网格").selectOption("2x4");
+  await expect(page.locator(".grid-cell")).toHaveCount(8);
+  await page.getByLabel("图表网格").selectOption("1x1");
+  await expect(page.locator(".center-column")).toBeVisible();
+
+  await page.keyboard.press("Alt+g");
+  await expect(page.locator(".grid-cell")).toHaveCount(4);
+  await page.keyboard.press("Alt+g");
+  await expect(page.locator(".grid-cell")).toHaveCount(8);
+  await page.getByLabel("图表网格").selectOption("1x1");
+  await page.keyboard.press("Alt+f");
+  await expect(page.locator(".watchlist")).toBeHidden();
+  await page.keyboard.press("Alt+f");
+  await expect(page.locator(".watchlist")).toBeVisible();
+
+  const askRow = page.locator(".depth-row.ask").last();
+  await askRow.click();
+  expect(Number(await page.getByLabel("下单价格").inputValue())).toBeGreaterThan(0);
+  await expect(page.locator(".ticket-side-hint")).toContainText("买入");
+
   await page.getByRole("button", { name: "5m", exact: true }).click();
   await expect(page.getByRole("button", { name: "5m", exact: true })).toHaveClass(/active/);
   await page.getByRole("button", { name: "分时", exact: true }).click();

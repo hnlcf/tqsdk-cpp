@@ -203,6 +203,75 @@ export function saveChartMode(mode: "kline" | "time"): void {
   }
 }
 
+export type Density = "standard" | "compact";
+export type ChartGrid = "1x1" | "2x2" | "2x4";
+
+const KEY_DENSITY = "tqsdk.workspace.density.v1";
+const KEY_FOCUS = "tqsdk.workspace.focus.v1";
+const KEY_CHART_GRID = "tqsdk.workspace.chartGrid.v1";
+const KEY_GRID_SYMBOLS = "tqsdk.workspace.gridSymbols.v1";
+
+export function readDensity(): Density {
+  try {
+    const saved = window.localStorage.getItem(KEY_DENSITY);
+    return saved === "standard" ? "standard" : "compact";
+  } catch {
+    return "compact";
+  }
+}
+
+export function saveDensity(density: Density): void {
+  try {
+    window.localStorage.setItem(KEY_DENSITY, density);
+  } catch {
+    // ignore
+  }
+}
+
+export function readFocusMode(): boolean {
+  try {
+    return window.localStorage.getItem(KEY_FOCUS) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function saveFocusMode(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(KEY_FOCUS, enabled ? "1" : "0");
+  } catch {
+    // ignore
+  }
+}
+
+export function readChartGrid(): ChartGrid {
+  try {
+    const saved = window.localStorage.getItem(KEY_CHART_GRID);
+    if (saved === "2x2" || saved === "2x4") return saved;
+  } catch {
+    // ignore
+  }
+  return "1x1";
+}
+
+export function saveChartGrid(grid: ChartGrid): void {
+  try {
+    window.localStorage.setItem(KEY_CHART_GRID, grid);
+  } catch {
+    // ignore
+  }
+}
+
+export function readGridSymbols(): string[] {
+  const saved = readJson<unknown>(KEY_GRID_SYMBOLS, []);
+  if (!Array.isArray(saved)) return [];
+  return [...new Set(saved.filter((item): item is string => typeof item === "string"))];
+}
+
+export function saveGridSymbols(symbols: string[]): void {
+  writeJson(KEY_GRID_SYMBOLS, [...new Set(symbols.filter(Boolean))].slice(0, 8));
+}
+
 export interface WorkspaceLayout {
   watchlistWidth: number;
   rightRailWidth: number;

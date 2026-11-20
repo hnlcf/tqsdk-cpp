@@ -5,7 +5,7 @@ import { formatPrice, formatVolume } from "../lib/format";
 interface Props {
   quote?: Quote;
   decimals: number;
-  onPrice: (price: number) => void;
+  onPrice: (price: number, side: "BUY" | "SELL") => void;
 }
 
 interface Level {
@@ -61,8 +61,11 @@ export default function OrderBookPanel(props: Props) {
             <button
               type="button"
               class={`depth-row ${row.side}`}
+              title="点击将该价位带入下单板"
               onClick={() => {
-                if (typeof row.price === "number" && row.price > 0) props.onPrice(row.price);
+                if (typeof row.price === "number" && row.price > 0) {
+                  props.onPrice(row.price, row.side === "ask" ? "BUY" : "SELL");
+                }
               }}
             >
               <span class="depth-level">{row.side === "ask" ? `卖${row.level}` : `买${row.level}`}</span>

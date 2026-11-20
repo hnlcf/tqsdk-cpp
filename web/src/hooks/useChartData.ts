@@ -19,6 +19,7 @@ interface Options {
   symbol: Accessor<string>;
   duration: Accessor<number>;
   adjust: Accessor<KlineAdjust>;
+  enabled?: Accessor<boolean>;
   onQuote: (symbol: string, quote: Quote) => void;
   onError: (message: string) => void;
 }
@@ -80,6 +81,7 @@ export function useChartData(options: Options) {
   }
 
   createEffect(() => {
+    if (options.enabled && !options.enabled()) return;
     const symbol = options.symbol();
     const duration = options.duration();
     untrack(() => {

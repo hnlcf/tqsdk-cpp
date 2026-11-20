@@ -5,6 +5,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  onCleanup,
   onMount,
   untrack,
 } from "solid-js";
@@ -17,6 +18,7 @@ import {
 import Topbar from "./components/Topbar";
 import WatchlistPanel from "./components/WatchlistPanel";
 import ChartPanel, { type PeriodOption } from "./components/ChartPanel";
+import ChartGrid from "./components/ChartGrid";
 import OrderTicketPanel from "./components/OrderTicketPanel";
 import OrderBookPanel from "./components/OrderBookPanel";
 import TradeTapePanel, { type TapeRow } from "./components/TradeTapePanel";
@@ -32,12 +34,20 @@ import { useChartData } from "./hooks/useChartData";
 import { useTradingSession } from "./hooks/useTradingSession";
 import {
   createWatchlistGroup,
+  readChartGrid,
   readChartMode,
+  readDensity,
+  readFocusMode,
+  readGridSymbols,
   readPeriod,
   readSelected,
   readTheme,
   readWatchlists,
+  saveChartGrid,
   saveChartMode,
+  saveDensity,
+  saveFocusMode,
+  saveGridSymbols,
   savePeriod,
   saveSelected,
   saveTheme,
@@ -76,6 +86,9 @@ export default function App() {
   const initialWatchlists = readWatchlists();
   const [view, setView] = createSignal<View>(initialView());
   const [theme, setTheme] = createSignal<Theme>(readTheme());
+  const [density, setDensity] = createSignal<"standard" | "compact">(readDensity());
+  const [focusMode, setFocusMode] = createSignal(readFocusMode());
+  const [chartGrid, setChartGrid] = createSignal<"1x1" | "2x2" | "2x4">(readChartGrid());
   const { layout, preset, presets, applyPreset, startResize } = useWorkspaceLayout();
   const [watchlistGroups, setWatchlistGroups] = createSignal<WatchlistGroup[]>(
     initialWatchlists.groups,
@@ -93,6 +106,7 @@ export default function App() {
   const [streamReady, setStreamReady] = createSignal(false);
   const [tape, setTape] = createSignal<TapeRow[]>([]);
   const [ticketPrice, setTicketPrice] = createSignal(0);
+  const [ticketSideHint, setTicketSideHint] = createSignal<"BUY" | "SELL" | "">("");
   const [toast, setToast] = createSignal("");
 
   let loadGeneration = 0;
@@ -126,6 +140,44 @@ export default function App() {
     onError: notify,
   });
   const chartBars = chartData.chartBars;
+  const GRID_CELLS = 8;
+  const [gridSymbols, setGridSymbols] = createSignal<string[]>(readGridSymbols());
+  const gridCellCount = createMemo(() => (chartGrid() === "2x4" ? 8 : chartGrid() === "2x2" ? 4 : 1));
+  const gridCellSymbols = createMemo(() => {
+    const saved = gridSymbols();
+    const fallback = watchlist();
+    return Array.from({ length: GRID_CELLS }, (_, index) =>
+      saved[index] || fallback[index] || selected(),
+    );
+  });
+  const gridChartData = Array.from({ length: GRID_CELLS }, (_, index) =>
+    useChartData({
+      symbol: () => gridCellSymbols()[index] ?? selected(),
+      duration: activeDuration,
+      adjust: () => "none",
+      enabled: () => chartGrid() !== "1x1" && index < gridCellCount(),
+      onQuote: (symbol, quote) => setQuotes((previous) => ({ ...previous, [symbol]: quote })),
+      onError: () => {},
+    }),
+  );
+  const gridCells = createMemo(() =>
+    gridCellSymbols()
+      .slice(0, gridCellCount())
+      .map((symbol, index) => ({
+        symbol,
+        quote: quotes()[symbol],
+        bars: gridChartData[index].chartBars(),
+        decimals: priceDecimals(quotes()[symbol], 2),
+      })),
+  );
+  function changeGridSymbol(index: number, symbol: string) {
+    setGridSymbols((previous) => {
+      const next = [...gridCellSymbols()];
+      next[index] = symbol;
+      return next;
+    });
+    setSelected(symbol);
+  }
   const trading = useTradingSession({
     account: selectedAccount,
     setAccount: setSelectedAccount,
@@ -338,22 +390,52 @@ export default function App() {
       if (account !== selectedAccount()) return;
       applyTradeData(data, snapshot);
     },
-    onKline: (symbol, duration, payload) => chartData.applyKline(symbol, duration, payload),
+    onKline: (symbol, duration, payload) => {
+      chartData.applyKline(symbol, duration, payload);
+      for (const data of gridChartData) data.applyKline(symbol, duration, payload);
+    },
   });
 
   onMount(() => {
     setStreamReady(true);
   });
 
+  onMount(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.altKey || event.ctrlKey || event.metaKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      const key = event.key.toLowerCase();
+      if (key === "d") {
+        event.preventDefault();
+        setDensity((value) => (value === "compact" ? "standard" : "compact"));
+      } else if (key === "f") {
+        event.preventDefault();
+        setFocusMode((value) => !value);
+      } else if (key === "g") {
+        event.preventDefault();
+        setChartGrid((value) => (value === "1x1" ? "2x2" : value === "2x2" ? "2x4" : "1x1"));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    onCleanup(() => window.removeEventListener("keydown", onKeyDown));
+  });
+
   createEffect(() => {
     if (!streamReady()) return;
     selectedAccount();
-    const symbols = [...new Set([...watchlist(), selected(), ...Object.keys(positions())])];
-    marketStream.setSubscription(
-      symbols,
-      [{ symbol: selected(), duration_ns: activeDuration(), view_width: 600 }],
-      TRADING_TOPICS,
-    );
+    const gridSymbolsForStream =
+      chartGrid() === "1x1" ? [] : gridCellSymbols().slice(0, gridCellCount());
+    const symbols = [
+      ...new Set([...watchlist(), selected(), ...gridSymbolsForStream, ...Object.keys(positions())]),
+    ];
+    const klines = [
+      { symbol: selected(), duration_ns: activeDuration(), view_width: 600 },
+      ...gridSymbolsForStream
+        .filter((symbol) => symbol !== selected())
+        .map((symbol) => ({ symbol, duration_ns: activeDuration(), view_width: 300 })),
+    ];
+    marketStream.setSubscription(symbols, klines, TRADING_TOPICS);
   });
 
   createEffect(() => {
@@ -378,8 +460,17 @@ export default function App() {
   });
 
   createEffect(() => {
+    selected();
+    setTicketSideHint("");
+  });
+
+  createEffect(() => {
     document.documentElement.dataset.theme = theme();
+    document.documentElement.dataset.density = density();
     saveTheme(theme());
+    saveDensity(density());
+    saveFocusMode(focusMode());
+    saveChartGrid(chartGrid());
   });
 
   createEffect(() => {
@@ -388,6 +479,10 @@ export default function App() {
 
   createEffect(() => {
     saveSelected(selected());
+  });
+
+  createEffect(() => {
+    saveGridSymbols(gridSymbols());
   });
 
   createEffect(() => {
@@ -408,7 +503,7 @@ export default function App() {
   });
 
   return (
-    <div class="terminal">
+    <div class={`terminal ${focusMode() ? "focus-mode" : ""}`}>
       <Topbar
         view={view()}
         theme={theme()}
@@ -417,6 +512,9 @@ export default function App() {
         account={displayAccount()}
         accounts={accounts()}
         selectedAccount={selectedAccount()}
+        density={density()}
+        focusMode={focusMode()}
+        chartGrid={chartGrid()}
         layoutPreset={preset()}
         layoutPresets={Object.entries(presets).map(([value, preset]) => ({
           value,
@@ -426,6 +524,9 @@ export default function App() {
         onLayoutPreset={(value) => {
           if (value !== "custom") applyPreset(value as keyof typeof presets);
         }}
+        onDensity={() => setDensity((value) => (value === "compact" ? "standard" : "compact"))}
+        onFocus={() => setFocusMode((value) => !value)}
+        onGrid={setChartGrid}
         onAccount={setSelectedAccount}
         onView={setView}
         onTheme={() => setTheme(theme() === "dark" ? "light" : "dark")}
@@ -458,30 +559,54 @@ export default function App() {
               title="拖动调整自选列表宽度"
               onPointerDown={(event) => startResize("watchlist", event)}
             />
-            <ChartPanel
-              symbol={selected()}
-              quote={selectedQuote()}
-              bars={chartBars()}
-              period={period()}
-              periods={PERIODS}
-              mode={chartMode()}
-              theme={theme()}
-              decimals={decimals()}
-              wasmSeries={wasmSeries()}
-              wasmPlugins={wasmPlugins()}
-              onWasmParams={updateWasmParams}
-              onWasmEnabled={setWasmEnabled}
-              onWasmOutput={updateWasmOutput}
-              onPeriod={(next) => {
-                setPeriod(next);
-                setChartMode("kline");
-              }}
-              onMode={setChartMode}
-              continuousMain={selected().startsWith("KQ.m@")}
-              adjust={chartAdjust()}
-              onAdjust={setAdjustMode}
-              onPopout={popoutTerminal}
-            />
+            <Show
+              when={chartGrid() === "1x1"}
+              fallback={
+                <ChartGrid
+                  grid={chartGrid() as "2x2" | "2x4"}
+                  cells={gridCells()}
+                  watchlist={watchlist()}
+                  mode={chartMode()}
+                  period={period()}
+                  periods={PERIODS}
+                  onPeriod={(next) => {
+                    setPeriod(next);
+                    setChartMode("kline");
+                  }}
+                  onMode={setChartMode}
+                  periodLabel={chartMode() === "time" ? "分时" : period().toUpperCase()}
+                  theme={theme()}
+                  selected={selected()}
+                  onSelect={selectSymbol}
+                  onChangeSymbol={changeGridSymbol}
+                />
+              }
+            >
+              <ChartPanel
+                symbol={selected()}
+                quote={selectedQuote()}
+                bars={chartBars()}
+                period={period()}
+                periods={PERIODS}
+                mode={chartMode()}
+                theme={theme()}
+                decimals={decimals()}
+                wasmSeries={wasmSeries()}
+                wasmPlugins={wasmPlugins()}
+                onWasmParams={updateWasmParams}
+                onWasmEnabled={setWasmEnabled}
+                onWasmOutput={updateWasmOutput}
+                onPeriod={(next) => {
+                  setPeriod(next);
+                  setChartMode("kline");
+                }}
+                onMode={setChartMode}
+                continuousMain={selected().startsWith("KQ.m@")}
+                adjust={chartAdjust()}
+                onAdjust={setAdjustMode}
+                onPopout={popoutTerminal}
+              />
+            </Show>
             <div
               class="panel-resizer vertical"
               title="拖动调整右侧栏宽度"
@@ -497,13 +622,17 @@ export default function App() {
                 decimals={decimals()}
                 price={ticketPrice()}
                 onPriceChange={setTicketPrice}
+                sideHint={ticketSideHint()}
                 onSubmit={submitTicket}
                 onPreflight={preflightTicket}
               />
               <OrderBookPanel
                 quote={selectedQuote()}
                 decimals={decimals()}
-                onPrice={setTicketPrice}
+                onPrice={(price, side) => {
+                  setTicketPrice(price);
+                  setTicketSideHint(side);
+                }}
               />
               <TradeTapePanel rows={tape()} decimals={decimals()} />
             </div>
@@ -526,6 +655,7 @@ export default function App() {
               trades={trades()}
               selected={selected()}
               ready={tradingReady()}
+              density={density()}
               onCancel={cancelLiveOrder}
               onCancelAll={cancelAllOrders}
               onFlatten={flattenPositions}
@@ -539,7 +669,7 @@ export default function App() {
           <FuturesPage onSelect={addSymbol} />
         </Match>
         <Match when={view() === "options"}>
-          <OptionsPage theme={theme()} />
+          <OptionsPage theme={theme()} density={density()} />
         </Match>
         <Match when={view() === "ops"}>
           <OpsPage />

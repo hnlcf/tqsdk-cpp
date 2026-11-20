@@ -212,6 +212,7 @@ test("options UI switches to American surface and renders IV", async ({ page }) 
   const requests = await mockApi(page, true);
   await page.goto("/?view=options&theme=dark");
   await expect(page.getByRole("heading", { name: /期权链/ })).toBeVisible();
+  await expect(page.locator(".option-table tbody tr").first()).toBeVisible();
   await page.locator(".option-model select").selectOption("american");
   await page.getByRole("button", { name: "波动率曲面" }).click();
   await expect(page.getByRole("heading", { name: "隐含波动率曲面" })).toBeVisible();

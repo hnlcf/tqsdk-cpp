@@ -13,7 +13,13 @@ interface Props {
   selectedAccount: string;
   layoutPreset: string;
   layoutPresets: Array<{ value: string; label: string; description: string }>;
+  density: "standard" | "compact";
+  focusMode: boolean;
+  chartGrid: "1x1" | "2x2" | "2x4";
   onLayoutPreset: (preset: string) => void;
+  onDensity: () => void;
+  onFocus: () => void;
+  onGrid: (grid: "1x1" | "2x2" | "2x4") => void;
   onAccount: (account: string) => void;
   onView: (view: View) => void;
   onTheme: () => void;
@@ -124,6 +130,42 @@ export default function Topbar(props: Props) {
           </For>
         </select>
       </label>
+
+      <div class="view-controls" aria-label="视图控制">
+        <button
+          type="button"
+          class={`view-toggle ${props.density === "compact" ? "active" : ""}`}
+          aria-label="切换密度"
+          aria-pressed={props.density === "compact"}
+          title={props.density === "compact" ? "切换标准密度" : "切换专业紧凑密度"}
+          onClick={props.onDensity}
+        >
+          {props.density === "compact" ? "标准" : "紧凑"}
+        </button>
+        <button
+          type="button"
+          class={`view-toggle ${props.focusMode ? "active" : ""}`}
+          aria-label="切换专注图表"
+          aria-pressed={props.focusMode}
+          title={props.focusMode ? "退出专注图表" : "专注图表，隐藏侧栏和持仓表"}
+          onClick={props.onFocus}
+        >
+          专注
+        </button>
+        <select
+          class="chart-grid-select"
+          aria-label="图表网格"
+          value={props.chartGrid}
+          onChange={(event) =>
+            props.onGrid(event.currentTarget.value as "1x1" | "2x2" | "2x4")
+          }
+          title="图表网格"
+        >
+          <option value="1x1">1×1</option>
+          <option value="2x2">2×2</option>
+          <option value="2x4">2×4</option>
+        </select>
+      </div>
 
       <button
         type="button"

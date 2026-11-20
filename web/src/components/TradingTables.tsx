@@ -30,6 +30,7 @@ interface Props {
   trades: Record<string, TradeSnapshot>;
   selected: string;
   ready: boolean;
+  density?: "standard" | "compact";
   onCancel: (orderId: string) => Promise<void>;
   onCancelAll?: () => Promise<void>;
   onFlatten?: (symbol?: string) => Promise<void>;
@@ -163,6 +164,8 @@ export function buildPositionRows(
 export default function TradingTables(props: Props) {
   const [tab, setTab] = createSignal<Tab>("positions");
   const [quoteRevision, setQuoteRevision] = createSignal(0);
+  const positionRowHeight = () => (props.density === "compact" ? 24 : 32);
+  const blotterRowHeight = () => (props.density === "compact" ? 23 : 30);
   const [operation, setOperation] = createSignal<TradingOperation>();
   const [positionColumns, setPositionColumns] = createSignal<PositionColumnPreference[]>(readPositionColumns());
   const [columnsOpen, setColumnsOpen] = createSignal(false);
@@ -293,7 +296,7 @@ export default function TradingTables(props: Props) {
       positionRows().length,
       scrollState().positions.top,
       scrollState().positions.height,
-      32,
+      positionRowHeight(),
     ),
   );
   const visiblePositions = createMemo(() => {
@@ -301,14 +304,24 @@ export default function TradingTables(props: Props) {
     return positionRows().slice(window.start, window.end);
   });
   const orderWindow = createMemo(() =>
-    virtualWindow(orderRows().length, scrollState().orders.top, scrollState().orders.height, 30),
+    virtualWindow(
+      orderRows().length,
+      scrollState().orders.top,
+      scrollState().orders.height,
+      blotterRowHeight(),
+    ),
   );
   const visibleOrders = createMemo(() => {
     const window = orderWindow();
     return orderRows().slice(window.start, window.end);
   });
   const tradeWindow = createMemo(() =>
-    virtualWindow(tradeRows().length, scrollState().trades.top, scrollState().trades.height, 30),
+    virtualWindow(
+      tradeRows().length,
+      scrollState().trades.top,
+      scrollState().trades.height,
+      blotterRowHeight(),
+    ),
   );
   const visibleTrades = createMemo(() => {
     const window = tradeWindow();

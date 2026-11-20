@@ -38,6 +38,8 @@ interface Props {
   drawings?: ChartDrawing[];
   drawMode?: DrawMode;
   onDrawing?: (drawing: NewChartDrawing) => void;
+  onCrosshairTime?: (time: number | undefined) => void;
+  syncTime?: number;
 }
 
 type AnySeries = ISeriesApi<SeriesType>;
@@ -55,6 +57,7 @@ export default function KLineChart(props: Props) {
   const drawingSeries = new Map<string, AnySeries>();
   const wasmMarkers = new Map<string, ISeriesMarkersPluginApi<Time>>();
   let pendingTrend: { t1: number; price1: number } | undefined;
+  let externalSync = false;
   const [ready, setReady] = createSignal(false);
   const [hover, setHover] = createSignal<OHLCV | undefined>();
 
@@ -414,23 +417,28 @@ export default function KLineChart(props: Props) {
     });
 
     chart.subscribeCrosshairMove((param) => {
+      if (externalSync) return;
       if (!param.point || !param.time || !candle) {
         setHover(undefined);
+        props.onCrosshairTime?.(undefined);
         return;
       }
       const data = param.seriesData.get(candle) as CandlestickData<UTCTimestamp> | undefined;
       if (!data) {
         setHover(undefined);
+        props.onCrosshairTime?.(undefined);
         return;
       }
+      const time = Number(data.time);
       setHover({
-        time: Number(data.time),
+        time,
         open: data.open,
         high: data.high,
         low: data.low,
         close: data.close,
-        volume: props.bars.find((bar) => bar.time === Number(data.time))?.volume ?? 0,
+        volume: props.bars.find((bar) => bar.time === time)?.volume ?? 0,
       });
+      props.onCrosshairTime?.(time);
     });
 
     setReady(true);
@@ -501,6 +509,25 @@ export default function KLineChart(props: Props) {
     props.drawings;
     props.bars.length;
     syncDrawings();
+  });
+
+  createEffect(() => {
+    if (!ready() || !chart || !candle) return;
+    const time = props.syncTime;
+    if (time === undefined) {
+      if (externalSync) {
+        externalSync = false;
+        chart.clearCrosshairPosition();
+      }
+      return;
+    }
+    const bar = props.bars.find((item) => item.time === time);
+    if (!bar) return;
+    externalSync = true;
+    chart.setCrosshairPosition(bar.close, time as Time, candle);
+    queueMicrotask(() => {
+      externalSync = false;
+    });
   });
 
   createEffect(() => {

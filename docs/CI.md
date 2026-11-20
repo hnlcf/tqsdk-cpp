@@ -58,7 +58,7 @@ artifacts/ubsan/ubsan.log
 - Static analysis：CI 使用 `clang-tidy-21` 执行 `./scripts/clang_tidy.sh`，当前全部 `src/apps` 通过；
 - `ConfigPublishRegression` 校验 install 配置、run_live/soak/multi-account 生成配置。
 - Python：21/21；
-- Web：typecheck/test/build 通过；Playwright E2E 11 项（含实时行情模拟和操作回归）；Vitest 38 项；
+- Web：typecheck/test/build 通过；Playwright E2E 11 项（含实时行情模拟和操作回归）；Vitest 41 项；
 - 本地 Clang 与 GCC 构建均通过；
 - `check_secrets.py`：PASS。
 

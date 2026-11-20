@@ -19,9 +19,11 @@ import {
   type Quote,
 } from "../api/client";
 import type { Bar } from "../data/mock";
+import { virtualWindow } from "../lib/virtual";
 
 interface Props {
   theme: "dark" | "light";
+  density?: "standard" | "compact";
 }
 
 
@@ -65,6 +67,7 @@ export default function OptionsPage(props: Props) {
   const [underlyingBars, setUnderlyingBars] = createSignal<Bar[]>([]);
   const [status, setStatus] = createSignal<"loading" | "live" | "mock" | "error">("loading");
   const [loadError, setLoadError] = createSignal("");
+  const [optionScroll, setOptionScroll] = createSignal({ top: 0, height: 300 });
   let stream: MarketStream | undefined;
   let chainGeneration = 0;
   let analyticsGeneration = 0;
@@ -98,6 +101,20 @@ export default function OptionsPage(props: Props) {
     if (!item) return undefined;
     return quotes()[item.instrument_id] ?? item.quote;
   };
+
+  const optionRowHeight = createMemo(() => (props.density === "compact" ? 20 : 24));
+  const optionWindow = createMemo(() =>
+    virtualWindow(
+      chainRows().length,
+      optionScroll().top,
+      optionScroll().height || 300,
+      optionRowHeight(),
+    ),
+  );
+  const visibleChainRows = createMemo(() => {
+    const window = optionWindow();
+    return chainRows().slice(window.start, window.end);
+  });
 
   const analyticsBySymbol = createMemo(() => {
     const map = new Map<string, OptionAnalyticsRow>();
@@ -480,38 +497,66 @@ export default function OptionsPage(props: Props) {
       </div>
 
       <Show when={view() !== "surface"}>
-        <div class="panel data-panel option-panel">
-          <div class="option-table-title">
-            <span class="positive">认购 CALLS</span>
-            <span>行权价</span>
-            <span class="negative">认沽 PUTS</span>
-          </div>
+        <div
+          class="panel data-panel option-panel"
+          onScroll={(event) => {
+            const target = event.currentTarget;
+            setOptionScroll({ top: target.scrollTop, height: target.clientHeight || 300 });
+          }}
+        >
           <table class="option-table">
             <thead>
+              <tr class="option-group-head">
+                <th colSpan={6} class="positive">认购 CALLS</th>
+                <th class="strike-head">行权价</th>
+                <th colSpan={6} class="negative">认沽 PUTS</th>
+              </tr>
               <tr>
                 <th>选</th>
                 <th>最新</th>
                 <th>涨跌</th>
+                <th>成交量</th>
+                <th>持仓</th>
+                <th>IV</th>
                 <th class="strike-head">行权价</th>
+                <th>IV</th>
+                <th>持仓</th>
+                <th>成交量</th>
                 <th>涨跌</th>
                 <th>最新</th>
                 <th>选</th>
               </tr>
             </thead>
             <tbody>
-              <For each={chainRows()}>
+              <Show when={optionWindow().paddingTop > 0}>
+                <tr class="option-spacer" style={{ height: `${optionWindow().paddingTop}px` }}>
+                  <td colSpan={13} />
+                </tr>
+              </Show>
+              <For each={visibleChainRows()}>
                 {(row) => (
                   <tr class={row.strike === analytics()?.atm_strike ? "option-atm-row" : ""}>
                     <td><input type="checkbox" checked={isSelected(row.call)} onChange={() => row.call && toggleOption(row.call)} /></td>
-                    <td class="mono positive">{priceOf(quoteOf(row.call), row.call).toFixed(2)}</td>
-                    <td class={quoteChange(row.call) >= 0 ? "positive" : "negative"}>{formatChange(row.call)}</td>
+                    <td class="mono positive" style={heatStyle(row.call)}>{priceOf(quoteOf(row.call), row.call).toFixed(2)}</td>
+                    <td class={quoteChange(row.call) >= 0 ? "positive" : "negative"} style={heatStyle(row.call)}>{formatChange(row.call)}</td>
+                    <td class="mono" style={heatStyle(row.call)}>{volumeOf(row.call)}</td>
+                    <td class="mono" style={heatStyle(row.call)}>{openInterestOf(row.call)}</td>
+                    <td class="mono positive" style={heatStyle(row.call)}>{ivOf(row.call)}</td>
                     <td class="strike-cell mono">{row.strike}</td>
-                    <td class={quoteChange(row.put) >= 0 ? "positive" : "negative"}>{formatChange(row.put)}</td>
-                    <td class="mono negative">{priceOf(quoteOf(row.put), row.put).toFixed(2)}</td>
+                    <td class="mono negative" style={heatStyle(row.put)}>{ivOf(row.put)}</td>
+                    <td class="mono" style={heatStyle(row.put)}>{openInterestOf(row.put)}</td>
+                    <td class="mono" style={heatStyle(row.put)}>{volumeOf(row.put)}</td>
+                    <td class={quoteChange(row.put) >= 0 ? "positive" : "negative"} style={heatStyle(row.put)}>{formatChange(row.put)}</td>
+                    <td class="mono negative" style={heatStyle(row.put)}>{priceOf(quoteOf(row.put), row.put).toFixed(2)}</td>
                     <td><input type="checkbox" checked={isSelected(row.put)} onChange={() => row.put && toggleOption(row.put)} /></td>
                   </tr>
                 )}
               </For>
+              <Show when={optionWindow().paddingBottom > 0}>
+                <tr class="option-spacer" style={{ height: `${optionWindow().paddingBottom}px` }}>
+                  <td colSpan={13} />
+                </tr>
+              </Show>
             </tbody>
           </table>
           {chainRows().length === 0 && <div class="empty-state">{loadError() || "没有可用期权链"}</div>}
@@ -673,6 +718,38 @@ export default function OptionsPage(props: Props) {
       </div>
     </section>
   );
+
+  function volumeOf(item?: OptionChainItem) {
+    const value = quoteOf(item)?.volume;
+    return typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("zh-CN") : "—";
+  }
+
+  function openInterestOf(item?: OptionChainItem) {
+    const value = quoteOf(item)?.open_interest;
+    return typeof value === "number" && Number.isFinite(value)
+      ? value.toLocaleString("zh-CN")
+      : "—";
+  }
+
+  function ivOf(item?: OptionChainItem) {
+    const value = analyticsBySymbol().get(item?.instrument_id ?? "")?.implied_volatility;
+    return typeof value === "number" && Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : "—";
+  }
+
+  function heatStyle(item?: OptionChainItem) {
+    const quote = quoteOf(item);
+    if (!quote || typeof quote.last_price !== "number") return {};
+    const previous = quote.pre_settlement ?? quote.pre_close;
+    if (typeof previous !== "number" || previous <= 0) return {};
+    const pct = ((quote.last_price - previous) / previous) * 100;
+    const alpha = Math.min(0.28, Math.max(0.03, Math.abs(pct) / 100));
+    return {
+      background:
+        pct >= 0
+          ? `rgba(22, 199, 132, ${alpha.toFixed(3)})`
+          : `rgba(234, 57, 67, ${alpha.toFixed(3)})`,
+    };
+  }
 
   function quoteChange(item?: OptionChainItem) {
     const quote = quoteOf(item);
