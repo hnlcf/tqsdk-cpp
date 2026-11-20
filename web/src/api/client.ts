@@ -708,8 +708,25 @@ export function createMarketStream(
   const symbols = new Set<string>();
   const klines = new Map<string, KlineSubscription>();
   const topics = new Set<string>();
+  let pendingQuotes: Record<string, Quote> = {};
+  let quoteFrame: number | undefined;
 
   const klineKey = (kline: KlineSubscription) => `${kline.symbol}|${kline.duration_ns}`;
+  const flushQuotes = () => {
+    quoteFrame = undefined;
+    const quotes = pendingQuotes;
+    pendingQuotes = {};
+    if (Object.keys(quotes).length > 0) handlers.onQuote?.(quotes);
+  };
+  const queueQuotes = (quotes: Record<string, Quote>) => {
+    Object.assign(pendingQuotes, quotes);
+    if (quoteFrame !== undefined) return;
+    if (typeof window.requestAnimationFrame === "function") {
+      quoteFrame = window.requestAnimationFrame(flushQuotes);
+    } else {
+      quoteFrame = window.setTimeout(flushQuotes, 0);
+    }
+  };
   const send = (payload: Record<string, unknown>) => {
     if (socket?.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify(payload));
@@ -754,11 +771,11 @@ export function createMarketStream(
           pingTimer = window.setInterval(() => send({ op: "ping" }), 20_000);
           break;
         case "snapshot":
-          if (data?.quotes) handlers.onQuote?.(data.quotes);
+          if (data?.quotes) queueQuotes(data.quotes);
           handlers.onTradeData?.(data ?? {}, true);
           break;
         case "diff":
-          if (data?.quotes) handlers.onQuote?.(data.quotes);
+          if (data?.quotes) queueQuotes(data.quotes);
           handlers.onTradeData?.(data ?? {}, false);
           if (data?.klines) {
             for (const [symbol, byDuration] of Object.entries(data.klines as object)) {
@@ -858,6 +875,14 @@ export function createMarketStream(
       closed = true;
       window.clearTimeout(reconnectTimer);
       window.clearInterval(pingTimer);
+      if (quoteFrame !== undefined) {
+        if (typeof window.cancelAnimationFrame === "function") {
+          window.cancelAnimationFrame(quoteFrame);
+        } else {
+          window.clearTimeout(quoteFrame);
+        }
+        flushQuotes();
+      }
       socket?.close();
     },
   };

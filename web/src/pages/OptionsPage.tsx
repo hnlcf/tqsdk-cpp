@@ -66,6 +66,11 @@ export default function OptionsPage(props: Props) {
   const [status, setStatus] = createSignal<"loading" | "live" | "mock" | "error">("loading");
   const [loadError, setLoadError] = createSignal("");
   let stream: MarketStream | undefined;
+  let chainGeneration = 0;
+  let analyticsGeneration = 0;
+  let surfaceGeneration = 0;
+  let optionKlineGeneration = 0;
+  let underlyingKlineGeneration = 0;
 
   const exchanges = createMemo(() => [...new Set(products().map((p) => p.exchange))].sort());
   const productsForExchange = createMemo(() =>
@@ -110,14 +115,19 @@ export default function OptionsPage(props: Props) {
   });
 
   const surfaceRows = createMemo(() =>
-    (surface()?.expiries ?? []).flatMap((expiry) =>
-      expiry.rows.map((row) => ({
-        ...row,
-        expire: expiry.expire_datetime,
-        expiryTime: expiry.time_to_expiry,
-        atmStrike: expiry.atm_strike,
-      })),
-    ),
+    (surface()?.expiries ?? [])
+      .flatMap((expiry) =>
+        expiry.rows.map((row) => ({
+          ...row,
+          expire: expiry.expire_datetime,
+          expiryTime: expiry.time_to_expiry,
+          atmStrike: expiry.atm_strike,
+        })),
+      )
+      // A real option chain can contain thousands of contracts. The surface
+      // view is an ATM/term overview, so bound the DOM rows until it gets a
+      // dedicated paginated/virtualized table.
+      .slice(0, 400),
   );
 
   onMount(async () => {
@@ -160,9 +170,14 @@ export default function OptionsPage(props: Props) {
     const response = chain();
     const currentModel = model();
     const currentSteps = steps();
+    const currentView = view();
     if (!target || !response) return;
     void loadAnalytics(target, response, currentModel, currentSteps);
-    void loadSurface(target, response, currentModel, currentSteps);
+    // Surface can be significantly more expensive than the ATM chain; do not
+    // request it until the user actually opens that tab.
+    if (currentView === "surface") {
+      void loadSurface(target, response, currentModel, currentSteps);
+    }
   });
 
   createEffect(() => {
@@ -199,9 +214,11 @@ export default function OptionsPage(props: Props) {
   });
 
   async function loadChain(target: string) {
+    const generation = ++chainGeneration;
     try {
       setStatus("loading");
       const response = await getOptionChain(target);
+      if (generation !== chainGeneration) return;
       setChain(response);
       setSelected([]);
       const seed: Record<string, Quote> = { [target]: response.underlying_quote };
@@ -209,8 +226,10 @@ export default function OptionsPage(props: Props) {
         seed[item.instrument_id] = item.quote;
       }
       setQuotes((previous) => ({ ...previous, ...seed }));
+      setLoadError("");
       setStatus("live");
     } catch (error) {
+      if (generation !== chainGeneration) return;
       setStatus("error");
       setLoadError(error instanceof Error ? error.message : String(error));
     }
@@ -222,7 +241,9 @@ export default function OptionsPage(props: Props) {
     currentModel: "european" | "american",
     currentSteps: number,
   ) {
+    const generation = ++analyticsGeneration;
     const spot = priceOf(response.underlying_quote, response.underlying_contract);
+    setAnalyticsError("");
     try {
       const result = await getOptionAnalytics(target, {
         spot: spot > 0 ? spot : undefined,
@@ -233,9 +254,11 @@ export default function OptionsPage(props: Props) {
         model: currentModel,
         steps: currentSteps,
       });
+      if (generation !== analyticsGeneration) return;
       setAnalytics(result);
       setAnalyticsError("");
     } catch (error) {
+      if (generation !== analyticsGeneration) return;
       setAnalytics(undefined);
       setAnalyticsError(error instanceof Error ? error.message : String(error));
     }
@@ -247,7 +270,9 @@ export default function OptionsPage(props: Props) {
     currentModel: "european" | "american",
     currentSteps: number,
   ) {
+    const generation = ++surfaceGeneration;
     const spot = priceOf(response.underlying_quote, response.underlying_contract);
+    setSurfaceError("");
     try {
       const result = await getOptionSurface(target, {
         spot: spot > 0 ? spot : undefined,
@@ -257,29 +282,35 @@ export default function OptionsPage(props: Props) {
         model: currentModel,
         steps: currentSteps,
       });
+      if (generation !== surfaceGeneration) return;
       setSurface(result);
       setSurfaceError("");
     } catch (error) {
+      if (generation !== surfaceGeneration) return;
       setSurface(undefined);
       setSurfaceError(error instanceof Error ? error.message : String(error));
     }
   }
 
   async function loadOptionKline(optionSymbol: string) {
+    const generation = ++optionKlineGeneration;
     try {
       const response = await getKline(optionSymbol, 60_000_000_000);
+      if (generation !== optionKlineGeneration) return;
       setOptionBars(toBars(response.bars));
     } catch {
-      setOptionBars([]);
+      if (generation === optionKlineGeneration) setOptionBars([]);
     }
   }
 
   async function loadUnderlyingKline(underlyingSymbol: string) {
+    const generation = ++underlyingKlineGeneration;
     try {
       const response = await getKline(underlyingSymbol, 60_000_000_000);
+      if (generation !== underlyingKlineGeneration) return;
       setUnderlyingBars(toBars(response.bars));
     } catch {
-      setUnderlyingBars([]);
+      if (generation === underlyingKlineGeneration) setUnderlyingBars([]);
     }
   }
 

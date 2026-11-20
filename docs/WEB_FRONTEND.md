@@ -205,7 +205,7 @@ pnpm typecheck
 pnpm build
 ```
 
-当前 Vitest 覆盖（30 项）；Playwright E2E（10 项）：
+当前 Vitest 覆盖（31 项，含 WebSocket 行情合并）；Playwright E2E（11 项）：
 
 - 自选搜索 `SHFE.ao2701` 后大小写不变；
 - 通过 1m/5m 周期切换、分时切换、图表缩放；
@@ -255,3 +255,31 @@ CTP 验收。
 `/metrics` 的 `ws` 节点包含 `clients`、`queued_messages`、`queued_bytes`、
 `peak_queue_bytes`、`dropped_total`、`slow_disconnects` 等字段，可用于确认是否
 需要调整窗口或定位慢客户端。
+
+
+### 实时行情模拟回归
+
+`web/e2e/live-sim.spec.ts` 使用脚本化 WebSocket 持续推送欢迎帧、快照和 quote/kline diff，
+不依赖真实柜台，模拟用户以下操作：
+
+- 实时价格刷新；
+- 1m/5m/分时切换；
+- 保证金预检；
+- 持仓反手弹窗；
+- 页面错误检查。
+
+运行：
+
+```bash
+cd web
+pnpm exec playwright test e2e/live-sim.spec.ts
+```
+
+Playwright 会生成 `video.webm`；本轮演示视频保存在：
+
+```text
+artifacts/web_ui_demo.webm
+artifacts/web_ui_frames/
+```
+
+该模拟用于验证 UI 的显示和交互，不等同于 CTP/实盘验收。

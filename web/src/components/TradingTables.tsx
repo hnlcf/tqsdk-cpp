@@ -152,6 +152,16 @@ export function buildPositionRows(
 export default function TradingTables(props: Props) {
   const [tab, setTab] = createSignal<Tab>("positions");
   const [quoteRevision, setQuoteRevision] = createSignal(0);
+  type Operation =
+    | { kind: "reverse"; symbol: string; direction: string; total: number }
+    | { kind: "roll"; symbol: string; total: number }
+    | { kind: "flatten" }
+    | { kind: "cancelAll" };
+  const [operation, setOperation] = createSignal<Operation>();
+  const [operationBusy, setOperationBusy] = createSignal(false);
+  const [operationError, setOperationError] = createSignal("");
+  const [rollTarget, setRollTarget] = createSignal("");
+  const [rollVolume, setRollVolume] = createSignal(1);
 
   // Keep the merged table tied to quote changes explicitly. Without this
   // revision hook a long-lived For row can keep the price snapshot from the
@@ -177,33 +187,86 @@ export default function TradingTables(props: Props) {
   );
   const activeOrders = createMemo(() => orderRows().filter((row) => !row.is_dead).length);
 
-  async function reverse(row: PositionRow) {
-    if (!props.onReverse) return;
-    if (!window.confirm(`确认反手 ${row.symbol}，当前${row.direction} ${row.total} 手？`)) return;
-    await props.onReverse(row.symbol);
+  function openReverse(row: PositionRow) {
+    setOperationError("");
+    setOperation({ kind: "reverse", symbol: row.symbol, direction: row.direction, total: row.total });
   }
 
-  async function roll(row: PositionRow) {
-    if (!props.onRoll) return;
-    const target = window.prompt(`将 ${row.symbol} 移仓到目标合约`, row.symbol);
-    if (!target || target.trim() === "" || target.trim() === row.symbol) return;
-    const raw = window.prompt("移仓手数（0 表示全部）", String(row.total));
-    if (raw === null) return;
-    const volume = Math.max(0, Math.floor(Number(raw)));
-    if (!Number.isFinite(volume)) return;
-    await props.onRoll(row.symbol, target.trim(), volume);
+  function openRoll(row: PositionRow) {
+    setOperationError("");
+    setRollTarget("");
+    setRollVolume(row.total);
+    setOperation({ kind: "roll", symbol: row.symbol, total: row.total });
   }
 
-  async function cancelAll() {
-    if (!props.onCancelAll) return;
-    if (!window.confirm("确认撤销当前账户全部活动委托？")) return;
-    await props.onCancelAll();
+  function openFlatten() {
+    setOperationError("");
+    setOperation({ kind: "flatten" });
   }
 
-  async function flattenAll() {
-    if (!props.onFlatten) return;
-    if (!window.confirm("确认平掉当前账户全部持仓？")) return;
-    await props.onFlatten();
+  function openCancelAll() {
+    setOperationError("");
+    setOperation({ kind: "cancelAll" });
+  }
+
+  async function executeOperation() {
+    const current = operation();
+    if (!current) return;
+    setOperationBusy(true);
+    setOperationError("");
+    try {
+      switch (current.kind) {
+        case "reverse":
+          await props.onReverse?.(current.symbol);
+          break;
+        case "roll": {
+          const target = rollTarget().trim();
+          if (!target || target === current.symbol) {
+            setOperationError("请输入不同的目标合约");
+            return;
+          }
+          const volume = Math.max(0, Math.floor(rollVolume()));
+          if (!Number.isFinite(volume)) {
+            setOperationError("请输入有效手数");
+            return;
+          }
+          await props.onRoll?.(current.symbol, target, volume);
+          break;
+        }
+        case "flatten":
+          await props.onFlatten?.();
+          break;
+        case "cancelAll":
+          await props.onCancelAll?.();
+          break;
+      }
+      setOperation(undefined);
+    } catch (error) {
+      setOperationError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setOperationBusy(false);
+    }
+  }
+
+  function operationSymbol(op?: Operation) {
+    return op && "symbol" in op ? op.symbol : "";
+  }
+
+  function operationDirection(op?: Operation) {
+    return op && "direction" in op ? op.direction : "";
+  }
+
+  function operationTotal(op?: Operation) {
+    return op && "total" in op ? op.total : 0;
+  }
+
+  function operationTitle() {
+    const current = operation();
+    if (!current) return "";
+    if (current.kind === "reverse") return `反手 ${current.symbol}`;
+    if (current.kind === "roll") return `移仓 ${current.symbol}`;
+    if (current.kind === "flatten") return "一键平仓";
+    return "全部撤单";
   }
 
   return (
@@ -266,12 +329,12 @@ export default function TradingTables(props: Props) {
           <Show when={props.ready}>
             <div class="table-actions">
               <Show when={props.onCancelAll}>
-                <button type="button" class="table-action" onClick={() => void cancelAll()}>
+                <button type="button" class="table-action" onClick={openCancelAll}>
                   全撤
                 </button>
               </Show>
               <Show when={props.onFlatten}>
-                <button type="button" class="table-action danger" onClick={() => void flattenAll()}>
+                <button type="button" class="table-action danger" onClick={openFlatten}>
                   一键平仓
                 </button>
               </Show>
@@ -335,9 +398,10 @@ export default function TradingTables(props: Props) {
                           <button
                             type="button"
                             class="table-action"
+                            disabled={!props.ready}
                             onClick={(event) => {
                               event.stopPropagation();
-                              void reverse(row);
+                              if (props.ready) openReverse(row);
                             }}
                           >
                             反手
@@ -347,9 +411,10 @@ export default function TradingTables(props: Props) {
                           <button
                             type="button"
                             class="table-action"
+                            disabled={!props.ready}
                             onClick={(event) => {
                               event.stopPropagation();
-                              void roll(row);
+                              if (props.ready) openRoll(row);
                             }}
                           >
                             移仓
@@ -464,6 +529,87 @@ export default function TradingTables(props: Props) {
           </div>
         </Show>
       </div>
+
+      <Show when={operation()}>
+        {(current) => (
+          <div
+            class="operation-scrim"
+            onClick={() => {
+              if (!operationBusy()) setOperation(undefined);
+            }}
+          >
+            <div
+              class="operation-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-label={operationTitle()}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div class="operation-heading">
+                <div>
+                  <span class="eyebrow">TRADING ACTION</span>
+                  <h3>{operationTitle()}</h3>
+                </div>
+                <button
+                  type="button"
+                  class="icon-button"
+                  aria-label="关闭"
+                  disabled={operationBusy()}
+                  onClick={() => setOperation(undefined)}
+                >
+                  ×
+                </button>
+              </div>
+
+              <Show when={current().kind === "reverse"}>
+                <p class="operation-copy">
+                  将 {operationSymbol(current())} 当前{operationDirection(current())}{" "}
+                  {operationTotal(current())} 手平仓并反向开仓。
+                </p>
+              </Show>
+              <Show when={current().kind === "roll"}>
+                <p class="operation-copy">
+                  将 {operationSymbol(current())} 的{operationTotal(current())} 手持仓移入目标合约。
+                </p>
+                <label class="operation-field">
+                  <span>目标合约</span>
+                  <input
+                    value={rollTarget()}
+                    placeholder="例如 SHFE.rb2702"
+                    onInput={(event) => setRollTarget(event.currentTarget.value)}
+                  />
+                </label>
+                <label class="operation-field">
+                  <span>移仓手数（0 = 全部）</span>
+                  <input
+                    type="number"
+                    min="0"
+                    value={rollVolume()}
+                    onInput={(event) => setRollVolume(Number(event.currentTarget.value))}
+                  />
+                </label>
+              </Show>
+              <Show when={current().kind === "flatten"}>
+                <p class="operation-copy">将撤销目标合约的活动委托，并对全部持仓发送平仓单。</p>
+              </Show>
+              <Show when={current().kind === "cancelAll"}>
+                <p class="operation-copy">将撤销当前账户全部活动委托。</p>
+              </Show>
+              <Show when={operationError()}>
+                <div class="operation-error">{operationError()}</div>
+              </Show>
+              <div class="operation-actions">
+                <button type="button" class="ghost-button" disabled={operationBusy()} onClick={() => setOperation(undefined)}>
+                  取消
+                </button>
+                <button type="button" class="submit-order buy" disabled={operationBusy()} onClick={() => void executeOperation()}>
+                  {operationBusy() ? "提交中" : "确认执行"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </Show>
     </section>
   );
 }

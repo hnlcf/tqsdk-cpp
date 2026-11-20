@@ -91,6 +91,23 @@ describe("market stream", () => {
     stream.close();
   });
 
+  it("coalesces quote frames into one render batch", () => {
+    const batches: Array<Record<string, unknown>> = [];
+    const stream = createMarketStream({
+      onQuote: (quotes) => batches.push(quotes),
+    });
+    const socket = FakeSocket.instances[0];
+    socket.open();
+    socket.message({ type: "welcome", protocol: 1 });
+    socket.message({ type: "snapshot", data: { quotes: { "SHFE.rb2701": { last_price: 100 } } } });
+    socket.message({ type: "diff", data: { quotes: { "SHFE.rb2701": { last_price: 101 } } } });
+    expect(batches).toHaveLength(0);
+    vi.advanceTimersByTime(1);
+    expect(batches).toHaveLength(1);
+    expect((batches[0]["SHFE.rb2701"] as { last_price: number }).last_price).toBe(101);
+    stream.close();
+  });
+
   it("closing one account stream does not reconnect it", () => {
     const a = createMarketStream({}, "A");
     const b = createMarketStream({}, "B");

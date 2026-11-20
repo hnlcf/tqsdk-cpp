@@ -135,6 +135,10 @@ HttpServer::RouteHandlers::option_analytics(std::string                 underlyi
     const double vol      = json_value::detail::parse_double(query.value.vol).value_or(0.2);
     const int    window   = static_cast<int>(std::clamp<int64_t>(
         json_value::detail::parse_integer<int64_t>(query.value.window).value_or(5), 0, 50));
+    const auto style = query.value.model == "american" ? OptionExerciseStyle::American
+                                                        : OptionExerciseStyle::European;
+    const int steps = static_cast<int>(std::clamp<int64_t>(
+        json_value::detail::parse_integer<int64_t>(query.value.steps).value_or(120), 10, 200));
     const double now_sec =
         std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
     double expire = contracts.front().expire_datetime;
@@ -159,7 +163,7 @@ HttpServer::RouteHandlers::option_analytics(std::string                 underlyi
     std::sort(strikes.begin(), strikes.end());
     strikes.erase(std::unique(strikes.begin(), strikes.end()), strikes.end());
     auto rows = compute_option_chain(
-        spot, strikes, t, rate, dividend, vol, market_prices, underlying, window);
+        spot, strikes, t, rate, dividend, vol, market_prices, underlying, window, style, steps);
     json out_rows = json::array();
     for (auto& row : rows) {
         const auto key = fmt::format("{}|{}",
@@ -194,6 +198,8 @@ HttpServer::RouteHandlers::option_analytics(std::string                 underlyi
                    {"rate", rate},
                    {"dividend", dividend},
                    {"vol", vol},
+                   {"model", style == OptionExerciseStyle::American ? "american" : "european"},
+                   {"steps", steps},
                    {"atm_strike", atm_strike(spot, strikes).value_or(0.0)},
                    {"rows", std::move(out_rows)}};
 }

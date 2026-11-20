@@ -144,7 +144,12 @@ export default function OpsPage() {
                   <span>权益 {formatMoney(item.account?.balance)}</span>
                   <span>可用 {formatMoney(item.account?.available)}</span>
                   <span>保证金 {formatMoney(item.account?.margin)}</span>
-                  <span>风险度 {formatMoney(item.account?.risk_ratio)}</span>
+                  <span>
+                    风险度{" "}
+                    {typeof item.account?.risk_ratio === "number"
+                      ? `${(item.account.risk_ratio * 100).toFixed(2)}%`
+                      : "—"}
+                  </span>
                 </div>
               </div>
             )}

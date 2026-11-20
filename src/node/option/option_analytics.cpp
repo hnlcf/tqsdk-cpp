@@ -285,7 +285,9 @@ compute_option_chain(double                                         spot,
                      double                                         volatility,
                      const std::unordered_map<std::string, double>& market_prices,
                      std::string_view                               underlying,
-                     int                                            atm_window) {
+                     int                                            atm_window,
+                     OptionExerciseStyle                            style,
+                     int                                            steps) {
     std::vector<OptionAnalyticsRow> out;
     if (strikes.empty()) {
         return out;
@@ -320,13 +322,14 @@ compute_option_chain(double                                         spot,
             spec.dividend_yield = dividend_yield;
             spec.volatility     = volatility;
             spec.right          = right;
-            row.valuation       = black_scholes(spec);
+            row.valuation       = price_option(spec, style, steps);
 
             if (auto it = market_prices.find(row.instrument_id); it != market_prices.end()) {
                 row.market_price     = it->second;
                 row.has_market_price = std::isfinite(it->second) && it->second > 0;
                 if (row.has_market_price) {
-                    row.implied_volatility = implied_volatility(row.market_price, spec);
+                    row.implied_volatility = implied_volatility(
+                        row.market_price, spec, style, 1e-8, 60, steps);
                 }
             }
             out.push_back(std::move(row));

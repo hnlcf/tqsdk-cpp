@@ -123,6 +123,8 @@ compute_option_chain(double                                         spot,
                      double                                         volatility,
                      const std::unordered_map<std::string, double>& market_prices = {},
                      std::string_view                               underlying    = {},
-                     int                                            atm_window    = 5);
+                     int                                            atm_window    = 5,
+                     OptionExerciseStyle                            style = OptionExerciseStyle::European,
+                     int                                            steps = 200);
 
 } // namespace tqsdk

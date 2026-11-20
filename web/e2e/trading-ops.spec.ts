@@ -219,6 +219,17 @@ test("options UI switches to American surface and renders IV", async ({ page }) 
       (item) => item.path.startsWith("/option/surface/") && item.search.includes("model=american"),
     ),
   ).toBe(true);
+
+  for (const viewport of [
+    { width: 1280, height: 720 },
+    { width: 1024, height: 768 },
+  ]) {
+    await page.setViewportSize(viewport);
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(1);
+  }
 });
 
 test("trading UI preflights, reverses and flattens", async ({ page }) => {
@@ -230,20 +241,26 @@ test("trading UI preflights, reverses and flattens", async ({ page }) => {
   await expect(page.locator(".ticket-message")).toContainText("预检通过");
   expect(requests.some((item) => item.path === "/pre-insert")).toBe(true);
 
-  page.on("dialog", async (dialog) => {
-    if (dialog.type() === "prompt") {
-      await dialog.accept(dialog.message().includes("目标合约") ? "SHFE.rb2702" : "1");
-    } else {
-      await dialog.accept();
-    }
-  });
-
   await page.getByRole("button", { name: "反手" }).click();
+  await expect(page.getByRole("dialog", { name: "反手 SHFE.rb2701" })).toBeVisible();
+  await page.getByRole("button", { name: "确认执行" }).click();
   await expect.poll(() => requests.some((item) => item.path === "/positions/reverse")).toBe(true);
+
   await page.getByRole("button", { name: "移仓" }).click();
+  const rollDialog = page.getByRole("dialog", { name: "移仓 SHFE.rb2701" });
+  await expect(rollDialog).toBeVisible();
+  await rollDialog.getByPlaceholder("例如 SHFE.rb2702").fill("SHFE.rb2702");
+  await rollDialog.locator('.operation-field input[type="number"]').fill("1");
+  await page.getByRole("button", { name: "确认执行" }).click();
   await expect.poll(() => requests.some((item) => item.path === "/positions/roll")).toBe(true);
+
   await page.getByRole("button", { name: "一键平仓" }).click();
+  await expect(page.getByRole("dialog", { name: "一键平仓" })).toBeVisible();
+  await page.getByRole("button", { name: "确认执行" }).click();
   await expect.poll(() => requests.some((item) => item.path === "/positions/flatten")).toBe(true);
+
   await page.getByRole("button", { name: "全撤" }).click();
+  await expect(page.getByRole("dialog", { name: "全部撤单" })).toBeVisible();
+  await page.getByRole("button", { name: "确认执行" }).click();
   await expect.poll(() => requests.some((item) => item.path === "/orders/cancel-all")).toBe(true);
 });

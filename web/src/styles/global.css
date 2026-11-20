@@ -3231,3 +3231,120 @@ html[data-theme="light"] .indicator-popover {
 .ops-portfolio-table td {
   padding: 8px 12px;
 }
+
+/* ---- actionable trading dialog ---- */
+.operation-scrim {
+  position: fixed;
+  z-index: 30;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(2, 7, 13, 0.72);
+  backdrop-filter: blur(3px);
+}
+
+.operation-dialog {
+  width: min(430px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 20px 70px rgba(0, 0, 0, 0.5);
+}
+
+.operation-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.operation-heading h3 {
+  margin: 3px 0 0;
+  font-size: 16px;
+}
+
+.operation-copy {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.operation-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.operation-field input {
+  height: 32px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  padding: 0 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.operation-error {
+  padding: 7px 9px;
+  border: 1px solid rgba(234, 57, 67, 0.35);
+  border-radius: 5px;
+  color: var(--red);
+  background: rgba(234, 57, 67, 0.08);
+  font-size: 10px;
+}
+
+.operation-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.operation-actions .submit-order {
+  width: auto;
+  min-width: 100px;
+  padding: 8px 14px;
+}
+
+/* ---- compact topbar / prevent table min-width escaping on medium screens ---- */
+.trading-area,
+.trading-area > .trading-section,
+.trading-tables,
+.table-scroll {
+  min-width: 0;
+}
+
+.table-scroll {
+  width: 100%;
+}
+
+@media (max-width: 1180px) {
+  .topbar {
+    gap: 12px;
+  }
+
+  .brand {
+    min-width: 170px;
+  }
+
+  .topbar-meta,
+  .account-strip {
+    display: none;
+  }
+
+  .main-nav button {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+}

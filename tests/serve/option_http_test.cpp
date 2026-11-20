@@ -76,7 +76,7 @@ TEST(OptionHttp, OptionAnalyticsReturnsAtmAndGreeks) {
             auto result = co_await get_json(
                 io.get_executor(),
                 server.port(),
-                "/option/analytics/SHFE.rb2701?spot=3000&rate=0.02&vol=0.2&window=1");
+                "/option/analytics/SHFE.rb2701?spot=3000&rate=0.02&vol=0.2&window=1&model=american&steps=30");
             status = result.first;
             body   = std::move(result.second);
             io.stop();
@@ -86,6 +86,8 @@ TEST(OptionHttp, OptionAnalyticsReturnsAtmAndGreeks) {
 
     EXPECT_EQ(status, 200u) << body.dump();
     EXPECT_EQ(body["atm_strike"], 3000);
+    EXPECT_EQ(body["model"], "american");
+    EXPECT_EQ(body["steps"], 30);
     ASSERT_TRUE(body["rows"].is_array());
     EXPECT_EQ(body["rows"].size(), 4u);
     EXPECT_NE(body["rows"][0].find("greeks"), body["rows"][0].end());
