@@ -12,6 +12,7 @@ import {
   type TickCacheStatus,
 } from "../api/client";
 import { formatMoney } from "../lib/format";
+import DesktopExtensions from "../components/DesktopExtensions";
 
 type GatewayMetrics = {
   gateway?: {
@@ -224,7 +225,8 @@ export default function OpsPage() {
           <code>GET /metrics</code>
           <code>GET /portfolio</code>
         </div>
-      </section>
+            <DesktopExtensions />
+</section>
     </main>
   );
 }

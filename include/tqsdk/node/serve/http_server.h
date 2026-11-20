@@ -154,6 +154,14 @@ struct AuthOptions {
     std::string token;
     bool        allow_query_token = true; ///< 浏览器 WebSocket 无法设置 Authorization
     bool        exempt_healthz    = true; ///< 仅放行 /healthz
+    /// Tauri/浏览器 WebView 的显式来源白名单；不配置 wildcard。
+    std::vector<std::string> allowed_origins = {
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+    };
 };
 
 /// HttpServer —— 对外暴露的只读 + 下单 REST 接口（node 进程 serve 层）。
@@ -263,12 +271,16 @@ private:
     struct RouteHandlers;
     std::shared_ptr<RouteHandlers> route_handlers_;
 
-    TqApi*                      api_;
-    MultiAccountManager*        accounts_   = nullptr;
-    TickStore*                  tick_store_ = nullptr;
-    InstrumentCatalog*          catalog_    = nullptr;
-    AccountRouter               account_router_;
-    AuthOptions                 auth_;
+    TqApi*               api_;
+    MultiAccountManager* accounts_   = nullptr;
+    TickStore*           tick_store_ = nullptr;
+    InstrumentCatalog*   catalog_    = nullptr;
+    AccountRouter        account_router_;
+    AuthOptions          auth_;
+    bool                 origin_allowed(std::string_view origin) const;
+    void apply_cors_origin(std::string_view origin, http::response<http::string_body>& res) const;
+    void apply_cors(const http::request<http::string_body>& req,
+                    http::response<http::string_body>&      res) const;
     std::shared_ptr<audit::Log> audit_;
     ContinuousTable*            continuous_ = nullptr;
 

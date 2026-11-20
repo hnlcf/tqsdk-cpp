@@ -45,7 +45,7 @@ artifacts/ubsan/ubsan.log
 
 ## 3. 当前本地结果
 
-- CTest：420/420（2 项 TqMdNetwork 网络测试按环境跳过）；
+- CTest：421/421（2 项 TqMdNetwork 网络测试按环境跳过）；
 - 新增进程级 `GatewayProcessShutdown`、TLS/mTLS 矩阵、auth service RPC、MessagePack Gateway、TQ MD reconnect、配置集成/负向测试；
 - ASan / TSan / UBSan：`scripts/*_job.sh` 支持 `TQSDK_SANITIZER_CTP=OFF`
   的 CI 构建、离线复用
@@ -59,6 +59,8 @@ artifacts/ubsan/ubsan.log
 - `ConfigPublishRegression` 校验 install 配置、run_live/soak/multi-account 生成配置。
 - Python：21/21；
 - Web：typecheck/test/build 通过；Playwright E2E 11 项（含实时行情模拟和操作回归）；Vitest 41 项；
+- Rust：`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`；
+- Desktop：`cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml`，有系统 WebKit 依赖的 runner 构建 Tauri bundle；
 - 本地 Clang 与 GCC 构建均通过；
 - `check_secrets.py`：PASS。
 
@@ -69,6 +71,7 @@ artifacts/ubsan/ubsan.log
 `.github/workflows/ci.yml`：
 
 - `cpp`：格式、Ubuntu 24.04 + GCC 14 + LLVM 21 工具链 + vcpkg 核心依赖、CTest、clang-tidy-21；
+- `desktop`：Rust host 单测/clippy；Linux 安装 WebKitGTK 4.1 后构建 Tauri；
 - `sanitizer`：LLVM 21 ASan 独立构建，全量 C++ 测试和 PythonTests；
 - `web`：pnpm/typecheck/test/build + WASM ABI 检查；
 - `python`：uv sync、策略注册表和 Python 绑定测试。

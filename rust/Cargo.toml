@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/tqsdk-wasm-abi",
+  "crates/tqsdk-wasm-host",
+  "crates/tqsdk-strategy-sdk",
+  "crates/tqsdk-extension-cli",
+]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+version = "0.1.0"

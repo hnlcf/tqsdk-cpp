@@ -284,34 +284,43 @@ export interface MarketHandlers {
   onTradeData?: (data: TradeData, snapshot: boolean) => void;
 }
 
-const RAW_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "/api";
-export const API_BASE = RAW_BASE.replace(/\/$/, "");
-const API_TOKEN = (import.meta.env.VITE_API_TOKEN as string | undefined) ?? "";
+let runtimeBase = ((import.meta.env.VITE_API_BASE as string | undefined) ?? "/api").replace(/\/$/, "");
+let runtimeToken = (import.meta.env.VITE_API_TOKEN as string | undefined) ?? "";
+/** Live module binding; the Tauri bootstrap can replace it before render. */
+export let API_BASE = runtimeBase;
+export function configureApi(base: string, token = ""): void {
+  runtimeBase = base.replace(/\/$/, "");
+  runtimeToken = token;
+  API_BASE = runtimeBase;
+}
+export function apiToken(): string {
+  return runtimeToken;
+}
 const WS_ENCODING: "json" | "msgpack" =
   (import.meta.env.VITE_WS_ENCODING as string | undefined) === "msgpack" ? "msgpack" : "json";
 
 function authHeaders(): Record<string, string> {
-  return API_TOKEN ? { Authorization: `Bearer ${API_TOKEN}` } : {};
+  return runtimeToken ? { Authorization: `Bearer ${runtimeToken}` } : {};
 }
 
 function wsUrl(account?: string, encoding: "json" | "msgpack" = "json"): string {
   let url: string;
-  if (API_BASE.startsWith("http://") || API_BASE.startsWith("https://")) {
-    url = API_BASE.replace(/^http/, "ws") + "/stream";
+  if (runtimeBase.startsWith("http://") || runtimeBase.startsWith("https://")) {
+    url = runtimeBase.replace(/^http/, "ws") + "/stream";
   } else {
     const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
-    url = `${scheme}//${window.location.host}${API_BASE}/stream`;
+    url = `${scheme}//${window.location.host}${runtimeBase}/stream`;
   }
   const query = new URLSearchParams();
   if (account) query.set("account", account);
   if (encoding === "msgpack") query.set("encoding", "msgpack");
-  if (API_TOKEN) query.set("token", API_TOKEN);
+  if (runtimeToken) query.set("token", runtimeToken);
   const suffix = query.toString();
   return suffix ? `${url}?${suffix}` : url;
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await fetch(`${runtimeBase}${path}`, {
     ...init,
     headers: {
       Accept: "application/json",
@@ -339,7 +348,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export async function getReadyz(signal?: AbortSignal): Promise<ReadyState> {
-  const response = await fetch(`${API_BASE}/readyz`, {
+  const response = await fetch(`${runtimeBase}/readyz`, {
     signal,
     headers: { Accept: "application/json", ...authHeaders() },
   });

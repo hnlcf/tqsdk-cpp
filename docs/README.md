@@ -64,6 +64,8 @@
 | 文档 | 内容 |
 |---|---|
 | [WEB_FRONTEND.md](WEB_FRONTEND.md) | TQSDK Board 架构、功能、构建 |
+| [DESKTOP.md](DESKTOP.md) | Tauri 客户端、sidecar、token/CORS、桌面构建 |
+| [WASM_EXTENSIONS.md](WASM_EXTENSIONS.md) | TQW1/TQW2、manifest、wasmtime 沙箱、签名 |
 | [WEB_CUSTOM_INDICATORS.md](WEB_CUSTOM_INDICATORS.md) | WASM 指标 ABI、Manifest、SDK 和 Worker |
 
 ## 6. 策略、回测与 Python

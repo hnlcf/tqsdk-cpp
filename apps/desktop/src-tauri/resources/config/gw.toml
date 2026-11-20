@@ -1,0 +1,35 @@
+# TQSDK desktop gateway template. It is rendered into app-data/config/gw.toml.
+# Replace the SimTd block with CTP/TQ settings for live trading.
+[gateway]
+ipc = "desktop"
+
+[ipc.desktop]
+name = "tqsdk-desktop-gw"
+transport = "tcp"
+tcp_host = "127.0.0.1"
+tcp_port = {{IPC_PORT}}
+encoding = "msgpack"
+handshake_timeout_ms = 5000
+heartbeat_interval_ms = 5000
+heartbeat_timeout_ms = 15000
+
+[md]
+kind = "none"
+
+[td]
+kind = "sim"
+
+[td.sim]
+initial_balance = 1000000.0
+
+[td.sim.specs."SHFE.rb2701"]
+volume_multiple = 10.0
+price_tick = 1.0
+margin_rate = 0.1
+commission_per_lot = 2.0
+
+[td.sim.last_prices]
+"SHFE.rb2701" = 3800.0
+
+[runtime]
+threads = 2

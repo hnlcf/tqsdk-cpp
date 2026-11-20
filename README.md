@@ -190,6 +190,7 @@ docs/             架构、模块、信息流、状态机、运维、专题
 - [docs/TQ_PROTOCOL.md](docs/TQ_PROTOCOL.md) — TQ OTG 消息与 TqTdGateway
 - [docs/TQ_AUTH.md](docs/TQ_AUTH.md) — 快期账户认证和动态 URL
 - [docs/WEB_FRONTEND.md](docs/WEB_FRONTEND.md) / [docs/WEB_CUSTOM_INDICATORS.md](docs/WEB_CUSTOM_INDICATORS.md) — Web 前端和 WASM 指标
+- [docs/DESKTOP.md](docs/DESKTOP.md) / [docs/WASM_EXTENSIONS.md](docs/WASM_EXTENSIONS.md) — Tauri 客户端和 Rust WASM 扩展
 - [docs/ROADMAP.md](docs/ROADMAP.md) — 当前计划
 
 数据/策略/回测和 Python 文档在 [docs/README.md](docs/README.md) 中按主题列出。
@@ -198,8 +199,10 @@ docs/             架构、模块、信息流、状态机、运维、专题
 ## 当前状态
 
 - 最新 Release：`v0.4.1`（源码/组件库重构、include 归属整理、配置 factory 拆分）；
-- `ctest`：420/420（2 项 TqMdNetwork 网络测试按环境跳过）；
+- `ctest`：421/421（2 项 TqMdNetwork 网络测试按环境跳过）；
 - Python：21/21；Web typecheck/test/build、Vitest 41 项和 Playwright E2E 11 条通过；
+- Rust：extension ABI/host/SDK/CLI 单测和 clippy 通过；Tauri debug/release 编译通过；
+- Desktop：Tauri 2 shell + C++ sidecar + token/CORS + REST bridge + wasmtime host；Debian/RPM bundle 构建通过；
 - 本地 Clang 23 与 GCC 16.2.1 构建通过；
 - 错误处理：公共 API 使用 expected/noexcept，详见 [docs/ERROR_HANDLING.md](docs/ERROR_HANDLING.md)；
 - 多账户：REST/WS/task/risk 支持 `?account=`；双 Sim 进程级验收通过；
@@ -230,3 +233,20 @@ CTP 账号、AuthCode、密码只通过本机配置或环境变量提供。
 
 本项目是 TqSdk 设计思想在 C++/Boost.Asio 上的独立实现，不复刻 Python
 运行时。CTP 头文件和动态库由使用者自行按柜台 SDK 许可放置。
+
+
+## Tauri 桌面客户端
+
+`apps/desktop` 用 Tauri 2 包装同一个 `web/` SolidJS UI，Rust 负责：
+
+- 启动/停止 `tqsdk-gw`/`tqsdk-node` sidecar；
+- 生成随机 loopback token，启用 node 鉴权和 CORS allowlist；
+- 通过 `desktop_http` 代理 WebView REST，WebSocket 仍直连；
+- 用 wasmtime 沙箱运行 Rust WASM indicator/strategy 扩展；
+- Debian/RPM bundle 和 single-instance/日志/诊断。
+
+```bash
+./scripts/package_desktop.sh
+```
+
+详细结构见 [docs/DESKTOP.md](docs/DESKTOP.md)。

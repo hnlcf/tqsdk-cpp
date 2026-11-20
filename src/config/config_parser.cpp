@@ -396,6 +396,16 @@ ServeConfig parse_serve(const toml::table& root) {
             cfg.auth.allow_query_token =
                 get_bool(a, "allow_query_token", cfg.auth.allow_query_token);
             cfg.auth.exempt_healthz = get_bool(a, "exempt_healthz", cfg.auth.exempt_healthz);
+            if (const auto* origins = a.get("allowed_origins"); origins != nullptr) {
+                if (const auto* array = origins->as_array(); array != nullptr) {
+                    cfg.auth.allowed_origins.clear();
+                    for (const auto& item : *array) {
+                        if (const auto* value = item.as_string(); value != nullptr) {
+                            cfg.auth.allowed_origins.push_back(value->get());
+                        }
+                    }
+                }
+            }
         }
         if (const auto* ws_tv = s.get("ws"); ws_tv != nullptr && ws_tv->is_table()) {
             const auto& w             = *ws_tv->as_table();
@@ -408,10 +418,9 @@ ServeConfig parse_serve(const toml::table& root) {
                 std::max<int64_t>(1, get_int(w, "max_queue", cfg.ws.max_queue)));
             cfg.ws.max_queue_bytes = static_cast<std::size_t>(
                 std::max<int64_t>(0, get_int(w, "max_queue_bytes", cfg.ws.max_queue_bytes)));
-            cfg.ws.slow_consumer_close_after = static_cast<std::size_t>(
-                std::max<int64_t>(0, get_int(w, "slow_consumer_close_after",
-                                             cfg.ws.slow_consumer_close_after)));
-            cfg.ws.coalesce = std::chrono::milliseconds(
+            cfg.ws.slow_consumer_close_after = static_cast<std::size_t>(std::max<int64_t>(
+                0, get_int(w, "slow_consumer_close_after", cfg.ws.slow_consumer_close_after)));
+            cfg.ws.coalesce                  = std::chrono::milliseconds(
                 std::max<int64_t>(0, get_int(w, "coalesce_ms", cfg.ws.coalesce.count())));
             cfg.ws.binary = get_bool(w, "binary", cfg.ws.binary);
         }
@@ -759,7 +768,7 @@ GatewayConfig build_gateway_config(toml::table root, IpcConfig ipc) {
     cfg.engine.ipc = std::move(ipc);
     cfg.engine.md  = parse_md(root);
     cfg.engine.td  = parse_td(root);
-    cfg.ctp = parse_ctp(root);
+    cfg.ctp        = parse_ctp(root);
     cfg.tq_auth    = parse_tq_auth(root);
     cfg.runtime    = parse_runtime(root);
 

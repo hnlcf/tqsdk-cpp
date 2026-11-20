@@ -91,6 +91,8 @@ python3 scripts/simnow_dual_acceptance.py --orders --yes --symbol DCE.v2701
 | `package_deb.py` | 不依赖 dpkg-deb 的 DEB 构建 |
 | `package_rpm.sh` | 从 staging tree 构建 RPM |
 | `build_container.sh` | Docker/Podman 镜像构建和 smoke |
+| `package_desktop.sh` | 复制 C++ sidecar/shared libs 并构建 Tauri deb/rpm |
+| `check_desktop.sh` | Rust 扩展 host 单测/clippy + Tauri cargo check |
 
 ## 约定
 

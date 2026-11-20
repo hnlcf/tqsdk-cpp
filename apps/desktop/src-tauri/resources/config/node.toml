@@ -1,0 +1,56 @@
+# TQSDK desktop node template. The desktop supervisor replaces both ports
+# and starts this process with TQSDK_SERVE_TOKEN set in its environment.
+primary_account = "default"
+
+[[accounts]]
+id = "default"
+ipc = "desktop"
+
+[ipc.desktop]
+name = "tqsdk-desktop-node"
+transport = "tcp"
+tcp_host = "127.0.0.1"
+tcp_port = {{IPC_PORT}}
+encoding = "msgpack"
+handshake_timeout_ms = 5000
+heartbeat_interval_ms = 5000
+heartbeat_timeout_ms = 15000
+
+[serve]
+bind = "127.0.0.1"
+port = {{HTTP_PORT}}
+symbols = ["SHFE.rb2701"]
+
+[serve.auth]
+enabled = true
+token_env = "TQSDK_SERVE_TOKEN"
+allow_query_token = true
+exempt_healthz = true
+allowed_origins = [
+  "tauri://localhost",
+  "http://tauri.localhost",
+  "https://tauri.localhost",
+  "http://127.0.0.1:5173",
+  "http://localhost:5173",
+]
+
+[serve.ws]
+path = "/stream"
+heartbeat_interval_ms = 30000
+max_clients = 128
+max_queue = 512
+max_queue_bytes = 16777216
+slow_consumer_close_after = 2048
+binary = false
+
+[instruments]
+enabled = false
+
+[audit]
+enabled = true
+file = "logs/audit.log"
+max_bytes = 10485760
+max_files = 5
+
+[runtime]
+threads = 2

@@ -55,6 +55,33 @@ asio::awaitable<std::pair<unsigned, json>> request_json(asio::any_io_executor ex
     co_return std::pair<unsigned, json>{res.result_int(), json::parse(res.body())};
 }
 
+asio::awaitable<http::response<http::string_body>> request_raw(asio::any_io_executor ex,
+                                                               std::uint16_t         port,
+                                                               http::verb            method,
+                                                               std::string           target,
+                                                               std::string authorization = {},
+                                                               std::string origin        = {}) {
+    tcp::resolver     resolver(ex);
+    beast::tcp_stream stream(ex);
+    const auto        results =
+        co_await resolver.async_resolve("127.0.0.1", std::to_string(port), asio::use_awaitable);
+    co_await stream.async_connect(results, asio::use_awaitable);
+    http::request<http::string_body> req{method, target, 11};
+    req.set(http::field::host, "127.0.0.1");
+    if (!authorization.empty()) {
+        req.set(http::field::authorization, authorization);
+    }
+    if (!origin.empty()) {
+        req.set(http::field::origin, origin);
+    }
+    co_await http::async_write(stream, req, asio::use_awaitable);
+    beast::flat_buffer                buffer;
+    http::response<http::string_body> res;
+    co_await http::async_read(stream, buffer, res, asio::use_awaitable);
+    stream.socket().shutdown(tcp::socket::shutdown_both);
+    co_return res;
+}
+
 struct SimAccount {
     std::shared_ptr<tqsdk::TqApi> api;
 };
@@ -159,7 +186,6 @@ TEST(MultiAccountHttp, RoutesTradingAndSnapshotsByAccount) {
     EXPECT_EQ(portfolio_body["accounts"].size(), 2u);
     ASSERT_EQ(portfolio_body["positions"].size(), 1u);
     EXPECT_EQ(portfolio_body["positions"][0]["account_id"], "B");
-
 
     io.restart();
     server.stop();
@@ -630,6 +656,78 @@ TEST(MultiAccountHttp, AuthProtectsRestAndWebSocket) {
     EXPECT_NE(audit_text.find("\"event\":\"ws.upgrade\""), std::string::npos);
     EXPECT_EQ(audit_text.find("test-secret"), std::string::npos);
     std::filesystem::remove(audit_path, cleanup_ec);
+
+    io.restart();
+    server.stop();
+    manager.close();
+    io.run_for(std::chrono::milliseconds(100));
+}
+
+TEST(MultiAccountHttp, CorsAllowsTauriOriginAndPreflight) {
+    asio::io_context           io;
+    auto                       a = make_account(io, 1'000'000);
+    tqsdk::MultiAccountManager manager;
+    ASSERT_TRUE(manager.add_account("A", a.api));
+
+    tqsdk::serve::AuthOptions auth;
+    auth.enabled = true;
+    auth.token   = "cors-secret";
+    tqsdk::serve::HttpServer server(
+        a.api.get(), io.get_executor(), {}, io.get_executor(), nullptr, &manager, nullptr, auth);
+    ASSERT_TRUE(server.listen("127.0.0.1", 0));
+
+    unsigned preflight_status = 0;
+    unsigned allowed_status   = 0;
+    unsigned foreign_status   = 0;
+    bool     preflight_origin = false;
+    bool     allowed_origin   = false;
+    bool     foreign_origin   = false;
+    asio::co_spawn(
+        io,
+        [&]() -> asio::awaitable<void> {
+            auto preflight   = co_await request_raw(io.get_executor(),
+                                                    server.port(),
+                                                    http::verb::options,
+                                                    "/quote/SHFE.rb2701",
+                                                    {},
+                                                    "tauri://localhost");
+            preflight_status = preflight.result_int();
+            preflight_origin =
+                preflight[http::field::access_control_allow_origin] == "tauri://localhost";
+
+            auto allowed   = co_await request_raw(io.get_executor(),
+                                                  server.port(),
+                                                  http::verb::get,
+                                                  "/quote/SHFE.rb2701",
+                                                  "Bearer cors-secret",
+                                                  "tauri://localhost");
+            allowed_status = allowed.result_int();
+            allowed_origin =
+                allowed[http::field::access_control_allow_origin] == "tauri://localhost";
+
+            auto foreign   = co_await request_raw(io.get_executor(),
+                                                  server.port(),
+                                                  http::verb::get,
+                                                  "/quote/SHFE.rb2701",
+                                                  "Bearer cors-secret",
+                                                  "https://evil.example");
+            foreign_status = foreign.result_int();
+            foreign_origin = !foreign[http::field::access_control_allow_origin].empty();
+        },
+        [&](std::exception_ptr ep) {
+            if (ep) {
+                std::rethrow_exception(ep);
+            }
+            io.stop();
+        });
+    io.run();
+
+    EXPECT_EQ(preflight_status, 204u);
+    EXPECT_TRUE(preflight_origin);
+    EXPECT_EQ(allowed_status, 200u);
+    EXPECT_TRUE(allowed_origin);
+    EXPECT_EQ(foreign_status, 200u);
+    EXPECT_FALSE(foreign_origin);
 
     io.restart();
     server.stop();

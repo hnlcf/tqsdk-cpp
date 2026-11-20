@@ -1,0 +1,9 @@
+[package]
+name = "tqsdk-strategy-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Rust SDK for sandboxed TQSDK strategy WebAssembly extensions"
+
+[dependencies]
+tqsdk-wasm-abi = { path = "../tqsdk-wasm-abi" }

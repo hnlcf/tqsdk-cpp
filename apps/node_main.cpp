@@ -1,15 +1,15 @@
 #include "tqsdk/base/pch.h"
 
-#include "tqsdk/node/config/node_engine_factory.h"
+#include "tqsdk/base/trading/holiday_calendar.h"
+#include "tqsdk/base/util/log.h"
+#include "tqsdk/base/util/spawn_logged.h"
 #include "tqsdk/config/parse.h"
+#include "tqsdk/node/api/tqapi.h"
+#include "tqsdk/node/config/node_engine_factory.h"
 #include "tqsdk/node/data/tick_store.h"
 #include "tqsdk/node/instrument/instrument_catalog.h"
 #include "tqsdk/node/multiaccount/multi_account_manager.h"
 #include "tqsdk/node/serve/http_server.h"
-#include "tqsdk/node/api/tqapi.h"
-#include "tqsdk/base/trading/holiday_calendar.h"
-#include "tqsdk/base/util/log.h"
-#include "tqsdk/base/util/spawn_logged.h"
 
 #include <boost/asio/signal_set.hpp>
 #include <CLI/CLI.hpp>
@@ -273,6 +273,7 @@ int main(int argc, char** argv) {
         auth_opts.token             = cfg.serve.auth.token;
         auth_opts.allow_query_token = cfg.serve.auth.allow_query_token;
         auth_opts.exempt_healthz    = cfg.serve.auth.exempt_healthz;
+        auth_opts.allowed_origins   = cfg.serve.auth.allowed_origins;
         rt->http                    = std::make_unique<serve::HttpServer>(rt->api.get(),
                                                                           io_ex,
                                                                           std::move(ws_opts),

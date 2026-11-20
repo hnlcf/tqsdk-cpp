@@ -84,7 +84,7 @@ std::shared_ptr<WebSocketHub> HttpServer::ensure_ws_hub(const AccountScope& scop
 }
 
 nlohmann::json HttpServer::ws_metrics_json() const {
-    auto out = ws_->metrics_json();
+    auto out            = ws_->metrics_json();
     out["account_hubs"] = 0;
     std::lock_guard lock(ws_hubs_mu_);
     for (const auto& [id, hub] : ws_hubs_) {
@@ -92,13 +92,10 @@ nlohmann::json HttpServer::ws_metrics_json() const {
         if (!hub || hub == ws_) {
             continue;
         }
-        const auto metrics = hub->metrics_json();
+        const auto metrics  = hub->metrics_json();
         out["account_hubs"] = out.value("account_hubs", uint64_t{0}) + 1;
-        for (const char* key : {"clients",
-                                "queued_messages",
-                                "queued_bytes",
-                                "dropped_total",
-                                "slow_disconnects"}) {
+        for (const char* key :
+             {"clients", "queued_messages", "queued_bytes", "dropped_total", "slow_disconnects"}) {
             out[key] = out.value(key, uint64_t{0}) + metrics.value(key, uint64_t{0});
         }
         for (const char* key : {"peak_queue_messages", "peak_queue_bytes"}) {
@@ -194,6 +191,32 @@ bool has_bearer_token(std::string_view header, std::string_view token) {
 }
 
 } // namespace
+
+bool HttpServer::origin_allowed(std::string_view origin) const {
+    if (origin.empty()) {
+        return false;
+    }
+    return std::any_of(auth_.allowed_origins.begin(),
+                       auth_.allowed_origins.end(),
+                       [origin](const std::string& allowed) { return allowed == origin; });
+}
+
+void HttpServer::apply_cors_origin(std::string_view                   origin,
+                                   http::response<http::string_body>& res) const {
+    if (!origin_allowed(origin)) {
+        return;
+    }
+    res.set(http::field::access_control_allow_origin, origin);
+    res.set(http::field::vary, "Origin");
+    res.set(http::field::access_control_allow_methods, "GET, POST, DELETE, OPTIONS");
+    res.set(http::field::access_control_allow_headers, "Authorization, Content-Type, X-API-Key");
+    res.set(http::field::access_control_max_age, "600");
+}
+
+void HttpServer::apply_cors(const http::request<http::string_body>& req,
+                            http::response<http::string_body>&      res) const {
+    apply_cors_origin(req[http::field::origin], res);
+}
 
 bool HttpServer::authorized(const http::request<http::string_body>& req) const {
     if (!auth_.enabled) {
@@ -346,6 +369,31 @@ asio::awaitable<void> HttpServer::session(tcp::socket sock) {
             break;
         }
 
+        // Browser/Tauri WebView preflight. It is intentionally handled
+        // before bearer-token validation; the actual request still requires
+        // the token.
+        if (std::getenv("TQSDK_HTTP_DEBUG") != nullptr) {
+            SPDLOG_INFO("[Http] request method={} target={} origin={}",
+                        method_name(req.method()),
+                        req.target(),
+                        std::string(req[http::field::origin]));
+        }
+        if (req.method() == http::verb::options && origin_allowed(req[http::field::origin])) {
+            http::response<http::string_body> preflight{http::status::no_content, req.version()};
+            preflight.set(http::field::server, "tqsdk-node");
+            apply_cors(req, preflight);
+            preflight.keep_alive(true);
+            preflight.prepare_payload();
+            co_await asio::dispatch(sock.get_executor(), asio::use_awaitable);
+            co_await http::async_write(
+                sock, preflight, asio::redirect_error(asio::use_awaitable, ec));
+            if (ec || req.need_eof()) {
+                break;
+            }
+            req = {};
+            continue;
+        }
+
         // ---- WebSocket 升级：在路由分发前拦截 ----
         if (beast::websocket::is_upgrade(req)) {
             std::string_view target = req.target();
@@ -407,9 +455,10 @@ asio::awaitable<void> HttpServer::session(tcp::socket sock) {
         // handler 读 DataManager / 调 TqApi，统一在 data_ex_ 上执行。
         co_await asio::dispatch(data_ex_, asio::use_awaitable);
 
-        const auto                        method = req.method();
-        const auto                        target = std::string(req.target());
-        const auto                        remote = peer_string(sock);
+        const auto                        method         = req.method();
+        const auto                        target         = std::string(req.target());
+        const auto                        remote         = peer_string(sock);
+        const std::string                 request_origin = std::string(req[http::field::origin]);
         http::response<http::string_body> res;
         try {
             res = co_await handle(std::move(req));
@@ -417,6 +466,7 @@ asio::awaitable<void> HttpServer::session(tcp::socket sock) {
             res = make_json_response(
                 http::status::internal_server_error, json{{"error", e.what()}}, 11);
         }
+        apply_cors_origin(request_origin, res);
         if (audit_ && (method != http::verb::get || res.result() == http::status::unauthorized)) {
             audit_->record("http", method_name(method), target, res.result_int(), remote);
         }

@@ -1,0 +1,10 @@
+[package]
+name = "tqsdk-wasm-abi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Versioned wire ABI shared by TQSDK browser and native WASM extension hosts"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

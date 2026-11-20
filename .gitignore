@@ -2,6 +2,8 @@
 build/
 build-*/
 
+*/target/
+
 vcpkg_installed/
 
 CMakeUserPresets.json
@@ -78,3 +80,15 @@ config/*.env
 config.local/
 config/pki/
 config/shared/*.real.toml
+
+# desktop sidecars/libs are produced by scripts/package_desktop.sh
+apps/desktop/src-tauri/resources/bin/*
+!apps/desktop/src-tauri/resources/bin/.gitkeep
+apps/desktop/target/
+apps/desktop/src-tauri/target/
+
+# desktop generated/downloaded files
+apps/desktop/node_modules/
+apps/desktop/src-tauri/gen/
+apps/desktop/target/
+logs/

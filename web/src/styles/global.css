@@ -4331,3 +4331,76 @@ html[data-theme="light"] .market-table thead th {
 .chart-grid-shell .chart-grid {
   flex: 1;
 }
+
+/* ---- Tauri desktop extension manager ---- */
+.desktop-extensions {
+  margin-top: 10px;
+  padding: 12px;
+}
+
+.desktop-extensions-copy {
+  margin: 4px 0 8px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.desktop-extension-install {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.desktop-extension-install input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 0 7px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.desktop-extension-message {
+  padding: 5px 7px;
+  color: var(--amber);
+  font-size: 10px;
+}
+
+.desktop-extension-list {
+  border-top: 1px solid var(--line);
+}
+
+.desktop-extension-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.4fr) 80px 130px 120px;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 10px;
+}
+
+.desktop-extension-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.desktop-extension-row small {
+  color: var(--muted);
+  font-size: 9px;
+}
+
+@media (max-width: 900px) {
+  .desktop-extension-row {
+    grid-template-columns: minmax(120px, 1fr) 60px 90px;
+  }
+
+  .desktop-extension-row > :last-child {
+    display: none;
+  }
+}
