@@ -1,4 +1,5 @@
 import {
+  batch,
   createEffect,
   createMemo,
   createSignal,
@@ -94,10 +95,12 @@ export function useTradingSession(options: Options) {
       data,
       snapshot,
     );
-    setAccount(next.account);
-    setPositions(next.positions);
-    setOrders(next.orders);
-    setTrades(next.trades);
+    batch(() => {
+      setAccount(next.account);
+      setPositions(next.positions);
+      setOrders(next.orders);
+      setTrades(next.trades);
+    });
   }
 
   async function refreshReady() {
@@ -131,7 +134,12 @@ export function useTradingSession(options: Options) {
   }
 
   async function refreshSnapshot() {
-    if (refreshInFlight || !tradingReady()) return;
+    // Once a WS snapshot/diff stream is online, letting a slightly older REST
+    // snapshot replace it can make prices/tables visibly jump. Use REST as the
+    // initial/reconnect fallback; WS owns live reconciliation.
+    if (refreshInFlight || !tradingReady() || (options.streamStatus() === "online" && snapshotLoaded)) {
+      return;
+    }
     refreshInFlight = true;
     try {
       applyTradeData(await getTradingSnapshot(undefined, options.account()), true);

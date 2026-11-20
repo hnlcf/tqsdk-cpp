@@ -209,7 +209,7 @@ pnpm typecheck
 pnpm build
 ```
 
-当前 Vitest 覆盖（37 项，含 WebSocket 行情合并、虚拟窗口和列配置）；Playwright E2E（11 项）：
+当前 Vitest 覆盖（38 项，含 WebSocket 行情合并、虚拟窗口和列配置）；Playwright E2E（11 项）：
 
 - 自选搜索 `SHFE.ao2701` 后大小写不变；
 - 通过 1m/5m 周期切换、分时切换、图表缩放；
@@ -323,3 +323,15 @@ artifacts/web_ui_live_20261120_165407/
 - CTP 期权行权、询价和组合保证金：需要 CTP 专用报单/询价 API 和回报，不是普通 InsertOrder；
 - 真实 CTP 长时间 UI 验收：脚本已具备，但还需跨交易日持续运行并人工核对报单/撤单/成交；
 - 快捷键目前覆盖下单板，尚未覆盖全终端导航和表格操作。
+
+
+## 9. 性能与组件边界
+
+- `createMarketStream()` 将 quote diff 按 animation frame 合并；
+- `mergeTradeData()` 对“只包含行情键”的 snapshot 保留上一份交易实体，
+  避免行情快照把持仓/委托清空；
+- `useTradingSession()` 在 WS 在线时不再用较旧的 REST snapshot 覆盖实时交易状态；
+- 持仓/委托/成交使用 `virtualWindow()` 固定行高窗口化；
+- `TradingTables` 已拆出 `TradingOperationDialog` 和
+  `PositionColumnSettings`，交易操作/列设置的状态不再阻塞表格热路径；
+- 期权曲面只在打开对应 tab 时请求。

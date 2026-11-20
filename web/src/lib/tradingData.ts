@@ -21,11 +21,14 @@ export function mergeTradeData(
 ): TradingState {
   const account = incoming.account ?? previous.account;
   if (snapshot) {
+    // A quote-only snapshot must not wipe the trading tables. Only a key that
+    // is actually present in the snapshot replaces that entity map.
+    const has = (key: keyof TradeData) => Object.prototype.hasOwnProperty.call(incoming, key);
     return {
       account,
-      positions: incoming.positions ?? {},
-      orders: incoming.orders ?? {},
-      trades: incoming.trades ?? {},
+      positions: has("positions") ? (incoming.positions ?? {}) : previous.positions,
+      orders: has("orders") ? (incoming.orders ?? {}) : previous.orders,
+      trades: has("trades") ? (incoming.trades ?? {}) : previous.trades,
     };
   }
   return {

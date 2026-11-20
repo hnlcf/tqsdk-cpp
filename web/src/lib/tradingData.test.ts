@@ -18,9 +18,23 @@ describe("mergeTradeData", () => {
       true,
     );
     expect(next.positions).toEqual({ "SHFE.rb2701": position });
-    expect(next.orders).toEqual({});
-    expect(next.trades).toEqual({});
+    // A market-only snapshot keeps the last known trading maps.
+    expect(next.orders).toEqual({ old: {} as never });
+    expect(next.trades).toEqual({ old: {} as never });
     expect(next.account?.balance).toBe(1);
+  });
+
+  it("an explicit empty snapshot map clears only that table", () => {
+    const previous: TradingState = {
+      ...empty,
+      positions: { old: position },
+      orders: { old: {} as never },
+      trades: { old: {} as never },
+    };
+    const next = mergeTradeData(previous, { positions: {} }, true);
+    expect(next.positions).toEqual({});
+    expect(next.orders).toEqual(previous.orders);
+    expect(next.trades).toEqual(previous.trades);
   });
 
   it("diff merges by key and keeps omitted maps", () => {

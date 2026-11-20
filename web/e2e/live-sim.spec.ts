@@ -56,7 +56,22 @@ async function mockRest(page: Page) {
             volume_multiple: 10,
           },
         },
-        orders: {},
+        orders: Object.fromEntries(
+          Array.from({ length: 500 }, (_, index) => [
+            `perf-${index}`,
+            {
+              order_id: `perf-${index}`,
+              instrument_id: "SHFE.rb2701",
+              direction: index % 2 ? "SELL" : "BUY",
+              offset: "OPEN",
+              status: "ALIVE",
+              is_dead: false,
+              volume_orign: 1,
+              volume_left: 1,
+              limit_price: 3800,
+            },
+          ]),
+        ),
         trades: {},
       };
     } else if (path === "/portfolio") {
@@ -179,6 +194,10 @@ test("live market simulation: streaming quotes and real user interactions", asyn
   await expect
     .poll(() => page.locator(".quote-block strong").textContent(), { timeout: 3000 })
     .not.toBe(firstPrice);
+
+  await page.getByRole("button", { name: /委托/ }).click();
+  expect(await page.locator(".table-scroll tbody tr").count()).toBeLessThan(100);
+  await page.getByRole("button", { name: /持仓/ }).click();
 
   await page.getByRole("button", { name: "5m", exact: true }).click();
   await expect(page.getByRole("button", { name: "5m", exact: true })).toHaveClass(/active/);

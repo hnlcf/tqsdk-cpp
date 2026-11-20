@@ -19,6 +19,10 @@ if ! curl -fsS -m 3 "$NODE_URL/readyz" >/dev/null 2>&1; then
     echo "node is not ready: $NODE_URL/readyz" >&2
     exit 2
 fi
+if curl -fsS -m 1 "http://127.0.0.1:$WEB_PORT" >/dev/null 2>&1; then
+    echo "web acceptance port $WEB_PORT is already in use; refusing to reuse an unknown Vite proxy" >&2
+    exit 4
+fi
 
 VITE_PID=""
 cleanup() {
@@ -40,6 +44,10 @@ for _ in $(seq 1 60); do
     fi
     sleep 0.5
 done
+if ! kill -0 "$VITE_PID" 2>/dev/null; then
+    echo "vite process exited; see $LOG" >&2
+    exit 3
+fi
 if ! curl -fsS -m 2 "http://127.0.0.1:$WEB_PORT" >/dev/null 2>&1; then
     echo "vite did not start; see $LOG" >&2
     exit 3

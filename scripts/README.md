@@ -98,3 +98,10 @@ python3 scripts/simnow_dual_acceptance.py --orders --yes --symbol DCE.v2701
 - 写操作必须 `--yes`，优先使用隔离端口/flow 路径；
 - 长稳和真实 CTP 的结论写入 `artifacts/`，不写回脚本注释；
 - 删除或替换脚本时同步更新本文件和 `docs/README.md`。
+
+
+## Web UI 验收
+
+- `web_ui_acceptance.sh`：连接已有 node，启动隔离 Vite，执行只读 UI smoke，
+  保存截图、视频和 `result.json`；
+- `web_ui_acceptance_loop.sh`：按间隔循环上述验收，用于真实 node 长跑观察。

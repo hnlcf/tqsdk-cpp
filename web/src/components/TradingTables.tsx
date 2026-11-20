@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type {
   AccountSnapshot,
   OrderSnapshot,
@@ -17,6 +17,8 @@ import {
   type PositionColumnPreference,
 } from "../lib/tablePreferences";
 import { virtualWindow } from "../lib/virtual";
+import PositionColumnSettings from "./PositionColumnSettings";
+import TradingOperationDialog, { type TradingOperation } from "./TradingOperationDialog";
 
 type Tab = "positions" | "orders" | "trades";
 
@@ -161,16 +163,7 @@ export function buildPositionRows(
 export default function TradingTables(props: Props) {
   const [tab, setTab] = createSignal<Tab>("positions");
   const [quoteRevision, setQuoteRevision] = createSignal(0);
-  type Operation =
-    | { kind: "reverse"; symbol: string; direction: string; total: number }
-    | { kind: "roll"; symbol: string; total: number }
-    | { kind: "flatten" }
-    | { kind: "cancelAll" };
-  const [operation, setOperation] = createSignal<Operation>();
-  const [operationBusy, setOperationBusy] = createSignal(false);
-  const [operationError, setOperationError] = createSignal("");
-  const [rollTarget, setRollTarget] = createSignal("");
-  const [rollVolume, setRollVolume] = createSignal(1);
+  const [operation, setOperation] = createSignal<TradingOperation>();
   const [positionColumns, setPositionColumns] = createSignal<PositionColumnPreference[]>(readPositionColumns());
   const [columnsOpen, setColumnsOpen] = createSignal(false);
   const [scrollState, setScrollState] = createSignal<
@@ -323,96 +316,39 @@ export default function TradingTables(props: Props) {
   });
 
   function openReverse(row: PositionRow) {
-    setOperationError("");
     setOperation({ kind: "reverse", symbol: row.symbol, direction: row.direction, total: row.total });
   }
 
   function openRoll(row: PositionRow) {
-    setOperationError("");
-    setRollTarget("");
-    setRollVolume(row.total);
     setOperation({ kind: "roll", symbol: row.symbol, total: row.total });
   }
 
   function openFlatten() {
-    setOperationError("");
     setOperation({ kind: "flatten" });
   }
 
   function openCancelAll() {
-    setOperationError("");
     setOperation({ kind: "cancelAll" });
   }
 
-  async function executeOperation() {
-    const current = operation();
-    if (!current) return;
-    setOperationBusy(true);
-    setOperationError("");
-    try {
-      switch (current.kind) {
-        case "reverse":
-          await props.onReverse?.(current.symbol);
-          break;
-        case "roll": {
-          const target = rollTarget().trim();
-          if (!target || target === current.symbol) {
-            setOperationError("请输入不同的目标合约");
-            return;
-          }
-          const volume = Math.max(0, Math.floor(rollVolume()));
-          if (!Number.isFinite(volume)) {
-            setOperationError("请输入有效手数");
-            return;
-          }
-          await props.onRoll?.(current.symbol, target, volume);
-          break;
-        }
-        case "flatten":
-          await props.onFlatten?.();
-          break;
-        case "cancelAll":
-          await props.onCancelAll?.();
-          break;
-      }
-      setOperation(undefined);
-    } catch (error) {
-      setOperationError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setOperationBusy(false);
+  async function executeOperation(
+    current: TradingOperation,
+    roll?: { target: string; volume: number },
+  ) {
+    switch (current.kind) {
+      case "reverse":
+        await props.onReverse?.(current.symbol);
+        break;
+      case "roll":
+        if (roll) await props.onRoll?.(current.symbol, roll.target, roll.volume);
+        break;
+      case "flatten":
+        await props.onFlatten?.();
+        break;
+      case "cancelAll":
+        await props.onCancelAll?.();
+        break;
     }
-  }
-
-  function operationSymbol(op?: Operation) {
-    return op && "symbol" in op ? op.symbol : "";
-  }
-
-  function operationDirection(op?: Operation) {
-    return op && "direction" in op ? op.direction : "";
-  }
-
-  function operationTotal(op?: Operation) {
-    return op && "total" in op ? op.total : 0;
-  }
-
-  createEffect(() => {
-    if (!operation()) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !operationBusy()) {
-        setOperation(undefined);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    onCleanup(() => window.removeEventListener("keydown", onKeyDown));
-  });
-
-  function operationTitle() {
-    const current = operation();
-    if (!current) return "";
-    if (current.kind === "reverse") return `反手 ${current.symbol}`;
-    if (current.kind === "roll") return `移仓 ${current.symbol}`;
-    if (current.kind === "flatten") return "一键平仓";
-    return "全部撤单";
   }
 
   return (
@@ -695,130 +631,21 @@ export default function TradingTables(props: Props) {
       </div>
 
       <Show when={columnsOpen()}>
-        <div class="column-settings-popover" role="dialog" aria-label="持仓列设置">
-          <div class="column-settings-head">
-            <div>
-              <span class="eyebrow">COLUMNS</span>
-              <h3>持仓列设置</h3>
-            </div>
-            <button type="button" class="icon-button" aria-label="关闭列设置" onClick={() => setColumnsOpen(false)}>
-              ×
-            </button>
-          </div>
-          <div class="column-settings-list">
-            <For each={positionColumns()}>
-              {(column, index) => (
-                <div class="column-settings-row">
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={column.visible}
-                      onChange={() => togglePositionColumn(column.id)}
-                    />
-                    <span>{POSITION_COLUMN_LABELS[column.id]}</span>
-                  </label>
-                  <input
-                    class="column-width-input"
-                    type="number"
-                    min="48"
-                    max="320"
-                    value={column.width}
-                    aria-label={`${POSITION_COLUMN_LABELS[column.id]}列宽`}
-                    onInput={(event) => updatePositionWidth(column.id, Number(event.currentTarget.value))}
-                  />
-                  <button type="button" class="table-action" disabled={index() === 0} onClick={() => movePositionColumn(column.id, -1)}>↑</button>
-                  <button type="button" class="table-action" disabled={index() === positionColumns().length - 1} onClick={() => movePositionColumn(column.id, 1)}>↓</button>
-                </div>
-              )}
-            </For>
-          </div>
-          <div class="column-settings-actions">
-            <button type="button" class="ghost-button" onClick={() => setPositionColumns(resetPositionColumns())}>恢复默认</button>
-            <button type="button" class="ghost-button" onClick={() => setColumnsOpen(false)}>完成</button>
-          </div>
-        </div>
+        <PositionColumnSettings
+          columns={positionColumns()}
+          onClose={() => setColumnsOpen(false)}
+          onReset={() => setPositionColumns(resetPositionColumns())}
+          onToggle={togglePositionColumn}
+          onMove={movePositionColumn}
+          onWidth={updatePositionWidth}
+        />
       </Show>
 
-      <Show when={operation()}>
-        {(current) => (
-          <div
-            class="operation-scrim"
-            onClick={() => {
-              if (!operationBusy()) setOperation(undefined);
-            }}
-          >
-            <div
-              class="operation-dialog"
-              role="dialog"
-              aria-modal="true"
-              aria-label={operationTitle()}
-              onClick={(event) => event.stopPropagation()}
-            >
-              <div class="operation-heading">
-                <div>
-                  <span class="eyebrow">TRADING ACTION</span>
-                  <h3>{operationTitle()}</h3>
-                </div>
-                <button
-                  type="button"
-                  class="icon-button"
-                  aria-label="关闭"
-                  disabled={operationBusy()}
-                  onClick={() => setOperation(undefined)}
-                >
-                  ×
-                </button>
-              </div>
-
-              <Show when={current().kind === "reverse"}>
-                <p class="operation-copy">
-                  将 {operationSymbol(current())} 当前{operationDirection(current())}{" "}
-                  {operationTotal(current())} 手平仓并反向开仓。
-                </p>
-              </Show>
-              <Show when={current().kind === "roll"}>
-                <p class="operation-copy">
-                  将 {operationSymbol(current())} 的{operationTotal(current())} 手持仓移入目标合约。
-                </p>
-                <label class="operation-field">
-                  <span>目标合约</span>
-                  <input
-                    value={rollTarget()}
-                    placeholder="例如 SHFE.rb2702"
-                    onInput={(event) => setRollTarget(event.currentTarget.value)}
-                  />
-                </label>
-                <label class="operation-field">
-                  <span>移仓手数（0 = 全部）</span>
-                  <input
-                    type="number"
-                    min="0"
-                    value={rollVolume()}
-                    onInput={(event) => setRollVolume(Number(event.currentTarget.value))}
-                  />
-                </label>
-              </Show>
-              <Show when={current().kind === "flatten"}>
-                <p class="operation-copy">将撤销目标合约的活动委托，并对全部持仓发送平仓单。</p>
-              </Show>
-              <Show when={current().kind === "cancelAll"}>
-                <p class="operation-copy">将撤销当前账户全部活动委托。</p>
-              </Show>
-              <Show when={operationError()}>
-                <div class="operation-error">{operationError()}</div>
-              </Show>
-              <div class="operation-actions">
-                <button type="button" class="ghost-button" disabled={operationBusy()} onClick={() => setOperation(undefined)}>
-                  取消
-                </button>
-                <button type="button" class="submit-order buy" disabled={operationBusy()} onClick={() => void executeOperation()}>
-                  {operationBusy() ? "提交中" : "确认执行"}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-      </Show>
+      <TradingOperationDialog
+        operation={operation()}
+        onClose={() => setOperation(undefined)}
+        onExecute={executeOperation}
+      />
     </section>
   );
 }
