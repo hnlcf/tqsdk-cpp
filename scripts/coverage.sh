@@ -43,7 +43,7 @@ cmake --build "$BUILD" --target tqsdk_tests tqsdk-gw tqsdk-node tqsdk_backtest -
 
 rm -f "$BUILD"/*.profraw "$BUILD"/coverage.profdata "$BUILD"/coverage.json
 LLVM_PROFILE_FILE="$BUILD/coverage-%p.profraw" \
-    ctest --test-dir "$BUILD" -E 'PythonTests' --output-on-failure -j 2
+    ctest --test-dir "$BUILD" -E 'PythonTests' --output-on-failure -j $(nproc)
 
 mapfile -t PROFRAW < <(find "$BUILD" -maxdepth 1 -name 'coverage-*.profraw' -print)
 if ((${#PROFRAW[@]} == 0)); then

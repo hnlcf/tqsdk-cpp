@@ -71,10 +71,10 @@ jobs:
           cmake --version
           ninja --version
           set -o pipefail
-          cmake --build build -j 2 2>&1 | tee build.log
+          cmake --build build -j $(nproc) 2>&1 | tee build.log
 
       - name: Run C++ tests
-        run: ctest --test-dir build --output-on-failure -j 2
+        run: ctest --test-dir build --output-on-failure -j $(nproc)
 
       - name: Static analysis (clang-tidy)
         env:
