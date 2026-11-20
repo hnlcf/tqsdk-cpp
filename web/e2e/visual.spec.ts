@@ -60,6 +60,17 @@ test("ops page visual baseline", async ({ page }) => {
       }),
     });
   });
+  await page.route("**/api/portfolio", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        accounts: { default: { account: { balance: 1000000, available: 900000, margin: 100000 } } },
+        positions: [],
+        totals: { balance: 1000000, available: 900000, margin: 100000, float_profit: 0 },
+      }),
+    });
+  });
   await page.route("**/api/metrics", async (route) => {
     await route.fulfill({
       status: 200,

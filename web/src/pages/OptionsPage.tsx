@@ -1,4 +1,4 @@
-import { For, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import KLineChart from "../chart/KLineChart";
 import {
   createMarketStream,
@@ -6,6 +6,7 @@ import {
   getOptionAnalytics,
   getOptionChain,
   getOptionProducts,
+  getOptionSurface,
   type InstrumentMeta,
   type KlineBar,
   type MarketStream,
@@ -14,6 +15,7 @@ import {
   type OptionChain,
   type OptionChainItem,
   type OptionProduct,
+  type OptionSurface,
   type Quote,
 } from "../api/client";
 import type { Bar } from "../data/mock";
@@ -52,6 +54,11 @@ export default function OptionsPage(props: Props) {
   const [chain, setChain] = createSignal<OptionChain>();
   const [analytics, setAnalytics] = createSignal<OptionAnalytics>();
   const [analyticsError, setAnalyticsError] = createSignal("");
+  const [surface, setSurface] = createSignal<OptionSurface>();
+  const [surfaceError, setSurfaceError] = createSignal("");
+  const [view, setView] = createSignal<"chain" | "surface" | "greeks">("chain");
+  const [model, setModel] = createSignal<"european" | "american">("european");
+  const [steps, setSteps] = createSignal(120);
   const [selected, setSelected] = createSignal<OptionChainItem[]>([]);
   const [quotes, setQuotes] = createSignal<Record<string, Quote>>({});
   const [optionBars, setOptionBars] = createSignal<Bar[]>([]);
@@ -102,6 +109,17 @@ export default function OptionsPage(props: Props) {
     return row?.implied_volatility ?? analytics()?.vol;
   });
 
+  const surfaceRows = createMemo(() =>
+    (surface()?.expiries ?? []).flatMap((expiry) =>
+      expiry.rows.map((row) => ({
+        ...row,
+        expire: expiry.expire_datetime,
+        expiryTime: expiry.time_to_expiry,
+        atmStrike: expiry.atm_strike,
+      })),
+    ),
+  );
+
   onMount(async () => {
     stream = createMarketStream({
       onQuote: (next) => setQuotes((previous) => ({ ...previous, ...next })),
@@ -135,6 +153,16 @@ export default function OptionsPage(props: Props) {
     const target = underlying();
     if (!target) return;
     void loadChain(target);
+  });
+
+  createEffect(() => {
+    const target = underlying();
+    const response = chain();
+    const currentModel = model();
+    const currentSteps = steps();
+    if (!target || !response) return;
+    void loadAnalytics(target, response, currentModel, currentSteps);
+    void loadSurface(target, response, currentModel, currentSteps);
   });
 
   createEffect(() => {
@@ -181,7 +209,6 @@ export default function OptionsPage(props: Props) {
         seed[item.instrument_id] = item.quote;
       }
       setQuotes((previous) => ({ ...previous, ...seed }));
-      void loadAnalytics(target, response);
       setStatus("live");
     } catch (error) {
       setStatus("error");
@@ -189,7 +216,12 @@ export default function OptionsPage(props: Props) {
     }
   }
 
-  async function loadAnalytics(target: string, response: OptionChain) {
+  async function loadAnalytics(
+    target: string,
+    response: OptionChain,
+    currentModel: "european" | "american",
+    currentSteps: number,
+  ) {
     const spot = priceOf(response.underlying_quote, response.underlying_contract);
     try {
       const result = await getOptionAnalytics(target, {
@@ -198,12 +230,38 @@ export default function OptionsPage(props: Props) {
         dividend: 0,
         vol: 0.2,
         window: 6,
+        model: currentModel,
+        steps: currentSteps,
       });
       setAnalytics(result);
       setAnalyticsError("");
     } catch (error) {
       setAnalytics(undefined);
       setAnalyticsError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function loadSurface(
+    target: string,
+    response: OptionChain,
+    currentModel: "european" | "american",
+    currentSteps: number,
+  ) {
+    const spot = priceOf(response.underlying_quote, response.underlying_contract);
+    try {
+      const result = await getOptionSurface(target, {
+        spot: spot > 0 ? spot : undefined,
+        rate: 0.02,
+        dividend: 0,
+        vol: 0.2,
+        model: currentModel,
+        steps: currentSteps,
+      });
+      setSurface(result);
+      setSurfaceError("");
+    } catch (error) {
+      setSurface(undefined);
+      setSurfaceError(error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -332,9 +390,54 @@ export default function OptionsPage(props: Props) {
 
       <div class="option-toolbar">
         <div class="exchange-tabs">
-          <button type="button" class="active">T型报价</button>
-          <button type="button">波动率</button>
-          <button type="button">希腊字母</button>
+          <button
+            type="button"
+            class={view() === "chain" ? "active" : ""}
+            onClick={() => setView("chain")}
+          >
+            T型报价
+          </button>
+          <button
+            type="button"
+            class={view() === "surface" ? "active" : ""}
+            onClick={() => setView("surface")}
+          >
+            波动率曲面
+          </button>
+          <button
+            type="button"
+            class={view() === "greeks" ? "active" : ""}
+            onClick={() => setView("greeks")}
+          >
+            希腊字母
+          </button>
+        </div>
+        <div class="option-model">
+          <label>
+            <span>模型</span>
+            <select
+              value={model()}
+              onChange={(event) =>
+                setModel(event.currentTarget.value === "american" ? "american" : "european")
+              }
+            >
+              <option value="european">欧式 BS</option>
+              <option value="american">美式 CRR</option>
+            </select>
+          </label>
+          <label>
+            <span>步数</span>
+            <input
+              type="number"
+              min="10"
+              max="1000"
+              step="10"
+              value={steps()}
+              onInput={(event) =>
+                setSteps(Math.max(10, Math.min(1000, Number(event.currentTarget.value) || 120)))
+              }
+            />
+          </label>
         </div>
         <div class="option-summary">
           <span>认沽/认购 <strong>{chain() ? ((chain()!.calls.length / Math.max(1, chain()!.puts.length)) * 100).toFixed(0) : "—"}%</strong></span>
@@ -345,42 +448,97 @@ export default function OptionsPage(props: Props) {
         <span class={`source-badge ${status() === "live" ? "live" : ""}`}>{loadError() || (status() === "live" ? "实时行情" : "等待后端")}</span>
       </div>
 
-      <div class="panel data-panel option-panel">
-        <div class="option-table-title">
-          <span class="positive">认购 CALLS</span>
-          <span>行权价</span>
-          <span class="negative">认沽 PUTS</span>
+      <Show when={view() !== "surface"}>
+        <div class="panel data-panel option-panel">
+          <div class="option-table-title">
+            <span class="positive">认购 CALLS</span>
+            <span>行权价</span>
+            <span class="negative">认沽 PUTS</span>
+          </div>
+          <table class="option-table">
+            <thead>
+              <tr>
+                <th>选</th>
+                <th>最新</th>
+                <th>涨跌</th>
+                <th class="strike-head">行权价</th>
+                <th>涨跌</th>
+                <th>最新</th>
+                <th>选</th>
+              </tr>
+            </thead>
+            <tbody>
+              <For each={chainRows()}>
+                {(row) => (
+                  <tr class={row.strike === analytics()?.atm_strike ? "option-atm-row" : ""}>
+                    <td><input type="checkbox" checked={isSelected(row.call)} onChange={() => row.call && toggleOption(row.call)} /></td>
+                    <td class="mono positive">{priceOf(quoteOf(row.call), row.call).toFixed(2)}</td>
+                    <td class={quoteChange(row.call) >= 0 ? "positive" : "negative"}>{formatChange(row.call)}</td>
+                    <td class="strike-cell mono">{row.strike}</td>
+                    <td class={quoteChange(row.put) >= 0 ? "positive" : "negative"}>{formatChange(row.put)}</td>
+                    <td class="mono negative">{priceOf(quoteOf(row.put), row.put).toFixed(2)}</td>
+                    <td><input type="checkbox" checked={isSelected(row.put)} onChange={() => row.put && toggleOption(row.put)} /></td>
+                  </tr>
+                )}
+              </For>
+            </tbody>
+          </table>
+          {chainRows().length === 0 && <div class="empty-state">{loadError() || "没有可用期权链"}</div>}
         </div>
-        <table class="option-table">
-          <thead>
-            <tr>
-              <th>选</th>
-              <th>最新</th>
-              <th>涨跌</th>
-              <th class="strike-head">行权价</th>
-              <th>涨跌</th>
-              <th>最新</th>
-              <th>选</th>
-            </tr>
-          </thead>
-          <tbody>
-            <For each={chainRows()}>
-              {(row) => (
-                <tr class={row.strike === analytics()?.atm_strike ? "option-atm-row" : ""}>
-                  <td><input type="checkbox" checked={isSelected(row.call)} onChange={() => row.call && toggleOption(row.call)} /></td>
-                  <td class="mono positive">{priceOf(quoteOf(row.call), row.call).toFixed(2)}</td>
-                  <td class={quoteChange(row.call) >= 0 ? "positive" : "negative"}>{formatChange(row.call)}</td>
-                  <td class="strike-cell mono">{row.strike}</td>
-                  <td class={quoteChange(row.put) >= 0 ? "positive" : "negative"}>{formatChange(row.put)}</td>
-                  <td class="mono negative">{priceOf(quoteOf(row.put), row.put).toFixed(2)}</td>
-                  <td><input type="checkbox" checked={isSelected(row.put)} onChange={() => row.put && toggleOption(row.put)} /></td>
+      </Show>
+
+      <Show when={view() === "surface"}>
+        <div class="panel data-panel option-surface-panel">
+          <div class="panel-heading">
+            <div>
+              <span class="eyebrow">VOL SURFACE</span>
+              <h2>隐含波动率曲面</h2>
+            </div>
+            <span class="muted">
+              {model() === "american" ? "美式 CRR" : "欧式 BS"} · {steps()} 步
+            </span>
+          </div>
+          <div class="table-scroll">
+            <table class="option-surface-table">
+              <thead>
+                <tr>
+                  <th>到期</th>
+                  <th>距到期</th>
+                  <th>行权价</th>
+                  <th>类型</th>
+                  <th>市场价</th>
+                  <th>IV</th>
+                  <th>理论价</th>
+                  <th>Delta</th>
+                  <th>Gamma</th>
                 </tr>
-              )}
-            </For>
-          </tbody>
-        </table>
-        {chainRows().length === 0 && <div class="empty-state">{loadError() || "没有可用期权链"}</div>}
-      </div>
+              </thead>
+              <tbody>
+                <For each={surfaceRows()}>
+                  {(row) => (
+                    <tr>
+                      <td class="mono">{new Date(row.expire * 1000).toLocaleDateString("zh-CN")}</td>
+                      <td class="mono">{row.expiryTime.toFixed(3)}y</td>
+                      <td class="mono strong">{row.strike}</td>
+                      <td class={row.right === "CALL" ? "positive" : "negative"}>{row.right}</td>
+                      <td class="mono">{row.market_price === null ? "—" : row.market_price.toFixed(2)}</td>
+                      <td class="mono">
+                        {row.implied_volatility === null ? "—" : `${(row.implied_volatility * 100).toFixed(2)}%`}
+                      </td>
+                      <td class="mono">{row.price.toFixed(4)}</td>
+                      <td class="mono">{row.greeks.delta.toFixed(4)}</td>
+                      <td class="mono">{row.greeks.gamma.toFixed(4)}</td>
+                    </tr>
+                  )}
+                </For>
+              </tbody>
+            </table>
+            <Show when={surfaceRows().length === 0}>
+              <div class="empty-state">{surfaceError() || "正在计算波动率曲面"}</div>
+            </Show>
+          </div>
+        </div>
+      </Show>
 
       <div class="option-analytics">
         <div class="panel payoff-panel">
@@ -451,7 +609,7 @@ export default function OptionsPage(props: Props) {
             <span class="eyebrow">GREEKS</span>
             <h2>{firstSelected()?.instrument_id ?? "选中期权"}</h2>
           </div>
-          <span class="muted">{analyticsError() || "ATM ±6 档 · BS 理论值"}</span>
+          <span class="muted">{analyticsError() || `ATM ±6 档 · ${model() === "american" ? "CRR 美式" : "BS 欧式"}理论值`}</span>
         </div>
         <div class="greek-strip">
           <For each={[
@@ -480,7 +638,7 @@ export default function OptionsPage(props: Props) {
 
       <div class="option-footnote">
         <span>勾选两侧期权后，组合损益按买入 1 手、到期内在价值减权利金估算。</span>
-        <span class="mono">行情来自 /api/stream · 合约来自 symbol.json</span>
+        <span class="mono">行情来自 /api/stream · 曲面模型 {model() === "american" ? "CRR" : "BS"} · 步数 {steps()}</span>
       </div>
     </section>
   );

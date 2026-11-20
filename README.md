@@ -199,7 +199,7 @@ docs/             架构、模块、信息流、状态机、运维、专题
 
 - 最新 Release：`v0.4.1`（源码/组件库重构、include 归属整理、配置 factory 拆分）；
 - `ctest`：419/419（2 项 TqMdNetwork 网络测试按环境跳过）；
-- Python：21/21；Web typecheck/test/build 和 Playwright E2E 8 条通过；
+- Python：21/21；Web typecheck/test/build 和 Playwright E2E 10 条通过；
 - 本地 Clang 23 与 GCC 16.2.1 构建通过；
 - 错误处理：公共 API 使用 expected/noexcept，详见 [docs/ERROR_HANDLING.md](docs/ERROR_HANDLING.md)；
 - 多账户：REST/WS/task/risk 支持 `?account=`；双 Sim 进程级验收通过；

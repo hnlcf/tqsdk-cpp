@@ -8,15 +8,24 @@ import {
   type Accessor,
 } from "solid-js";
 import {
+  cancelAllOrders as cancelAllOrdersApi,
   cancelOrder as cancelOrderApi,
+  flattenPositions as flattenPositionsApi,
   getAccounts,
+  getPortfolio,
   getReadyz,
   getTradingSnapshot,
   insertOrder,
+  preInsertOrder,
+  reversePosition as reversePositionApi,
+  rollPosition as rollPositionApi,
   type AccountSnapshot,
   type AccountsResponse,
+  type InsertOrderRequest,
   type OrderSnapshot,
+  type PortfolioResponse,
   type PositionSnapshot,
+  type PreInsertCheck,
   type ReadyState,
   type TradeData,
   type TradeSnapshot,
@@ -46,6 +55,7 @@ export function useTradingSession(options: Options) {
   const [positions, setPositions] = createSignal<Record<string, PositionSnapshot>>({});
   const [orders, setOrders] = createSignal<Record<string, OrderSnapshot>>({});
   const [trades, setTrades] = createSignal<Record<string, TradeSnapshot>>({});
+  const [portfolio, setPortfolio] = createSignal<PortfolioResponse>();
   let snapshotLoaded = false;
   let refreshInFlight = false;
 
@@ -60,6 +70,23 @@ export function useTradingSession(options: Options) {
       options.streamStatus() === "online" &&
       (isDefaultAccount() || Boolean(selectedAccountInfo()?.ready)),
   );
+
+  function orderRequest(order: TicketOrder): InsertOrderRequest {
+    const symbol = options.symbol();
+    return {
+      instrument_id: symbol,
+      exchange_id: symbol.split(".")[0],
+      direction: order.side,
+      offset: order.offset,
+      price_type: order.priceType,
+      limit_price: order.priceType === "LIMIT" ? order.price : 0,
+      time_cond: order.priceType === "LIMIT" && order.advanced === "NONE" ? "GFD" : "IOC",
+      volume_cond: order.advanced === "FOK" ? "ALL" : order.volumeCond,
+      min_volume: order.volumeCond === "MIN" ? order.minVolume : 0,
+      advanced: order.advanced,
+      volume: order.volume,
+    };
+  }
 
   function applyTradeData(data: TradeData, snapshot: boolean) {
     const next = mergeTradeData(
@@ -121,23 +148,7 @@ export function useTradingSession(options: Options) {
     if (order.priceType === "LIMIT" && (!Number.isFinite(order.price) || order.price <= 0)) {
       throw new Error("请输入有效限价");
     }
-    const symbol = options.symbol();
-    const result = await insertOrder(
-      {
-        instrument_id: symbol,
-        exchange_id: symbol.split(".")[0],
-        direction: order.side,
-        offset: order.offset,
-        price_type: order.priceType,
-        limit_price: order.priceType === "LIMIT" ? order.price : 0,
-        time_cond: order.priceType === "LIMIT" && order.advanced === "NONE" ? "GFD" : "IOC",
-        volume_cond: order.advanced === "FOK" ? "ALL" : order.volumeCond,
-        min_volume: order.volumeCond === "MIN" ? order.minVolume : 0,
-        advanced: order.advanced,
-        volume: order.volume,
-      },
-      options.account(),
-    );
+    const result = await insertOrder(orderRequest(order), options.account());
     if (!result.success) throw new Error(result.error || "报单失败");
     void refreshReady();
     return result.order_id ? `已提交 ${result.order_id}` : "已提交";
@@ -147,6 +158,79 @@ export function useTradingSession(options: Options) {
     try {
       const result = await cancelOrderApi(orderId, options.account());
       options.notify(result.success ? `撤单已提交 ${orderId}` : result.error || "撤单失败");
+    } catch (error) {
+      options.notify(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function preflightTicket(order: TicketOrder): Promise<PreInsertCheck> {
+    if (!tradingReady()) throw new Error("交易网关未就绪");
+    return preInsertOrder(orderRequest(order), options.account());
+  }
+
+  async function refreshPortfolio() {
+    try {
+      setPortfolio(await getPortfolio());
+    } catch {
+      // Multi-account portfolio is optional; keep the last known value.
+    }
+  }
+
+  async function cancelAllOrders() {
+    try {
+      const result = await cancelAllOrdersApi(options.account());
+      options.notify(
+        result.success
+          ? `全撤已提交：${result.order_ids?.length ?? 0} 笔`
+          : result.errors?.join("；") || "全撤失败",
+      );
+      await refreshSnapshot();
+      await refreshPortfolio();
+    } catch (error) {
+      options.notify(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function flattenPositions(symbol?: string) {
+    try {
+      const result = await flattenPositionsApi(symbol, options.account());
+      options.notify(
+        result.success
+          ? `平仓已提交：${result.order_ids?.length ?? 0} 笔`
+          : result.errors?.join("；") || "平仓失败",
+      );
+      await refreshSnapshot();
+      await refreshPortfolio();
+    } catch (error) {
+      options.notify(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function reversePosition(symbol: string) {
+    try {
+      const result = await reversePositionApi(symbol, options.account());
+      options.notify(
+        result.success
+          ? `反手已提交：${result.order_ids?.length ?? 0} 笔`
+          : result.errors?.join("；") || "反手失败",
+      );
+      await refreshSnapshot();
+      await refreshPortfolio();
+    } catch (error) {
+      options.notify(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function rollPosition(fromSymbol: string, toSymbol: string, volume: number) {
+    try {
+      const result = await rollPositionApi(fromSymbol, toSymbol, volume, options.account());
+      options.notify(
+        result.success
+          ? `移仓已提交：${result.order_ids?.length ?? 0} 笔`
+          : result.errors?.join("；") || "移仓失败",
+      );
+      await refreshSnapshot();
+      await refreshPortfolio();
     } catch (error) {
       options.notify(error instanceof Error ? error.message : String(error));
     }
@@ -168,6 +252,7 @@ export function useTradingSession(options: Options) {
     void refreshReady();
     void loadAccounts();
     void loadSnapshot();
+    void refreshPortfolio();
     const healthTimer = window.setInterval(() => {
       void refreshReady();
       void loadAccounts();
@@ -175,6 +260,7 @@ export function useTradingSession(options: Options) {
     }, 3000);
     const tradingTimer = window.setInterval(() => {
       void refreshSnapshot();
+      void refreshPortfolio();
     }, 5000);
     onCleanup(() => {
       window.clearInterval(healthTimer);
@@ -193,8 +279,14 @@ export function useTradingSession(options: Options) {
     isDefaultAccount,
     selectedAccountInfo,
     tradingReady,
+    portfolio,
     applyTradeData,
     submitTicket,
+    preflightTicket,
     cancelLiveOrder,
+    cancelAllOrders,
+    flattenPositions,
+    reversePosition,
+    rollPosition,
   };
 }

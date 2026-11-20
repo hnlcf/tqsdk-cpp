@@ -48,6 +48,12 @@ async function stableApi(page: any) {
         orders: {},
         trades: {},
       };
+    } else if (path === "/portfolio") {
+      body = {
+        accounts: { default: { account: { balance: 1_000_000, available: 900_000, margin: 100_000 } } },
+        positions: [],
+        totals: { balance: 1_000_000, available: 900_000, margin: 100_000, float_profit: 0 },
+      };
     } else if (path.startsWith("/quote/")) {
       body = quote(path.slice("/quote/".length), 3800);
     } else if (path.startsWith("/kline/")) {
@@ -83,6 +89,16 @@ async function stableApi(page: any) {
       };
     } else if (path.startsWith("/option/analytics/")) {
       body = { atm_strike: 3800, vol: 0.2, rows: [] };
+    } else if (path.startsWith("/option/surface/")) {
+      body = {
+        underlying: "SHFE.rb2701",
+        spot: 3800,
+        rate: 0.02,
+        dividend: 0,
+        model: "european",
+        steps: 120,
+        expiries: [],
+      };
     }
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
   });

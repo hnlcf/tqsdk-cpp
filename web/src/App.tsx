@@ -143,7 +143,12 @@ export default function App() {
     tradingReady,
     applyTradeData,
     submitTicket,
+    preflightTicket,
     cancelLiveOrder,
+    cancelAllOrders,
+    flattenPositions,
+    reversePosition,
+    rollPosition,
   } = trading;
   const {
     series: wasmSeries,
@@ -474,6 +479,7 @@ export default function App() {
                 price={ticketPrice()}
                 onPriceChange={setTicketPrice}
                 onSubmit={submitTicket}
+                onPreflight={preflightTicket}
               />
               <OrderBookPanel
                 quote={selectedQuote()}
@@ -502,6 +508,10 @@ export default function App() {
               selected={selected()}
               ready={tradingReady()}
               onCancel={cancelLiveOrder}
+              onCancelAll={cancelAllOrders}
+              onFlatten={flattenPositions}
+              onReverse={reversePosition}
+              onRoll={rollPosition}
               onSelect={selectSymbol}
             />
           </div>

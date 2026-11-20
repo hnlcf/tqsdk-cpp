@@ -473,7 +473,15 @@ export async function getOptionSurface(
 
 export async function getOptionAnalytics(
   underlying: string,
-  params: { spot?: number; rate?: number; dividend?: number; vol?: number; window?: number } = {},
+  params: {
+    spot?: number;
+    rate?: number;
+    dividend?: number;
+    vol?: number;
+    window?: number;
+    model?: "european" | "american";
+    steps?: number;
+  } = {},
   signal?: AbortSignal,
 ): Promise<OptionAnalytics> {
   const query = new URLSearchParams();
@@ -482,6 +490,8 @@ export async function getOptionAnalytics(
   if (params.dividend !== undefined) query.set("dividend", String(params.dividend));
   if (params.vol !== undefined) query.set("vol", String(params.vol));
   if (params.window !== undefined) query.set("window", String(params.window));
+  if (params.model) query.set("model", params.model);
+  if (params.steps !== undefined) query.set("steps", String(params.steps));
   const suffix = query.toString() ? `?${query.toString()}` : "";
   return requestJson<OptionAnalytics>(
     `/option/analytics/${encodeURIComponent(underlying)}${suffix}`,
@@ -543,6 +553,17 @@ export function getTrades(signal?: AbortSignal, account?: string) {
   return requestJson<{ trades: Record<string, TradeSnapshot> }>(accountPath("/trades", account), {
     signal,
   });
+}
+
+export interface PreInsertCheck {
+  ok: boolean;
+  error?: string;
+  price?: number | null;
+  margin_per_lot?: number | null;
+  margin?: number | null;
+  commission?: number | null;
+  available?: number | null;
+  max_volume?: number;
 }
 
 export interface InsertOrderRequest {
@@ -628,15 +649,7 @@ export async function reversePosition(symbol: string, account?: string) {
 }
 
 export async function preInsertOrder(body: InsertOrderRequest, account?: string) {
-  return requestJson<{
-    ok?: boolean;
-    error?: string;
-    price?: number | null;
-    margin?: number | null;
-    commission?: number | null;
-    available?: number | null;
-    max_volume?: number;
-  }>(accountPath("/pre-insert", account), {
+  return requestJson<PreInsertCheck>(accountPath("/pre-insert", account), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),

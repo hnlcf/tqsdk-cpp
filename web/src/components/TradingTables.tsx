@@ -20,6 +20,10 @@ interface Props {
   selected: string;
   ready: boolean;
   onCancel: (orderId: string) => Promise<void>;
+  onCancelAll?: () => Promise<void>;
+  onFlatten?: (symbol?: string) => Promise<void>;
+  onReverse?: (symbol: string) => Promise<void>;
+  onRoll?: (fromSymbol: string, toSymbol: string, volume: number) => Promise<void>;
   onSelect: (symbol: string) => void;
 }
 
@@ -173,6 +177,35 @@ export default function TradingTables(props: Props) {
   );
   const activeOrders = createMemo(() => orderRows().filter((row) => !row.is_dead).length);
 
+  async function reverse(row: PositionRow) {
+    if (!props.onReverse) return;
+    if (!window.confirm(`确认反手 ${row.symbol}，当前${row.direction} ${row.total} 手？`)) return;
+    await props.onReverse(row.symbol);
+  }
+
+  async function roll(row: PositionRow) {
+    if (!props.onRoll) return;
+    const target = window.prompt(`将 ${row.symbol} 移仓到目标合约`, row.symbol);
+    if (!target || target.trim() === "" || target.trim() === row.symbol) return;
+    const raw = window.prompt("移仓手数（0 表示全部）", String(row.total));
+    if (raw === null) return;
+    const volume = Math.max(0, Math.floor(Number(raw)));
+    if (!Number.isFinite(volume)) return;
+    await props.onRoll(row.symbol, target.trim(), volume);
+  }
+
+  async function cancelAll() {
+    if (!props.onCancelAll) return;
+    if (!window.confirm("确认撤销当前账户全部活动委托？")) return;
+    await props.onCancelAll();
+  }
+
+  async function flattenAll() {
+    if (!props.onFlatten) return;
+    if (!window.confirm("确认平掉当前账户全部持仓？")) return;
+    await props.onFlatten();
+  }
+
   return (
     <section class="trading-section">
       <div class="account-cards">
@@ -230,6 +263,20 @@ export default function TradingTables(props: Props) {
           <span class={`source-badge ${props.ready ? "live" : ""}`}>
             {props.ready ? "TRADING" : "READONLY"}
           </span>
+          <Show when={props.ready}>
+            <div class="table-actions">
+              <Show when={props.onCancelAll}>
+                <button type="button" class="table-action" onClick={() => void cancelAll()}>
+                  全撤
+                </button>
+              </Show>
+              <Show when={props.onFlatten}>
+                <button type="button" class="table-action danger" onClick={() => void flattenAll()}>
+                  一键平仓
+                </button>
+              </Show>
+            </div>
+          </Show>
         </div>
 
         <Show when={tab() === "positions"}>
@@ -248,6 +295,7 @@ export default function TradingTables(props: Props) {
                   <th title="浮动盈亏 / 占用保证金">浮盈比例</th>
                   <th>持仓市值</th>
                   <th title="保证金 / 账户权益">资金占比</th>
+                  <th>操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -282,6 +330,32 @@ export default function TradingTables(props: Props) {
                       </td>
                       <td class="mono">{formatMoney(row.marketValue)}</td>
                       <td class="mono">{ratioText(row.capitalRatio)}</td>
+                      <td class="row-actions">
+                        <Show when={props.onReverse}>
+                          <button
+                            type="button"
+                            class="table-action"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void reverse(row);
+                            }}
+                          >
+                            反手
+                          </button>
+                        </Show>
+                        <Show when={props.onRoll}>
+                          <button
+                            type="button"
+                            class="table-action"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void roll(row);
+                            }}
+                          >
+                            移仓
+                          </button>
+                        </Show>
+                      </td>
                     </tr>
                   )}
                 </For>

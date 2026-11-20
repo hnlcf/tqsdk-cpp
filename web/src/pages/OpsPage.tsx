@@ -3,9 +3,11 @@ import {
   getAccounts,
   getKlineCacheStatus,
   getMetrics,
+  getPortfolio,
   getReadyz,
   getTickCacheStatus,
   type AccountsResponse,
+  type PortfolioResponse,
   type ReadyState,
   type TickCacheStatus,
 } from "../api/client";
@@ -23,6 +25,7 @@ export default function OpsPage() {
   const [ready, setReady] = createSignal<ReadyState>();
   const [metrics, setMetrics] = createSignal<GatewayMetrics>();
   const [accounts, setAccounts] = createSignal<AccountsResponse>();
+  const [portfolio, setPortfolio] = createSignal<PortfolioResponse>();
   const [tickCache, setTickCache] = createSignal<TickCacheStatus>();
   const [klineCache, setKlineCache] = createSignal<Record<string, unknown>>();
   const [error, setError] = createSignal("");
@@ -35,12 +38,14 @@ export default function OpsPage() {
       getTickCacheStatus(),
       getKlineCacheStatus(),
       getMetrics(),
+      getPortfolio(),
     ]);
     if (results[0].status === "fulfilled") setReady(results[0].value);
     if (results[1].status === "fulfilled") setAccounts(results[1].value);
     if (results[2].status === "fulfilled") setTickCache(results[2].value);
     if (results[3].status === "fulfilled") setKlineCache(results[3].value);
     if (results[4].status === "fulfilled") setMetrics(results[4].value as GatewayMetrics);
+    if (results[5].status === "fulfilled") setPortfolio(results[5].value);
     const failed = results.find((item) => item.status === "rejected");
     setError(failed && failed.status === "rejected" ? String(failed.reason) : "");
     setUpdatedAt(new Date().toLocaleTimeString("zh-CN", { hour12: false }));
@@ -148,6 +153,61 @@ export default function OpsPage() {
       </section>
 
       <section class="ops-section">
+        <h3>组合账户</h3>
+        <div class="ops-portfolio-summary">
+          <div>
+            <small>总权益</small>
+            <strong>{formatMoney(portfolio()?.totals.balance)}</strong>
+          </div>
+          <div>
+            <small>总可用</small>
+            <strong>{formatMoney(portfolio()?.totals.available)}</strong>
+          </div>
+          <div>
+            <small>总保证金</small>
+            <strong>{formatMoney(portfolio()?.totals.margin)}</strong>
+          </div>
+          <div>
+            <small>总浮盈</small>
+            <strong class={(portfolio()?.totals.float_profit ?? 0) >= 0 ? "positive" : "negative"}>
+              {formatMoney(portfolio()?.totals.float_profit)}
+            </strong>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="ops-portfolio-table">
+            <thead>
+              <tr>
+                <th>账户</th>
+                <th>合约</th>
+                <th>多</th>
+                <th>空</th>
+                <th>保证金</th>
+                <th>浮盈</th>
+              </tr>
+            </thead>
+            <tbody>
+              <For each={portfolio()?.positions ?? []}>
+                {(row) => (
+                  <tr>
+                    <td class="mono">{String(row.account_id ?? "—")}</td>
+                    <td class="mono">{String(row.instrument_id ?? "—")}</td>
+                    <td class="mono positive">{String(row.volume_long ?? 0)}</td>
+                    <td class="mono negative">{String(row.volume_short ?? 0)}</td>
+                    <td class="mono">{formatMoney(row.margin as number | null | undefined)}</td>
+                    <td class="mono">{formatMoney(row.float_profit as number | null | undefined)}</td>
+                  </tr>
+                )}
+              </For>
+            </tbody>
+          </table>
+          <Show when={(portfolio()?.positions ?? []).length === 0}>
+            <div class="empty-state">暂无跨账户持仓</div>
+          </Show>
+        </div>
+      </section>
+
+      <section class="ops-section">
         <h3>端点</h3>
         <div class="ops-link-grid">
           <code>GET /healthz</code>
@@ -157,6 +217,7 @@ export default function OpsPage() {
           <code>GET /tick-cache/status</code>
           <code>GET /kline-cache/status</code>
           <code>GET /metrics</code>
+          <code>GET /portfolio</code>
         </div>
       </section>
     </main>

@@ -3071,3 +3071,163 @@ html[data-theme="light"] .indicator-popover {
   border-radius: 999px;
   padding: 0.15rem 0.55rem;
 }
+
+/* ---- option surface / model controls ---- */
+.option-model {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.option-model label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.option-model select,
+.option-model input {
+  height: 28px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  padding: 0 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.option-model input {
+  width: 66px;
+}
+
+.option-surface-panel {
+  min-height: 340px;
+  max-height: 520px;
+  flex: none;
+}
+
+.option-surface-table {
+  min-width: 920px;
+}
+
+.option-surface-table th,
+.option-surface-table td {
+  padding: 9px 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- trading operation controls ---- */
+.table-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 8px;
+  margin-bottom: 5px;
+}
+
+.row-actions {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  overflow: visible !important;
+}
+
+.row-actions .table-action {
+  padding: 2px 5px;
+}
+
+.trading-tables .positions-table {
+  min-width: 1240px;
+}
+
+.trading-tables .positions-table th:nth-child(12),
+.trading-tables .positions-table td:nth-child(12) {
+  width: 120px;
+  text-align: center;
+}
+
+.preflight-box {
+  display: grid;
+  gap: 6px;
+  padding: 8px 0 2px;
+  border-top: 1px dashed var(--line);
+}
+
+.preflight-controls {
+  display: flex;
+  gap: 6px;
+}
+
+.preflight-controls select {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 10px;
+}
+
+.preflight-controls .ghost-button {
+  height: 30px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+
+.preflight-result {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-family: var(--mono);
+  font-size: 9px;
+}
+
+.preflight-result.positive {
+  color: var(--green);
+}
+
+.preflight-result.negative {
+  color: var(--red);
+}
+
+/* ---- portfolio ops view ---- */
+.ops-portfolio-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.ops-portfolio-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+
+.ops-portfolio-summary small {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.ops-portfolio-summary strong {
+  font-family: var(--mono);
+  font-size: 14px;
+}
+
+.ops-portfolio-table {
+  min-width: 620px;
+}
+
+.ops-portfolio-table th,
+.ops-portfolio-table td {
+  padding: 8px 12px;
+}

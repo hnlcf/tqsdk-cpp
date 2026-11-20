@@ -1,5 +1,5 @@
 import { For, Show, createSignal } from "solid-js";
-import type { AccountSnapshot, PositionSnapshot, Quote } from "../api/client";
+import type { AccountSnapshot, PositionSnapshot, PreInsertCheck, Quote } from "../api/client";
 import { formatMoney, formatPrice } from "../lib/format";
 
 export type TicketSide = "BUY" | "SELL";
@@ -29,6 +29,7 @@ interface Props {
   price: number;
   onPriceChange: (price: number) => void;
   onSubmit: (order: TicketOrder) => Promise<string>;
+  onPreflight?: (order: TicketOrder) => Promise<PreInsertCheck>;
 }
 
 const PRICE_TYPES: Array<{ value: TicketPriceType; label: string; hint: string }> = [
@@ -59,6 +60,9 @@ export default function OrderTicketPanel(props: Props) {
   const [volume, setVolume] = createSignal(1);
   const [message, setMessage] = createSignal("设置价格与数量后，直接点快捷按钮下单");
   const [busy, setBusy] = createSignal(false);
+  const [preflightAction, setPreflightAction] = createSignal(0);
+  const [preflightResult, setPreflightResult] = createSignal<PreInsertCheck>();
+  const [preflightBusy, setPreflightBusy] = createSignal(false);
 
   const tick = () => {
     const value = props.quote?.price_tick;
@@ -123,6 +127,41 @@ export default function OrderTicketPanel(props: Props) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(false);
+    }
+  }
+
+  function ticketOrder(action: (typeof ACTIONS)[number]): TicketOrder {
+    return {
+      side: action.side,
+      offset: action.offset,
+      priceType: priceType(),
+      advanced: advanced(),
+      volumeCond: volumeCond(),
+      minVolume: Math.max(1, Math.floor(minVolume())),
+      price: isLimit() ? props.price : 0,
+      volume: Math.max(1, Math.floor(volume())),
+    };
+  }
+
+  async function preflight() {
+    if (!props.onPreflight || !props.ready) {
+      setMessage("交易网关未就绪，无法预检");
+      return;
+    }
+    setPreflightBusy(true);
+    setPreflightResult(undefined);
+    try {
+      const result = await props.onPreflight(ticketOrder(ACTIONS[preflightAction()]));
+      setPreflightResult(result);
+      setMessage(
+        result.ok
+          ? `预检通过：保证金 ${formatMoney(result.margin ?? undefined)}，可开 ${result.max_volume ?? 0} 手`
+          : result.error || "预检未通过",
+      );
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPreflightBusy(false);
     }
   }
 
@@ -245,6 +284,35 @@ export default function OrderTicketPanel(props: Props) {
           </div>
         </label>
       </div>
+
+      <Show when={props.onPreflight}>
+        <div class="preflight-box">
+          <div class="preflight-controls">
+            <select
+              aria-label="预检动作"
+              value={preflightAction()}
+              onChange={(event) => setPreflightAction(Number(event.currentTarget.value))}
+            >
+              <For each={ACTIONS}>
+                {(action, index) => <option value={index()}>{action.label}预检</option>}
+              </For>
+            </select>
+            <button type="button" class="ghost-button" disabled={!props.ready || preflightBusy()} onClick={() => void preflight()}>
+              {preflightBusy() ? "预检中" : "保证金预检"}
+            </button>
+          </div>
+          <Show when={preflightResult()}>
+            {(result) => (
+              <div class={`preflight-result ${result().ok ? "positive" : "negative"}`}>
+                <span>{result().ok ? "可报" : "拒绝"}</span>
+                <span>保证金 {formatMoney(result().margin ?? undefined)}</span>
+                <span>手续费 {formatMoney(result().commission ?? undefined)}</span>
+                <span>最大 {result().max_volume ?? 0} 手</span>
+              </div>
+            )}
+          </Show>
+        </div>
+      </Show>
 
       <div class="quick-orders four-key">
         <For each={ACTIONS}>
