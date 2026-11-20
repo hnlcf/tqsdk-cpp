@@ -21,8 +21,9 @@
 
 1. **TQ TD 真实交易验收**：交易时段完成 TqTdGateway 登录后的 account/positions
    截面、报单、撤单、成交回报和断线恢复；只读握手已通过，真实报单待执行。
-2. **CTP 连续交易日验证**：完成跨结算日的 5 日 session soak、每日对账和
-   平今/平昨矩阵；当前 7 天 soak 仍在运行，完成前不宣称通过。
+2. **CTP 连续交易日验证**：`scripts/ctp_week_supervised.sh` 新启动 7 天 soak
+   （`artifacts/ctp_week_045/`），完成跨结算日 session、每日对账和
+   平今/平昨矩阵前不宣称通过；旧 `ctp_week_043` 只运行约 2.5 天，仅保留作诊断。
 3. **前端 E2E/视觉回归**：补齐账户切换、断线重连和视觉基线；现有 E2E 覆盖
    搜索/K 线/下单板等基础路径。
 4. **Windows CTP**：编译、SDK 打包和 SimNow 验证。

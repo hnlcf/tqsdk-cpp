@@ -6,6 +6,8 @@
 #include "tqsdk/base/util/json_value.h"
 
 #include <fstream>
+#include <thread>
+#include <unistd.h>
 
 namespace tqsdk {
 
@@ -218,65 +220,137 @@ bool InstrumentCatalog::download_to_file() {
     if (cfg_.url.empty()) {
         return false;
     }
-    try {
-        SPDLOG_INFO("[Catalog] downloading {}", cfg_.url);
-        util::HttpHeaders headers;
-        std::string       user_agent =
-            fmt::format("{} instrument-catalog", constants::kDefaultNodeUserAgent);
-        if (auth_) {
-            user_agent               = auth_->user_agent();
-            const auto authorization = auth_->authorization_header();
-            if (!authorization.empty()) {
-                headers.emplace("Authorization", authorization);
-            } else {
-                SPDLOG_WARN("[Catalog] TqAuth unavailable; downloading without bearer token");
-            }
+
+    util::HttpHeaders headers;
+    std::string       user_agent =
+        fmt::format("{} instrument-catalog", constants::kDefaultNodeUserAgent);
+    if (auth_) {
+        user_agent               = auth_->user_agent();
+        const auto authorization = auth_->authorization_header();
+        if (!authorization.empty()) {
+            headers.emplace("Authorization", authorization);
+        } else {
+            SPDLOG_WARN("[Catalog] TqAuth unavailable; downloading without bearer token");
         }
-        auto body_result = util::http_get(cfg_.url, user_agent, std::chrono::seconds(120), headers);
-        if (!body_result) {
-            SPDLOG_WARN("[Catalog] download failed: {} ({})",
-                        body_result.error().detail,
-                        util::http_error_name(body_result.error().code));
-            return false;
-        }
-        std::string body = std::move(*body_result);
-        // 下载必须先在内存中完成 JSON 校验，再原子替换；否则网络截断会把
-        // 旧的可用 symbol.json 覆盖成半截文件。
-        if (body.empty()) {
-            SPDLOG_WARN("[Catalog] download returned empty body");
-            return false;
-        }
-        const auto parsed = nlohmann::json::parse(body);
-        if (!parsed.is_object() || parsed.empty()) {
-            SPDLOG_WARN("[Catalog] response is not a non-empty JSON object");
-            return false;
-        }
-        const auto tmp = fmt::format("{}.tmp", cfg_.file);
-        {
-            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-            if (!out.is_open()) {
-                SPDLOG_WARN("[Catalog] cannot write {}", tmp);
-                return false;
-            }
-            out.write(body.data(), static_cast<std::streamsize>(body.size()));
-        }
-        std::error_code ec;
-        std::filesystem::rename(tmp, cfg_.file, ec);
-        if (ec) {
-            std::filesystem::remove(cfg_.file, ec);
-            ec.clear();
-            std::filesystem::rename(tmp, cfg_.file, ec);
-        }
-        if (ec) {
-            SPDLOG_WARN("[Catalog] rename {} failed: {}", cfg_.file, ec.message());
-            return false;
-        }
-        SPDLOG_INFO("[Catalog] downloaded {} bytes to {}", body.size(), cfg_.file);
-        return true;
-    } catch (const std::exception& e) {
-        SPDLOG_WARN("[Catalog] download failed: {}", e.what());
-        return false;
     }
+
+    const auto attempts = std::max<std::size_t>(1, cfg_.download_retries);
+    for (std::size_t attempt = 1; attempt <= attempts; ++attempt) {
+        if (attempt > 1 && cfg_.retry_backoff.count() > 0) {
+            std::this_thread::sleep_for(cfg_.retry_backoff);
+        }
+        try {
+            SPDLOG_INFO("[Catalog] downloading {} (attempt {}/{})",
+                        cfg_.url,
+                        attempt,
+                        attempts);
+            auto body_result =
+                util::http_get(cfg_.url, user_agent, std::chrono::seconds(120), headers);
+            if (!body_result) {
+                SPDLOG_WARN("[Catalog] download attempt {}/{} failed: {} ({})",
+                            attempt,
+                            attempts,
+                            body_result.error().detail,
+                            util::http_error_name(body_result.error().code));
+                continue;
+            }
+
+            auto body = std::move(*body_result);
+            if (body.empty()) {
+                SPDLOG_WARN("[Catalog] download attempt {}/{} returned empty body",
+                            attempt,
+                            attempts);
+                continue;
+            }
+
+            // Validate the complete body before touching the last-good file.
+            nlohmann::json parsed;
+            try {
+                parsed = nlohmann::json::parse(body);
+            } catch (const std::exception& e) {
+                SPDLOG_WARN("[Catalog] download attempt {}/{} returned invalid JSON: {}",
+                            attempt,
+                            attempts,
+                            e.what());
+                continue;
+            }
+            if (!parsed.is_object() || parsed.empty()) {
+                SPDLOG_WARN("[Catalog] download attempt {}/{} is not a non-empty JSON object",
+                            attempt,
+                            attempts);
+                continue;
+            }
+            bool has_object_entry = false;
+            for (auto it = parsed.begin(); it != parsed.end(); ++it) {
+                if (it.value().is_object()) {
+                    has_object_entry = true;
+                    break;
+                }
+            }
+            if (!has_object_entry) {
+                SPDLOG_WARN("[Catalog] download attempt {}/{} has no instrument objects",
+                            attempt,
+                            attempts);
+                continue;
+            }
+
+            std::error_code ec;
+            const auto      target = std::filesystem::path(cfg_.file);
+            if (target.has_parent_path()) {
+                std::filesystem::create_directories(target.parent_path(), ec);
+                if (ec) {
+                    SPDLOG_WARN("[Catalog] cannot create directory {}: {}",
+                                target.parent_path().string(),
+                                ec.message());
+                    continue;
+                }
+            }
+            auto tmp = target;
+            tmp += fmt::format(".tmp.{}", ::getpid());
+            {
+                std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+                if (!out.is_open()) {
+                    SPDLOG_WARN("[Catalog] cannot write {}", tmp.string());
+                    continue;
+                }
+                out.write(body.data(), static_cast<std::streamsize>(body.size()));
+                out.flush();
+                if (!out.good()) {
+                    SPDLOG_WARN("[Catalog] write failed: {}", tmp.string());
+                    std::error_code remove_ec;
+                    std::filesystem::remove(tmp, remove_ec);
+                    continue;
+                }
+            }
+
+            std::filesystem::rename(tmp, target, ec);
+            if (ec) {
+                // Never delete the last-good file just because the atomic rename
+                // failed (for example on a read-only or full filesystem).
+                std::error_code remove_ec;
+                std::filesystem::remove(tmp, remove_ec);
+                SPDLOG_WARN("[Catalog] atomic rename {} failed: {}; keeping last-good file",
+                            target.string(),
+                            ec.message());
+                continue;
+            }
+            SPDLOG_INFO("[Catalog] downloaded {} bytes to {} (attempt {}/{})",
+                        body.size(),
+                        target.string(),
+                        attempt,
+                        attempts);
+            return true;
+        } catch (const std::exception& e) {
+            SPDLOG_WARN("[Catalog] download attempt {}/{} failed: {}",
+                        attempt,
+                        attempts,
+                        e.what());
+        }
+    }
+
+    SPDLOG_WARN("[Catalog] all {} download attempt(s) failed; keeping last-good catalog",
+                attempts);
+    return false;
 }
 
 bool InstrumentCatalog::refresh_now() {

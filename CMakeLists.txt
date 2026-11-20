@@ -392,6 +392,7 @@ if(TQSDK_BUILD_TESTS)
         tests/gateway/tq_protocol_test.cpp
         tests/gateway/tq_td_gateway_test.cpp
         tests/instrument/instrument_catalog_test.cpp
+        tests/instrument/instrument_catalog_retry_test.cpp
         tests/instrument/instrument_catalog_auth_test.cpp
         tests/serve/ws_protocol_test.cpp
         tests/serve/account_router_test.cpp

@@ -50,14 +50,20 @@ def parse_args() -> argparse.Namespace:
 def running_processes() -> list[str]:
     try:
         out = subprocess.check_output(
-            ["bash", "-lc", "pgrep -af 'build-ui/tqsdk-(gw|node)|build-ctp/tqsdk-(gw|node)' || true"],
+            ["bash", "-lc", "pgrep -af 'build-ui/tqsdk-(gw|node)|build-ctp/tqsdk-(gw|node)|build-041/tqsdk-(gw|node)' || true"],
             text=True,
         )
     except OSError:
         return []
     rows = []
+    skip_markers = (
+        "pgrep -af",
+        "ctp_week_soak.py",
+        "ctp_session_soak.py",
+        "ctp_week_supervised.sh",
+    )
     for line in out.splitlines():
-        if "pgrep -af" in line:
+        if any(marker in line for marker in skip_markers):
             continue
         rows.append(line.strip())
     return rows

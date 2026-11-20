@@ -46,6 +46,7 @@ IPC 组在 `config/ipc/<key>.toml`，gw 用 `[gateway].ipc`、node 用
 | `ctp_session_soak.py` | CTP 交易时段采样，区分预期结算断线 |
 | `ctp_week_soak.py` | 连续交易周编排器 |
 | `ctp_daily_reconcile.py` | 每日账户/持仓/订单对账快照 |
+| `ctp_daily_reconcile_loop.sh` | 长稳期间每日只读对账循环 |
 | `bench_http_ws.py` | HTTP/WS 延迟与吞吐基线 |
 
 ## 验收

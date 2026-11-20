@@ -21,6 +21,9 @@ public:
         std::string          url     = std::string(constants::kTqSymbolUrl);
         std::chrono::seconds refresh_interval{6 * 3600};
         std::chrono::seconds initial_delay{60};
+        /// 下载失败/截断/JSON 校验失败时的重试次数（含第一次）。
+        std::size_t              download_retries{3};
+        std::chrono::milliseconds retry_backoff{500};
     };
 
     struct Instrument {

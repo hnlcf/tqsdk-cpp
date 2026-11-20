@@ -38,8 +38,9 @@ CTP 账户在每日结算期间会预期断线，不能用连续 24h 在线判�
 
 ```bash
 ./scripts/ctp_week_preflight.sh
-python3 scripts/ctp_week_soak.py --days 5 --execute
-python3 scripts/ctp_daily_reconcile.py --out-dir artifacts/ctp_reconcile
+# 7 天进程级监督，异常退出后自动重启
+./scripts/ctp_week_supervised.sh --out-dir artifacts/ctp_week_045 --days 7 --interval 15
+./scripts/ctp_daily_reconcile_loop.sh
 ```
 
 `ctp_session_soak.py` 按交易时段采样 `/readyz`、account、positions、orders，
@@ -69,6 +70,8 @@ SLA。
 
 - SimTd 两进程短测/24h 历史回归已完成，产品代码和测试仍在持续更新；
 - CTP session monitor 支持结算预期断线；
-- 当前 7 天 CTP soak 仍在运行，输出在 `artifacts/ctp_week_040/`；
+- 当前 7 天 CTP soak 由 `scripts/ctp_week_supervised.sh` 启动，输出在
+  `artifacts/ctp_week_045/`；`ctp_week_043` 约 2.5 天后停止，不能作为
+  7 天通过证据；
 - 真实 5 个交易日完成前，不宣称 CTP 连续周验证通过；
 - 长稳失败时必须保留 CSV/JSON、gw/node 日志和配置快照，先定位再重启。

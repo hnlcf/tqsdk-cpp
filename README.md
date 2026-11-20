@@ -193,14 +193,14 @@ docs/             架构、模块、信息流、状态机、运维、专题
 ## 当前状态
 
 - 最新 Release：`v0.4.1`（源码/组件库重构、include 归属整理、配置 factory 拆分）；
-- `ctest`：403/403（2 项 TqMdNetwork 网络测试按环境跳过）；
+- `ctest`：405/405（2 项 TqMdNetwork 网络测试按环境跳过）；
 - Python：21/21；Web typecheck/test/build 和 Playwright E2E 8 条通过；
 - 本地 Clang 23 与 GCC 16.2.1 构建通过；
 - 错误处理：公共 API 使用 expected/noexcept，详见 [docs/ERROR_HANDLING.md](docs/ERROR_HANDLING.md)；
 - 多账户：REST/WS/task/risk 支持 `?account=`；双 Sim 进程级验收通过；
 - TQ：全部 aid 的结构化消息、TqMdGateway 迁移、TqTdGateway 登录/peek/重连/报单协议已完成；
   真实 TQ TD 账户登录后的持仓/报单验收仍待交易时段执行；
-- SimTd 两进程测试和短 soak 通过；CTP 连续交易周/7 天 soak 仍在运行，
+- SimTd 两进程测试和短 soak 通过；CTP 7 天 soak 已用 supervisor 重新启动（artifacts/ctp_week_045），
   完成前不宣称连续周验证通过；
 - 性能基线见 [docs/PERFORMANCE_BASELINE.md](docs/PERFORMANCE_BASELINE.md)；
 - 打包：`./scripts/package_release.sh` 生成 DEB/RPM/TGZ，详见 [docs/PACKAGING.md](docs/PACKAGING.md)。
