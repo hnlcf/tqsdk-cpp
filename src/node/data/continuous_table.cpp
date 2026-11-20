@@ -225,6 +225,44 @@ void ContinuousTable::stop() noexcept {
     }
 }
 
+namespace {
+
+bool close_matches(double lhs, double rhs) {
+    if (!std::isfinite(lhs) || !std::isfinite(rhs)) {
+        return false;
+    }
+    return std::abs(lhs - rhs) <= std::max(1e-8, std::abs(lhs) * 1e-5);
+}
+
+std::optional<double> close_on(const std::map<std::string, double>& bars,
+                               std::string_view                         date) {
+    const auto it = bars.find(std::string(date));
+    return it == bars.end() ? std::nullopt : std::optional<double>{it->second};
+}
+
+const KlineBar* last_before(const std::vector<KlineBar>& bars, std::string_view date) {
+    const KlineBar* out = nullptr;
+    for (const auto& bar : bars) {
+        if (ContinuousTable::date_key(bar.datetime) < date) {
+            out = &bar;
+        } else {
+            break;
+        }
+    }
+    return out;
+}
+
+const KlineBar* first_on_or_after(const std::vector<KlineBar>& bars, std::string_view date) {
+    for (const auto& bar : bars) {
+        if (ContinuousTable::date_key(bar.datetime) >= date) {
+            return &bar;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
 AdjustedKline
 ContinuousTable::adjust_daily(const std::vector<KlineBar>&                        raw,
                               const std::vector<ContinuousRoll>&                  rolls,
@@ -236,6 +274,22 @@ ContinuousTable::adjust_daily(const std::vector<KlineBar>&                      
         return result;
     }
 
+    std::vector<std::string> raw_dates;
+    raw_dates.reserve(raw.size());
+    for (const auto& bar : raw) {
+        raw_dates.push_back(date_key(bar.datetime));
+    }
+
+    std::map<std::string, std::map<std::string, double>> close_maps;
+    for (const auto& [contract, bars] : contract_bars) {
+        auto& closes = close_maps[contract];
+        for (const auto& bar : bars) {
+            if (std::isfinite(bar.close) && bar.close > 0.0) {
+                closes.emplace(date_key(bar.datetime), bar.close);
+            }
+        }
+    }
+
     std::vector<std::pair<std::string, double>> ratios;
     ratios.reserve(rolls.size());
     for (const auto& roll : rolls) {
@@ -245,27 +299,61 @@ ContinuousTable::adjust_daily(const std::vector<KlineBar>&                      
             result.warnings.push_back(fmt::format("missing contract bars for roll {}", roll.date));
             continue;
         }
-        const KlineBar* old_bar = nullptr;
-        const KlineBar* new_bar = nullptr;
-        for (const auto& bar : old_it->second) {
-            if (date_key(bar.datetime) < roll.date) {
-                old_bar = &bar;
-            } else {
+
+        // TQ's daily bars are stamped by the session-date, while the roll table
+        // is effective on the following trading day for night-session products.
+        // Find the actual raw KQ transition bar instead of applying the factor
+        // one bar late. A candidate must match `to` on the candidate date and
+        // `from` on the previous raw bar.
+        std::optional<std::size_t> transition;
+        const auto               first_ge = std::lower_bound(
+            raw_dates.begin(), raw_dates.end(), roll.date);
+        const auto pos = static_cast<std::size_t>(first_ge - raw_dates.begin());
+        for (std::size_t offset = 0; offset <= 8; ++offset) {
+            if (pos < offset + 1) {
+                break;
+            }
+            const auto index = pos - offset;
+            if (index == 0 || index >= raw.size()) {
+                continue;
+            }
+            const auto  date   = raw_dates[index];
+            const auto  prev   = raw_dates[index - 1];
+            const auto& from   = close_maps[roll.from];
+            const auto& to     = close_maps[roll.to];
+            const auto  to_px  = close_on(to, date);
+            const auto  from_px = close_on(from, prev);
+            if (to_px && from_px && close_matches(raw[index].close, *to_px) &&
+                close_matches(raw[index - 1].close, *from_px)) {
+                transition = index;
                 break;
             }
         }
-        for (const auto& bar : new_it->second) {
-            if (date_key(bar.datetime) >= roll.date) {
-                new_bar = &bar;
-                break;
+
+        std::string ratio_date = roll.date;
+        double      ratio      = 0.0;
+        if (transition.has_value()) {
+            ratio_date = raw_dates[*transition];
+            const auto& from = close_maps[roll.from];
+            const auto& to   = close_maps[roll.to];
+            const auto  from_px = close_on(from, ratio_date);
+            const auto  to_px   = close_on(to, ratio_date);
+            if (from_px && to_px) {
+                ratio = *to_px / *from_px;
             }
         }
-        if (old_bar == nullptr || new_bar == nullptr || !std::isfinite(old_bar->close) ||
-            !std::isfinite(new_bar->close) || old_bar->close <= 0.0 || new_bar->close <= 0.0) {
-            result.warnings.push_back(fmt::format("no usable prices for roll {}", roll.date));
-            continue;
+        if (ratio <= 0.0) {
+            const auto* old_bar = last_before(old_it->second, ratio_date);
+            const auto* new_bar = first_on_or_after(new_it->second, ratio_date);
+            if (old_bar == nullptr || new_bar == nullptr || !std::isfinite(old_bar->close) ||
+                !std::isfinite(new_bar->close) || old_bar->close <= 0.0 ||
+                new_bar->close <= 0.0) {
+                result.warnings.push_back(fmt::format("no usable prices for roll {}", roll.date));
+                continue;
+            }
+            ratio = new_bar->close / old_bar->close;
         }
-        ratios.emplace_back(roll.date, new_bar->close / old_bar->close);
+        ratios.emplace_back(std::move(ratio_date), ratio);
     }
     if (ratios.empty()) {
         return result;

@@ -77,3 +77,24 @@ TEST(ContinuousTable, MissingContractBarsIsReported) {
     EXPECT_FALSE(result.adjusted);
     EXPECT_FALSE(result.warnings.empty());
 }
+
+TEST(ContinuousTable, AdjustsAtActualRawTransitionBeforeTableDate) {
+    // Raw KQ bars switch to the new contract on 2025-04-15 (daily session
+    // stamp), while the roll table says the new contract is effective on
+    // 2025-04-16. The adjustment must happen on 04-15, not 04-16.
+    const std::vector<KlineBar> raw{
+        bar(2025, 4, 14, 900), bar(2025, 4, 15, 985), bar(2025, 4, 16, 990)};
+    const std::vector<ContinuousRoll> rolls{{"20250416", "DCE.jm2505", "DCE.jm2509"}};
+    std::map<std::string, std::vector<KlineBar>> contracts{
+        {"DCE.jm2505", {bar(2025, 4, 14, 900), bar(2025, 4, 15, 905), bar(2025, 4, 16, 910)}},
+        {"DCE.jm2509", {bar(2025, 4, 14, 900), bar(2025, 4, 15, 985), bar(2025, 4, 16, 990)}},
+    };
+
+    const auto forward =
+        ContinuousTable::adjust_daily(raw, rolls, contracts, KlineAdjustMode::Forward);
+    ASSERT_TRUE(forward.adjusted);
+    // Same-day ratio 985 / 905; 04-14 is before the transition and adjusted.
+    EXPECT_NEAR(forward.bars[0].close, 900.0 * 985.0 / 905.0, 1e-9);
+    EXPECT_NEAR(forward.bars[1].close, 985.0, 1e-9);
+    EXPECT_NEAR(forward.bars[2].close, 990.0, 1e-9);
+}

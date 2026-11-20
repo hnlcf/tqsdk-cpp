@@ -13,7 +13,7 @@ C++23 期货数据与交易基础设施，目标是把 TqSdk 的“异步数据�
 - WASM 指标插件：自动扫描 manifest、浮动指标选择器、逐输出颜色/线型/显隐、EMA/MA 动态均线；
   已内置 EMA/MA/BOLL/MACD/RSI/ATR/Donchian/KDJ/CCI/OBV/VWAP；
 - K 线基础画线：水平线/趋势线、清除、按 symbol|period 持久化；
-- KQ.i@ 指数 / KQ.m@ 主连；主连 1d 原始/前复权/后复权；
+- KQ.i@ 指数 / KQ.m@ 主连；主连 1d 原始/前复权/后复权，按真实换月 bar 节点复权；
 - EMA60 + Donchian22 + ATR 策略扫描脚本；
 - 2016-2026 十年日线指数回测报告（69 个品种，含保证金/合约乘数/整数手/杠杆和图表）；
 - C++ BacktestEngine 通过 C ABI + ctypes 暴露给 Python（`python/tqsdk_backtest.py`）；
