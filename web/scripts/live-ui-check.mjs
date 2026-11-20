@@ -21,7 +21,11 @@ const context = await browser.newContext({
 const page = await context.newPage();
 const pageErrors = [];
 const consoleErrors = [];
+const failedResponses = [];
 page.on("pageerror", (error) => pageErrors.push(error.message));
+page.on("response", (response) => {
+  if (response.status() >= 400) failedResponses.push(`${response.status()} ${response.url()}`);
+});
 page.on("console", (message) => {
   if (message.type() === "error") consoleErrors.push(message.text());
 });
@@ -77,6 +81,7 @@ try {
 } finally {
   result.pageErrors = pageErrors;
   result.consoleErrors = consoleErrors;
+  result.failedResponses = failedResponses;
   result.durationMs = Date.now() - started;
   const video = page.video();
   await page.close().catch(() => {});

@@ -310,11 +310,12 @@ artifacts/web_ui_frames/
 ./scripts/web_ui_acceptance_loop.sh --duration-sec 86400 --interval-sec 900
 ```
 
-2026-11-20 对本地 CTP/TQ node 的一次验收已看到实盘账户、持仓、盘口和 K 线；
-当时 TD 处于 settlement，订单流程未作为交易 PASS。产物目录：
+2026-11-20 对本地 CTP/TQ node 的一次验收已看到实盘账户、持仓、盘口和 K 线，
+且使用当前 node build 时页面无 console error、无失败响应；当时 TD 处于
+settlement，订单流程未作为交易 PASS。产物目录：
 
 ```text
-artifacts/web_ui_live_20261120_165008/
+artifacts/web_ui_live_20261120_165407/
 ```
 
 ## 仍未完成
