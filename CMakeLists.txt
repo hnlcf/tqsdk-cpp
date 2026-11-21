@@ -73,6 +73,7 @@ set(TQSDK_ADAPTER_SOURCES
 set(TQSDK_GATEWAY_SOURCES
     src/gateway/gateway_host.cpp
     src/gateway/metrics_service.cpp
+    src/gateway/kline_history_service.cpp
     src/gateway/tq_auth_service.cpp
     src/gateway/auth/tq_auth.cpp
     src/gateway/auth/dynamic_endpoint.cpp
@@ -113,6 +114,7 @@ set(TQSDK_NODE_SOURCES
     src/node/auth/remote_auth_service.cpp
     src/node/trading/risk_manager.cpp
     src/node/trading/order_tasks.cpp
+    src/node/trading/algo_tasks.cpp
     src/node/trading/trading_status.cpp
     src/backtest/backtest_engine.cpp
     src/node/config/node_engine_factory.cpp
@@ -382,6 +384,7 @@ if(TQSDK_BUILD_TESTS)
         tests/util/http_download_test.cpp
         tests/util/metrics_test.cpp
         tests/gateway/metrics_service_test.cpp
+        tests/gateway/kline_history_service_test.cpp
         tests/util/serde_test.cpp
         tests/util/spawn_logged_test.cpp
         tests/util/log_test.cpp
@@ -392,6 +395,7 @@ if(TQSDK_BUILD_TESTS)
         tests/e2e/sim_td_e2e_test.cpp
         tests/gateway/tq_md_protocol_test.cpp
         tests/gateway/tq_md_reconnect_test.cpp
+        tests/gateway/tq_md_history_test.cpp
         tests/gateway/tq_protocol_test.cpp
         tests/gateway/tq_td_gateway_test.cpp
         tests/instrument/instrument_catalog_test.cpp
@@ -414,6 +418,7 @@ if(TQSDK_BUILD_TESTS)
         tests/trading/trading_status_test.cpp
         tests/trading/risk_manager_test.cpp
         tests/trading/order_tasks_test.cpp
+        tests/trading/algo_tasks_test.cpp
         tests/trading/trading_operations_test.cpp
         tests/trading/tqapi_gateway_fault_test.cpp
         tests/e2e/tq_md_network_test.cpp

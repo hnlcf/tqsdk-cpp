@@ -144,22 +144,22 @@ private:
 
     void broadcast(const nlohmann::json& diff);
 
-    TqApi*                   api_;
-    asio::any_io_executor    ex_;    // core strand
-    asio::any_io_executor    io_ex_; // 客户端 I/O 基础 executor
-    asio::steady_timer       stop_timer_;
-    WsOptions                options_;
-    std::atomic<bool>        started_{false};
-    std::atomic<bool>        stopped_{false};
-    uint64_t                 next_client_id_ = 1;
-    std::atomic<uint64_t>    seq_{0};
-    mutable std::mutex       clients_mu_;
+    TqApi*                api_;
+    asio::any_io_executor ex_;    // core strand
+    asio::any_io_executor io_ex_; // 客户端 I/O 基础 executor
+    asio::steady_timer    stop_timer_;
+    WsOptions             options_;
+    std::atomic<bool>     started_{false};
+    std::atomic<bool>     stopped_{false};
+    uint64_t              next_client_id_ = 1;
+    std::atomic<uint64_t> seq_{0};
+    mutable std::mutex    clients_mu_;
     // 已断开连接的累计队列指标；未断开客户端由 metrics_json 实时汇总。
     mutable std::atomic<uint64_t> closed_dropped_{0};
     mutable std::atomic<uint64_t> closed_slow_{0};
     mutable std::atomic<uint64_t> closed_peak_messages_{0};
     mutable std::atomic<uint64_t> closed_peak_bytes_{0};
-    const InstrumentCatalog* catalog_ = nullptr;
+    const InstrumentCatalog*      catalog_ = nullptr;
     // 防止 CTP 全量查询把未变化实体重复当成 diff 广播。
     mutable std::unordered_map<std::string, std::string>  last_order_json_;
     mutable std::unordered_map<std::string, std::string>  last_trade_json_;

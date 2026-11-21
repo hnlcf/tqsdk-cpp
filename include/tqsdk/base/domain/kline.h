@@ -70,4 +70,16 @@ struct KlineStream {
     bool cached_history = false;
 };
 
+/// 一页历史 K 线（按 datetime 升序）。
+///
+/// has_more 表示网关/缓存是否还保存了比 bars.front() 更早的数据；
+/// next_before 约定为 bars.front().datetime，可直接作为下一次请求的 before。
+struct KlineHistoryPage {
+    std::vector<KlineBar> bars;
+    bool                  has_more = false;
+    std::string           source;
+};
+
+using KlineHistoryResult = std::expected<KlineHistoryPage, std::string>;
+
 } // namespace tqsdk

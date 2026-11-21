@@ -57,32 +57,22 @@ void DiffMergeEngine::merge_one_kline(std::string_view      sym,
     };
 
     if (bars.size() > 1) {
-        if (s.cached_history) {
-            // 本地缓存 + 远端只取了最新几根：按 datetime 合并，不能清掉更早历史。
-            for (auto& raw : bars) {
-                KlineBar incoming = parse_bar(raw);
-                auto     pos      = std::lower_bound(
-                    s.bars.begin(),
-                    s.bars.end(),
-                    incoming.datetime,
-                    [](const KlineBar& item, TimeStamp dt) { return item.datetime < dt; });
-                if (pos != s.bars.end() && pos->datetime == incoming.datetime) {
-                    *pos = std::move(incoming);
-                } else {
-                    s.bars.insert(pos, std::move(incoming));
-                }
+        // TQ 的历史窗口可能分多帧投递，且分片顺序不保证（曾观察到先发近端、
+        // 再补远端），不能把每个多根帧都当成“完整权威快照”整体替换，否则
+        // 后到的远端分片会覆盖掉近端数据，形成中间空洞。统一按 datetime
+        // 合并，既能补齐分片，也能与本地缓存/重连快照去重。
+        for (auto& raw : bars) {
+            KlineBar incoming = parse_bar(raw);
+            auto     pos      = std::lower_bound(
+                s.bars.begin(),
+                s.bars.end(),
+                incoming.datetime,
+                [](const KlineBar& item, TimeStamp dt) { return item.datetime < dt; });
+            if (pos != s.bars.end() && pos->datetime == incoming.datetime) {
+                *pos = std::move(incoming);
+            } else {
+                s.bars.insert(pos, std::move(incoming));
             }
-            while (static_cast<int>(s.bars.size()) > s.capacity) {
-                s.bars.pop_front();
-            }
-            s.changed_fields |= KlineChangeDetail::Reset;
-            return;
-        }
-
-        // 无本地历史：远端历史帧是权威全量，整体替换。
-        s.bars.clear();
-        for (auto& b : bars) {
-            s.bars.push_back(parse_bar(b));
         }
         while (static_cast<int>(s.bars.size()) > s.capacity) {
             s.bars.pop_front();
@@ -91,17 +81,28 @@ void DiffMergeEngine::merge_one_kline(std::string_view      sym,
         return;
     }
 
-    // 单根:更新最后一根 or 追加
-    KlineBar b = parse_bar(bars[0]);
-    if (!s.bars.empty() && s.bars.back().datetime == b.datetime) {
-        s.bars.back() = std::move(b);
-        s.changed_fields |= KlineChangeDetail::LastUpdated;
-    } else {
+    // 单根：可能是最后一根更新、追加，或乱序到达的历史补丁。
+    KlineBar b   = parse_bar(bars[0]);
+    auto     pos = std::lower_bound(
+        s.bars.begin(), s.bars.end(), b.datetime, [](const KlineBar& item, TimeStamp dt) {
+            return item.datetime < dt;
+        });
+    if (pos != s.bars.end() && pos->datetime == b.datetime) {
+        const bool was_last = (pos == std::prev(s.bars.end()));
+        *pos                = std::move(b);
+        s.changed_fields |= was_last ? KlineChangeDetail::LastUpdated : KlineChangeDetail::Reset;
+    } else if (pos == s.bars.end()) {
         s.bars.push_back(std::move(b));
         while (static_cast<int>(s.bars.size()) > s.capacity) {
             s.bars.pop_front();
         }
         s.changed_fields |= KlineChangeDetail::Appended;
+    } else {
+        s.bars.insert(pos, std::move(b));
+        while (static_cast<int>(s.bars.size()) > s.capacity) {
+            s.bars.pop_front();
+        }
+        s.changed_fields |= KlineChangeDetail::Reset;
     }
 }
 

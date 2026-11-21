@@ -34,6 +34,10 @@ public:
     asio::awaitable<void> subscribe(const std::vector<std::string>& symbols) override;
     asio::awaitable<void>
     subscribe_kline(const std::string& symbol, int64_t duration_ns, int view_width) override;
+    asio::awaitable<KlineHistoryResult> fetch_kline_history(const std::string& symbol,
+                                                            int64_t            duration_ns,
+                                                            int64_t            before_ns,
+                                                            int                limit) override;
     asio::awaitable<void>
     release(const std::vector<std::string>&                     symbols,
             const std::vector<std::pair<std::string, int64_t>>& klines) override;

@@ -264,6 +264,12 @@ export interface KlineResponse {
   adjusted?: boolean;
   adjust_error?: string;
   adjust_warnings?: string[];
+  /** 是否还有更早历史可拉取。 */
+  has_more?: boolean;
+  /** 下一页 before 游标（纳秒），等于本页第一根 bar 的 datetime。 */
+  next_before?: number;
+  source?: "stream" | "cache" | "tq" | "exhausted" | string;
+  limit?: number;
 }
 
 export interface TradeData {
@@ -523,13 +529,25 @@ export function getQuotes(symbols: string[], signal?: AbortSignal) {
   });
 }
 
+export interface KlinePageOptions {
+  before?: number;
+  limit?: number;
+  width?: number;
+}
+
 export function getKline(
   symbol: string,
   durationNs: number,
   adjust: KlineAdjust = "none",
   signal?: AbortSignal,
+  page: KlinePageOptions = {},
 ) {
-  const suffix = adjust === "none" ? "" : `?adjust=${encodeURIComponent(adjust)}`;
+  const query = new URLSearchParams();
+  if (adjust !== "none") query.set("adjust", adjust);
+  if (page.before && page.before > 0) query.set("before", String(page.before));
+  if (page.limit && page.limit > 0) query.set("limit", String(page.limit));
+  if (page.width && page.width > 0) query.set("width", String(page.width));
+  const suffix = query.size > 0 ? `?${query.toString()}` : "";
   return requestJson<KlineResponse>(
     `/kline/${encodeURIComponent(symbol)}/${durationNs}${suffix}`,
     { signal },
@@ -602,6 +620,67 @@ export async function insertOrder(body: InsertOrderRequest, account?: string) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     },
+  );
+}
+
+export type AlgoName = "ICEBERG" | "ENHANCED_ICEBERG" | "TWAP";
+export type AlgoPriceMode = "ACTIVE" | "PASSIVE";
+export type AlgoStatus = "RUNNING" | "COMPLETED" | "CANCELLED" | "FAILED";
+
+export interface AlgoTaskRequest {
+  order: InsertOrderRequest;
+  algo: AlgoName;
+  price_mode: AlgoPriceMode;
+  display_volume: number;
+  levels: number;
+  duration_sec: number;
+  interval_sec: number;
+  price_offset_ticks: number;
+  max_children?: number;
+}
+
+export interface AlgoTaskSnapshot {
+  task_id: string;
+  account: string;
+  algo: AlgoName;
+  status: AlgoStatus;
+  symbol: string;
+  direction: "BUY" | "SELL";
+  offset: string;
+  target_volume: number;
+  filled_volume: number;
+  children_sent: number;
+  active_volume: number;
+  active_children: number;
+  elapsed_ms: number;
+  message: string;
+}
+
+export async function createAlgoTask(body: AlgoTaskRequest, account?: string) {
+  return requestJson<{
+    success?: boolean;
+    task_id?: string;
+    account?: string;
+    algo?: AlgoName;
+    snapshot?: AlgoTaskSnapshot;
+    error?: string;
+  }>(accountPath("/algo", account), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export async function listAlgoTasks(account?: string) {
+  return requestJson<{ account: string; algos: AlgoTaskSnapshot[] }>(
+    accountPath("/algos", account),
+  );
+}
+
+export async function cancelAlgoTask(taskId: string, account?: string) {
+  return requestJson<{ success?: boolean; task_id?: string; error?: string }>(
+    accountPath(`/algo/${encodeURIComponent(taskId)}`, account),
+    { method: "DELETE" },
   );
 }
 

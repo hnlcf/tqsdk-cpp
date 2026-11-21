@@ -25,20 +25,20 @@ struct OpsFixture {
         api = std::make_unique<TqApi>(ctx.get_executor(), std::move(md_owner), std::move(td_owner));
         api->start();
 
-        auto& quote              = api->data().quotes.get_or_create("SHFE.rb2701");
-        quote.instrument_id      = "SHFE.rb2701";
-        quote.last_price         = 3800.0;
-        quote.bid_price1         = 3799.0;
-        quote.ask_price1         = 3801.0;
-        quote.price_tick         = 1.0;
-        quote.volume_multiple    = 10;
-        quote.margin             = 380.0;
-        quote.commission         = 2.0;
-        auto& account            = api->get_account();
-        account.available        = 10'000.0;
-        auto& position           = api->data().positions.get_or_create("SHFE.rb2701");
-        position.instrument_id   = "SHFE.rb2701";
-        position.volume_long     = 2;
+        auto& quote                = api->data().quotes.get_or_create("SHFE.rb2701");
+        quote.instrument_id        = "SHFE.rb2701";
+        quote.last_price           = 3800.0;
+        quote.bid_price1           = 3799.0;
+        quote.ask_price1           = 3801.0;
+        quote.price_tick           = 1.0;
+        quote.volume_multiple      = 10;
+        quote.margin               = 380.0;
+        quote.commission           = 2.0;
+        auto& account              = api->get_account();
+        account.available          = 10'000.0;
+        auto& position             = api->data().positions.get_or_create("SHFE.rb2701");
+        position.instrument_id     = "SHFE.rb2701";
+        position.volume_long       = 2;
         position.volume_long_today = 2;
     }
 
@@ -72,14 +72,13 @@ TEST(TradingOperations, PreInsertChecksMarginAndVolume) {
 }
 
 TEST(TradingOperations, FlattenRollAndReverseCreateOrders) {
-    OpsFixture f;
+    OpsFixture         f;
     BatchTradingResult flatten;
     BatchTradingResult roll;
     BatchTradingResult reverse;
     test::run_coro(f.ctx, [&]() -> asio::awaitable<void> {
         flatten = co_await f.api->flatten_positions("SHFE.rb2701");
-        roll = co_await f.api->roll_position(
-            RollPositionRequest{"SHFE.rb2701", "SHFE.rb2701", 1});
+        roll = co_await f.api->roll_position(RollPositionRequest{"SHFE.rb2701", "SHFE.rb2701", 1});
         reverse = co_await f.api->reverse_position(ReversePositionRequest{"SHFE.rb2701"});
         co_return;
     }());
@@ -93,7 +92,7 @@ TEST(TradingOperations, FlattenRollAndReverseCreateOrders) {
 
 TEST(TradingOperations, CancelAllOnlyCancelsAliveOrders) {
     OpsFixture f;
-    auto& alive      = f.api->data().orders.get_or_create("alive");
+    auto&      alive = f.api->data().orders.get_or_create("alive");
     alive.order_id   = "alive";
     alive.status     = OrderStatus::ALIVE;
     alive.is_dead    = false;

@@ -11,7 +11,7 @@
 - REST/WS 数据面、多账户路由、账户级 task/risk；
 - TQSDK Board（`board/` 单工作区：SolidJS Web + Tauri 桌面壳 + WASM 扩展）；
 - Board 可通过顶栏「节点」/环境变量/`connection.json` 连接远端 node；
-- Roboto + SimSun 子集、HiDPI、终端锁视口与右栏独立滚动；
+- Roboto + SimSun 子集、HiDPI、终端锁视口；右侧三块卡片填满可用高度并可分别拖动；
 - 服务端与 Board 采用 `/opt/tqsdk-cpp`、`/opt/tqsdk-board` 双目录安装；
 - WASM 指标、K 线缓存、合约目录、节假日、连续合约；
 - C++ BacktestEngine、Python `tqsdk_py`、实盘策略适配器；
@@ -40,7 +40,11 @@
 - 多账户 TqApi/回测、Tick/DataSeries/期权分析；
 - WASM 指标插件和 Worker 沙箱；
 - 生产化入口：token 认证、日志脱敏、JSONL 审计、systemd、TLS 反向代理模板；
-- Board 回归：Vitest 45、Playwright 13（含账户切换、断线、视觉基线、HiDPI/字体、窄窗口工具栏）；
+- K 线左拖历史分页：SQLite `load_before` → `md_history` IPC → TQ 独立历史窗口，
+  主图/网格自动续页并保持可视区；原始价支持跨页，复权首屏保留；
+- Board 回归：Vitest 56、Playwright 15（含账户切换、断线、视觉基线、HiDPI/字体、
+  窄窗口工具栏、布局菜单、右栏/交易面板拖动持久化、T 型报价逐行对齐、
+  算法下单弹窗、期权联动、左拖历史分页）；
 - GitHub Actions cpp/board/python 三个 job 与本地 sanitizer 回归。
 
 ## 4. 验收定义

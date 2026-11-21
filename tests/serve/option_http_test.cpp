@@ -76,7 +76,8 @@ TEST(OptionHttp, OptionAnalyticsReturnsAtmAndGreeks) {
             auto result = co_await get_json(
                 io.get_executor(),
                 server.port(),
-                "/option/analytics/SHFE.rb2701?spot=3000&rate=0.02&vol=0.2&window=1&model=american&steps=30");
+                "/option/analytics/"
+                "SHFE.rb2701?spot=3000&rate=0.02&vol=0.2&window=1&model=american&steps=30");
             status = result.first;
             body   = std::move(result.second);
             io.stop();
@@ -96,7 +97,7 @@ TEST(OptionHttp, OptionAnalyticsReturnsAtmAndGreeks) {
     EXPECT_EQ(body["rows"][0]["right"], "CALL");
 
     io.restart();
-    unsigned surface_status = 0;
+    unsigned       surface_status = 0;
     nlohmann::json surface_body;
     asio::co_spawn(
         io,

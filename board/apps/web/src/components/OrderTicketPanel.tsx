@@ -1,6 +1,7 @@
 import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import type { AccountSnapshot, PositionSnapshot, PreInsertCheck, Quote } from "../api/client";
 import { formatMoney, formatPrice } from "../lib/format";
+import AlgoOrderDialog from "./AlgoOrderDialog";
 
 export type TicketSide = "BUY" | "SELL";
 export type TicketOffset = "OPEN" | "CLOSE" | "CLOSETODAY" | "CLOSEYESTERDAY";
@@ -23,6 +24,7 @@ interface Props {
   symbol: string;
   quote?: Quote;
   account?: AccountSnapshot;
+  accountId: string;
   position?: PositionSnapshot;
   ready: boolean;
   decimals: number;
@@ -33,6 +35,14 @@ interface Props {
   onPreflight?: (order: TicketOrder) => Promise<PreInsertCheck>;
 }
 
+interface TicketAction {
+  side: TicketSide;
+  offset: TicketOffset;
+  label: string;
+  hint: string;
+  tone: "buy" | "sell" | "close";
+}
+
 const PRICE_TYPES: Array<{ value: TicketPriceType; label: string; hint: string }> = [
   { value: "LIMIT", label: "限价", hint: "指定价格" },
   { value: "BEST", label: "对价", hint: "买一/卖一" },
@@ -40,18 +50,27 @@ const PRICE_TYPES: Array<{ value: TicketPriceType; label: string; hint: string }
   { value: "FIVELEVEL", label: "五档价", hint: "最优五档" },
 ];
 
-const ACTIONS: Array<{
-  side: TicketSide;
-  offset: TicketOffset;
-  label: string;
-  hint: string;
-  tone: "buy" | "sell" | "close";
-}> = [
-  { side: "BUY", offset: "OPEN", label: "买开", hint: "BUY OPEN", tone: "buy" },
-  { side: "SELL", offset: "OPEN", label: "卖开", hint: "SELL OPEN", tone: "sell" },
-  { side: "SELL", offset: "CLOSE", label: "平多", hint: "SELL CLOSE", tone: "close" },
-  { side: "BUY", offset: "CLOSE", label: "平空", hint: "BUY CLOSE", tone: "close" },
+const ADVANCED: Array<{ value: TicketAdvanced; label: string }> = [
+  { value: "NONE", label: "普通" },
+  { value: "FAK", label: "FAK" },
+  { value: "FOK", label: "FOK" },
 ];
+
+const BUY_OPEN: TicketAction = {
+  side: "BUY",
+  offset: "OPEN",
+  label: "买开",
+  hint: "BUY OPEN",
+  tone: "buy",
+};
+
+const SELL_OPEN: TicketAction = {
+  side: "SELL",
+  offset: "OPEN",
+  label: "卖开",
+  hint: "SELL OPEN",
+  tone: "sell",
+};
 
 export default function OrderTicketPanel(props: Props) {
   const [priceType, setPriceType] = createSignal<TicketPriceType>("LIMIT");
@@ -59,23 +78,57 @@ export default function OrderTicketPanel(props: Props) {
   const [volumeCond, setVolumeCond] = createSignal<TicketVolumeCond>("ANY");
   const [minVolume, setMinVolume] = createSignal(1);
   const [volume, setVolume] = createSignal(1);
-  const [message, setMessage] = createSignal("设置价格与数量后，直接点快捷按钮下单");
+  const [message, setMessage] = createSignal("设置价格与数量后，点击三键下单");
   const [busy, setBusy] = createSignal(false);
-  const [preflightAction, setPreflightAction] = createSignal(0);
   const [preflightResult, setPreflightResult] = createSignal<PreInsertCheck>();
   const [preflightBusy, setPreflightBusy] = createSignal(false);
+  const [algoOpen, setAlgoOpen] = createSignal(false);
 
   const tick = () => {
     const value = props.quote?.price_tick;
     return typeof value === "number" && value > 0 ? value : 1;
   };
   const isLimit = () => priceType() === "LIMIT";
-  const closeAvailable = (action: (typeof ACTIONS)[number]) =>
+  const longVolume = () => Math.max(0, props.position?.volume_long ?? 0);
+  const shortVolume = () => Math.max(0, props.position?.volume_short ?? 0);
+
+  const closeAction = (): TicketAction => {
+    if (longVolume() === 0 && shortVolume() === 0) {
+      return {
+        side: "SELL",
+        offset: "CLOSE",
+        label: "平仓",
+        hint: "无可平仓位",
+        tone: "close",
+      };
+    }
+    if (longVolume() >= shortVolume()) {
+      return {
+        side: "SELL",
+        offset: "CLOSE",
+        label: "平仓",
+        hint: `平多 ${longVolume()} 手`,
+        tone: "close",
+      };
+    }
+    return {
+      side: "BUY",
+      offset: "CLOSE",
+      label: "平仓",
+      hint: `平空 ${shortVolume()} 手`,
+      tone: "close",
+    };
+  };
+
+  const actions = (): TicketAction[] => [BUY_OPEN, SELL_OPEN, closeAction()];
+
+  const closeAvailable = (action: TicketAction) =>
     action.offset !== "CLOSE"
       ? Number.POSITIVE_INFINITY
       : action.side === "SELL"
-        ? (props.position?.volume_long ?? 0)
-        : (props.position?.volume_short ?? 0);
+        ? longVolume()
+        : shortVolume();
+
   const priceHint = () =>
     priceType() === "BEST"
       ? `买一 ${formatPrice(props.quote?.bid_price1, props.decimals)} / 卖一 ${formatPrice(
@@ -91,7 +144,20 @@ export default function OrderTicketPanel(props: Props) {
     props.onPriceChange(Number(next.toFixed(Math.max(0, props.decimals))));
   }
 
-  async function submit(action: (typeof ACTIONS)[number]) {
+  function ticketOrder(action: TicketAction): TicketOrder {
+    return {
+      side: action.side,
+      offset: action.offset,
+      priceType: priceType(),
+      advanced: advanced(),
+      volumeCond: volumeCond(),
+      minVolume: Math.max(1, Math.floor(minVolume())),
+      price: isLimit() ? props.price : 0,
+      volume: Math.max(1, Math.floor(volume())),
+    };
+  }
+
+  async function submit(action: TicketAction) {
     if (!props.ready) {
       setMessage("交易网关未就绪，禁止报单");
       return;
@@ -113,35 +179,13 @@ export default function OrderTicketPanel(props: Props) {
     setBusy(true);
     setMessage(`提交${action.label}...`);
     try {
-      const result = await props.onSubmit({
-        side: action.side,
-        offset: action.offset,
-        priceType: priceType(),
-        advanced: advanced(),
-        volumeCond: volumeCond(),
-        minVolume: Math.max(1, Math.floor(minVolume())),
-        price: isLimit() ? props.price : 0,
-        volume: qty,
-      });
+      const result = await props.onSubmit(ticketOrder(action));
       setMessage(result);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(false);
     }
-  }
-
-  function ticketOrder(action: (typeof ACTIONS)[number]): TicketOrder {
-    return {
-      side: action.side,
-      offset: action.offset,
-      priceType: priceType(),
-      advanced: advanced(),
-      volumeCond: volumeCond(),
-      minVolume: Math.max(1, Math.floor(minVolume())),
-      price: isLimit() ? props.price : 0,
-      volume: Math.max(1, Math.floor(volume())),
-    };
   }
 
   async function preflight() {
@@ -152,7 +196,8 @@ export default function OrderTicketPanel(props: Props) {
     setPreflightBusy(true);
     setPreflightResult(undefined);
     try {
-      const result = await props.onPreflight(ticketOrder(ACTIONS[preflightAction()]));
+      const action = props.sideHint === "SELL" ? SELL_OPEN : BUY_OPEN;
+      const result = await props.onPreflight(ticketOrder(action));
       setPreflightResult(result);
       setMessage(
         result.ok
@@ -168,22 +213,25 @@ export default function OrderTicketPanel(props: Props) {
 
   onMount(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!event.altKey || event.ctrlKey || event.metaKey) return;
+      if (!event.altKey || event.ctrlKey || event.metaKey || algoOpen()) return;
       const target = event.target as HTMLElement | null;
       if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
       const key = event.key.toLowerCase();
       if (key === "b") {
         event.preventDefault();
-        void submit(ACTIONS[0]);
+        void submit(BUY_OPEN);
       } else if (key === "s") {
         event.preventDefault();
-        void submit(ACTIONS[1]);
+        void submit(SELL_OPEN);
       } else if (key === "q") {
         event.preventDefault();
         void preflight();
-      } else if (/^[1-4]$/.test(key)) {
-        event.preventDefault();
-        void submit(ACTIONS[Number(key) - 1]);
+      } else if (/^[1-3]$/.test(key)) {
+        const action = actions()[Number(key) - 1];
+        if (action) {
+          event.preventDefault();
+          void submit(action);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -202,31 +250,31 @@ export default function OrderTicketPanel(props: Props) {
         </span>
       </div>
 
-      <div class="order-summary">
-        <span>合约</span>
-        <strong>{props.symbol}</strong>
-      </div>
-      <div class="order-summary">
-        <span>可用资金</span>
-        <strong>{formatMoney(props.account?.available)}</strong>
-      </div>
-      <Show when={props.position}>
-        <div class="order-summary">
-          <span>可平仓位</span>
+      <div class="ticket-meta">
+        <span>
+          <small>合约</small>
+          <strong>{props.symbol}</strong>
+        </span>
+        <span>
+          <small>可用资金</small>
+          <strong>{formatMoney(props.account?.available)}</strong>
+        </span>
+        <span>
+          <small>可平</small>
           <strong>
-            多 {props.position?.volume_long ?? 0} / 空 {props.position?.volume_short ?? 0}
+            多 {longVolume()} / 空 {shortVolume()}
           </strong>
-        </div>
-      </Show>
+        </span>
+      </div>
 
       <Show when={props.sideHint}>
         <div class="ticket-side-hint">
           盘口带入：<strong>{props.sideHint === "BUY" ? "买入" : "卖出"}</strong>
-          <span>点击盘口价位可更新限价</span>
+          <span>点击盘口价位更新限价</span>
         </div>
       </Show>
 
-      <div class="order-form">
+      <div class="order-form ticket-simple-form">
         <label class="field">
           <span>价格类型</span>
           <select
@@ -234,122 +282,118 @@ export default function OrderTicketPanel(props: Props) {
             onChange={(event) => setPriceType(event.currentTarget.value as TicketPriceType)}
           >
             <For each={PRICE_TYPES}>
-              {(item) => <option value={item.value}>{item.label} · {item.hint}</option>}
+              {(item) => (
+                <option value={item.value}>
+                  {item.label} · {item.hint}
+                </option>
+              )}
             </For>
           </select>
         </label>
 
-        <label class="field">
-          <span>指令</span>
-          <select
-            value={advanced()}
-            onChange={(event) => setAdvanced(event.currentTarget.value as TicketAdvanced)}
-          >
-            <option value="NONE">普通</option>
-            <option value="FAK">FAK · 剩余撤销</option>
-            <option value="FOK">FOK · 全成或全撤</option>
-          </select>
-        </label>
-
-        <label class="field">
-          <span>数量条件</span>
-          <select
-            value={volumeCond()}
-            onChange={(event) => setVolumeCond(event.currentTarget.value as TicketVolumeCond)}
-          >
-            <option value="ANY">ANY · 任意数量</option>
-            <option value="MIN">MIN · 最小数量</option>
-          </select>
-        </label>
-
-        <Show when={volumeCond() === "MIN"}>
+        <div class="ticket-number-row">
           <label class="field">
-            <span>最小成交</span>
-            <input
-              type="number"
-              min="1"
-              value={minVolume()}
-              onInput={(event) => setMinVolume(Math.max(1, Number(event.currentTarget.value)))}
-            />
+            <span>价格</span>
+            <Show when={isLimit()} fallback={<div class="market-price-hint">{priceHint()}</div>}>
+              <div class="input-with-step">
+                <button type="button" onClick={() => stepPrice(-1)}>
+                  −
+                </button>
+                <input
+                  aria-label="下单价格"
+                  type="number"
+                  min={tick()}
+                  step={tick()}
+                  value={Number.isFinite(props.price) ? props.price : ""}
+                  onInput={(event) => props.onPriceChange(Number(event.currentTarget.value))}
+                />
+                <button type="button" onClick={() => stepPrice(1)}>
+                  +
+                </button>
+              </div>
+            </Show>
           </label>
-        </Show>
 
-        <label class="field">
-          <span>价格</span>
-          <Show
-            when={isLimit()}
-            fallback={<div class="market-price-hint">{priceHint()}</div>}
-          >
+          <label class="field">
+            <span>数量</span>
             <div class="input-with-step">
-              <button type="button" onClick={() => stepPrice(-1)}>
+              <button
+                type="button"
+                onClick={() => setVolume((value) => Math.max(1, value - 1))}
+              >
                 −
               </button>
               <input
-                aria-label="下单价格"
+                aria-label="下单数量"
                 type="number"
-                min={tick()}
-                step={tick()}
-                value={Number.isFinite(props.price) ? props.price : ""}
-                onInput={(event) => props.onPriceChange(Number(event.currentTarget.value))}
+                min="1"
+                value={volume()}
+                onInput={(event) => setVolume(Math.max(1, Number(event.currentTarget.value)))}
               />
-              <button type="button" onClick={() => stepPrice(1)}>
+              <button type="button" onClick={() => setVolume((value) => value + 1)}>
                 +
               </button>
             </div>
-          </Show>
-        </label>
+          </label>
+        </div>
 
-        <label class="field">
-          <span>数量</span>
-          <div class="input-with-step">
-            <button type="button" onClick={() => setVolume((value) => Math.max(1, value - 1))}>
-              −
-            </button>
-            <input
-              aria-label="下单数量"
-              type="number"
-              min="1"
-              value={volume()}
-              onInput={(event) => setVolume(Math.max(1, Number(event.currentTarget.value)))}
-            />
-            <button type="button" onClick={() => setVolume((value) => value + 1)}>
-              +
-            </button>
+        <div class="ticket-options-row">
+          <div class="ticket-option-group">
+            <span>指令</span>
+            <div class="ticket-chip-row">
+              <For each={ADVANCED}>
+                {(item) => (
+                  <button
+                    type="button"
+                    class={`ticket-chip ${advanced() === item.value ? "active" : ""}`}
+                    aria-pressed={advanced() === item.value}
+                    onClick={() => setAdvanced(item.value)}
+                  >
+                    {item.label}
+                  </button>
+                )}
+              </For>
+            </div>
           </div>
-        </label>
+
+          <div class="ticket-option-group">
+            <span>数量条件</span>
+            <div class="ticket-chip-row">
+              <button
+                type="button"
+                class={`ticket-chip ${volumeCond() === "ANY" ? "active" : ""}`}
+                aria-pressed={volumeCond() === "ANY"}
+                onClick={() => setVolumeCond("ANY")}
+              >
+                ANY
+              </button>
+              <button
+                type="button"
+                class={`ticket-chip ${volumeCond() === "MIN" ? "active" : ""}`}
+                aria-pressed={volumeCond() === "MIN"}
+                onClick={() => setVolumeCond("MIN")}
+              >
+                MIN
+              </button>
+              <Show when={volumeCond() === "MIN"}>
+                <input
+                  aria-label="最小成交手数"
+                  class="ticket-min-volume"
+                  type="number"
+                  min="1"
+                  value={minVolume()}
+                  onInput={(event) =>
+                    setMinVolume(Math.max(1, Number(event.currentTarget.value) || 1))
+                  }
+                />
+              </Show>
+            </div>
+          </div>
+        </div>
       </div>
 
-      <Show when={props.onPreflight}>
-        <div class="preflight-box">
-          <div class="preflight-controls">
-            <select
-              aria-label="预检动作"
-              value={preflightAction()}
-              onChange={(event) => setPreflightAction(Number(event.currentTarget.value))}
-            >
-              <For each={ACTIONS}>
-                {(action, index) => <option value={index()}>{action.label}预检</option>}
-              </For>
-            </select>
-            <button type="button" class="ghost-button" disabled={!props.ready || preflightBusy()} onClick={() => void preflight()}>
-              {preflightBusy() ? "预检中" : "保证金预检"}
-            </button>
-          </div>
-          <Show when={preflightResult()}>
-            {(result) => (
-              <div class={`preflight-result ${result().ok ? "positive" : "negative"}`}>
-                <span>{result().ok ? "可报" : "拒绝"}</span>
-                <span>保证金 {formatMoney(result().margin ?? undefined)}</span>
-                <span>手续费 {formatMoney(result().commission ?? undefined)}</span>
-                <span>最大 {result().max_volume ?? 0} 手</span>
-              </div>
-            )}
-          </Show>
-        </div>
-      </Show>
-
-      <div class="quick-orders four-key">
-        <For each={ACTIONS}>
+      <div class="quick-orders three-key">
+        <For each={actions()}>
           {(action) => (
             <button
               type="button"
@@ -358,19 +402,56 @@ export default function OrderTicketPanel(props: Props) {
               onClick={() => void submit(action)}
             >
               <strong>{busy() ? "提交中" : action.label}</strong>
-              <small>
-                {action.offset === "CLOSE" ? `可平 ${closeAvailable(action)} 手` : action.hint}
-              </small>
+              <small>{action.hint}</small>
             </button>
           )}
         </For>
       </div>
 
+      <div class="ticket-footer-actions">
+        <button
+          type="button"
+          class="ghost-button algo-entry-button"
+          onClick={() => setAlgoOpen(true)}
+        >
+          算法下单
+        </button>
+        <button
+          type="button"
+          class="ghost-button"
+          disabled={!props.ready || preflightBusy()}
+          onClick={() => void preflight()}
+        >
+          {preflightBusy() ? "预检中" : "保证金预检"}
+        </button>
+      </div>
+
+      <Show when={preflightResult()}>
+        {(result) => (
+          <div class={`preflight-result ${result().ok ? "positive" : "negative"}`}>
+            <span>{result().ok ? "可报" : "拒绝"}</span>
+            <span>保证金 {formatMoney(result().margin ?? undefined)}</span>
+            <span>手续费 {formatMoney(result().commission ?? undefined)}</span>
+            <span>最大 {result().max_volume ?? 0} 手</span>
+          </div>
+        )}
+      </Show>
+
       <p class="ticket-message">{message()}</p>
-      <p class="hotkey-hint">Alt+B 买开 · Alt+S 卖开 · Alt+1–4 快捷指令 · Alt+Q 预检</p>
+      <p class="hotkey-hint">Alt+B 买开 · Alt+S 卖开 · Alt+1–3 三键 · Alt+Q 预检</p>
       <Show when={!props.ready}>
         <div class="ticket-lock">node /readyz 未就绪或 WebSocket 断开时禁止报单。</div>
       </Show>
+
+      <AlgoOrderDialog
+        open={algoOpen()}
+        symbol={props.symbol}
+        quote={props.quote}
+        position={props.position}
+        ready={props.ready}
+        accountId={props.accountId}
+        onClose={() => setAlgoOpen(false)}
+      />
     </aside>
   );
 }

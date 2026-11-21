@@ -103,6 +103,25 @@ InsertOrderTask task(api, req, 20);
 - `cancel()` 注销任务并撤销活动委托；
 - `InsertOrderUntilAllTradedTask` 是对齐官方命名的别名类型。
 
+## 3.1 AlgoOrderTask
+
+`TargetPosTask` 只调整净持仓，不能表达“定时拆单/冰山显示量”。需要按节奏或按
+盘口分批时使用 `AlgoOrderTask`：
+
+- `ICEBERG`：单档冰山；
+- `ENHANCED_ICEBERG`：多档并发冰山；
+- `TWAP`：定时拆单。
+
+每个子单仍是普通限价单，经过相同 `RiskManager` 和网关校验。REST：
+
+```text
+POST   /algo?account=default
+GET    /algos?account=default
+DELETE /algo/{task_id}?account=default
+```
+
+完整字段、状态机、执行细节和限制见 [ALGO_ORDERS.md](ALGO_ORDERS.md)。
+
 ## 4. REST 验收接口
 
 node 额外提供 P0 验收接口（不是官方 TqApi JSON 协议）：

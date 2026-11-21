@@ -3,6 +3,7 @@
 #include "tqsdk/base/pch.h"
 
 #include "tqsdk/base/channel/channel.h"
+#include "tqsdk/base/domain/kline.h"
 
 namespace tqsdk {
 
@@ -46,6 +47,19 @@ public:
         (void)duration_ns;
         (void)view_width;
         co_return;
+    }
+
+    /// 拉取一页早于 before_ns 的历史 K 线。与实时订阅分离，不得改变 live
+    /// KlineStream 的窗口。默认不支持；TqMdGateway / RemoteMdGateway 覆写。
+    virtual asio::awaitable<KlineHistoryResult> fetch_kline_history(const std::string& symbol,
+                                                                    int64_t            duration_ns,
+                                                                    int64_t            before_ns,
+                                                                    int                limit) {
+        (void)symbol;
+        (void)duration_ns;
+        (void)before_ns;
+        (void)limit;
+        co_return std::unexpected(std::string("kline history is not supported by this gateway"));
     }
 
     // 释放某条 IPC 连接（node）持有的订阅。与 subscribe 对称：

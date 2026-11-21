@@ -22,10 +22,10 @@ public:
     AccountContext(const AccountContext&)            = delete;
     AccountContext& operator=(const AccountContext&) = delete;
 
-    const AccountId& id() const noexcept { return id_; }
-    bool             valid() const noexcept { return api_ != nullptr; }
-    TqApi*           api() noexcept { return api_.get(); }
-    const TqApi*     api() const noexcept { return api_.get(); }
+    const AccountId&       id() const noexcept { return id_; }
+    bool                   valid() const noexcept { return api_ != nullptr; }
+    TqApi*                 api() noexcept { return api_.get(); }
+    const TqApi*           api() const noexcept { return api_.get(); }
     std::shared_ptr<TqApi> api_ptr() const noexcept { return api_; }
     DataManager&           data() noexcept { return api_->data(); }
     const DataManager&     data() const noexcept { return api_->data(); }

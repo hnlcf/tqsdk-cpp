@@ -112,6 +112,11 @@ public:
                                   int64_t          duration_ns,
                                   int              view_width = constants::kDefaultKlineViewWidth);
 
+    /// 查询一页早于 before_ns 的历史 K 线。优先读 SQLite；缓存不足时通过
+    /// 行情网关的独立历史连接向上游补页，并回写缓存。返回的 bars 升序。
+    asio::awaitable<KlineHistoryResult>
+    kline_history(std::string symbol, int64_t duration_ns, int64_t before_ns, int limit);
+
     // ---- 显式订阅管理（供 serve 层做多客户端引用计数聚合）----
     // 与 get_quote/get_kline_serial 的"首次创建才订阅"不同，这些接口每次调用都
     // 会把订阅意图交给网关；调用方（如 WebSocket hub）负责保证同一 symbol 只在
@@ -172,17 +177,20 @@ private:
     DiffMergeEngine merger_;
     UpdateSignal    update_signal_;
 
-    std::atomic<bool>     started_{false};
-    std::atomic<bool>     closed_{false};
-    bool                  cleared_once_ = false; // 首轮 wait 前无需清位
-    std::atomic<bool>     md_ready_{false};
-    std::atomic<bool>     td_ready_{false};
-    std::atomic<bool>     md_connected_{false};
-    std::atomic<bool>     td_connected_{false};
+    std::atomic<bool> started_{false};
+    std::atomic<bool> closed_{false};
+    bool              cleared_once_ = false; // 首轮 wait 前无需清位
+    std::atomic<bool> md_ready_{false};
+    std::atomic<bool> td_ready_{false};
+    std::atomic<bool> md_connected_{false};
+    std::atomic<bool> td_connected_{false};
 
     std::shared_ptr<KlineStore>           kline_store_;
     std::unordered_map<std::string, int>  cache_loaded_width_;
     std::unordered_map<std::string, bool> cache_fresh_;
+    /// 上游已明确 more_data=false 的 (symbol|duration) 序列；避免反复建立
+    /// 历史连接去探测“是否还有更早数据”。
+    std::set<std::string> history_exhausted_;
 
     std::vector<std::function<void()>> close_hooks_;
     TickSink                           tick_sink_;

@@ -283,7 +283,7 @@ initial_delay_sec = {int(os.environ["INSTRUMENTS_INITIAL_DELAY_SEC"])}
 
 [cache.kline]
 enabled = true
-max_bars_per_series = 2000
+max_bars_per_series = {int(os.environ.get("KLINE_CACHE_MAX_BARS", "50000"))}
 flush_interval_ms = 250
 max_pending_bars = 50000
 fresh_after_sec = 900

@@ -16,10 +16,21 @@ export function toOHLCV(rows: KlineBar[]): OHLCV[] {
     .sort((a, b) => a.time - b.time);
 }
 
-/** Merge incremental/live bars by time and keep the recent window bounded. */
-export function mergeBars(previous: OHLCV[], incoming: OHLCV[]): OHLCV[] {
+/**
+ * Merge bars by time (incoming wins). `maxBars` only bounds the live tail;
+ * history pagination passes Infinity so dragging left is not truncated.
+ */
+export function mergeBars(
+  previous: OHLCV[],
+  incoming: OHLCV[],
+  maxBars = Number.POSITIVE_INFINITY,
+): OHLCV[] {
   const map = new Map<number, OHLCV>();
   for (const bar of previous) map.set(bar.time, bar);
   for (const bar of incoming) map.set(bar.time, bar);
-  return [...map.values()].sort((a, b) => a.time - b.time).slice(-2000);
+  const merged = [...map.values()].sort((a, b) => a.time - b.time);
+  if (!Number.isFinite(maxBars) || maxBars <= 0 || merged.length <= maxBars) {
+    return merged;
+  }
+  return merged.slice(-Math.floor(maxBars));
 }

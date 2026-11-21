@@ -42,8 +42,7 @@ TEST(WsOutboundQueue, ClosesPersistentlySlowConsumer) {
     tqsdk::serve::WsOutboundQueue queue(1, 100, 2);
     EXPECT_EQ(queue.push("a"), tqsdk::serve::WsOutboundQueue::PushResult::Enqueued);
     EXPECT_EQ(queue.push("b"), tqsdk::serve::WsOutboundQueue::PushResult::Enqueued);
-    EXPECT_EQ(queue.push("c"),
-              tqsdk::serve::WsOutboundQueue::PushResult::CloseSlowConsumer);
+    EXPECT_EQ(queue.push("c"), tqsdk::serve::WsOutboundQueue::PushResult::CloseSlowConsumer);
     const auto stats = queue.snapshot();
     EXPECT_EQ(stats.dropped, 2u);
     EXPECT_EQ(stats.slow_closes, 1u);
@@ -51,8 +50,7 @@ TEST(WsOutboundQueue, ClosesPersistentlySlowConsumer) {
 
 TEST(WsOutboundQueue, OversizedMessageIsDropped) {
     tqsdk::serve::WsOutboundQueue queue(10, 3, 1);
-    EXPECT_EQ(queue.push("1234"),
-              tqsdk::serve::WsOutboundQueue::PushResult::CloseSlowConsumer);
+    EXPECT_EQ(queue.push("1234"), tqsdk::serve::WsOutboundQueue::PushResult::CloseSlowConsumer);
     const auto stats = queue.snapshot();
     EXPECT_EQ(stats.dropped, 1u);
     EXPECT_EQ(stats.queued_messages, 0u);

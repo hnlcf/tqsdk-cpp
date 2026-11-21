@@ -159,6 +159,69 @@ KlineStore::load_recent(const std::string& symbol, int64_t duration_ns, int limi
     return result;
 }
 
+KlineStore::LoadResult KlineStore::load_before(const std::string& symbol,
+                                               int64_t            duration_ns,
+                                               int64_t            before_ns,
+                                               int                limit) {
+    LoadResult result;
+    if (!ready_ || limit <= 0 || before_ns <= 0) {
+        return result;
+    }
+
+    std::lock_guard lock(reader_mutex_);
+    try {
+        SQLite::Statement bars(
+            *reader_,
+            "SELECT datetime_ns, open, high, low, close, volume, open_oi, close_oi "
+            "FROM kline_bars WHERE symbol = ? AND duration_ns = ? AND datetime_ns < ? "
+            "ORDER BY datetime_ns DESC LIMIT ?");
+        bars.bind(1, symbol);
+        bars.bind(2, static_cast<int64_t>(duration_ns));
+        bars.bind(3, before_ns);
+        bars.bind(4, limit + 1); // 多取一根判断是否还有更早数据
+        while (bars.executeStep()) {
+            KlineBar bar;
+            bar.datetime = static_cast<TimeStamp>(bars.getColumn(0).getInt64());
+            bar.open     = bars.getColumn(1).getDouble();
+            bar.high     = bars.getColumn(2).getDouble();
+            bar.low      = bars.getColumn(3).getDouble();
+            bar.close    = bars.getColumn(4).getDouble();
+            bar.volume   = static_cast<uint64_t>(bars.getColumn(5).getInt64());
+            bar.open_oi  = static_cast<uint64_t>(bars.getColumn(6).getInt64());
+            bar.close_oi = static_cast<uint64_t>(bars.getColumn(7).getInt64());
+            result.bars.push_back(bar);
+        }
+        std::reverse(result.bars.begin(), result.bars.end());
+        if (static_cast<int>(result.bars.size()) > limit) {
+            result.has_more = true;
+            // 返回最靠近 before 的 limit 根，去掉额外取到的最老一根。
+            result.bars.erase(result.bars.begin());
+        }
+
+        SQLite::Statement meta(*reader_,
+                               "SELECT last_bar_ns, last_write_ns, bar_count FROM kline_series "
+                               "WHERE symbol = ? AND duration_ns = ?");
+        meta.bind(1, symbol);
+        meta.bind(2, static_cast<int64_t>(duration_ns));
+        if (meta.executeStep()) {
+            result.meta.last_bar_ns   = meta.getColumn(0).getInt64();
+            result.meta.last_write_ns = meta.getColumn(1).getInt64();
+            result.meta.bar_count     = static_cast<uint64_t>(meta.getColumn(2).getInt64());
+        } else if (!result.bars.empty()) {
+            result.meta.last_bar_ns = static_cast<int64_t>(result.bars.back().datetime);
+            result.meta.bar_count   = result.bars.size();
+        }
+    } catch (const std::exception& e) {
+        {
+            std::lock_guard lock(queue_mutex_);
+            last_error_ = e.what();
+        }
+        SPDLOG_WARN("[KlineStore] load_before {}:{} failed: {}", symbol, duration_ns, e.what());
+        result = {};
+    }
+    return result;
+}
+
 void KlineStore::put_bars(const std::string&           symbol,
                           int64_t                      duration_ns,
                           const std::vector<KlineBar>& bars) {

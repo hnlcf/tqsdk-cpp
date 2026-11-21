@@ -75,6 +75,39 @@ RemoteMdGateway::subscribe_kline(const std::string& symbol, int64_t duration_ns,
     klines_[std::make_pair(symbol, duration_ns)] = view_width;
 }
 
+asio::awaitable<KlineHistoryResult> RemoteMdGateway::fetch_kline_history(const std::string& symbol,
+                                                                         int64_t duration_ns,
+                                                                         int64_t before_ns,
+                                                                         int     limit) {
+    ipc::ServiceRequest request;
+    request.service = "md_history";
+    request.method  = "fetch";
+    request.params  = nlohmann::json{
+        {"symbol", symbol},
+        {"duration_ns", duration_ns},
+        {"before_ns", before_ns},
+        {"limit", limit},
+    };
+    auto response = co_await client_.request_service(request, std::chrono::seconds(15));
+    if (!response) {
+        co_return std::unexpected(
+            fmt::format("kline history IPC failed: {}", response.error().detail));
+    }
+    if (!response->ok) {
+        co_return std::unexpected(response->error.empty() ? "kline history rejected"
+                                                          : response->error);
+    }
+    try {
+        KlineHistoryPage page;
+        page.bars     = response->result.value("bars", std::vector<KlineBar>{});
+        page.has_more = response->result.value("has_more", false);
+        page.source   = response->result.value("source", std::string("tq"));
+        co_return page;
+    } catch (const std::exception& e) {
+        co_return std::unexpected(fmt::format("bad kline history response: {}", e.what()));
+    }
+}
+
 asio::awaitable<void> RemoteMdGateway::resync() {
     if (symbols_.empty() && klines_.empty()) {
         co_return;

@@ -24,6 +24,7 @@ interface Props {
   onAdd: (symbol: string) => void;
   onRemove: (symbol: string) => void;
   onMove: (symbol: string, direction: -1 | 1) => void;
+  onReorder: (source: string, target: string) => void;
   onSearch: (query: string) => Promise<InstrumentSuggestion[]>;
 }
 
@@ -36,6 +37,8 @@ export default function WatchlistPanel(props: Props) {
   const [groupName, setGroupName] = createSignal("");
   const [renaming, setRenaming] = createSignal(false);
   const [renameValue, setRenameValue] = createSignal("");
+  const [dragging, setDragging] = createSignal("");
+  const [dragOver, setDragOver] = createSignal("");
   let searchTimer: number | undefined;
 
   const activeGroup = () => props.groups.find((group) => group.id === props.activeId);
@@ -211,8 +214,34 @@ export default function WatchlistPanel(props: Props) {
             const change = () => quoteChange(quote());
             return (
               <div
-                class={`watch-row ${props.selected === symbol ? "active" : ""}`}
+                class={`watch-row ${props.selected === symbol ? "active" : ""} ${
+                  dragging() === symbol ? "dragging" : ""
+                } ${dragOver() === symbol ? "drag-over" : ""}`}
+                draggable={true}
                 onClick={() => props.onSelect(symbol)}
+                onDragStart={(event) => {
+                  setDragging(symbol);
+                  event.dataTransfer?.setData("text/plain", symbol);
+                  if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+                }}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  if (dragging() && dragging() !== symbol) setDragOver(symbol);
+                }}
+                onDragLeave={() => {
+                  if (dragOver() === symbol) setDragOver("");
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  const source = event.dataTransfer?.getData("text/plain") || dragging();
+                  if (source) props.onReorder(source, symbol);
+                  setDragging("");
+                  setDragOver("");
+                }}
+                onDragEnd={() => {
+                  setDragging("");
+                  setDragOver("");
+                }}
               >
                 <span class="watch-main">
                   <strong>{symbol}</strong>

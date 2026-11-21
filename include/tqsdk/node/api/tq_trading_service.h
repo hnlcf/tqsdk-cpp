@@ -21,8 +21,8 @@ public:
     TqTradingService(const TqTradingService&)            = delete;
     TqTradingService& operator=(const TqTradingService&) = delete;
 
-    asio::awaitable<Order*> insert_order(const InsertOrderReq&  req,
-                                         std::optional<OrderId> order_id = std::nullopt);
+    asio::awaitable<Order*>     insert_order(const InsertOrderReq&  req,
+                                             std::optional<OrderId> order_id = std::nullopt);
     asio::awaitable<CommandAck> cancel_order(const CancelOrderReq& req);
     PreInsertCheck              pre_insert_order(const InsertOrderReq& req) const;
     asio::awaitable<BatchTradingResult> cancel_all_orders();

@@ -26,11 +26,11 @@ public:
     /// Called outside the manager lock after an account is removed/closed.
     /// HttpServer uses this to stop the account's lazily-created WS hub before
     /// the TqApi is closed. Set an empty function to clear.
-    void                   set_account_removed_handler(AccountRemovedHandler handler);
+    void                            set_account_removed_handler(AccountRemovedHandler handler);
     std::shared_ptr<TqApi>          find_account(const AccountId& account_id) const;
     std::shared_ptr<AccountContext> find_context(const AccountId& account_id) const;
-    std::vector<AccountId> account_ids() const;
-    std::string            default_account_id() const;
+    std::vector<AccountId>          account_ids() const;
+    std::string                     default_account_id() const;
 
     asio::awaitable<Order*> insert_order(const AccountId& account_id, const InsertOrderReq& req);
     asio::awaitable<CommandAck> cancel_order(const AccountId&      account_id,
@@ -51,11 +51,11 @@ public:
     nlohmann::json portfolio() const;
 
 private:
-    mutable std::mutex                                    mutex_;
+    mutable std::mutex                                             mutex_;
     std::unordered_map<AccountId, std::shared_ptr<AccountContext>> accounts_;
     std::vector<std::shared_ptr<AccountContext>>                   retired_contexts_;
-    AccountRemovedHandler                                 account_removed_handler_;
-    std::string                                           default_account_id_;
+    AccountRemovedHandler                                          account_removed_handler_;
+    std::string                                                    default_account_id_;
 };
 
 } // namespace tqsdk

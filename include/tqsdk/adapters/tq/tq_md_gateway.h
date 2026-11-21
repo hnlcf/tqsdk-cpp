@@ -50,6 +50,13 @@ public:
     asio::awaitable<void>
     subscribe_kline(const std::string& symbol, int64_t duration_ns, int view_width) override;
 
+    /// 使用独立的短期 TQ 连接按 focus_datetime 拉取早于 before_ns 的历史页。
+    /// 独立连接保证不会移动 live chart 的视窗，也不会把历史帧混入实时流。
+    asio::awaitable<KlineHistoryResult> fetch_kline_history(const std::string& symbol,
+                                                            int64_t            duration_ns,
+                                                            int64_t            before_ns,
+                                                            int                limit) override;
+
     asio::awaitable<void>
     release(const std::vector<std::string>&                     symbols,
             const std::vector<std::pair<std::string, int64_t>>& klines) override;
@@ -113,6 +120,7 @@ private:
     std::string host_;
     std::string port_;
     std::string path_;
+    std::string ca_file_;
 
     // 生成符合服务器要求的 chart_id（32 位小写十六进制，无特殊字符）。
     // 对齐官方 TqSdk：_generate_uuid() -> f"{getrandbits(128):032x}"。
@@ -143,6 +151,9 @@ private:
 
     // 串行化所有 ws 写操作（Beast 不允许并发 async_write）。
     AsyncMutex write_mutex_;
+
+    // 历史查询走独立短连接；串行化以避免瞬间建立过多 TQ 连接。
+    AsyncMutex history_mutex_;
 
     // 订阅引用计数：symbol -> 需要它的连接数；chart_id -> 需要它的连接数。
     // 仅当某 symbol/chart ref 归零时才从 pending_* 移除（本地"退订"）。

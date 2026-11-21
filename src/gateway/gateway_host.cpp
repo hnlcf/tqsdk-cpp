@@ -1,6 +1,7 @@
 #include "tqsdk/gateway/gateway_host.h"
 
 #include "tqsdk/gateway/auth/tq_auth.h"
+#include "tqsdk/gateway/kline_history_service.h"
 #include "tqsdk/gateway/metrics_service.h"
 #include "tqsdk/gateway/tq_auth_service.h"
 
@@ -16,6 +17,7 @@ GatewayHost::GatewayHost(std::unique_ptr<MarketDataGateway> md,
     // 不需要猜测 gw 是否配置了认证。
     services_.add(std::make_unique<TqAuthService>(std::move(auth), ex));
     services_.add(std::make_unique<MetricsService>(md_.get(), td_.get()));
+    services_.add(std::make_unique<KlineHistoryService>(md_.get()));
 }
 
 GatewayHost::~GatewayHost() {

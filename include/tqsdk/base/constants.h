@@ -9,9 +9,10 @@
 namespace tqsdk::constants {
 
 // ---- 数据窗口/历史 ----
-inline constexpr int         kDefaultTickCapacity     = 200;
-inline constexpr int         kDefaultKlineViewWidth   = 200;
-inline constexpr int         kDefaultKlineMaxBars     = 2'000;
+inline constexpr int kDefaultTickCapacity   = 200;
+inline constexpr int kDefaultKlineViewWidth = 200;
+/// 本地缓存需要覆盖多页拖动历史；2k 会在加载几页后把最老一页裁掉。
+inline constexpr int         kDefaultKlineMaxBars     = 50'000;
 inline constexpr int         kDefaultKlineFlushMs     = 250;
 inline constexpr std::size_t kDefaultKlinePendingBars = 50'000;
 inline constexpr int         kDefaultKlineFreshSec    = 900;
@@ -22,12 +23,12 @@ inline constexpr int         kDefaultTickFlushMs      = 250;
 inline constexpr std::size_t kDefaultTickPending      = 50'000;
 
 // ---- HTTP / WebSocket ----
-inline constexpr std::size_t kDefaultWsMaxClients   = 256;
-inline constexpr std::size_t kDefaultWsMaxQueue     = 1'024;
-inline constexpr std::size_t kDefaultWsMaxQueueBytes = 16u * 1024u * 1024u;
+inline constexpr std::size_t kDefaultWsMaxClients     = 256;
+inline constexpr std::size_t kDefaultWsMaxQueue       = 1'024;
+inline constexpr std::size_t kDefaultWsMaxQueueBytes  = 16u * 1024u * 1024u;
 inline constexpr std::size_t kDefaultWsSlowCloseAfter = 2'048;
-inline constexpr std::size_t kMaxHttpBodyBytes      = 1u << 20; // 1 MiB
-inline constexpr int         kDefaultWsHeartbeatSec = 30;
+inline constexpr std::size_t kMaxHttpBodyBytes        = 1u << 20; // 1 MiB
+inline constexpr int         kDefaultWsHeartbeatSec   = 30;
 
 // ---- live 默认端点（脚本/配置文档共用；C++ 服务不强制） ----
 inline constexpr std::uint16_t    kDefaultGwPort          = 14'330;

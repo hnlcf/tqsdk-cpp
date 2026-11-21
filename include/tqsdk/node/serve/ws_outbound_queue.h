@@ -1,7 +1,7 @@
 #pragma once
 
-#include <atomic>
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -28,18 +28,18 @@ public:
     };
 
     struct Snapshot {
-        uint64_t dropped       = 0;
-        uint64_t enqueued      = 0;
-        uint64_t dequeued      = 0;
-        uint64_t peak_messages = 0;
-        uint64_t peak_bytes    = 0;
-        uint64_t slow_closes   = 0;
+        uint64_t dropped         = 0;
+        uint64_t enqueued        = 0;
+        uint64_t dequeued        = 0;
+        uint64_t peak_messages   = 0;
+        uint64_t peak_bytes      = 0;
+        uint64_t slow_closes     = 0;
         uint64_t queued_messages = 0;
         uint64_t queued_bytes    = 0;
     };
 
     enum class Priority : uint8_t {
-        Market = 0,  ///< quote/kline diff: droppable
+        Market  = 0, ///< quote/kline diff: droppable
         Trading = 1, ///< account/order/trade/position diff: prefer over market
         Control = 2, ///< welcome/subscribed/ack/error/snapshot: never silently dropped
     };
@@ -49,9 +49,7 @@ public:
         CloseSlowConsumer,
     };
 
-    WsOutboundQueue(std::size_t max_messages,
-                    std::size_t max_bytes,
-                    std::size_t slow_close_after)
+    WsOutboundQueue(std::size_t max_messages, std::size_t max_bytes, std::size_t slow_close_after)
         : max_messages_(max_messages == 0 ? 1 : max_messages),
           max_bytes_(max_bytes),
           slow_close_after_(slow_close_after) {}
@@ -73,9 +71,8 @@ public:
             return close_if_slow();
         }
 
-        while (!queue_.empty() &&
-               (queue_.size() >= max_messages_ ||
-                (max_bytes_ != 0 && bytes_ + incoming > max_bytes_))) {
+        while (!queue_.empty() && (queue_.size() >= max_messages_ ||
+                                   (max_bytes_ != 0 && bytes_ + incoming > max_bytes_))) {
             if (!drop_one_low_priority()) {
                 // Only control frames remain. Do not silently lose them.
                 stats_.slow_closes.fetch_add(1, std::memory_order_relaxed);
@@ -151,9 +148,7 @@ private:
         return PushResult::CloseSlowConsumer;
     }
 
-    void note_drop() noexcept {
-        stats_.dropped.fetch_add(1, std::memory_order_relaxed);
-    }
+    void note_drop() noexcept { stats_.dropped.fetch_add(1, std::memory_order_relaxed); }
 
     void pop_front_locked() noexcept {
         if (queue_.empty()) {
@@ -192,31 +187,25 @@ private:
         auto peak = stats_.peak_messages.load(std::memory_order_relaxed);
         while (queue_.size() > peak &&
                !stats_.peak_messages.compare_exchange_weak(
-                   peak,
-                   queue_.size(),
-                   std::memory_order_relaxed,
-                   std::memory_order_relaxed)) {
+                   peak, queue_.size(), std::memory_order_relaxed, std::memory_order_relaxed)) {
         }
         auto peak_bytes = stats_.peak_bytes.load(std::memory_order_relaxed);
         while (bytes_ > peak_bytes &&
                !stats_.peak_bytes.compare_exchange_weak(
-                   peak_bytes,
-                   bytes_,
-                   std::memory_order_relaxed,
-                   std::memory_order_relaxed)) {
+                   peak_bytes, bytes_, std::memory_order_relaxed, std::memory_order_relaxed)) {
         }
     }
 
-    std::size_t               max_messages_;
-    std::size_t               max_bytes_;
-    std::size_t               slow_close_after_;
+    std::size_t max_messages_;
+    std::size_t max_bytes_;
+    std::size_t slow_close_after_;
     struct Entry {
         std::string bytes;
         Priority    priority = Priority::Market;
     };
-    std::deque<Entry>         queue_;
-    std::size_t               bytes_ = 0;
-    Stats                     stats_;
+    std::deque<Entry> queue_;
+    std::size_t       bytes_ = 0;
+    Stats             stats_;
 };
 
 } // namespace tqsdk::serve

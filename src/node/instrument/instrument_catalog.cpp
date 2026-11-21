@@ -5,9 +5,9 @@
 #include "tqsdk/base/util/http_download.h"
 #include "tqsdk/base/util/json_value.h"
 
+#include <unistd.h>
 #include <fstream>
 #include <thread>
-#include <unistd.h>
 
 namespace tqsdk {
 
@@ -78,15 +78,14 @@ nlohmann::json InstrumentCatalog::to_json(const Instrument& i) {
         {"open_interest", i.open_interest},
         {"volume_multiple", i.volume_multiple},
         {"price_tick", i.price_tick},
-        {"margin", std::isfinite(i.margin) ? nlohmann::json(i.margin)
-                                            : nlohmann::json(nullptr)},
-        {"commission", std::isfinite(i.commission) ? nlohmann::json(i.commission)
-                                                    : nlohmann::json(nullptr)},
-        {"margin_rate", std::isfinite(i.margin_rate) ? nlohmann::json(i.margin_rate)
-                                                      : nlohmann::json(nullptr)},
-        {"commission_rate", std::isfinite(i.commission_rate)
-                                 ? nlohmann::json(i.commission_rate)
-                                 : nlohmann::json(nullptr)},
+        {"margin", std::isfinite(i.margin) ? nlohmann::json(i.margin) : nlohmann::json(nullptr)},
+        {"commission",
+         std::isfinite(i.commission) ? nlohmann::json(i.commission) : nlohmann::json(nullptr)},
+        {"margin_rate",
+         std::isfinite(i.margin_rate) ? nlohmann::json(i.margin_rate) : nlohmann::json(nullptr)},
+        {"commission_rate",
+         std::isfinite(i.commission_rate) ? nlohmann::json(i.commission_rate)
+                                          : nlohmann::json(nullptr)},
         {"price_decs", i.price_decs},
         {"delivery_year", i.delivery_year},
         {"delivery_month", i.delivery_month},
@@ -235,8 +234,7 @@ bool InstrumentCatalog::download_to_file() {
     }
 
     util::HttpHeaders headers;
-    std::string       user_agent =
-        fmt::format("{} instrument-catalog", constants::kDefaultNodeUserAgent);
+    std::string user_agent = fmt::format("{} instrument-catalog", constants::kDefaultNodeUserAgent);
     if (auth_) {
         user_agent               = auth_->user_agent();
         const auto authorization = auth_->authorization_header();
@@ -253,10 +251,7 @@ bool InstrumentCatalog::download_to_file() {
             std::this_thread::sleep_for(cfg_.retry_backoff);
         }
         try {
-            SPDLOG_INFO("[Catalog] downloading {} (attempt {}/{})",
-                        cfg_.url,
-                        attempt,
-                        attempts);
+            SPDLOG_INFO("[Catalog] downloading {} (attempt {}/{})", cfg_.url, attempt, attempts);
             auto body_result =
                 util::http_get(cfg_.url, user_agent, std::chrono::seconds(120), headers);
             if (!body_result) {
@@ -270,9 +265,8 @@ bool InstrumentCatalog::download_to_file() {
 
             auto body = std::move(*body_result);
             if (body.empty()) {
-                SPDLOG_WARN("[Catalog] download attempt {}/{} returned empty body",
-                            attempt,
-                            attempts);
+                SPDLOG_WARN(
+                    "[Catalog] download attempt {}/{} returned empty body", attempt, attempts);
                 continue;
             }
 
@@ -354,15 +348,11 @@ bool InstrumentCatalog::download_to_file() {
                         attempts);
             return true;
         } catch (const std::exception& e) {
-            SPDLOG_WARN("[Catalog] download attempt {}/{} failed: {}",
-                        attempt,
-                        attempts,
-                        e.what());
+            SPDLOG_WARN("[Catalog] download attempt {}/{} failed: {}", attempt, attempts, e.what());
         }
     }
 
-    SPDLOG_WARN("[Catalog] all {} download attempt(s) failed; keeping last-good catalog",
-                attempts);
+    SPDLOG_WARN("[Catalog] all {} download attempt(s) failed; keeping last-good catalog", attempts);
     return false;
 }
 

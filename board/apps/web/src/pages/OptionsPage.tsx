@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import KLineChart from "../chart/KLineChart";
+import PayoffChart, { type PayoffLeg } from "../components/PayoffChart";
 import {
   createMarketStream,
   getKline,
@@ -14,11 +15,13 @@ import {
   type OptionAnalyticsRow,
   type OptionChain,
   type OptionChainItem,
+  type OptionGreeks,
   type OptionProduct,
   type OptionSurface,
   type Quote,
 } from "../api/client";
 import type { Bar } from "../data/mock";
+import { readOptionFocus, saveOptionFocus } from "../lib/storage";
 import { virtualWindow } from "../lib/virtual";
 
 interface Props {
@@ -26,6 +29,56 @@ interface Props {
   density?: "standard" | "compact";
 }
 
+const KLINE_PERIODS = [
+  { id: "1m", label: "1m", duration: 60_000_000_000 },
+  { id: "5m", label: "5m", duration: 300_000_000_000 },
+  { id: "15m", label: "15m", duration: 900_000_000_000 },
+  { id: "30m", label: "30m", duration: 1_800_000_000_000 },
+  { id: "1h", label: "1h", duration: 3_600_000_000_000 },
+  { id: "1d", label: "1d", duration: 86_400_000_000_000 },
+] as const;
+
+/// 每一翼从“行权价”向外排列的列顺序。调用侧 call 翼在 DOM 中反转，
+/// 保证视觉上始终由内向外：选 / 最新 / 涨跌 / IV / 成交量 / 持仓量 / Greeks。
+const WING_COLUMNS = [
+  "select",
+  "last",
+  "change",
+  "iv",
+  "volume",
+  "oi",
+  "delta",
+  "gamma",
+  "theta",
+  "vega",
+] as const;
+type WingColumn = (typeof WING_COLUMNS)[number];
+const CALL_COLUMNS = [...WING_COLUMNS].reverse();
+const WING_COLUMN_LABEL: Record<WingColumn, string> = {
+  select: "选",
+  last: "最新",
+  change: "涨跌",
+  iv: "IV",
+  volume: "成交量",
+  oi: "持仓量",
+  delta: "Delta",
+  gamma: "Gamma",
+  theta: "Theta",
+  vega: "Vega",
+};
+const WING_COLUMN_WIDTH: Record<WingColumn, number> = {
+  select: 30,
+  last: 70,
+  change: 66,
+  iv: 56,
+  volume: 72,
+  oi: 72,
+  delta: 60,
+  gamma: 60,
+  theta: 66,
+  vega: 60,
+};
+const WING_TABLE_WIDTH = Object.values(WING_COLUMN_WIDTH).reduce((sum, width) => sum + width, 0);
 
 function toBars(bars: KlineBar[]): Bar[] {
   return bars
@@ -58,22 +111,39 @@ export default function OptionsPage(props: Props) {
   const [analyticsError, setAnalyticsError] = createSignal("");
   const [surface, setSurface] = createSignal<OptionSurface>();
   const [surfaceError, setSurfaceError] = createSignal("");
-  const [view, setView] = createSignal<"chain" | "surface" | "greeks">("chain");
+  const [view, setView] = createSignal<"chain" | "surface">("chain");
   const [model, setModel] = createSignal<"european" | "american">("european");
   const [steps, setSteps] = createSignal(120);
   const [selected, setSelected] = createSignal<OptionChainItem[]>([]);
+  const [focusedOption, setFocusedOption] = createSignal<OptionChainItem>();
+  const [period, setPeriod] = createSignal<(typeof KLINE_PERIODS)[number]["id"]>("1m");
   const [quotes, setQuotes] = createSignal<Record<string, Quote>>({});
   const [optionBars, setOptionBars] = createSignal<Bar[]>([]);
   const [underlyingBars, setUnderlyingBars] = createSignal<Bar[]>([]);
   const [status, setStatus] = createSignal<"loading" | "live" | "mock" | "error">("loading");
   const [loadError, setLoadError] = createSignal("");
   const [optionScroll, setOptionScroll] = createSignal({ top: 0, height: 300 });
+  const [wingRange, setWingRange] = createSignal(0);
+  const [wingShift, setWingShift] = createSignal(0);
+  const [hoverStrike, setHoverStrike] = createSignal<number>();
   let stream: MarketStream | undefined;
+  let optionPanel: HTMLDivElement | undefined;
+  let callWing: HTMLDivElement | undefined;
+  let putWing: HTMLDivElement | undefined;
+  let callHeadViewport: HTMLDivElement | undefined;
+  let putHeadViewport: HTMLDivElement | undefined;
+  let wingObserver: ResizeObserver | undefined;
+  let syncingWings = false;
+  let centeredChainKey = "";
   let chainGeneration = 0;
   let analyticsGeneration = 0;
   let surfaceGeneration = 0;
   let optionKlineGeneration = 0;
   let underlyingKlineGeneration = 0;
+
+  const periodDuration = createMemo(
+    () => KLINE_PERIODS.find((item) => item.id === period())?.duration ?? KLINE_PERIODS[0].duration,
+  );
 
   const exchanges = createMemo(() => [...new Set(products().map((p) => p.exchange))].sort());
   const productsForExchange = createMemo(() =>
@@ -96,13 +166,28 @@ export default function OptionsPage(props: Props) {
       .map((strike) => ({ strike, call: calls.get(strike), put: puts.get(strike) }));
   });
 
+  const atmStrike = createMemo(() => {
+    const fromAnalytics = analytics()?.atm_strike;
+    if (typeof fromAnalytics === "number") return fromAnalytics;
+    const spot = priceOf(chain()?.underlying_quote, chain()?.underlying_contract);
+    if (!spot) return undefined;
+    let best: number | undefined;
+    for (const row of chainRows()) {
+      if (best === undefined || Math.abs(row.strike - spot) < Math.abs(best - spot)) {
+        best = row.strike;
+      }
+    }
+    return best;
+  });
+
   const firstSelected = () => selected()[0];
+  const activeOption = () => focusedOption() ?? firstSelected();
   const quoteOf = (item?: OptionChainItem) => {
     if (!item) return undefined;
     return quotes()[item.instrument_id] ?? item.quote;
   };
 
-  const optionRowHeight = createMemo(() => (props.density === "compact" ? 20 : 24));
+  const optionRowHeight = createMemo(() => (props.density === "compact" ? 32 : 36));
   const optionWindow = createMemo(() =>
     virtualWindow(
       chainRows().length,
@@ -130,6 +215,44 @@ export default function OptionsPage(props: Props) {
     );
     return row?.implied_volatility ?? analytics()?.vol;
   });
+
+  const payoffSpot = createMemo(
+    () => priceOf(chain()?.underlying_quote, chain()?.underlying_contract) || 0,
+  );
+  const payoffLegs = createMemo<PayoffLeg[]>(() =>
+    selected().map((item) => {
+      const analyticsRow = analyticsBySymbol().get(item.instrument_id);
+      return {
+        id: item.instrument_id,
+        instrumentId: item.instrument_id,
+        optionClass: item.option_class === "PUT" ? "PUT" : "CALL",
+        strike: item.strike_price,
+        premium: priceOf(quoteOf(item), item),
+        multiplier: item.volume_multiple || 1,
+        iv: analyticsRow?.implied_volatility ?? atmIv() ?? 0.2,
+      };
+    }),
+  );
+  const payoffDefaultIv = createMemo(() => {
+    const values = payoffLegs()
+      .map((leg) => leg.iv)
+      .filter((value) => Number.isFinite(value) && value > 0);
+    if (values.length === 0) return atmIv() ?? 0.2;
+    return values.reduce((sum, value) => sum + value, 0) / values.length;
+  });
+  const payoffDays = createMemo(() => {
+    const expiry = chain()?.expire_datetime;
+    if (!expiry) return 30;
+    const days = (expiry * 1000 - Date.now()) / 86_400_000;
+    return Number.isFinite(days) ? Math.max(0, days) : 30;
+  });
+  const payoffKey = createMemo(
+    () =>
+      `${chain()?.underlying ?? underlying()}|${chain()?.expire_datetime ?? 0}|${selected()
+        .map((item) => item.instrument_id)
+        .sort()
+        .join(",")}`,
+  );
 
   const surfaceRows = createMemo(() =>
     (surface()?.expiries ?? [])
@@ -176,6 +299,29 @@ export default function OptionsPage(props: Props) {
 
   onCleanup(() => stream?.close());
 
+  onMount(() => {
+    const scheduleMeasure = () => window.requestAnimationFrame(() => measureWings());
+    window.addEventListener("resize", scheduleMeasure);
+    if (typeof ResizeObserver !== "undefined" && optionPanel) {
+      wingObserver = new ResizeObserver(scheduleMeasure);
+      if (callWing) wingObserver.observe(callWing);
+      if (putWing) wingObserver.observe(putWing);
+    }
+    scheduleMeasure();
+    void document.fonts?.ready.then(scheduleMeasure);
+    onCleanup(() => {
+      window.removeEventListener("resize", scheduleMeasure);
+      wingObserver?.disconnect();
+    });
+  });
+
+  createEffect(() => {
+    // 行数变化会改变 scrollHeight，重新测量两翼的可展开宽度。
+    chainRows().length;
+    view();
+    window.requestAnimationFrame(() => measureWings());
+  });
+
   createEffect(() => {
     const target = underlying();
     if (!target) return;
@@ -198,36 +344,74 @@ export default function OptionsPage(props: Props) {
   });
 
   createEffect(() => {
-    const selectedOption = firstSelected();
+    const selectedOption = activeOption();
+    const duration = periodDuration();
     if (!selectedOption) {
       setOptionBars([]);
       return;
     }
-    void loadOptionKline(selectedOption.instrument_id);
+    void loadOptionKline(selectedOption.instrument_id, duration);
   });
 
   createEffect(() => {
     const target = chain()?.underlying;
+    const duration = periodDuration();
     if (!target) {
       setUnderlyingBars([]);
       return;
     }
-    void loadUnderlyingKline(target);
+    void loadUnderlyingKline(target, duration);
   });
 
   createEffect(() => {
     if (!stream || !chain()) return;
+    const duration = periodDuration();
+    const focused = activeOption();
     const symbols = [
       chain()!.underlying,
       ...chain()!.calls.map((item) => item.instrument_id),
       ...chain()!.puts.map((item) => item.instrument_id),
     ];
     stream.subscribe(symbols, [
-      { symbol: chain()!.underlying, duration_ns: 60_000_000_000 },
-      ...(firstSelected()
-        ? [{ symbol: firstSelected()!.instrument_id, duration_ns: 60_000_000_000 }]
-        : []),
+      { symbol: chain()!.underlying, duration_ns: duration },
+      ...(focused ? [{ symbol: focused.instrument_id, duration_ns: duration }] : []),
     ]);
+  });
+
+  createEffect(() => {
+    const rows = chainRows();
+    const atm = atmStrike();
+    const currentView = view();
+    const height = optionRowHeight();
+    if (currentView !== "chain" || rows.length === 0 || atm === undefined) return;
+    const key = `${underlying()}|${rows.length}|${atm}|${height}`;
+    if (key === centeredChainKey) return;
+    window.requestAnimationFrame(() => {
+      const panel = optionPanel;
+      if (!panel || panel.clientHeight === 0) return;
+      const index = rows.findIndex((row) => row.strike === atm);
+      if (index < 0) return;
+      const estimated = Math.max(0, index * height - panel.clientHeight / 2);
+      panel.scrollTop = estimated;
+      setOptionScroll({ top: estimated, height: panel.clientHeight });
+      window.requestAnimationFrame(() => {
+        const row = callWing?.querySelector(".option-atm-row") as HTMLElement | null;
+        if (!row) {
+          centeredChainKey = key;
+          return;
+        }
+        const panelRect = panel.getBoundingClientRect();
+        const rowRect = row.getBoundingClientRect();
+        const top = Math.max(
+          0,
+          panel.scrollTop + rowRect.top - panelRect.top - panel.clientHeight / 2 +
+            rowRect.height / 2,
+        );
+        panel.scrollTop = top;
+        setOptionScroll({ top, height: panel.clientHeight });
+        centeredChainKey = key;
+      });
+    });
   });
 
   async function loadChain(target: string) {
@@ -238,6 +422,24 @@ export default function OptionsPage(props: Props) {
       if (generation !== chainGeneration) return;
       setChain(response);
       setSelected([]);
+      centeredChainKey = "";
+      const scope = response.underlying || target;
+      const remembered = readOptionFocus(scope);
+      const restored = remembered
+        ? [...response.calls, ...response.puts].find(
+            (item) => item.instrument_id === remembered,
+          )
+        : undefined;
+      const spot = priceOf(response.underlying_quote, response.underlying_contract);
+      let initialFocus = response.calls[0] ?? response.puts[0];
+      if (spot > 0) {
+        for (const item of response.calls) {
+          if (!initialFocus || Math.abs(item.strike_price - spot) < Math.abs(initialFocus.strike_price - spot)) {
+            initialFocus = item;
+          }
+        }
+      }
+      setFocusedOption(restored ?? initialFocus);
       const seed: Record<string, Quote> = { [target]: response.underlying_quote };
       for (const item of [...response.calls, ...response.puts]) {
         seed[item.instrument_id] = item.quote;
@@ -267,7 +469,7 @@ export default function OptionsPage(props: Props) {
         rate: 0.02,
         dividend: 0,
         vol: 0.2,
-        window: 6,
+        window: 20,
         model: currentModel,
         steps: currentSteps,
       });
@@ -309,10 +511,10 @@ export default function OptionsPage(props: Props) {
     }
   }
 
-  async function loadOptionKline(optionSymbol: string) {
+  async function loadOptionKline(optionSymbol: string, durationNs: number) {
     const generation = ++optionKlineGeneration;
     try {
-      const response = await getKline(optionSymbol, 60_000_000_000);
+      const response = await getKline(optionSymbol, durationNs);
       if (generation !== optionKlineGeneration) return;
       setOptionBars(toBars(response.bars));
     } catch {
@@ -320,10 +522,10 @@ export default function OptionsPage(props: Props) {
     }
   }
 
-  async function loadUnderlyingKline(underlyingSymbol: string) {
+  async function loadUnderlyingKline(underlyingSymbol: string, durationNs: number) {
     const generation = ++underlyingKlineGeneration;
     try {
-      const response = await getKline(underlyingSymbol, 60_000_000_000);
+      const response = await getKline(underlyingSymbol, durationNs);
       if (generation !== underlyingKlineGeneration) return;
       setUnderlyingBars(toBars(response.bars));
     } catch {
@@ -357,47 +559,199 @@ export default function OptionsPage(props: Props) {
     });
   }
 
+  function focusOption(item?: OptionChainItem) {
+    if (!item) return;
+    setFocusedOption(item);
+    saveOptionFocus(chain()?.underlying ?? underlying(), item.instrument_id);
+  }
+
+  function isFocused(item?: OptionChainItem) {
+    return !!item && focusedOption()?.instrument_id === item.instrument_id;
+  }
+
   function isSelected(item?: OptionChainItem) {
     return !!item && selected().some((entry) => entry.instrument_id === item.instrument_id);
   }
 
-  const payoffPath = createMemo(() => {
-    const items = selected();
-    const base =
-      priceOf(chain()?.underlying_quote, chain()?.underlying_contract) ||
-      priceOf(quoteOf(firstSelected()), firstSelected());
-    if (items.length === 0 || !base) return "";
-    const strikes = items.map((item) => item.strike_price).filter((value) => value > 0);
-    const low = Math.min(base, ...strikes) * 0.82;
-    const high = Math.max(base, ...strikes) * 1.18;
-    if (high <= low) return "";
-    const points: Array<[number, number]> = [];
-    for (let i = 0; i <= 100; i++) {
-      const spot = low + ((high - low) * i) / 100;
-      let profit = 0;
-      for (const item of items) {
-        const premium = priceOf(quoteOf(item), item);
-        const intrinsic =
-          item.option_class === "CALL"
-            ? Math.max(spot - item.strike_price, 0)
-            : Math.max(item.strike_price - spot, 0);
-        profit += (intrinsic - premium) * (item.volume_multiple || 1);
-      }
-      points.push([spot, profit]);
+  function greekValue(item: OptionChainItem | undefined, key: keyof OptionGreeks): string {
+    const value = analyticsBySymbol().get(item?.instrument_id ?? "")?.greeks[key];
+    if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+    return value.toFixed(key === "gamma" ? 3 : 2);
+  }
+
+  function selectionCell(item: OptionChainItem | undefined, side: "call" | "put") {
+    return (
+      <td data-side={side} class="option-select-cell">
+        <input
+          type="checkbox"
+          aria-label={`选择 ${item?.instrument_id ?? "期权"}`}
+          checked={isSelected(item)}
+          disabled={!item}
+          onChange={() => item && toggleOption(item)}
+        />
+      </td>
+    );
+  }
+
+  function lastPriceText(item?: OptionChainItem) {
+    if (!item) return "—";
+    const value = priceOf(quoteOf(item), item);
+    return Number.isFinite(value) && value > 0 ? value.toFixed(2) : "—";
+  }
+
+  function wingColumnCell(item: OptionChainItem | undefined, side: "call" | "put", column: WingColumn) {
+    if (column === "select") return selectionCell(item, side);
+    const heat = heatStyle(item);
+    if (column === "last") {
+      return (
+        <td
+          data-side={side}
+          class={`mono option-last-cell ${side === "call" ? "positive" : "negative"}`}
+          style={heat}
+        >
+          {lastPriceText(item)}
+        </td>
+      );
     }
-    const yValues = points.map(([, y]) => y);
-    const yMin = Math.min(0, ...yValues);
-    const yMax = Math.max(0, ...yValues);
-    const ySpan = yMax - yMin || 1;
-    const path = points
-      .map(([x, y], index) => {
-        const px = ((x - low) / (high - low)) * 620 + 10;
-        const py = 160 - ((y - yMin) / ySpan) * 135;
-        return `${index === 0 ? "M" : "L"} ${px.toFixed(2)} ${py.toFixed(2)}`;
-      })
+    if (column === "change") {
+      return (
+        <td
+          data-side={side}
+          class={quoteChange(item) >= 0 ? "positive" : "negative"}
+          style={heat}
+        >
+          {formatChange(item)}
+        </td>
+      );
+    }
+    if (column === "iv") {
+      return (
+        <td data-side={side} class="mono" style={heat}>
+          {ivOf(item)}
+        </td>
+      );
+    }
+    if (column === "volume") {
+      return (
+        <td data-side={side} class="mono" style={heat}>
+          {volumeOf(item)}
+        </td>
+      );
+    }
+    if (column === "oi") {
+      return (
+        <td data-side={side} class="mono" style={heat}>
+          {openInterestOf(item)}
+        </td>
+      );
+    }
+    return (
+      <td
+        data-side={side}
+        data-greek={column}
+        class="mono greek-cell"
+        title={WING_COLUMN_LABEL[column]}
+        style={heat}
+      >
+        {greekValue(item, column as keyof OptionGreeks)}
+      </td>
+    );
+  }
+
+  function wingHeaderCells(columns: readonly WingColumn[]) {
+    return (
+      <For each={columns}>
+        {(column) => (
+          <th class={`option-wing-col col-${column}`} title={WING_COLUMN_LABEL[column]}>
+            {WING_COLUMN_LABEL[column]}
+          </th>
+        )}
+      </For>
+    );
+  }
+
+  function wingColGroup(columns: readonly WingColumn[]) {
+    return (
+      <colgroup>
+        <For each={columns}>
+          {(column) => <col style={{ width: `${WING_COLUMN_WIDTH[column]}px` }} />}
+        </For>
+      </colgroup>
+    );
+  }
+
+  function optionRowClass(row: { strike: number; call?: OptionChainItem; put?: OptionChainItem }) {
+    return [
+      row.strike === atmStrike() ? "option-atm-row" : "",
+      isFocused(row.call) || isFocused(row.put) ? "option-focused-row" : "",
+      hoverStrike() === row.strike ? "option-hover-row" : "",
+    ]
+      .filter(Boolean)
       .join(" ");
-    return path;
-  });
+  }
+
+  function measureWings() {
+    const call = callWing;
+    const put = putWing;
+    if (!call || !put) return;
+    const max = Math.max(
+      0,
+      call.scrollWidth - call.clientWidth,
+      put.scrollWidth - put.clientWidth,
+    );
+    setWingRange(max);
+    const shift = Math.min(wingShift(), max);
+    setWingShift(shift);
+    syncingWings = true;
+    call.scrollLeft = max - shift;
+    put.scrollLeft = shift;
+    if (callHeadViewport) callHeadViewport.scrollLeft = max - shift;
+    if (putHeadViewport) putHeadViewport.scrollLeft = shift;
+    window.requestAnimationFrame(() => {
+      syncingWings = false;
+    });
+  }
+
+  function applyWingShift(value: number) {
+    const max = wingRange();
+    const shift = Math.max(0, Math.min(max, Math.round(value)));
+    if (callWing) callWing.scrollLeft = max - shift;
+    if (putWing) putWing.scrollLeft = shift;
+    if (callHeadViewport) callHeadViewport.scrollLeft = max - shift;
+    if (putHeadViewport) putHeadViewport.scrollLeft = shift;
+    setWingShift(shift);
+    syncingWings = true;
+    window.requestAnimationFrame(() => {
+      syncingWings = false;
+    });
+  }
+
+  function onWingScroll(side: "call" | "put", event: Event & { currentTarget: HTMLDivElement }) {
+    if (syncingWings) return;
+    const shift =
+      side === "call"
+        ? wingRange() - event.currentTarget.scrollLeft
+        : event.currentTarget.scrollLeft;
+    applyWingShift(shift);
+  }
+
+  function onWingWheel(event: WheelEvent) {
+    const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY) || event.shiftKey;
+    if (horizontal) {
+      event.preventDefault();
+      const delta = event.deltaX !== 0 ? event.deltaX : event.deltaY;
+      applyWingShift(wingShift() + delta);
+      return;
+    }
+    if (optionPanel) {
+      event.preventDefault();
+      optionPanel.scrollTop += event.deltaY;
+      setOptionScroll({
+        top: optionPanel.scrollTop,
+        height: optionPanel.clientHeight || 300,
+      });
+    }
+  }
 
   return (
     <section class="page-view">
@@ -452,13 +806,6 @@ export default function OptionsPage(props: Props) {
           >
             波动率曲面
           </button>
-          <button
-            type="button"
-            class={view() === "greeks" ? "active" : ""}
-            onClick={() => setView("greeks")}
-          >
-            希腊字母
-          </button>
         </div>
         <div class="option-model">
           <label>
@@ -489,77 +836,237 @@ export default function OptionsPage(props: Props) {
         </div>
         <div class="option-summary">
           <span>认沽/认购 <strong>{chain() ? ((chain()!.calls.length / Math.max(1, chain()!.puts.length)) * 100).toFixed(0) : "—"}%</strong></span>
-          <span>平值行权价 <strong>{analytics()?.atm_strike ?? "—"}</strong></span>
+          <span>平值行权价 <strong>{atmStrike() ?? "—"}</strong></span>
           <span>平值隐波 <strong>{atmIv() !== undefined ? `${(atmIv()! * 100).toFixed(1)}%` : "—"}</strong></span>
           <span>总持仓 <strong>{chain() ? (chain()!.calls.length + chain()!.puts.length).toLocaleString("zh-CN") : "—"}</strong></span>
         </div>
-        <span class={`source-badge ${status() === "live" ? "live" : ""}`}>{loadError() || (status() === "live" ? "实时行情" : "等待后端")}</span>
+        <span class={`source-badge ${status() === "live" ? "live" : ""}`}>
+          {loadError() || analyticsError() || (status() === "live" ? "实时行情" : "等待后端")}
+        </span>
       </div>
 
-      <Show when={view() !== "surface"}>
-        <div
-          class="panel data-panel option-panel"
-          onScroll={(event) => {
-            const target = event.currentTarget;
-            setOptionScroll({ top: target.scrollTop, height: target.clientHeight || 300 });
-          }}
-        >
-          <table class="option-table">
-            <thead>
-              <tr class="option-group-head">
-                <th colSpan={6} class="positive">认购 CALLS</th>
-                <th class="strike-head">行权价</th>
-                <th colSpan={6} class="negative">认沽 PUTS</th>
-              </tr>
-              <tr>
-                <th>选</th>
-                <th>最新</th>
-                <th>涨跌</th>
-                <th>成交量</th>
-                <th>持仓</th>
-                <th>IV</th>
-                <th class="strike-head">行权价</th>
-                <th>IV</th>
-                <th>持仓</th>
-                <th>成交量</th>
-                <th>涨跌</th>
-                <th>最新</th>
-                <th>选</th>
-              </tr>
-            </thead>
-            <tbody>
-              <Show when={optionWindow().paddingTop > 0}>
-                <tr class="option-spacer" style={{ height: `${optionWindow().paddingTop}px` }}>
-                  <td colSpan={13} />
-                </tr>
+      <Show when={view() === "chain"}>
+        <div class="option-chain-layout">
+          <div class="panel data-panel option-panel">
+            <div class="option-head">
+              <div class="option-head-wing">
+                <div class="option-head-label positive">认购 CALLS</div>
+                <div class="option-head-viewport" ref={callHeadViewport}>
+                  <table
+                    class="option-head-table option-head-call"
+                    style={{ width: "100%", "min-width": `${WING_TABLE_WIDTH}px` }}
+                  >
+                    {wingColGroup(CALL_COLUMNS)}
+                    <thead>
+                      <tr>{wingHeaderCells(CALL_COLUMNS)}</tr>
+                    </thead>
+                  </table>
+                </div>
+              </div>
+              <div class="option-head-strike">
+                <div class="option-head-label">行权价</div>
+                <div class="option-head-strike-cell">行权价</div>
+              </div>
+              <div class="option-head-wing">
+                <div class="option-head-label negative">认沽 PUTS</div>
+                <div class="option-head-viewport" ref={putHeadViewport}>
+                  <table
+                    class="option-head-table option-head-put"
+                    style={{ width: "100%", "min-width": `${WING_TABLE_WIDTH}px` }}
+                  >
+                    {wingColGroup(WING_COLUMNS)}
+                    <thead>
+                      <tr>{wingHeaderCells(WING_COLUMNS)}</tr>
+                    </thead>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div
+              ref={optionPanel}
+              class="option-body"
+              onScroll={(event) => {
+                const target = event.currentTarget;
+                setOptionScroll({
+                  top: target.scrollTop,
+                  height: target.clientHeight || 300,
+                });
+              }}
+            >
+              <div
+                class="option-body-grid"
+                onPointerLeave={() => setHoverStrike(undefined)}
+              >
+                <div
+                  ref={callWing}
+                  class="option-wing option-wing-call"
+                  onScroll={(event) => onWingScroll("call", event)}
+                  onWheel={onWingWheel}
+                >
+                  <table
+                    class="option-table option-wing-table"
+                    style={{ width: "100%", "min-width": `${WING_TABLE_WIDTH}px` }}
+                    aria-label="认购期权报价"
+                  >
+                    {wingColGroup(CALL_COLUMNS)}
+                    <tbody>
+                      <Show when={optionWindow().paddingTop > 0}>
+                        <tr class="option-spacer" style={{ height: `${optionWindow().paddingTop}px` }}>
+                          <td colSpan={10} />
+                        </tr>
+                      </Show>
+                      <For each={visibleChainRows()}>
+                        {(row) => (
+                          <tr
+                            class={optionRowClass(row)}
+                            onPointerEnter={() => setHoverStrike(row.strike)}
+                            onClick={() => focusOption(row.call)}
+                          >
+                            <For each={CALL_COLUMNS}>
+                              {(column) => wingColumnCell(row.call, "call", column)}
+                            </For>
+                          </tr>
+                        )}
+                      </For>
+                      <Show when={optionWindow().paddingBottom > 0}>
+                        <tr
+                          class="option-spacer"
+                          style={{ height: `${optionWindow().paddingBottom}px` }}
+                        >
+                          <td colSpan={10} />
+                        </tr>
+                      </Show>
+                    </tbody>
+                  </table>
+                </div>
+
+                <table
+                  class="option-table option-strike-table"
+                  style={{ width: "66px" }}
+                  aria-label="行权价"
+                >
+                  <colgroup>
+                    <col style={{ width: "66px" }} />
+                  </colgroup>
+                  <tbody>
+                    <Show when={optionWindow().paddingTop > 0}>
+                      <tr class="option-spacer" style={{ height: `${optionWindow().paddingTop}px` }}>
+                        <td />
+                      </tr>
+                    </Show>
+                    <For each={visibleChainRows()}>
+                      {(row) => (
+                        <tr
+                          class={optionRowClass(row)}
+                          onPointerEnter={() => setHoverStrike(row.strike)}
+                        >
+                          <td class="strike-cell mono">{row.strike}</td>
+                        </tr>
+                      )}
+                    </For>
+                    <Show when={optionWindow().paddingBottom > 0}>
+                      <tr
+                        class="option-spacer"
+                        style={{ height: `${optionWindow().paddingBottom}px` }}
+                      >
+                        <td />
+                      </tr>
+                    </Show>
+                  </tbody>
+                </table>
+
+                <div
+                  ref={putWing}
+                  class="option-wing option-wing-put"
+                  onScroll={(event) => onWingScroll("put", event)}
+                  onWheel={onWingWheel}
+                >
+                  <table
+                    class="option-table option-wing-table"
+                    style={{ width: "100%", "min-width": `${WING_TABLE_WIDTH}px` }}
+                    aria-label="认沽期权报价"
+                  >
+                    {wingColGroup(WING_COLUMNS)}
+                    <tbody>
+                      <Show when={optionWindow().paddingTop > 0}>
+                        <tr class="option-spacer" style={{ height: `${optionWindow().paddingTop}px` }}>
+                          <td colSpan={10} />
+                        </tr>
+                      </Show>
+                      <For each={visibleChainRows()}>
+                        {(row) => (
+                          <tr
+                            class={optionRowClass(row)}
+                            onPointerEnter={() => setHoverStrike(row.strike)}
+                            onClick={() => focusOption(row.put)}
+                          >
+                            <For each={WING_COLUMNS}>
+                              {(column) => wingColumnCell(row.put, "put", column)}
+                            </For>
+                          </tr>
+                        )}
+                      </For>
+                      <Show when={optionWindow().paddingBottom > 0}>
+                        <tr
+                          class="option-spacer"
+                          style={{ height: `${optionWindow().paddingBottom}px` }}
+                        >
+                          <td colSpan={10} />
+                        </tr>
+                      </Show>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <Show when={chainRows().length === 0}>
+                <div class="empty-state option-empty">{loadError() || "没有可用期权链"}</div>
               </Show>
-              <For each={visibleChainRows()}>
-                {(row) => (
-                  <tr class={row.strike === analytics()?.atm_strike ? "option-atm-row" : ""}>
-                    <td><input type="checkbox" checked={isSelected(row.call)} onChange={() => row.call && toggleOption(row.call)} /></td>
-                    <td class="mono positive" style={heatStyle(row.call)}>{priceOf(quoteOf(row.call), row.call).toFixed(2)}</td>
-                    <td class={quoteChange(row.call) >= 0 ? "positive" : "negative"} style={heatStyle(row.call)}>{formatChange(row.call)}</td>
-                    <td class="mono" style={heatStyle(row.call)}>{volumeOf(row.call)}</td>
-                    <td class="mono" style={heatStyle(row.call)}>{openInterestOf(row.call)}</td>
-                    <td class="mono positive" style={heatStyle(row.call)}>{ivOf(row.call)}</td>
-                    <td class="strike-cell mono">{row.strike}</td>
-                    <td class="mono negative" style={heatStyle(row.put)}>{ivOf(row.put)}</td>
-                    <td class="mono" style={heatStyle(row.put)}>{openInterestOf(row.put)}</td>
-                    <td class="mono" style={heatStyle(row.put)}>{volumeOf(row.put)}</td>
-                    <td class={quoteChange(row.put) >= 0 ? "positive" : "negative"} style={heatStyle(row.put)}>{formatChange(row.put)}</td>
-                    <td class="mono negative" style={heatStyle(row.put)}>{priceOf(quoteOf(row.put), row.put).toFixed(2)}</td>
-                    <td><input type="checkbox" checked={isSelected(row.put)} onChange={() => row.put && toggleOption(row.put)} /></td>
-                  </tr>
-                )}
-              </For>
-              <Show when={optionWindow().paddingBottom > 0}>
-                <tr class="option-spacer" style={{ height: `${optionWindow().paddingBottom}px` }}>
-                  <td colSpan={13} />
-                </tr>
-              </Show>
-            </tbody>
-          </table>
-          {chainRows().length === 0 && <div class="empty-state">{loadError() || "没有可用期权链"}</div>}
+            </div>
+
+            <Show when={wingRange() > 1}>
+              <div class="option-wing-scrollbar">
+                <span>内侧</span>
+                <input
+                  type="range"
+                  min="0"
+                  max={wingRange()}
+                  step="1"
+                  value={wingShift()}
+                  aria-label="展开或收起T型报价外侧列"
+                  title="向右拖动，两侧同时展开外侧列"
+                  onInput={(event) => applyWingShift(Number(event.currentTarget.value))}
+                />
+                <span>外侧</span>
+              </div>
+            </Show>
+          </div>
+
+          <div class="panel payoff-panel">
+            <div class="panel-heading">
+              <div>
+                <span class="eyebrow">PAYOFF</span>
+                <h2>组合到期损益</h2>
+              </div>
+              <span class="muted">{selected().length} 个合约</span>
+            </div>
+            <Show
+              when={selected().length > 0}
+              fallback={<div class="empty-state">在 T 型报价中勾选期权以生成曲线</div>}
+            >
+              <PayoffChart
+                legs={payoffLegs()}
+                spot={payoffSpot()}
+                defaultIv={payoffDefaultIv()}
+                defaultDays={payoffDays()}
+                resetKey={payoffKey()}
+                onRemove={(id) => {
+                  const item = selected().find((entry) => entry.instrument_id === id);
+                  if (item) toggleOption(item);
+                }}
+              />
+            </Show>
+          </div>
         </div>
       </Show>
 
@@ -616,106 +1123,76 @@ export default function OptionsPage(props: Props) {
         </div>
       </Show>
 
-      <div class="option-analytics">
-        <div class="panel payoff-panel">
-          <div class="panel-heading">
-            <div>
-              <span class="eyebrow">PAYOFF</span>
-              <h2>组合到期损益</h2>
-            </div>
-            <span class="muted">{selected().length} 个合约</span>
-          </div>
-          {selected().length === 0 ? (
-            <div class="empty-state">在 T 型报价中勾选期权以生成曲线</div>
-          ) : (
-            <div class="payoff-chart">
-              <svg viewBox="0 0 640 180" preserveAspectRatio="none">
-                <line x1="10" y1="90" x2="630" y2="90" class="axis-zero" />
-                <path d={payoffPath()} class="payoff-line" />
-              </svg>
-              <div class="payoff-legend">
-                <For each={selected()}>
-                  {(item) => (
-                    <button type="button" onClick={() => toggleOption(item)}>
-                      {item.instrument_id} ×
-                    </button>
-                  )}
-                </For>
-              </div>
-            </div>
-          )}
-        </div>
-        <div class="panel selected-chart">
-          <div class="panel-heading">
-            <div>
-              <span class="eyebrow">OPTION K-LINE</span>
-              <h2>{firstSelected()?.instrument_id ?? "选中期权"}</h2>
-            </div>
-            <span class="muted">1m</span>
-          </div>
-          {optionBars().length > 0 ? (
-            <div class="mini-chart">
-              <KLineChart bars={optionBars()} last={optionBars()[optionBars().length - 1]} symbol={firstSelected()?.instrument_id ?? ""} theme={props.theme} />
-            </div>
-          ) : (
-            <div class="empty-state">勾选一个期权查看 K 线</div>
-          )}
-        </div>
-        <div class="panel selected-chart">
-          <div class="panel-heading">
-            <div>
-              <span class="eyebrow">UNDERLYING K-LINE</span>
-              <h2>{chain()?.underlying ?? "标的合约"}</h2>
-            </div>
-            <span class="muted">1m</span>
-          </div>
-          {underlyingBars().length > 0 ? (
-            <div class="mini-chart">
-              <KLineChart bars={underlyingBars()} last={underlyingBars()[underlyingBars().length - 1]} symbol={chain()?.underlying ?? ""} theme={props.theme} />
-            </div>
-          ) : (
-            <div class="empty-state">没有标的 K 线</div>
-          )}
-        </div>
-      </div>
-
-      <div class="option-greeks-panel">
-        <div class="panel-heading compact">
+      <section class="option-kline-section">
+        <div class="option-kline-toolbar">
           <div>
-            <span class="eyebrow">GREEKS</span>
-            <h2>{firstSelected()?.instrument_id ?? "选中期权"}</h2>
+            <span class="eyebrow">LINKED K-LINE</span>
+            <strong>期权 / 标的联动</strong>
           </div>
-          <span class="muted">{analyticsError() || `ATM ±6 档 · ${model() === "american" ? "CRR 美式" : "BS 欧式"}理论值`}</span>
+          <div class="period-tabs option-period-tabs" aria-label="K线周期">
+            <For each={KLINE_PERIODS}>
+              {(item) => (
+                <button
+                  type="button"
+                  class={period() === item.id ? "active" : ""}
+                  onClick={() => setPeriod(item.id)}
+                >
+                  {item.label}
+                </button>
+              )}
+            </For>
+          </div>
+          <span class="muted">两个图表共用周期</span>
         </div>
-        <div class="greek-strip">
-          <For each={[
-            ["DELTA", analyticsBySymbol().get(firstSelected()?.instrument_id ?? "")?.greeks.delta],
-            ["GAMMA", analyticsBySymbol().get(firstSelected()?.instrument_id ?? "")?.greeks.gamma],
-            ["VEGA", analyticsBySymbol().get(firstSelected()?.instrument_id ?? "")?.greeks.vega],
-            ["THETA", analyticsBySymbol().get(firstSelected()?.instrument_id ?? "")?.greeks.theta],
-            ["RHO", analyticsBySymbol().get(firstSelected()?.instrument_id ?? "")?.greeks.rho],
-            [
-              "IV",
-              analyticsBySymbol().get(firstSelected()?.instrument_id ?? "")?.implied_volatility ??
-                undefined,
-            ],
-          ]}>
-            {(entry) => (
-              <div>
-                <span>{entry[0]}</span>
-                <strong class="mono">
-                  {typeof entry[1] === "number" ? entry[1].toFixed(4) : "—"}
-                </strong>
-              </div>
-            )}
-          </For>
-        </div>
-      </div>
 
-      <div class="option-footnote">
-        <span>勾选两侧期权后，组合损益按买入 1 手、到期内在价值减权利金估算。</span>
-        <span class="mono">行情来自 /api/stream · 曲面模型 {model() === "american" ? "CRR" : "BS"} · 步数 {steps()}</span>
-      </div>
+        <div class="option-kline-grid">
+          <div class="panel selected-chart">
+            <div class="panel-heading">
+              <div>
+                <span class="eyebrow">OPTION K-LINE</span>
+                <h2>{activeOption()?.instrument_id ?? "选中期权"}</h2>
+              </div>
+              <span class="muted">{period().toUpperCase()}</span>
+            </div>
+            {optionBars().length > 0 ? (
+              <div class="mini-chart option-kline-chart">
+                <KLineChart
+                  bars={optionBars()}
+                  last={optionBars()[optionBars().length - 1]}
+                  symbol={activeOption()?.instrument_id ?? ""}
+                  resetKey={`${activeOption()?.instrument_id ?? ""}|${period()}`}
+                  theme={props.theme}
+                />
+              </div>
+            ) : (
+              <div class="empty-state">点击左侧期权合约查看 K 线</div>
+            )}
+          </div>
+
+          <div class="panel selected-chart">
+            <div class="panel-heading">
+              <div>
+                <span class="eyebrow">UNDERLYING K-LINE</span>
+                <h2>{chain()?.underlying ?? "标的合约"}</h2>
+              </div>
+              <span class="muted">{period().toUpperCase()}</span>
+            </div>
+            {underlyingBars().length > 0 ? (
+              <div class="mini-chart option-kline-chart">
+                <KLineChart
+                  bars={underlyingBars()}
+                  last={underlyingBars()[underlyingBars().length - 1]}
+                  symbol={chain()?.underlying ?? ""}
+                  resetKey={`${chain()?.underlying ?? ""}|${period()}`}
+                  theme={props.theme}
+                />
+              </div>
+            ) : (
+              <div class="empty-state">没有标的 K 线</div>
+            )}
+          </div>
+        </div>
+      </section>
     </section>
   );
 

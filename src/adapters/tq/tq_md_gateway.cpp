@@ -24,14 +24,16 @@ TqMdGateway::TqMdGateway(asio::any_io_executor ex,
       host_(std::move(host)),
       port_(std::move(port)),
       path_(std::move(path)),
+      ca_file_(std::move(ca_file)),
       ssl_ctx_(ssl::context::tls_client),
       write_mutex_(ex_),
+      history_mutex_(ex_),
       peek_wakeup_(ex),
       reconnect_timer_(ex) {
-    if (ca_file.empty()) {
+    if (ca_file_.empty()) {
         ssl_ctx_.set_default_verify_paths();
     } else {
-        ssl_ctx_.load_verify_file(ca_file);
+        ssl_ctx_.load_verify_file(ca_file_);
     }
     ssl_ctx_.set_verify_mode(ssl::verify_peer);
     // 默认挂起（无订阅）；订阅到来时 cancel 唤醒 read_loop。
@@ -505,6 +507,235 @@ bool TqMdGateway::filter_merged(nlohmann::json& merged) const {
     }
 
     return any;
+}
+
+namespace {
+
+/// 历史 K 线只接受完整的 bar 对象；字段缺失时保持 kUnknownDouble/0。
+KlineBar parse_history_bar(const nlohmann::json& value) {
+    KlineBar bar;
+    if (!value.is_object()) {
+        return bar;
+    }
+    auto number = [&]<typename T>(const char* key, T& dst) {
+        if (auto it = value.find(key); it != value.end() && it->is_number()) {
+            dst = it->get<T>();
+        }
+    };
+    number("datetime", bar.datetime);
+    number("open", bar.open);
+    number("high", bar.high);
+    number("low", bar.low);
+    number("close", bar.close);
+    number("volume", bar.volume);
+    number("open_oi", bar.open_oi);
+    number("close_oi", bar.close_oi);
+    return bar;
+}
+
+} // namespace
+
+asio::awaitable<KlineHistoryResult> TqMdGateway::fetch_kline_history(const std::string& symbol,
+                                                                     int64_t            duration_ns,
+                                                                     int64_t            before_ns,
+                                                                     int                limit) {
+    if (symbol.empty() || duration_ns <= 0 || before_ns <= 0 || limit <= 0) {
+        co_return std::unexpected(std::string("invalid kline history request"));
+    }
+    const int view_width =
+        static_cast<int>(std::clamp<int64_t>(static_cast<int64_t>(limit) + 1, 200, 2000));
+
+    // 串行化历史连接，避免用户快速拖动时瞬间拉起大量上游连接。
+    auto history_guard = co_await AsyncMutex::acquire(history_mutex_);
+
+    std::string                 error;
+    std::map<int64_t, KlineBar> collected;
+    bool                        chart_ready        = false;
+    bool                        more_data          = true;
+    int                         ready_frames       = 0;
+    int                         stale_peeks        = 0;
+    size_t                      previous_collected = 0;
+
+    try {
+        tcp_t::resolver resolver(ex_);
+        auto            results = co_await resolver.async_resolve(host_, port_, use_awaitable);
+        if (results.empty()) {
+            co_return std::unexpected(fmt::format("resolve {}:{} returned empty", host_, port_));
+        }
+
+        // 历史连接必须使用自己的 SSL context/stream，不能触碰 live ws_。
+        ssl::context history_ctx(ssl::context::tls_client);
+        if (ca_file_.empty()) {
+            history_ctx.set_default_verify_paths();
+        } else {
+            history_ctx.load_verify_file(ca_file_);
+        }
+        history_ctx.set_verify_mode(ssl::verify_peer);
+
+        ssl::stream<tcp_t::socket> tls(ex_, history_ctx);
+        ws_t                       socket(std::move(tls));
+
+        co_await asio::async_connect(beast::get_lowest_layer(socket), results, use_awaitable);
+        if (!SSL_set_tlsext_host_name(socket.next_layer().native_handle(), host_.c_str())) {
+            co_return std::unexpected("history TLS SNI setup failed");
+        }
+        socket.next_layer().set_verify_callback(ssl::host_name_verification(host_));
+        co_await socket.next_layer().async_handshake(ssl::stream_base::client, use_awaitable);
+
+        beast::websocket::stream_base::timeout timeout{};
+        timeout.handshake_timeout = std::chrono::seconds(8);
+        timeout.idle_timeout      = std::chrono::seconds(8);
+        timeout.keep_alive_pings  = false;
+        socket.set_option(timeout);
+
+        beast::websocket::permessage_deflate pmd;
+        pmd.client_enable          = true;
+        pmd.server_enable          = true;
+        pmd.client_max_window_bits = 15;
+        socket.set_option(pmd);
+        socket.set_option(beast::websocket::stream_base::decorator(
+            [h = host_](beast::websocket::request_type& req) {
+                req.set(beast::http::field::host, h);
+            }));
+        co_await socket.async_handshake(host_, path_, use_awaitable);
+
+        auto send_json = [&socket](const nlohmann::json& command) -> asio::awaitable<void> {
+            auto payload = command.dump();
+            co_await socket.async_write(asio::buffer(payload), use_awaitable);
+        };
+
+        const std::string chart_id = make_chart_id();
+        tq::SetChart      set_chart;
+        set_chart.chart_id   = chart_id;
+        set_chart.ins_list   = symbol;
+        set_chart.duration   = duration_ns;
+        set_chart.view_width = view_width;
+        // 与官方 backtest 的定位方式一致：focus_datetime 为右边界，把
+        // focus_position 放到窗口外，使返回窗口完全落在 before_ns 之前。
+        set_chart.focus_datetime = before_ns;
+        set_chart.focus_position = view_width;
+        co_await send_json(tq::serialize(tq::Message{std::move(set_chart)}));
+
+        beast::flat_buffer read_buffer;
+        for (int attempt = 0; attempt < 120; ++attempt) {
+            co_await send_json(tq::serialize(tq::Message{tq::PeekMessage{}}));
+
+            read_buffer.consume(read_buffer.size());
+            co_await socket.async_read(read_buffer, use_awaitable);
+            const std::string text = beast::buffers_to_string(read_buffer.data());
+            nlohmann::json    frame;
+            try {
+                frame = nlohmann::json::parse(text);
+            } catch (const std::exception& e) {
+                error = fmt::format("history frame parse failed: {}", e.what());
+                break;
+            }
+            if (frame.value("aid", std::string{}) != "rtn_data" || !frame.contains("data") ||
+                !frame["data"].is_array()) {
+                continue;
+            }
+
+            for (const auto& patch : frame["data"]) {
+                if (!patch.is_object()) {
+                    continue;
+                }
+                if (auto mdhis = patch.find("mdhis_more_data");
+                    mdhis != patch.end() && mdhis->is_boolean()) {
+                    more_data = mdhis->get<bool>();
+                }
+
+                if (auto charts = patch.find("charts");
+                    charts != patch.end() && charts->is_object()) {
+                    auto chart = charts->find(chart_id);
+                    if (chart != charts->end() && chart->is_object()) {
+                        const auto&           raw_chart = chart.value();
+                        const nlohmann::json* state     = &raw_chart;
+                        if (auto nested = raw_chart.find("state");
+                            nested != raw_chart.end() && nested->is_object()) {
+                            state = &*nested;
+                        }
+                        if (auto ready = state->find("ready");
+                            ready != state->end() && ready->is_boolean()) {
+                            chart_ready = ready->get<bool>();
+                        }
+                        if (auto more = state->find("more_data");
+                            more != state->end() && more->is_boolean()) {
+                            more_data = more->get<bool>();
+                        }
+                    }
+                }
+
+                auto klines = patch.find("klines");
+                if (klines == patch.end() || !klines->is_object()) {
+                    continue;
+                }
+                auto sym = klines->find(symbol);
+                if (sym == klines->end() || !sym->is_object()) {
+                    continue;
+                }
+                auto duration = sym->find(std::to_string(duration_ns));
+                if (duration == sym->end() || !duration->is_object()) {
+                    continue;
+                }
+                auto data = duration->find("data");
+                if (data == duration->end() || !data->is_object()) {
+                    continue;
+                }
+                for (const auto& [_, value] : data->items()) {
+                    auto bar = parse_history_bar(value);
+                    if (bar.datetime > 0 && bar.datetime < before_ns) {
+                        collected[bar.datetime] = bar;
+                    }
+                }
+            }
+
+            if (!more_data && !collected.empty()) {
+                // 本次请求窗口已完整投递；当前帧中的 bars 已处理完。
+                break;
+            }
+            if (chart_ready) {
+                ++ready_frames;
+                // 有些服务器把 ready 与最后一批 bars 放在同一帧；再读一帧
+                // 兜底接收可能分片到达的尾部，之后即结束。
+                if (!collected.empty() || ready_frames >= 2) {
+                    break;
+                }
+            } else if (collected.size() >= static_cast<size_t>(view_width)) {
+                // 没有 ready 字段的旧版本：窗口已满且下一轮无新数据即可收口。
+                if (collected.size() == previous_collected) {
+                    ++stale_peeks;
+                } else {
+                    stale_peeks = 0;
+                }
+                previous_collected = collected.size();
+                if (stale_peeks >= 1) {
+                    break;
+                }
+            }
+        }
+    } catch (const std::exception& e) {
+        error = e.what();
+    }
+
+    if (collected.empty() && !error.empty()) {
+        co_return std::unexpected(fmt::format("kline history failed: {}", error));
+    }
+
+    KlineHistoryPage page;
+    page.bars.reserve(collected.size());
+    for (auto& [_, bar] : collected) {
+        page.bars.push_back(bar);
+    }
+    // `mdhis_more_data`/chart.more_data 表示“本次请求的 view window 是否已
+    // 完整投递”，不是“上游是否还有更早历史”。判断 has_more 只能看本次是否
+    // 拿到了完整窗口：满窗口说明还可以继续向前翻，短窗口才是历史到底。
+    const bool full_window = collected.size() >= static_cast<size_t>(view_width);
+    if (page.bars.size() > static_cast<size_t>(limit)) {
+        page.bars.erase(page.bars.begin(), page.bars.end() - static_cast<std::ptrdiff_t>(limit));
+    }
+    page.has_more = !page.bars.empty() && full_window;
+    page.source   = "tq";
+    co_return page;
 }
 
 } // namespace tqsdk

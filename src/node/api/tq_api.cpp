@@ -495,6 +495,63 @@ KlineStream* TqApi::get_kline_serial(std::string_view symbol, int64_t duration_n
     return &k;
 }
 
+asio::awaitable<KlineHistoryResult>
+TqApi::kline_history(std::string symbol, int64_t duration_ns, int64_t before_ns, int limit) {
+    if (symbol.empty() || duration_ns <= 0 || before_ns <= 0 || limit <= 0) {
+        co_return std::unexpected(std::string("invalid kline history request"));
+    }
+
+    KlineHistoryPage  cached_page;
+    bool              has_cached    = false;
+    const std::string exhausted_key = fmt::format("{}|{}", symbol, duration_ns);
+    const bool        exhausted     = history_exhausted_.contains(exhausted_key);
+    if (kline_store_ && kline_store_->ready()) {
+        auto cached = kline_store_->load_before(symbol, duration_ns, before_ns, limit);
+        if (!cached.bars.empty()) {
+            cached_page = KlineHistoryPage{std::move(cached.bars), cached.has_more, "cache"};
+            has_cached  = true;
+            // 缓存中明确还有更早行时可直接连续供给，无需访问上游。
+            if (cached_page.has_more) {
+                co_return cached_page;
+            }
+        }
+    }
+
+    if (exhausted) {
+        if (has_cached) {
+            co_return cached_page;
+        }
+        co_return KlineHistoryPage{{}, false, "exhausted"};
+    }
+
+    if (md_ == nullptr) {
+        if (has_cached) {
+            co_return cached_page;
+        }
+        co_return std::unexpected(std::string("market-data gateway is not configured"));
+    }
+
+    auto upstream = co_await md_->fetch_kline_history(symbol, duration_ns, before_ns, limit);
+    if (!upstream) {
+        if (has_cached) {
+            cached_page.has_more = false;
+            co_return cached_page;
+        }
+        co_return std::unexpected(upstream.error());
+    }
+
+    if (!upstream->has_more) {
+        history_exhausted_.insert(exhausted_key);
+    }
+    if (kline_store_ && kline_store_->ready() && !upstream->bars.empty()) {
+        kline_store_->put_bars(symbol, duration_ns, upstream->bars);
+        // 保证连续拖动时下一页能立刻从 SQLite 命中，而不是重复建立上游连接。
+        kline_store_->flush();
+    }
+    upstream->source = upstream->source.empty() ? "tq" : upstream->source;
+    co_return upstream;
+}
+
 // ---------- 显式订阅管理（serve 层引用计数聚合）----------
 asio::awaitable<void> TqApi::subscribe_quotes(std::vector<std::string> symbols) {
     // 先建占位，保证订阅结果/首帧 diff 有实体可落；已有实体不动。

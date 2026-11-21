@@ -64,6 +64,9 @@ src/node/data/diff_merge_klines.cpp
 
 职责：把 JSON diff 合并进强类型实体并设置字段 dirty 位。
 订单合并会用合并前/后的实际值比较，CTP 全量重复查询不会产生假 dirty。
+K 线合并始终按 `datetime` 去重/排序：TQ 的 `set_chart` 历史窗口可能分多帧、
+乱序投递（曾出现 `KQ.m@DCE.m` 1d 先近端后远端），多根帧不能当作完整快照
+直接替换旧 bars，否则会覆盖近端并形成中间空洞；单根乱序补丁也必须原位插入。
 
 ### KlineStore
 

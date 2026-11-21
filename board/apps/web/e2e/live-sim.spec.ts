@@ -195,34 +195,46 @@ test("live market simulation: streaming quotes and real user interactions", asyn
     .poll(() => page.locator(".quote-block strong").textContent(), { timeout: 3000 })
     .not.toBe(firstPrice);
 
-  await page.getByRole("button", { name: /委托/ }).click();
+  await page.locator(".table-tabs button", { hasText: "委托" }).click();
   expect(await page.locator(".table-scroll tbody tr").count()).toBeLessThan(100);
-  await page.getByRole("button", { name: /持仓/ }).click();
+  await page.locator(".table-tabs button", { hasText: "持仓" }).click();
 
   if ((await page.evaluate(() => document.documentElement.dataset.density)) !== "compact") {
+    await page.locator(".layout-menu-trigger").click();
     await page.getByLabel("切换密度").click();
   }
   expect(await page.evaluate(() => document.documentElement.dataset.density)).toBe("compact");
+  await page.locator(".layout-menu-trigger").click();
   await page.getByLabel("切换专注图表").click();
   await expect(page.locator(".watchlist")).toBeHidden();
   await expect(page.locator(".trading-area")).toBeHidden();
+  await page.locator(".layout-menu-trigger").click();
   await page.getByLabel("切换专注图表").click();
   await expect(page.locator(".watchlist")).toBeVisible();
+  await page.locator(".layout-menu-trigger").click();
   await page.getByLabel("切换密度").click();
   expect(await page.evaluate(() => document.documentElement.dataset.density)).toBe("standard");
 
-  await page.getByLabel("图表网格").selectOption("2x2");
-  await expect(page.locator(".grid-cell")).toHaveCount(4);
-  await page.getByLabel("图表网格").selectOption("2x4");
-  await expect(page.locator(".grid-cell")).toHaveCount(8);
-  await page.getByLabel("图表网格").selectOption("1x1");
-  await expect(page.locator(".center-column")).toBeVisible();
+  for (const [label, count] of [
+    ["2×2", 4],
+    ["2×4", 8],
+    ["1×1", 1],
+  ] as const) {
+    await page.locator(".layout-menu-trigger").click();
+    await page.locator(".layout-segment").getByRole("button", { name: label, exact: true }).click();
+    if (count === 1) {
+      await expect(page.locator(".center-column")).toBeVisible();
+    } else {
+      await expect(page.locator(".grid-cell")).toHaveCount(count);
+    }
+  }
 
   await page.keyboard.press("Alt+g");
   await expect(page.locator(".grid-cell")).toHaveCount(4);
   await page.keyboard.press("Alt+g");
   await expect(page.locator(".grid-cell")).toHaveCount(8);
-  await page.getByLabel("图表网格").selectOption("1x1");
+  await page.locator(".layout-menu-trigger").click();
+  await page.locator(".layout-segment").getByRole("button", { name: "1×1", exact: true }).click();
   await page.keyboard.press("Alt+f");
   await expect(page.locator(".watchlist")).toBeHidden();
   await page.keyboard.press("Alt+f");

@@ -132,7 +132,8 @@ asio::awaitable<bool> IpcSession::dispatch_frame(ReceivedFrame frame) {
             SPDLOG_WARN("IpcSession[{}]: bad Hello: {}", opts_.local_name, e.what());
         }
         if (!decode_ok) {
-            (void)co_await send_body<FrameType::HelloAck>(HelloAckBody{false, std::string("bad hello")});
+            (void)co_await send_body<FrameType::HelloAck>(
+                HelloAckBody{false, std::string("bad hello")});
             co_return false;
         }
         const bool version_ok = (hello.version == kIpcProtocolVersion);

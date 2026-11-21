@@ -33,13 +33,18 @@ test("HiDPI desktop viewport fits the terminal and loads bundled fonts", async (
   expect(state.roboto).toBe(true);
   expect(state.simsun).toBe(true);
   expect(state.chartHeight).toBeGreaterThanOrEqual(300);
-  expect(state.railScrollHeight).toBeGreaterThan(state.railClientHeight);
+  expect(state.railScrollHeight).toBeLessThanOrEqual(state.railClientHeight + 1);
 
-  const rail = page.locator(".right-rail");
-  await rail.evaluate((element) => {
-    element.scrollTop = element.scrollHeight;
+  const railFill = await page.evaluate(() => {
+    const rail = document.querySelector(".right-rail")?.getBoundingClientRect();
+    const depth = document.querySelector(".right-rail .depth-panel")?.getBoundingClientRect();
+    return rail && depth ? { bottomGap: rail.bottom - depth.bottom, depthHeight: depth.height } : null;
   });
-  await expect(page.locator(".tape-panel")).toBeInViewport();
+  expect(railFill).not.toBeNull();
+  expect(Math.abs(railFill!.bottomGap)).toBeLessThanOrEqual(1);
+  expect(railFill!.depthHeight).toBeGreaterThan(80);
+  await expect(page.locator(".right-rail .depth-panel")).toBeInViewport();
+  await expect(page.locator(".trade-desk-ticket .ticket")).toBeVisible();
 });
 
 test("narrow desktop wraps chart tools without vertical text or overflow", async ({ page }) => {

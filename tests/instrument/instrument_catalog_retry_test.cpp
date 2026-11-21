@@ -2,10 +2,10 @@
 
 #include "tqsdk/node/instrument/instrument_catalog.h"
 
+#include <unistd.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
-#include <unistd.h>
 
 #include <fstream>
 
@@ -35,7 +35,7 @@ public:
             ::close(fd_);
             throw std::runtime_error("getsockname failed");
         }
-        port_ = ntohs(addr.sin_port);
+        port_   = ntohs(addr.sin_port);
         thread_ = std::jthread([this] { serve(); });
     }
 
@@ -55,7 +55,7 @@ private:
             if (client < 0) {
                 return;
             }
-            std::string request;
+            std::string            request;
             std::array<char, 4096> buf{};
             while (request.find("\r\n\r\n") == std::string::npos) {
                 const auto n = ::read(client, buf.data(), buf.size());
@@ -76,10 +76,10 @@ private:
         }
     }
 
-    int                       fd_ = -1;
-    std::uint16_t             port_ = 0;
-    std::vector<std::string>  responses_;
-    std::jthread              thread_;
+    int                      fd_   = -1;
+    std::uint16_t            port_ = 0;
+    std::vector<std::string> responses_;
+    std::jthread             thread_;
 };
 
 std::string http_response(std::string_view body, bool truncate) {
@@ -97,7 +97,7 @@ std::string catalog_body() {
 } // namespace
 
 TEST(InstrumentCatalogRetry, TruncatedResponseThenSuccess) {
-    const auto output = fmt::format("/tmp/tqsdk_catalog_retry_{}.json", ::getpid());
+    const auto    output = fmt::format("/tmp/tqsdk_catalog_retry_{}.json", ::getpid());
     RawHttpServer server({
         http_response(catalog_body().substr(0, 24), true),
         http_response(catalog_body(), false),
@@ -146,7 +146,7 @@ TEST(InstrumentCatalogRetry, FailedRefreshKeepsLastGoodFile) {
     EXPECT_FALSE(catalog.refresh_now());
     EXPECT_TRUE(catalog.find("SHFE.rb2701").has_value());
 
-    std::ifstream in(output, std::ios::binary);
+    std::ifstream     in(output, std::ios::binary);
     const std::string after{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     EXPECT_EQ(after, before) << "failed refresh must not replace last-good file";
 

@@ -34,7 +34,7 @@ asio::awaitable<Response> HttpServer::RouteHandlers::readyz() {
 }
 
 asio::awaitable<ServeResult<json>> HttpServer::RouteHandlers::metrics() {
-    auto out = api_->metrics_json();
+    auto out  = api_->metrics_json();
     out["ws"] = owner.ws_metrics_json();
     co_return out;
 }
@@ -170,9 +170,7 @@ void HttpServer::setup_routes() {
          make_entry([handlers](Query<AccountQuery> query, InsertOrderReq request) {
              return handlers->pre_insert_order(std::move(query), std::move(request));
          })},
-        {http::verb::post,
-         "/orders/cancel-all",
-         make_entry([handlers](Query<AccountQuery> query) {
+        {http::verb::post, "/orders/cancel-all", make_entry([handlers](Query<AccountQuery> query) {
              return handlers->cancel_all_orders(std::move(query));
          })},
         {http::verb::post,
@@ -217,6 +215,19 @@ void HttpServer::setup_routes() {
          })},
         {http::verb::get, "/tasks", make_entry([handlers](Query<AccountQuery> query) {
              return handlers->tasks(std::move(query));
+         })},
+        {http::verb::post,
+         "/algo",
+         make_entry([handlers](Query<AccountQuery> query, AlgoTaskRequest request) {
+             return handlers->algo_create(std::move(query), std::move(request));
+         })},
+        {http::verb::get, "/algos", make_entry([handlers](Query<AccountQuery> query) {
+             return handlers->algos(std::move(query));
+         })},
+        {http::verb::delete_,
+         "/algo/{id}",
+         make_entry([handlers](std::string task_id, Query<AccountQuery> query) {
+             return handlers->algo_delete(std::move(task_id), std::move(query));
          })},
         {http::verb::get, "/risk/status", make_entry([handlers](Query<AccountQuery> query) {
              return handlers->risk_status(std::move(query));

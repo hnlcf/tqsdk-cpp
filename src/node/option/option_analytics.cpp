@@ -33,32 +33,30 @@ double binomial_price_raw(const OptionSpec& spec, OptionExerciseStyle style, int
     if (T <= 0.0 || sigma <= 0.0 || S <= 0.0 || K <= 0.0) {
         return intrinsic(spec);
     }
-    steps = std::clamp(steps, 10, 1000);
-    const double dt     = T / static_cast<double>(steps);
-    const double u      = std::exp(sigma * std::sqrt(dt));
-    const double d      = 1.0 / u;
-    const double growth = std::exp((r - q) * dt);
-    const double p      = std::clamp((growth - d) / (u - d), 0.0, 1.0);
-    const double df     = std::exp(-r * dt);
+    steps                      = std::clamp(steps, 10, 1000);
+    const double        dt     = T / static_cast<double>(steps);
+    const double        u      = std::exp(sigma * std::sqrt(dt));
+    const double        d      = 1.0 / u;
+    const double        growth = std::exp((r - q) * dt);
+    const double        p      = std::clamp((growth - d) / (u - d), 0.0, 1.0);
+    const double        df     = std::exp(-r * dt);
     std::vector<double> values(static_cast<std::size_t>(steps) + 1);
     for (int i = 0; i <= steps; ++i) {
-        const double terminal = S * std::pow(u, i) * std::pow(d, steps - i);
-        values[static_cast<std::size_t>(i)] =
-            spec.right == OptionRight::CALL ? std::max(terminal - K, 0.0)
-                                            : std::max(K - terminal, 0.0);
+        const double terminal               = S * std::pow(u, i) * std::pow(d, steps - i);
+        values[static_cast<std::size_t>(i)] = spec.right == OptionRight::CALL
+                                                  ? std::max(terminal - K, 0.0)
+                                                  : std::max(K - terminal, 0.0);
     }
     for (int level = steps - 1; level >= 0; --level) {
         for (int i = 0; i <= level; ++i) {
-            const double continuation =
-                df * (p * values[static_cast<std::size_t>(i + 1)] +
-                      (1.0 - p) * values[static_cast<std::size_t>(i)]);
-            double value = continuation;
+            const double continuation = df * (p * values[static_cast<std::size_t>(i + 1)] +
+                                              (1.0 - p) * values[static_cast<std::size_t>(i)]);
+            double       value        = continuation;
             if (style == OptionExerciseStyle::American) {
-                const double spot = S * std::pow(u, i) * std::pow(d, level - i);
-                const double exercise = spec.right == OptionRight::CALL
-                                            ? std::max(spot - K, 0.0)
-                                            : std::max(K - spot, 0.0);
-                value = std::max(value, exercise);
+                const double spot     = S * std::pow(u, i) * std::pow(d, level - i);
+                const double exercise = spec.right == OptionRight::CALL ? std::max(spot - K, 0.0)
+                                                                        : std::max(K - spot, 0.0);
+                value                 = std::max(value, exercise);
             }
             values[static_cast<std::size_t>(i)] = value;
         }
@@ -118,7 +116,6 @@ OptionValuation black_scholes(const OptionSpec& spec) {
     return out;
 }
 
-
 OptionValuation binomial_option(const OptionSpec& spec, OptionExerciseStyle style, int steps) {
     OptionValuation out;
     out.intrinsic  = intrinsic(spec);
@@ -130,9 +127,9 @@ OptionValuation binomial_option(const OptionSpec& spec, OptionExerciseStyle styl
 
     // Finite-difference Greeks. These bump evaluations use the raw tree
     // pricer, so they never recurse into binomial_option().
-    const double S = std::max(spec.spot, 0.0);
-    const double h = std::max(S * 1e-3, 1e-4);
-    auto reprice = [&](double spot, double vol, double time, double rate) {
+    const double S       = std::max(spec.spot, 0.0);
+    const double h       = std::max(S * 1e-3, 1e-4);
+    auto         reprice = [&](double spot, double vol, double time, double rate) {
         OptionSpec bumped     = spec;
         bumped.spot           = std::max(spot, 1e-8);
         bumped.volatility     = std::max(vol, 1e-8);
@@ -141,19 +138,21 @@ OptionValuation binomial_option(const OptionSpec& spec, OptionExerciseStyle styl
         return binomial_price_raw(bumped, style, steps);
     };
     const double up = reprice(S + h, spec.volatility, spec.time_to_expiry, spec.risk_free_rate);
-    const double dn = reprice(std::max(S - h, 1e-8), spec.volatility, spec.time_to_expiry,
-                              spec.risk_free_rate);
+    const double dn =
+        reprice(std::max(S - h, 1e-8), spec.volatility, spec.time_to_expiry, spec.risk_free_rate);
     out.greeks.delta = (up - dn) / (2.0 * h);
     out.greeks.gamma = (up - 2.0 * out.price + dn) / (h * h);
-    out.greeks.vega  = reprice(S, spec.volatility + 0.01, spec.time_to_expiry, spec.risk_free_rate) -
-                       reprice(S, std::max(spec.volatility - 0.01, 1e-8), spec.time_to_expiry,
-                               spec.risk_free_rate);
+    out.greeks.vega =
+        reprice(S, spec.volatility + 0.01, spec.time_to_expiry, spec.risk_free_rate) -
+        reprice(
+            S, std::max(spec.volatility - 0.01, 1e-8), spec.time_to_expiry, spec.risk_free_rate);
     const double one_day = 1.0 / 365.25;
-    out.greeks.theta =
-        (reprice(S, spec.volatility, std::max(spec.time_to_expiry - one_day, 0.0),
-                 spec.risk_free_rate) -
-         out.price) /
-        one_day;
+    out.greeks.theta     = (reprice(S,
+                                    spec.volatility,
+                                    std::max(spec.time_to_expiry - one_day, 0.0),
+                                    spec.risk_free_rate) -
+                            out.price) /
+                           one_day;
     out.greeks.rho =
         (reprice(S, spec.volatility, spec.time_to_expiry, spec.risk_free_rate + 0.0001) -
          reprice(S, spec.volatility, spec.time_to_expiry, spec.risk_free_rate - 0.0001)) /
@@ -163,7 +162,7 @@ OptionValuation binomial_option(const OptionSpec& spec, OptionExerciseStyle styl
 
 OptionValuation price_option(const OptionSpec& spec, OptionExerciseStyle style, int steps) {
     return style == OptionExerciseStyle::American ? binomial_option(spec, style, steps)
-                                                   : black_scholes(spec);
+                                                  : black_scholes(spec);
 }
 
 std::optional<double>
@@ -233,30 +232,30 @@ std::optional<double> implied_volatility(double              market_price,
 }
 
 std::vector<OptionSurfacePoint>
-compute_option_surface(double                                         spot,
-                       double                                         risk_free_rate,
-                       double                                         dividend_yield,
-                       double                                         fallback_volatility,
-                       const std::vector<OptionSurfaceInput>&         inputs,
-                       OptionExerciseStyle                            style,
-                       int                                            steps) {
+compute_option_surface(double                                 spot,
+                       double                                 risk_free_rate,
+                       double                                 dividend_yield,
+                       double                                 fallback_volatility,
+                       const std::vector<OptionSurfaceInput>& inputs,
+                       OptionExerciseStyle                    style,
+                       int                                    steps) {
     std::vector<OptionSurfacePoint> out;
     out.reserve(inputs.size());
     for (const auto& input : inputs) {
         OptionSpec spec;
-        spec.spot = spot;
-        spec.strike = input.strike;
+        spec.spot           = spot;
+        spec.strike         = input.strike;
         spec.time_to_expiry = input.time_to_expiry;
         spec.risk_free_rate = risk_free_rate;
         spec.dividend_yield = dividend_yield;
-        spec.volatility = fallback_volatility;
-        spec.right = input.right;
+        spec.volatility     = fallback_volatility;
+        spec.right          = input.right;
         OptionSurfacePoint point;
-        point.input = input;
+        point.input     = input;
         point.valuation = price_option(spec, style, steps);
         if (std::isfinite(input.market_price) && input.market_price > 0.0) {
-            point.implied_volatility = implied_volatility(
-                input.market_price, spec, style, 1e-8, 100, steps);
+            point.implied_volatility =
+                implied_volatility(input.market_price, spec, style, 1e-8, 100, steps);
         }
         out.push_back(std::move(point));
     }
@@ -328,8 +327,8 @@ compute_option_chain(double                                         spot,
                 row.market_price     = it->second;
                 row.has_market_price = std::isfinite(it->second) && it->second > 0;
                 if (row.has_market_price) {
-                    row.implied_volatility = implied_volatility(
-                        row.market_price, spec, style, 1e-8, 60, steps);
+                    row.implied_volatility =
+                        implied_volatility(row.market_price, spec, style, 1e-8, 60, steps);
                 }
             }
             out.push_back(std::move(row));

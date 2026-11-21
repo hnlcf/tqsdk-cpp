@@ -45,20 +45,31 @@ artifacts/ubsan/ubsan.log
 
 ## 3. 当前本地结果
 
-- CTest：421/421（2 项 TqMdNetwork 网络测试按环境跳过）；
-- 新增进程级 `GatewayProcessShutdown`、TLS/mTLS 矩阵、auth service RPC、MessagePack Gateway、TQ MD reconnect、配置集成/负向测试；
+- CTest：432 项无失败（430 通过，2 项 TqMdNetwork 网络测试按环境跳过）；
+- 新增进程级 `GatewayProcessShutdown`、TLS/mTLS 矩阵、auth service RPC、MessagePack Gateway、TQ MD reconnect、配置集成/负向测试；K 线历史分页覆盖
+  `md_history` service、TQ 独立历史窗口、HTTP `before/limit` 与 SQLite `load_before`；
+  K 线 diff 合并新增乱序/分片帧回归（`KQ.m@DCE.m` 1d 空洞）；
 - ASan / TSan / UBSan：`scripts/*_job.sh` 支持 `TQSDK_SANITIZER_CTP=OFF`
   的 CI 构建、离线复用
   `TQSDK_VCPKG_INSTALLED_DIR`，自动构建 gateway/node/backtest，并在 PythonTests
   前自动 preload sanitizer runtime；PythonTests 在 ASan 下关闭 LeakSanitizer
   （CPython 自身进程级对象会误报），C++ 测试仍保留 leak 检查；
+- ASan / UBSan 本轮：C++ 431/431 + PythonTests 1/1；
+- **TSan 已知限制**：本轮 430/431；`GatewayProcessShutdown` 在 TSan 下因既有的
+  OpenSSL TLS context 与 HolidayCalendar 后台刷新并发报告 `memcmp` 数据竞争，
+  node 以 TSan 退出码 66 结束（重跑偶发表现为 HTTP 端口未及时打开）。
+  新增的 `DiffMerge.KlineChunkedOutOfOrderFramesMergeByDatetime`、`TqMdHistory`、
+  `KlineHistoryService`、`KlineHttp`、`KlineStore.LoadBefore...` 用例在 TSan 下均通过；
+  不能宣称 TSan 全绿；
 - Coverage：`./scripts/coverage.sh` 当前 line coverage 77.76%（默认门禁 70%）；
 - Format：本地按 clang-format 23 执行 `python3 scripts/format.py -c`；CI 的
   clang-format 21 与 23 存在格式差异，因此 CI 仅做 advisory 检查，不阻塞构建；
 - Static analysis：CI 使用 `clang-tidy-21` 执行 `./scripts/clang_tidy.sh`，当前全部 `src/apps` 通过；
 - `ConfigPublishRegression` 校验 install 配置、run_live/soak/multi-account 生成配置。
 - Python：21/21；
-- Board：typecheck/build 通过；Playwright E2E 13 项（含实时行情模拟、HiDPI、窄窗口与操作回归）；Vitest 45 项；
+- Board：typecheck/build 通过；Playwright E2E 15 项（含实时行情模拟、HiDPI、窄窗口、
+  布局菜单、右栏/交易面板高度拖动持久化、T 型报价逐行对齐、算法下单弹窗、期权联动回归、
+  左拖历史分页并断言 200→500 根与 `before/limit` 请求）；Vitest 56 项；
 - Rust：`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`；
 - Desktop：`./scripts/check_desktop.sh`（扩展 host/Tauri 单测、clippy、Board typecheck、字体）；有 WebKitGTK 的 runner 可执行 `package_desktop.sh` 生成 DEB/RPM/AppImage；
 - 本地 Clang 与 GCC 构建均通过；

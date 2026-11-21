@@ -84,11 +84,51 @@ async function stableApi(page: any) {
         underlying: "SHFE.rb2701",
         underlying_contract: { instrument_id: "SHFE.rb2701", name: "螺纹钢" },
         underlying_quote: quote(),
-        calls: [],
-        puts: [],
+        calls: [{
+          instrument_id: "SHFE.rb2701C3800",
+          name: "螺纹钢认购",
+          strike_price: 3800,
+          option_class: "CALL",
+          volume_multiple: 10,
+          quote: quote("SHFE.rb2701C3800", 90),
+        }],
+        puts: [{
+          instrument_id: "SHFE.rb2701P3800",
+          name: "螺纹钢认沽",
+          strike_price: 3800,
+          option_class: "PUT",
+          volume_multiple: 10,
+          quote: quote("SHFE.rb2701P3800", 80),
+        }],
       };
     } else if (path.startsWith("/option/analytics/")) {
-      body = { atm_strike: 3800, vol: 0.2, rows: [] };
+      body = {
+        atm_strike: 3800,
+        vol: 0.2,
+        rows: [{
+          instrument_id: "SHFE.rb2701C3800",
+          right: "CALL",
+          strike: 3800,
+          time_to_expiry: 0.1,
+          market_price: 90,
+          implied_volatility: 0.2,
+          price: 91,
+          intrinsic: 0,
+          time_value: 91,
+          greeks: { delta: 0.5, gamma: 0.01, vega: 1, theta: -1, rho: 0.01 },
+        }, {
+          instrument_id: "SHFE.rb2701P3800",
+          right: "PUT",
+          strike: 3800,
+          time_to_expiry: 0.1,
+          market_price: 80,
+          implied_volatility: 0.21,
+          price: 81,
+          intrinsic: 0,
+          time_value: 81,
+          greeks: { delta: -0.5, gamma: 0.01, vega: 1, theta: -1, rho: -0.01 },
+        }],
+      };
     } else if (path.startsWith("/option/surface/")) {
       body = {
         underlying: "SHFE.rb2701",

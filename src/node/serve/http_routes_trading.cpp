@@ -82,7 +82,6 @@ HttpServer::RouteHandlers::cancel_order(std::string order_id, Query<AccountQuery
 } // namespace serve
 } // namespace tqsdk
 
-
 namespace tqsdk {
 namespace serve {
 
@@ -123,7 +122,7 @@ HttpServer::RouteHandlers::roll_position(Query<AccountQuery> query, RollPosition
 }
 
 asio::awaitable<ServeResult<json>>
-HttpServer::RouteHandlers::reverse_position(Query<AccountQuery> query,
+HttpServer::RouteHandlers::reverse_position(Query<AccountQuery>    query,
                                             ReversePositionRequest request) {
     auto selected_result = account_api(query.value.account);
     if (!selected_result) {
@@ -136,15 +135,16 @@ asio::awaitable<ServeResult<json>> HttpServer::RouteHandlers::portfolio() {
     if (accounts_ != nullptr) {
         co_return accounts_->portfolio();
     }
-    auto account = account_to_json(api_->get_account());
+    auto account   = account_to_json(api_->get_account());
     auto positions = positions_snapshot(*api_);
-    co_return json{{"default", "default"},
-                   {"accounts", json{{"default", json{{"account", account},
-                                                      {"positions", positions}}}}},
-                   {"positions", positions},
-                   {"totals", json{{"balance", account["balance"]},
-                                   {"available", account["available"]},
-                                   {"margin", account["margin"]}}}};
+    co_return json{
+        {"default", "default"},
+        {"accounts", json{{"default", json{{"account", account}, {"positions", positions}}}}},
+        {"positions", positions},
+        {"totals",
+         json{{"balance", account["balance"]},
+              {"available", account["available"]},
+              {"margin", account["margin"]}}}};
 }
 
 } // namespace serve

@@ -133,6 +133,9 @@ C++ 运行时和 Board 分开安装：
 - Tq 行情、CTP 真实交易、Sim 本地撮合；两进程 IPC + 跨机 TLS/mTLS；
 - node REST、WebSocket diff、多账户、组合权益、期权分析、缓存；
 - Board：交易终端、期货列表、期权链、运维页、多窗口/网格、WASM 指标；
+- Board K 线左拖历史分页：node 先读 SQLite，缓存不足时经 `md_history`
+  服务向前回溯 TQ 历史窗口，主图/网格自动续页并保持可视区；
+- Board 算法下单：冰山下单、高效冰山、定时拆单，`AlgoOrderTask` 驱动真实子单；
 - Board 支持本地 sidecar、浏览器反代、远端 node URL+token；
 - Tauri 桌面：sidecar 托管、随机 token、REST bridge、wasmtime 扩展；
 - CTP 报单映射、FAK/FOK、TargetPosTask、RiskManager、验收/soak 工具；
@@ -141,8 +144,12 @@ C++ 运行时和 Board 分开安装：
 
 ## 状态与测试
 
-- C++：421/421（2 项 TqMdNetwork 网络测试按环境跳过）；
-- Board：Vitest 45/45，Playwright 13/13（含 1440×900、HiDPI、窄窗口工具栏断言）；typecheck/build 通过；
+- C++：432 项无失败（430 通过，2 项 TqMdNetwork 网络测试按环境跳过）；
+- Board：Vitest 56/56，Playwright 15/15（含 1440×900、HiDPI、窄窗口、布局菜单、
+  右栏/交易面板高度拖动、T 型报价逐行对齐、算法弹窗、期权联动、左拖历史分页）；
+  typecheck/build 通过；
+- sanitizers：ASan/UBSan 全量通过；TSan 430/431，唯一失败为既有的
+  OpenSSL/HolidayCalendar process 测试数据竞争（K 线分片合并与历史相关用例均通过）；
 - Rust：扩展 host 单测 + clippy；Tauri 单测 + clippy；
 - 桌面：Debian/RPM 自定义布局构建（`/opt/tqsdk-board`）；
 - CTP 7 天 soak 仍在 `artifacts/ctp_week_045/` 执行，未完成前不宣称连续周通过；

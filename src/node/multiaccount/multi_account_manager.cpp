@@ -10,12 +10,13 @@ bool MultiAccountManager::add_account(AccountId account_id, std::shared_ptr<TqAp
     return add_account(std::move(account_id), std::move(context));
 }
 
-bool MultiAccountManager::add_account(AccountId account_id, std::shared_ptr<AccountContext> context) {
+bool MultiAccountManager::add_account(AccountId                       account_id,
+                                      std::shared_ptr<AccountContext> context) {
     if (account_id.empty() || !context || !context->valid()) {
         return false;
     }
     std::lock_guard lock(mutex_);
-    const bool inserted = accounts_.try_emplace(account_id, std::move(context)).second;
+    const bool      inserted = accounts_.try_emplace(account_id, std::move(context)).second;
     if (inserted && default_account_id_.empty()) {
         default_account_id_ = account_id;
     }
@@ -24,7 +25,7 @@ bool MultiAccountManager::add_account(AccountId account_id, std::shared_ptr<Acco
 
 bool MultiAccountManager::remove_account(const AccountId& account_id) {
     std::shared_ptr<AccountContext> retiring;
-    AccountRemovedHandler            handler;
+    AccountRemovedHandler           handler;
     {
         std::lock_guard lock(mutex_);
         auto            it = accounts_.find(account_id);
@@ -60,7 +61,8 @@ std::shared_ptr<TqApi> MultiAccountManager::find_account(const AccountId& accoun
     return context ? context->api_ptr() : nullptr;
 }
 
-std::shared_ptr<AccountContext> MultiAccountManager::find_context(const AccountId& account_id) const {
+std::shared_ptr<AccountContext>
+MultiAccountManager::find_context(const AccountId& account_id) const {
     std::lock_guard lock(mutex_);
     auto            it = accounts_.find(account_id);
     return it == accounts_.end() ? nullptr : it->second;
@@ -210,22 +212,20 @@ nlohmann::json MultiAccountManager::snapshot() const {
     auto out = nlohmann::json::object();
     for (const auto& [id, context] : copy) {
         const auto& api = *context->api();
-        out[id] = nlohmann::json{{"account", account_json(api)},
-                                 {"positions", positions_json(api)},
-                                 {"orders", orders_json(api)},
-                                 {"trades", trades_json(api)}};
+        out[id]         = nlohmann::json{{"account", account_json(api)},
+                                         {"positions", positions_json(api)},
+                                         {"orders", orders_json(api)},
+                                         {"trades", trades_json(api)}};
     }
     return out;
 }
-
-
 
 nlohmann::json MultiAccountManager::portfolio() const {
     const auto snapshot_json = snapshot();
     auto       accounts      = nlohmann::json::object();
     auto       positions     = nlohmann::json::array();
-    double     balance = 0.0, available = 0.0, margin = 0.0, float_profit = 0.0,
-           close_profit = 0.0, commission = 0.0;
+    double     balance = 0.0, available = 0.0, margin = 0.0, float_profit = 0.0, close_profit = 0.0,
+               commission = 0.0;
 
     auto add = [](double& total, const nlohmann::json& value) {
         if (value.is_number()) {
@@ -247,7 +247,7 @@ nlohmann::json MultiAccountManager::portfolio() const {
         add(commission, account.value("commission", nlohmann::json(nullptr)));
         if (value.contains("positions")) {
             for (const auto& position : value["positions"]) {
-                auto row = position;
+                auto row          = position;
                 row["account_id"] = account_id;
                 positions.push_back(std::move(row));
             }
@@ -257,12 +257,13 @@ nlohmann::json MultiAccountManager::portfolio() const {
     return nlohmann::json{
         {"accounts", std::move(accounts)},
         {"positions", std::move(positions)},
-        {"totals", nlohmann::json{{"balance", balance},
-                                  {"available", available},
-                                  {"margin", margin},
-                                  {"float_profit", float_profit},
-                                  {"close_profit", close_profit},
-                                  {"commission", commission}}},
+        {"totals",
+         nlohmann::json{{"balance", balance},
+                        {"available", available},
+                        {"margin", margin},
+                        {"float_profit", float_profit},
+                        {"close_profit", close_profit},
+                        {"commission", commission}}},
     };
 }
 

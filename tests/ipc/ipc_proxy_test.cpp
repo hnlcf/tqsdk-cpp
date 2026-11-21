@@ -101,13 +101,13 @@ TEST(IpcProxyTest, SubscribeReachesNode) {
     auto             pair = make_uds_pair(io, path);
 
     IpcSession node_sess(std::move(pair.srv), io.get_executor(), node_opt());
-    auto       node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
+    auto       node_start = test::spawn_joined(
+        io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
 
     auto gw_session =
         std::make_unique<IpcSession>(std::move(pair.cli), io.get_executor(), gw_opt());
-    auto gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await gw_session->start(); });
+    auto gw_start = test::spawn_joined(
+        io, [&]() -> asio::awaitable<void> { (void)co_await gw_session->start(); });
 
     test::wait_all(io, std::chrono::seconds(2), node_start, gw_start);
     node_start.get();
@@ -156,12 +156,12 @@ TEST(IpcProxyTest, MarketDataPushDelivered) {
     auto             pair = make_uds_pair(io, path);
 
     IpcSession node_sess(std::move(pair.srv), io.get_executor(), node_opt());
-    auto       node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
+    auto       node_start = test::spawn_joined(
+        io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
 
-    GwSide g = build_gw_side(io, std::move(pair.cli));
-    auto   gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await g.session->start(); });
+    GwSide g        = build_gw_side(io, std::move(pair.cli));
+    auto   gw_start = test::spawn_joined(
+        io, [&]() -> asio::awaitable<void> { (void)co_await g.session->start(); });
 
     test::wait_all(io, std::chrono::seconds(2), node_start, gw_start);
     node_start.get();
@@ -219,12 +219,12 @@ TEST(IpcProxyTest, InsertOrderRoundtrip) {
     auto             pair = make_uds_pair(io, path);
 
     IpcSession node_sess(std::move(pair.srv), io.get_executor(), node_opt());
-    auto       node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
+    auto       node_start = test::spawn_joined(
+        io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
 
-    GwSide g = build_gw_side(io, std::move(pair.cli));
-    auto   gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await g.session->start(); });
+    GwSide g        = build_gw_side(io, std::move(pair.cli));
+    auto   gw_start = test::spawn_joined(
+        io, [&]() -> asio::awaitable<void> { (void)co_await g.session->start(); });
 
     test::wait_all(io, std::chrono::seconds(2), node_start, gw_start);
     node_start.get();
@@ -288,12 +288,12 @@ TEST(IpcProxyTest, CancelOrderRoundtrip) {
     auto             pair = make_uds_pair(io, path);
 
     IpcSession node_sess(std::move(pair.srv), io.get_executor(), node_opt());
-    auto       node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
+    auto       node_start = test::spawn_joined(
+        io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
 
-    GwSide g = build_gw_side(io, std::move(pair.cli));
-    auto   gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await g.session->start(); });
+    GwSide g        = build_gw_side(io, std::move(pair.cli));
+    auto   gw_start = test::spawn_joined(
+        io, [&]() -> asio::awaitable<void> { (void)co_await g.session->start(); });
     test::wait_all(io, std::chrono::seconds(2), node_start, gw_start);
     node_start.get();
     gw_start.get();
@@ -340,12 +340,12 @@ TEST(IpcProxyTest, GatewayEventDelivered) {
     auto             pair = make_uds_pair(io, path);
 
     IpcSession node_sess(std::move(pair.srv), io.get_executor(), node_opt());
-    auto       node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
+    auto       node_start = test::spawn_joined(
+        io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
 
-    GwSide g = build_gw_side(io, std::move(pair.cli));
-    auto   gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await g.session->start(); });
+    GwSide g        = build_gw_side(io, std::move(pair.cli));
+    auto   gw_start = test::spawn_joined(
+        io, [&]() -> asio::awaitable<void> { (void)co_await g.session->start(); });
     test::wait_all(io, std::chrono::seconds(2), node_start, gw_start);
     node_start.get();
     gw_start.get();
@@ -382,12 +382,12 @@ TEST(IpcProxyTest, CommandAckTimeout) {
     auto             pair = make_uds_pair(io, path);
 
     IpcSession node_sess(std::move(pair.srv), io.get_executor(), node_opt());
-    auto       node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
+    auto       node_start = test::spawn_joined(
+        io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
 
-    GwSide g = build_gw_side(io, std::move(pair.cli));
-    auto   gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await g.session->start(); });
+    GwSide g        = build_gw_side(io, std::move(pair.cli));
+    auto   gw_start = test::spawn_joined(
+        io, [&]() -> asio::awaitable<void> { (void)co_await g.session->start(); });
     test::wait_all(io, std::chrono::seconds(2), node_start, gw_start);
     node_start.get();
     gw_start.get();
@@ -433,12 +433,12 @@ TEST(IpcProxyTest, ConcurrentCommandsMatchedByRid) {
     auto             pair = make_uds_pair(io, path);
 
     IpcSession node_sess(std::move(pair.srv), io.get_executor(), node_opt());
-    auto       node_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
+    auto       node_start = test::spawn_joined(
+        io, [&]() -> asio::awaitable<void> { (void)co_await node_sess.start(); });
 
-    GwSide g = build_gw_side(io, std::move(pair.cli));
-    auto   gw_start =
-        test::spawn_joined(io, [&]() -> asio::awaitable<void> { (void)co_await g.session->start(); });
+    GwSide g        = build_gw_side(io, std::move(pair.cli));
+    auto   gw_start = test::spawn_joined(
+        io, [&]() -> asio::awaitable<void> { (void)co_await g.session->start(); });
     test::wait_all(io, std::chrono::seconds(2), node_start, gw_start);
     node_start.get();
     gw_start.get();

@@ -52,6 +52,9 @@
 - `ServiceRequest` -> 按 `service` 名路由到 `GatewayServiceRegistry`；
 - 当前注册 `auth` 服务（TqAuth 公开快照、catalog_token、login、refresh、
   md_url、td_url、add_account）；公开快照不包含 Bearer token。
+- 注册 `md_history` 服务：`method=fetch`，参数
+  `{symbol,duration_ns,before_ns,limit}`，返回
+  `{bars,has_more,source}`。它使用独立的历史 TQ 连接/窗口，不改变 live chart。
 
 `ServiceRequest.params` 是服务私有参数，`ServiceResponse.result/error` 是服务结果；
 `rid` 由 node 侧 `IpcClient::request_service()` 分配并关联响应。
@@ -95,7 +98,8 @@ Base URL 默认 `http://127.0.0.1:18081`。
 | GET | `/catalog/option-chain/{underlying}` | calls/puts/underlying quote |
 | GET | `/quote/{symbol}` | quote snapshot |
 | GET | `/quotes?symbols=A,B` | batched quotes |
-| GET | `/kline/{symbol}/{duration_ns}` | `{symbol,duration_ns,bars}` |
+| GET | `/kline/{symbol}/{duration_ns}?limit=N` | `{symbol,duration_ns,bars,has_more,next_before,source}` |
+| GET | `/kline/{symbol}/{duration_ns}?before=<ns>&limit=N` | 严格早于 before 的历史页；`has_more` 指示是否还能继续左翻 |
 | GET | `/kline-cache/status` | KlineStore status |
 | GET | `/account?account=default` | account |
 | GET | `/orders?account=default` | `{"orders":{...}}` |
@@ -109,6 +113,30 @@ Base URL 默认 `http://127.0.0.1:18081`。
 | GET | `/accounts` | 多账户列表与账户快照 |
 | GET | `/option/analytics/{underlying}` | ATM + Black-Scholes Greeks |
 
+K 线历史分页示例：
+
+```http
+GET /kline/KQ.m@SHFE.rb/60000000000?before=1795186620000000000&limit=300
+```
+
+```json
+{
+  "symbol": "KQ.m@SHFE.rb",
+  "duration_ns": 60000000000,
+  "bars": [{"datetime": 1795186440000000000, "open": 2999, "high": 3002, "low": 2997, "close": 3000, "volume": 42}],
+  "has_more": true,
+  "next_before": 1795186440000000000,
+  "source": "tq",
+  "limit": 300
+}
+```
+
+- `before` 是排他的纳秒时间边界；`next_before` 可直接作为下一页游标；
+- `source` 可能是 `stream`、`cache`、`tq` 或 `exhausted`；
+- `has_more=false` 表示上游已到历史边界或返回短窗口；
+- 当前 `adjust=forward|back` 的跨页历史分页返回 400；复权首屏仍可用，
+  原因见 [KLINE_CACHE.md](KLINE_CACHE.md)。
+
 ### 写
 
 | Method | Path | Body |
@@ -119,7 +147,10 @@ Base URL 默认 `http://127.0.0.1:18081`。
 | DELETE | `/task/target/{id}?account=default` | 取消并删除 target task |
 | POST | `/task/order?account=default` | InsertOrderTask：`{order: InsertOrderReq}` |
 | DELETE | `/task/order/{id}?account=default` | 取消并删除 order task |
-| GET | `/tasks?account=default` | 按账户过滤的任务状态列表 |
+| POST | `/algo?account=default` | AlgoOrderTask：冰山/高效冰山/TWAP |
+| GET | `/algos?account=default` | 当前账户算法任务快照 |
+| DELETE | `/algo/{id}?account=default` | 撤销算法任务及其活动子单 |
+| GET | `/tasks?account=default` | 按账户过滤的任务状态列表（targets/orders/algos） |
 | POST | `/risk/rules?account=default` | 给账户 TqApi 新增独立风控规则 |
 | DELETE | `/risk/rules?account=default` | 清空该账户风控规则 |
 | GET | `/risk/status?account=default` | 该账户当前规则数量 |
@@ -272,5 +303,7 @@ GET  /portfolio              # 多账户组合权益和持仓
 ```
 
 `pre-insert` 使用 quote 的每手保证金/手续费；缺失时使用保守的 10% 保证金估算。
+算法任务 API 和执行语义见 [ALGO_ORDERS.md](ALGO_ORDERS.md)：三类执行器均只下普通
+限价子单，经过同一 `RiskManager`/网关校验，node 重启后任务状态不保留。
 移仓/反手是立即提交的“平旧 + 开新”订单对，不保证两腿原子成交；实盘应结合
 行情、风控和订单状态确认。

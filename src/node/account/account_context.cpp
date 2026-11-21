@@ -39,8 +39,7 @@ nlohmann::json AccountContext::positions_snapshot() const {
 }
 
 nlohmann::json AccountContext::portfolio_snapshot() const {
-    return nlohmann::json{{"account", account_snapshot()},
-                          {"positions", positions_snapshot()}};
+    return nlohmann::json{{"account", account_snapshot()}, {"positions", positions_snapshot()}};
 }
 
 } // namespace tqsdk

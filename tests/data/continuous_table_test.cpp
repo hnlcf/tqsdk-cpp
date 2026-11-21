@@ -84,7 +84,7 @@ TEST(ContinuousTable, AdjustsAtActualRawTransitionBeforeTableDate) {
     // 2025-04-16. The adjustment must happen on 04-15, not 04-16.
     const std::vector<KlineBar> raw{
         bar(2025, 4, 14, 900), bar(2025, 4, 15, 985), bar(2025, 4, 16, 990)};
-    const std::vector<ContinuousRoll> rolls{{"20250416", "DCE.jm2505", "DCE.jm2509"}};
+    const std::vector<ContinuousRoll>            rolls{{"20250416", "DCE.jm2505", "DCE.jm2509"}};
     std::map<std::string, std::vector<KlineBar>> contracts{
         {"DCE.jm2505", {bar(2025, 4, 14, 900), bar(2025, 4, 15, 905), bar(2025, 4, 16, 910)}},
         {"DCE.jm2509", {bar(2025, 4, 14, 900), bar(2025, 4, 15, 985), bar(2025, 4, 16, 990)}},

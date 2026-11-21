@@ -60,7 +60,7 @@ struct HttpServer::RouteHandlers {
                                                          FlattenRequest      request);
     asio::awaitable<ServeResult<json>> roll_position(Query<AccountQuery> query,
                                                      RollPositionRequest request);
-    asio::awaitable<ServeResult<json>> reverse_position(Query<AccountQuery> query,
+    asio::awaitable<ServeResult<json>> reverse_position(Query<AccountQuery>    query,
                                                         ReversePositionRequest request);
     asio::awaitable<ServeResult<json>> portfolio();
     asio::awaitable<ServeResult<json>> cancel_order(std::string         order_id,
@@ -74,6 +74,10 @@ struct HttpServer::RouteHandlers {
     asio::awaitable<ServeResult<json>> order_task_delete(std::string         task_id,
                                                          Query<AccountQuery> query);
     asio::awaitable<ServeResult<json>> tasks(Query<AccountQuery> query);
+    asio::awaitable<ServeResult<json>> algo_create(Query<AccountQuery> query,
+                                                   AlgoTaskRequest     request);
+    asio::awaitable<ServeResult<json>> algo_delete(std::string task_id, Query<AccountQuery> query);
+    asio::awaitable<ServeResult<json>> algos(Query<AccountQuery> query);
     asio::awaitable<ServeResult<json>> risk_status(Query<AccountQuery> query);
     asio::awaitable<ServeResult<json>> risk_clear(Query<AccountQuery> query);
     asio::awaitable<ServeResult<json>> risk_add(Query<AccountQuery> query, RiskRuleRequest request);

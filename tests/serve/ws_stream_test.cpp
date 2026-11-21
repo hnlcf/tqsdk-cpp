@@ -435,7 +435,6 @@ TEST(WsStream, DefaultSubscriptionIsMarketDataOnly) {
     EXPECT_TRUE(no_trading_topics);
 }
 
-
 // /metrics 暴露 WS 队列和慢消费者计数，便于 soak/前端诊断。
 TEST(WsStream, MetricsIncludesOutboundQueue) {
     WsFixture f;
@@ -457,7 +456,7 @@ TEST(WsStream, MetricsIncludesOutboundQueue) {
         req.set(http::field::host, "127.0.0.1");
         req.set(http::field::connection, "close");
         co_await http::async_write(sock, req, asio::use_awaitable);
-        beast::flat_buffer buffer;
+        beast::flat_buffer                buffer;
         http::response<http::string_body> response;
         co_await http::async_read(sock, buffer, response, asio::use_awaitable);
         metrics = json::parse(response.body());

@@ -78,6 +78,33 @@ TEST(KlineStore, PersistsAndReloads) {
     }
 }
 
+TEST(KlineStore, LoadBeforeReturnsOlderPageAndHasMore) {
+    TempDb            db;
+    tqsdk::KlineStore store(config(db.path()));
+    ASSERT_TRUE(store.ready());
+    std::vector<tqsdk::KlineBar> bars;
+    for (int i = 1; i <= 6; ++i) {
+        bars.push_back(bar(i, 100 + i));
+    }
+    store.put_bars("SHFE.rb2701", 60'000'000'000LL, bars);
+    store.flush();
+
+    auto older = store.load_before("SHFE.rb2701", 60'000'000'000LL, 5, 3);
+    ASSERT_EQ(older.bars.size(), 3u);
+    EXPECT_EQ(older.bars.front().datetime, 2);
+    EXPECT_EQ(older.bars.back().datetime, 4);
+    EXPECT_TRUE(older.has_more);
+
+    auto oldest = store.load_before("SHFE.rb2701", 60'000'000'000LL, 2, 3);
+    ASSERT_EQ(oldest.bars.size(), 1u);
+    EXPECT_EQ(oldest.bars[0].datetime, 1);
+    EXPECT_FALSE(oldest.has_more);
+
+    auto empty = store.load_before("SHFE.rb2701", 60'000'000'000LL, 1, 3);
+    EXPECT_TRUE(empty.bars.empty());
+    EXPECT_FALSE(empty.has_more);
+}
+
 TEST(KlineStore, PrunesToNewestBars) {
     TempDb            db;
     tqsdk::KlineStore store(config(db.path(), 3));

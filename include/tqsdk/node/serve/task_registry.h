@@ -2,6 +2,7 @@
 
 #include "tqsdk/base/pch.h"
 
+#include "tqsdk/node/trading/algo_tasks.h"
 #include "tqsdk/node/trading/order_tasks.h"
 
 namespace tqsdk {
@@ -13,6 +14,7 @@ struct TaskRegistry {
     std::uint64_t                                                     seq = 0;
     std::unordered_map<std::string, std::shared_ptr<TargetPosTask>>   targets;
     std::unordered_map<std::string, std::shared_ptr<InsertOrderTask>> orders;
+    std::unordered_map<std::string, std::shared_ptr<AlgoOrderTask>>   algos;
 };
 
 } // namespace serve

@@ -51,9 +51,9 @@ OptionValuation binomial_option(const OptionSpec&   spec,
                                 int                 steps = 200);
 
 /// 根据期权的行权方式选择模型；欧式使用 Black-Scholes，美式使用二叉树。
-OptionValuation price_option(const OptionSpec&      spec,
-                             OptionExerciseStyle    style = OptionExerciseStyle::European,
-                             int                    steps = 200);
+OptionValuation price_option(const OptionSpec&   spec,
+                             OptionExerciseStyle style = OptionExerciseStyle::European,
+                             int                 steps = 200);
 
 /// 根据市场价格反解隐含波动率；无解返回空。默认沿用欧式 Black-Scholes。
 std::optional<double> implied_volatility(double     market_price,
@@ -62,12 +62,12 @@ std::optional<double> implied_volatility(double     market_price,
                                          int        max_iterations = 100);
 
 /// 美式/欧式统一隐含波动率入口。
-std::optional<double> implied_volatility(double                market_price,
-                                         OptionSpec            spec,
-                                         OptionExerciseStyle   style,
-                                         double                tolerance      = 1e-8,
-                                         int                   max_iterations = 100,
-                                         int                   steps          = 200);
+std::optional<double> implied_volatility(double              market_price,
+                                         OptionSpec          spec,
+                                         OptionExerciseStyle style,
+                                         double              tolerance      = 1e-8,
+                                         int                 max_iterations = 100,
+                                         int                 steps          = 200);
 
 /// 在 strike 列表中选择离现货最近的执行价；空列表返回空。
 std::optional<double> atm_strike(double spot, const std::vector<double>& strikes);
@@ -90,25 +90,25 @@ struct OptionSurfaceInput {
     double      strike         = 0.0;
     double      time_to_expiry = 0.0;
     /// NaN/非正表示没有市场价，仍然计算理论价。
-    double      market_price   = std::numeric_limits<double>::quiet_NaN();
+    double market_price = std::numeric_limits<double>::quiet_NaN();
 };
 
 struct OptionSurfacePoint {
-    OptionSurfaceInput input;
-    OptionValuation    valuation;
+    OptionSurfaceInput    input;
+    OptionValuation       valuation;
     std::optional<double> implied_volatility;
 };
 
 /// 对多到期日/多执行价计算期权曲面。输入可来自目录中的真实合约，
 /// 返回顺序与输入一致；没有市场价的点仍返回理论价。
 std::vector<OptionSurfacePoint>
-compute_option_surface(double                                         spot,
-                       double                                         risk_free_rate,
-                       double                                         dividend_yield,
-                       double                                         fallback_volatility,
-                       const std::vector<OptionSurfaceInput>&         inputs,
-                       OptionExerciseStyle                            style = OptionExerciseStyle::European,
-                       int                                            steps = 200);
+compute_option_surface(double                                 spot,
+                       double                                 risk_free_rate,
+                       double                                 dividend_yield,
+                       double                                 fallback_volatility,
+                       const std::vector<OptionSurfaceInput>& inputs,
+                       OptionExerciseStyle                    style = OptionExerciseStyle::European,
+                       int                                    steps = 200);
 
 /// 对一组行权价计算 ATM 附近的看涨/看跌期权估值。
 ///
@@ -124,7 +124,7 @@ compute_option_chain(double                                         spot,
                      const std::unordered_map<std::string, double>& market_prices = {},
                      std::string_view                               underlying    = {},
                      int                                            atm_window    = 5,
-                     OptionExerciseStyle                            style = OptionExerciseStyle::European,
-                     int                                            steps = 200);
+                     OptionExerciseStyle style = OptionExerciseStyle::European,
+                     int                 steps = 200);
 
 } // namespace tqsdk

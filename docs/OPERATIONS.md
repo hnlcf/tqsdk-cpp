@@ -172,6 +172,22 @@ TD-only 时把 **gw** 的 `[md].kind` 设为 `"none"`；node 仍只通过 IPC �
 
 `./scripts/run_live.sh --build` 只启动 gw/node；Web 使用 `run_web.sh`。退出顺序由脚本处理。
 
+### 日常调试（与 soak 隔离）
+
+```bash
+./scripts/run_debug.sh --build          # 后端：gw 14340 / node 18091
+./scripts/run_debug_web.sh --build      # 后端 + Board：http://127.0.0.1:5180
+```
+
+- 配置优先级：`TQSDK_DEBUG_CONFIG` → `config/debug.local.env` →
+  `config/simnow_b.env`；
+- 默认 CTP 账户为 SimNow B，**不会复用** `run/live` 的 SimNow A，避免和
+  连续 soak 抢登录；
+- 运行目录 `run/debug/`，缓存、CTP flow、日志均与 `run/live/` 隔离；
+- 默认构建目录 `build-041`，可用 `TQSDK_DEBUG_BUILD_DIR` 覆盖；
+- 端口可用 `GW_PORT=... HTTP_PORT=...` 覆盖，Board 端口用
+  `TQSDK_WEB_PORT`；调试实例退出不会影响 18081 soak。
+
 ### Supervisor 与健康检查
 
 ```bash

@@ -1,7 +1,7 @@
 import { defineConfig } from "vite";
 import solid from "vite-plugin-solid";
 
-const apiTarget = process.env.VITE_PROXY_TARGET ?? "http://127.0.0.1:18081";
+const apiTarget = process.env.VITE_PROXY_TARGET ?? "http://127.0.0.1:18091";
 
 export default defineConfig({
   plugins: [solid()],

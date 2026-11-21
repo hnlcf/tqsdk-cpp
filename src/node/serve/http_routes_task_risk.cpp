@@ -121,8 +121,126 @@ asio::awaitable<ServeResult<json>> HttpServer::RouteHandlers::tasks(Query<Accoun
                               {"active", task->active()},
                               {"filled_volume", task->filled_volume()}});
     }
-    co_return json{
-        {"account", scope.id}, {"targets", std::move(targets)}, {"orders", std::move(orders)}};
+    json algos = json::array();
+    for (const auto& [id, task] : tasks.algos) {
+        json snapshot       = task->snapshot();
+        snapshot["task_id"] = id;
+        snapshot["account"] = scope.id;
+        algos.push_back(std::move(snapshot));
+    }
+    co_return json{{"account", scope.id},
+                   {"targets", std::move(targets)},
+                   {"orders", std::move(orders)},
+                   {"algos", std::move(algos)}};
+}
+
+asio::awaitable<ServeResult<json>> HttpServer::RouteHandlers::algo_create(Query<AccountQuery> query,
+                                                                          AlgoTaskRequest request) {
+    if (request.order.instrument_id.empty() || request.order.volume == 0) {
+        co_return make_serve_error(
+            http::status::bad_request,
+            json{{"error", "order.instrument_id and order.volume are required"}});
+    }
+    const auto kind = parse_algo_kind(request.algo);
+    if (!kind) {
+        co_return make_serve_error(http::status::bad_request, json{{"error", "unknown algorithm"}});
+    }
+    const auto price_mode = parse_algo_price_mode(request.price_mode);
+    if (!price_mode) {
+        co_return make_serve_error(http::status::bad_request,
+                                   json{{"error", "unknown algorithm price mode"}});
+    }
+    if (request.display_volume == 0) {
+        co_return make_serve_error(http::status::bad_request,
+                                   json{{"error", "display_volume must be positive"}});
+    }
+    if (request.levels == 0 || request.levels > 8) {
+        co_return make_serve_error(http::status::bad_request,
+                                   json{{"error", "levels must be in 1..8"}});
+    }
+    if (*kind == AlgoKind::TWAP && (request.duration_sec == 0 || request.interval_sec == 0 ||
+                                    request.interval_sec > request.duration_sec)) {
+        co_return make_serve_error(http::status::bad_request,
+                                   json{{"error", "TWAP duration_sec/interval_sec is invalid"}});
+    }
+
+    auto scope_result = account_scope(query.value.account);
+    if (!scope_result) {
+        co_return std::unexpected(scope_result.error());
+    }
+    AccountScope scope    = std::move(*scope_result);
+    TqApi*       selected = scope.api;
+    auto&        tasks    = *scope.tasks;
+    selected->get_quote(request.order.instrument_id);
+
+    AlgoOrderRequest algo;
+    algo.symbol             = request.order.instrument_id;
+    algo.direction          = request.order.direction;
+    algo.offset             = request.order.offset;
+    algo.volume             = request.order.volume;
+    algo.kind               = *kind;
+    algo.price_mode         = *price_mode;
+    algo.display_volume     = request.display_volume;
+    algo.levels             = request.levels;
+    algo.price_offset_ticks = request.price_offset_ticks;
+    const auto duration_sec = std::clamp<std::uint32_t>(1, request.duration_sec, 86'400);
+    algo.duration           = std::chrono::seconds(duration_sec);
+    algo.interval =
+        std::chrono::seconds(std::clamp<std::uint32_t>(1, request.interval_sec, duration_sec));
+    algo.max_children = std::clamp<std::uint32_t>(1, request.max_children, 100'000);
+
+    const auto                     id = fmt::format("algo-{}", ++tasks.seq);
+    std::shared_ptr<AlgoOrderTask> task;
+    try {
+        task = std::make_shared<AlgoOrderTask>(*selected, std::move(algo));
+    } catch (const std::exception& error) {
+        co_return make_serve_error(http::status::bad_request, json{{"error", error.what()}});
+    }
+    tasks.algos[id] = task;
+
+    json snapshot       = task->snapshot();
+    snapshot["task_id"] = id;
+    snapshot["account"] = scope.id;
+    co_return json{{"success", true},
+                   {"task_id", id},
+                   {"account", scope.id},
+                   {"algo", std::string(to_string(*kind))},
+                   {"snapshot", std::move(snapshot)}};
+}
+
+asio::awaitable<ServeResult<json>>
+HttpServer::RouteHandlers::algo_delete(std::string task_id, Query<AccountQuery> query) {
+    auto scope_result = account_scope(query.value.account);
+    if (!scope_result) {
+        co_return std::unexpected(scope_result.error());
+    }
+    AccountScope scope = std::move(*scope_result);
+    auto&        tasks = *scope.tasks;
+    auto         it    = tasks.algos.find(task_id);
+    if (it == tasks.algos.end()) {
+        co_return make_serve_error(http::status::not_found,
+                                   json{{"error", "algorithm task not found"}});
+    }
+    it->second->cancel();
+    tasks.algos.erase(it);
+    co_return json{{"success", true}, {"task_id", task_id}, {"account", scope.id}};
+}
+
+asio::awaitable<ServeResult<json>> HttpServer::RouteHandlers::algos(Query<AccountQuery> query) {
+    auto scope_result = account_scope(query.value.account);
+    if (!scope_result) {
+        co_return std::unexpected(scope_result.error());
+    }
+    AccountScope scope = std::move(*scope_result);
+    auto&        tasks = *scope.tasks;
+    json         algos = json::array();
+    for (const auto& [id, task] : tasks.algos) {
+        json snapshot       = task->snapshot();
+        snapshot["task_id"] = id;
+        snapshot["account"] = scope.id;
+        algos.push_back(std::move(snapshot));
+    }
+    co_return json{{"account", scope.id}, {"algos", std::move(algos)}};
 }
 
 asio::awaitable<ServeResult<json>>

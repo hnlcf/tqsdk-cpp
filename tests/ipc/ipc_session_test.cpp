@@ -303,7 +303,8 @@ TEST(IpcSessionTest, HeartbeatTimeoutCloses) {
     auto peer_hello = test::spawn_joined(io, [&]() -> asio::awaitable<void> {
         auto hello_bytes = encode_body(HelloBody{kIpcProtocolVersion, IpcRole::Gateway, "silent"},
                                        srv_opt.encoding);
-        (void)co_await peer->async_send(FrameType::Hello, srv_opt.encoding, ConstSlice{hello_bytes});
+        (void)co_await peer->async_send(
+            FrameType::Hello, srv_opt.encoding, ConstSlice{hello_bytes});
         auto ack = (co_await peer->async_recv()).value(); // 读掉 HelloAck
         (void)ack;
     });

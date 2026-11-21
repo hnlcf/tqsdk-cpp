@@ -28,6 +28,8 @@
 | `run_live.sh` | 启动 gw/node；默认读取 `config/live.local.env` |
 | `run_live_supervisor.sh` | 最小 live supervisor，按退避重启 |
 | `run_web.sh` | 启动 gw/node + Vite Board |
+| `run_debug.sh` | 日常调试后端：TQ + CTP，隔离 `run/debug`，端口 14340/18091 |
+| `run_debug_web.sh` | 日常调试后端 + Vite Board，Web 端口 5180 |
 | `live_healthcheck.sh` | `/healthz`、`/readyz`、交易阶段检查 |
 | `ctp_week_preflight.sh` | 连续交易周前的只读检查 |
 
@@ -36,6 +38,19 @@ IPC 组在 `config/ipc/<key>.toml`，gw 用 `[gateway].ipc`、node 用
 `config/shared/tq.toml`，由 `config/gw.toml` 的 `[include]` 引入；其中
 `broker_name`（天勤元数据键 / `req_login.bid`）与可选的 `broker_id`
 （前置柜台 id）不是同一个字段。
+
+### 日常调试后端
+
+```bash
+./scripts/run_debug.sh --build          # 后端；TQ 行情 + CTP，端口 14340/18091
+./scripts/run_debug_web.sh --build      # 后端 + Board，Web http://127.0.0.1:5180
+```
+
+- 默认优先读 `config/debug.local.env`，不存在时使用 `config/simnow_b.env`；
+- 默认使用 SimNow **B** 账户，避免与 `run/live` 的 SimNow A soak 抢 CTP 登录；
+- 运行目录为 `run/debug`，与 `run/live` 的缓存、CTP flow 完全隔离；
+- 默认构建目录 `build-041`，可设 `TQSDK_DEBUG_BUILD_DIR` 覆盖；
+- 首次或改代码后用 `--build`，仅重启调试后端不会碰 18081 的生产 soak。
 
 ## Soak 与性能
 

@@ -1,4 +1,4 @@
-import { For, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import {
   AreaSeries,
   CandlestickSeries,
@@ -14,6 +14,7 @@ import {
   type IPriceLine,
   type ISeriesMarkersPluginApi,
   type ISeriesApi,
+  type LogicalRange,
   type SeriesType,
   type Time,
   type UTCTimestamp,
@@ -40,6 +41,10 @@ interface Props {
   onDrawing?: (drawing: NewChartDrawing) => void;
   onCrosshairTime?: (time: number | undefined) => void;
   syncTime?: number;
+  /** 是否还有更早历史可拉取。 */
+  hasOlderHistory?: boolean;
+  loadingOlder?: boolean;
+  onLoadOlder?: () => void;
 }
 
 type AnySeries = ISeriesApi<SeriesType>;
@@ -53,17 +58,112 @@ export default function KLineChart(props: Props) {
   let dataKey = "";
   let appliedResetKey = "";
   let fitPending = true;
+  let lastBarCount = 0;
+  let lastFirstTime = 0;
+  let olderWasLoading = false;
+  let visibleRangeHandler: ((range: LogicalRange | null) => void) | undefined;
   const indicatorSeries = new Map<string, AnySeries>();
   const drawingSeries = new Map<string, AnySeries>();
   const wasmMarkers = new Map<string, ISeriesMarkersPluginApi<Time>>();
+  const wasmPaneIndex = new Map<string, number>();
   let pendingTrend: { t1: number; price1: number } | undefined;
   let externalSync = false;
+  let resizeObserver: ResizeObserver | undefined;
+  let paneFrame = 0;
+  let legendFrame = 0;
   const [ready, setReady] = createSignal(false);
   const [hover, setHover] = createSignal<OHLCV | undefined>();
+  const [paneLegends, setPaneLegends] = createSignal<
+    Array<{ pane: number; top: number; items: WasmSeries[] }>
+  >([]);
 
   const colors = createMemo(() => chartColors(props.theme));
   const decimals = () => Math.max(0, Math.min(6, props.priceDecimals ?? 2));
   const legendBar = createMemo(() => hover() ?? props.last ?? props.bars.at(-1));
+  const legendIndex = createMemo(() => {
+    const time = legendBar()?.time;
+    return time === undefined ? -1 : props.bars.findIndex((bar) => bar.time === time);
+  });
+
+  function indicatorValue(item: WasmSeries): number | undefined {
+    const index = legendIndex();
+    const value = index >= 0 ? item.values[index] : item.values.at(-1);
+    return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+  }
+
+  function formatIndicatorValue(value: number | undefined): string {
+    if (value === undefined) return "—";
+    const absolute = Math.abs(value);
+    if (absolute >= 1000) return value.toFixed(1);
+    if (absolute >= 1) return value.toFixed(2);
+    return value.toFixed(4);
+  }
+
+  function histogramData(bars: OHLCV[], values: Float64Array) {
+    const finite = Array.from(values).filter((value) => Number.isFinite(value));
+    const maxAbsolute = Math.max(1e-9, ...finite.map((value) => Math.abs(value)));
+    return bars.map((bar, index) => {
+      const value = values[index];
+      if (!Number.isFinite(value)) return { time: bar.time as UTCTimestamp };
+      const strength = Math.min(1, Math.abs(value) / maxAbsolute);
+      const alpha = (0.35 + strength * 0.65).toFixed(3);
+      const color =
+        value >= 0 ? `rgba(234, 57, 67, ${alpha})` : `rgba(22, 199, 132, ${alpha})`;
+      return { time: bar.time as UTCTimestamp, value, color };
+    });
+  }
+
+  function updatePaneLayout() {
+    if (!chart || !container) return;
+    const panes = chart.panes();
+    if (panes.length > 1) {
+      const total = Math.max(240, container.clientHeight - 24);
+      const subHeight = Math.max(84, Math.min(128, Math.round(total * 0.16)));
+      const mainHeight = Math.max(220, total - subHeight * (panes.length - 1));
+      if (Math.abs(panes[0].getHeight() - mainHeight) > 1) panes[0].setHeight(mainHeight);
+      for (let index = 1; index < panes.length; index++) {
+        if (Math.abs(panes[index].getHeight() - subHeight) > 1) {
+          panes[index].setHeight(subHeight);
+        }
+      }
+    }
+
+    // Lightweight Charts applies pane height changes on its next layout pass;
+    // defer the legend geometry read until that pass has completed.
+    window.cancelAnimationFrame(legendFrame);
+    legendFrame = window.requestAnimationFrame(() => {
+      legendFrame = window.requestAnimationFrame(refreshPaneLegends);
+    });
+  }
+
+  function refreshPaneLegends() {
+    if (!chart || !container) return;
+    const grouped = new Map<number, WasmSeries[]>();
+    for (const item of props.wasmSeries ?? []) {
+      if (item.pane === "main") continue;
+      const pane = wasmPaneIndex.get(item.pane);
+      if (pane === undefined) continue;
+      const list = grouped.get(pane) ?? [];
+      list.push(item);
+      grouped.set(pane, list);
+    }
+    const hostTop = container.getBoundingClientRect().top;
+    const next = [...grouped.entries()]
+      .sort(([left], [right]) => left - right)
+      .map(([pane, items]) => {
+        const paneElement = chart?.panes()[pane]?.getHTMLElement();
+        const paneTop = paneElement
+          ? Math.max(0, Math.round(paneElement.getBoundingClientRect().top - hostTop))
+          : 0;
+        return { pane, top: paneTop + 3, items };
+      });
+    setPaneLegends(next);
+  }
+
+  function schedulePaneLayout() {
+    window.cancelAnimationFrame(paneFrame);
+    paneFrame = window.requestAnimationFrame(updatePaneLayout);
+  }
 
   function ensurePane(index: number) {
     if (!chart) return;
@@ -87,8 +187,10 @@ export default function KLineChart(props: Props) {
       }
     }
     indicatorSeries.clear();
+    wasmPaneIndex.clear();
     for (const markers of wasmMarkers.values()) markers.detach();
     wasmMarkers.clear();
+    setPaneLegends([]);
     removeExtraPanes();
   }
 
@@ -116,6 +218,7 @@ export default function KLineChart(props: Props) {
           pane = Math.max(1, chart.panes().length);
           ensurePane(pane);
           wasmPanes.set(item.pane, pane);
+          wasmPaneIndex.set(item.pane, pane);
         }
       }
       const key = `wasm-${item.id}`;
@@ -124,7 +227,6 @@ export default function KLineChart(props: Props) {
         priceLineVisible: false,
         lastValueVisible: false,
         crosshairMarkerVisible: false,
-        title: item.title,
       };
       if (item.plot === "markers") {
         wasmMarkers.set(key, createSeriesMarkers(candle, [], {}));
@@ -177,6 +279,7 @@ export default function KLineChart(props: Props) {
     clearIndicators();
     addWasmSeries();
     updateWasmIndicators(props.bars);
+    schedulePaneLayout();
   }
 
   function clearDrawings() {
@@ -249,6 +352,10 @@ export default function KLineChart(props: Props) {
       }
       const series = indicatorSeries.get(key);
       if (!series) continue;
+      if (item.plot === "histogram") {
+        series.setData(histogramData(bars, item.values));
+        continue;
+      }
       series.setData(toLineData(bars, item.values));
     }
   }
@@ -260,6 +367,9 @@ export default function KLineChart(props: Props) {
       appliedResetKey = resetKey;
       dataKey = "";
       fitPending = true;
+      lastBarCount = 0;
+      lastFirstTime = 0;
+      olderWasLoading = false;
       candle.setData([]);
       volume.setData([]);
       if (priceLine) {
@@ -273,6 +383,8 @@ export default function KLineChart(props: Props) {
     const bars = props.bars;
     if (bars.length === 0) {
       dataKey = "";
+      lastBarCount = 0;
+      lastFirstTime = 0;
       candle.setData([]);
       volume.setData([]);
       if (priceLine) {
@@ -285,11 +397,24 @@ export default function KLineChart(props: Props) {
     const nextKey = `${props.symbol}|${props.resetKey ?? ""}|${bars.length}|${bars[0].time}`;
     if (nextKey !== dataKey) {
       dataKey = nextKey;
+      const visible = chart.timeScale().getVisibleLogicalRange();
+      const added = bars.length - lastBarCount;
+      const prepended =
+        !fitPending && lastBarCount > 0 && added > 0 && bars[0].time < lastFirstTime;
       candle.setData(bars.map(toCandlestick));
       volume.setData(toVolumeData(bars, colors().volumeUp, colors().volumeDown));
+      lastBarCount = bars.length;
+      lastFirstTime = bars[0].time;
       if (fitPending) {
         chart.timeScale().fitContent();
         fitPending = false;
+      } else if (prepended && visible) {
+        // 历史页 prepend 会让所有逻辑下标右移 added；同步平移可视区，
+        // 用户当前看的仍是同一段行情，不会跳回右端。
+        chart.timeScale().setVisibleLogicalRange({
+          from: visible.from + added,
+          to: visible.to + added,
+        });
       }
     } else {
       const last = props.last ?? bars[bars.length - 1];
@@ -441,12 +566,36 @@ export default function KLineChart(props: Props) {
       props.onCrosshairTime?.(time);
     });
 
+    visibleRangeHandler = (range) => {
+      if (!range || fitPending) return;
+      if (!props.hasOlderHistory || props.loadingOlder) return;
+      // from < 0 表示用户越过第一根 bar 继续向右拖动（向历史方向）；
+      // fitContent 初始时 from≈0，不会误触发。
+      if (range.from < -1) {
+        props.onLoadOlder?.();
+      }
+    };
+    chart.timeScale().subscribeVisibleLogicalRangeChange(visibleRangeHandler);
+
     setReady(true);
     updateSeriesData(true);
     rebuildIndicators();
     syncDrawings();
 
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(() => schedulePaneLayout());
+      resizeObserver.observe(container);
+    }
+
     onCleanup(() => {
+      resizeObserver?.disconnect();
+      resizeObserver = undefined;
+      window.cancelAnimationFrame(paneFrame);
+      window.cancelAnimationFrame(legendFrame);
+      if (chart && visibleRangeHandler) {
+        chart.timeScale().unsubscribeVisibleLogicalRangeChange(visibleRangeHandler);
+      }
+      visibleRangeHandler = undefined;
       chart?.remove();
       chart = undefined;
       candle = undefined;
@@ -544,8 +693,33 @@ export default function KLineChart(props: Props) {
     updateSeriesData(false);
   });
 
+  createEffect(() => {
+    const hasMore = props.hasOlderHistory;
+    const loading = props.loadingOlder;
+    props.bars.length;
+    if (loading) {
+      olderWasLoading = true;
+      return;
+    }
+    // 仅在用户真正触发过一次历史加载后，才允许“仍在最左端则续拉下一页”。
+    // 这样可以避免初始 fitContent 的负 rightOffset 误触发自动请求。
+    if (!olderWasLoading) return;
+    olderWasLoading = false;
+    if (!ready() || !chart || !hasMore) return;
+    const frame = window.requestAnimationFrame(() => {
+      if (!chart) return;
+      const range = chart.timeScale().getVisibleLogicalRange();
+      if (range && range.from < -1) {
+        // 页面加载完成后如果用户仍在最左端，继续串行拉下一页；
+        // loadOlder 内部有 loading/generation 双重去重。
+        props.onLoadOlder?.();
+      }
+    });
+    onCleanup(() => window.cancelAnimationFrame(frame));
+  });
+
   return (
-    <div class="chart-stage">
+    <div class="chart-stage" data-bar-count={props.bars.length}>
       <div class="chart-legend">
         <span class="chart-symbol">{props.symbol}</span>
         <span>
@@ -555,16 +729,38 @@ export default function KLineChart(props: Props) {
           {formatLegendPrice(legendBar()?.close, decimals())}
         </span>
         <span>VOL {legendBar()?.volume?.toLocaleString("zh-CN") ?? "—"}</span>
-        <For each={props.wasmSeries ?? []}>
+        <For each={(props.wasmSeries ?? []).filter((item) => item.pane === "main")}>
           {(item) => (
             <span class="chart-wasm" title="WASM indicator" style={{ color: item.color }}>
-              {item.title}
+              <span class="chart-wasm-name">{item.title}</span>{" "}
+              <span class="chart-wasm-value">{formatIndicatorValue(indicatorValue(item))}</span>
             </span>
           )}
         </For>
         <span class="chart-credit">TradingView Lightweight Charts</span>
       </div>
+      <For each={paneLegends()}>
+        {(legend) => (
+          <div class="pane-legend" style={{ top: `${legend.top}px` }}>
+            <For each={legend.items}>
+              {(item) => (
+                <span class="pane-legend-entry" style={{ color: item.color }}>
+                  <span class="pane-legend-name">{item.title}</span>{" "}
+                  <span class="pane-legend-value">
+                    {formatIndicatorValue(indicatorValue(item))}
+                  </span>
+                </span>
+              )}
+            </For>
+          </div>
+        )}
+      </For>
       <div ref={container} class="chart-canvas" aria-label={`${props.symbol} K线图`} />
+      <Show when={props.loadingOlder}>
+        <div class="chart-history-loading" role="status">
+          加载更早 K 线…
+        </div>
+      </Show>
     </div>
   );
 }

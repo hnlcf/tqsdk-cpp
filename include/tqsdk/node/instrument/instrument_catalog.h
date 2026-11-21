@@ -23,7 +23,7 @@ public:
         std::chrono::seconds refresh_interval{6 * 3600};
         std::chrono::seconds initial_delay{60};
         /// 下载失败/截断/JSON 校验失败时的重试次数（含第一次）。
-        std::size_t              download_retries{3};
+        std::size_t               download_retries{3};
         std::chrono::milliseconds retry_backoff{500};
     };
 
@@ -45,16 +45,16 @@ public:
         double      volume_multiple = 0.0;
         double      price_tick      = 0.0;
         /// 交易所/柜台公布的每手保证金与手续费；目录缺失时保留 NaN/0 由预检回退。
-        double      margin          = std::numeric_limits<double>::quiet_NaN();
-        double      commission      = std::numeric_limits<double>::quiet_NaN();
-        double      margin_rate     = std::numeric_limits<double>::quiet_NaN();
-        double      commission_rate = std::numeric_limits<double>::quiet_NaN();
-        int         price_decs      = 0;
-        int         delivery_year   = 0;
-        int         delivery_month  = 0;
-        double      expire_datetime = 0.0;
-        bool        expired         = false;
-        bool        is_option() const noexcept {
+        double margin          = std::numeric_limits<double>::quiet_NaN();
+        double commission      = std::numeric_limits<double>::quiet_NaN();
+        double margin_rate     = std::numeric_limits<double>::quiet_NaN();
+        double commission_rate = std::numeric_limits<double>::quiet_NaN();
+        int    price_decs      = 0;
+        int    delivery_year   = 0;
+        int    delivery_month  = 0;
+        double expire_datetime = 0.0;
+        bool   expired         = false;
+        bool   is_option() const noexcept {
             return class_name == "FUTURE_OPTION" || class_name == "OPTION";
         }
     };

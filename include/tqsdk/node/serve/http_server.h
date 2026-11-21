@@ -13,6 +13,7 @@
 #include "tqsdk/node/serve/router.h"
 #include "tqsdk/node/serve/task_registry.h"
 #include "tqsdk/node/serve/ws_stream.h"
+#include "tqsdk/node/trading/algo_tasks.h"
 #include "tqsdk/node/trading/order_tasks.h"
 
 #include <boost/beast/core.hpp>
@@ -71,6 +72,30 @@ inline void from_json(const json& j, OrderTaskRequest& r) {
     r.order = j.value("order", InsertOrderReq{});
 }
 
+/// 算法任务配置；`order` 提供合约、方向、开平与总量。
+struct AlgoTaskRequest {
+    InsertOrderReq order;
+    std::string    algo               = "ICEBERG";
+    std::string    price_mode         = "PASSIVE";
+    std::uint64_t  display_volume     = 1;
+    std::uint32_t  levels             = 2;
+    std::uint32_t  duration_sec       = 300;
+    std::uint32_t  interval_sec       = 10;
+    double         price_offset_ticks = 0;
+    std::uint32_t  max_children       = 1000;
+};
+inline void from_json(const json& j, AlgoTaskRequest& r) {
+    r.order              = j.value("order", InsertOrderReq{});
+    r.algo               = j.value("algo", std::string{"ICEBERG"});
+    r.price_mode         = j.value("price_mode", std::string{"PASSIVE"});
+    r.display_volume     = j.value("display_volume", std::uint64_t{1});
+    r.levels             = j.value("levels", std::uint32_t{2});
+    r.duration_sec       = j.value("duration_sec", std::uint32_t{300});
+    r.interval_sec       = j.value("interval_sec", std::uint32_t{10});
+    r.price_offset_ticks = j.value("price_offset_ticks", 0.0);
+    r.max_children       = j.value("max_children", std::uint32_t{1000});
+}
+
 struct RiskRuleRequest {
     std::string              type;
     std::uint64_t            limit = 0;
@@ -99,15 +124,20 @@ inline void from_json(const json& j, AccountQuery& q) {
     q.account = j.value("account", std::string{});
 }
 
-/// `/kline/{symbol}/{duration_ns}?adjust=forward|back`。
+/// `/kline/{symbol}/{duration_ns}?adjust=forward|back&before=<ns>&limit=<n>`。
+/// 不带 before 返回实时窗口；带 before 返回严格早于该时间的历史分页。
 /// 仅 `KQ.m@...` 主连的 1d K 线支持复权。
 struct KlineQuery {
     std::string adjust;
     std::string width;
+    std::string before;
+    std::string limit;
 };
 inline void from_json(const json& j, KlineQuery& q) {
     q.adjust = j.value("adjust", std::string{});
     q.width  = j.value("width", std::string{});
+    q.before = j.value("before", std::string{});
+    q.limit  = j.value("limit", std::string{});
 }
 
 /// `/ticks/{symbol}` 查询参数；`source=cache` 从 TickStore 读取历史。

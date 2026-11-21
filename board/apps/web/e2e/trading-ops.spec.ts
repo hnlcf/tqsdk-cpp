@@ -135,6 +135,13 @@ async function mockApi(page: Page, surfaceRows: boolean) {
           option_class: "CALL",
           volume_multiple: 10,
           quote: quote("SHFE.rb2701C3800", 90),
+        }, {
+          instrument_id: "SHFE.rb2701C3900",
+          name: "螺纹钢认购",
+          strike_price: 3900,
+          option_class: "CALL",
+          volume_multiple: 10,
+          quote: quote("SHFE.rb2701C3900", 40),
         }],
         puts: [{
           instrument_id: "SHFE.rb2701P3800",
@@ -144,6 +151,13 @@ async function mockApi(page: Page, surfaceRows: boolean) {
           volume_multiple: 10,
           quoted: quote("SHFE.rb2701P3800", 80),
           quote: quote("SHFE.rb2701P3800", 80),
+        }, {
+          instrument_id: "SHFE.rb2701P3900",
+          name: "螺纹钢认沽",
+          strike_price: 3900,
+          option_class: "PUT",
+          volume_multiple: 10,
+          quote: quote("SHFE.rb2701P3900", 140),
         }],
       };
     } else if (path.startsWith("/option/analytics/")) {
@@ -163,6 +177,39 @@ async function mockApi(page: Page, surfaceRows: boolean) {
           intrinsic: 0,
           time_value: 91,
           greeks: { delta: 0.5, gamma: 0.01, vega: 1, theta: -1, rho: 0.01 },
+        }, {
+          instrument_id: "SHFE.rb2701P3800",
+          right: "PUT",
+          strike: 3800,
+          time_to_expiry: 0.1,
+          market_price: 80,
+          implied_volatility: 0.21,
+          price: 81,
+          intrinsic: 0,
+          time_value: 81,
+          greeks: { delta: -0.5, gamma: 0.01, vega: 1, theta: -1, rho: -0.01 },
+        }, {
+          instrument_id: "SHFE.rb2701C3900",
+          right: "CALL",
+          strike: 3900,
+          time_to_expiry: 0.1,
+          market_price: 40,
+          implied_volatility: 0.22,
+          price: 41,
+          intrinsic: 0,
+          time_value: 41,
+          greeks: { delta: 0.35, gamma: 0.008, vega: 0.8, theta: -0.8, rho: 0.008 },
+        }, {
+          instrument_id: "SHFE.rb2701P3900",
+          right: "PUT",
+          strike: 3900,
+          time_to_expiry: 0.1,
+          market_price: 140,
+          implied_volatility: 0.24,
+          price: 141,
+          intrinsic: 0,
+          time_value: 141,
+          greeks: { delta: -0.65, gamma: 0.008, vega: 0.8, theta: -0.8, rho: -0.008 },
         }],
       };
     } else if (path.startsWith("/option/surface/")) {
@@ -201,6 +248,53 @@ async function mockApi(page: Page, surfaceRows: boolean) {
       body = { success: true, order_ids: ["r-roll-close", "r-roll-open"], errors: [] };
     } else if (path === "/positions/flatten" || path === "/orders/cancel-all") {
       body = { success: true, order_ids: [], errors: [] };
+    } else if (path === "/algos") {
+      body = {
+        account: "default",
+        algos: [{
+          task_id: "algo-1",
+          account: "default",
+          algo: "ICEBERG",
+          status: "RUNNING",
+          symbol: "SHFE.rb2701",
+          direction: "BUY",
+          offset: "OPEN",
+          target_volume: 5,
+          filled_volume: 1,
+          children_sent: 1,
+          active_volume: 1,
+          active_children: 1,
+          elapsed_ms: 1200,
+          message: "运行中",
+        }],
+      };
+    } else if (path === "/algo" && request.method() === "POST") {
+      const payload = JSON.parse(request.postData() ?? "{}");
+      const volume = Number(payload?.order?.volume ?? 1);
+      body = {
+        success: true,
+        task_id: "algo-2",
+        account: "default",
+        algo: payload?.algo ?? "ICEBERG",
+        snapshot: {
+          task_id: "algo-2",
+          account: "default",
+          algo: payload?.algo ?? "ICEBERG",
+          status: "RUNNING",
+          symbol: payload?.order?.instrument_id ?? "SHFE.rb2701",
+          direction: payload?.order?.direction ?? "BUY",
+          offset: payload?.order?.offset ?? "OPEN",
+          target_volume: volume,
+          filled_volume: 0,
+          children_sent: 0,
+          active_volume: 0,
+          active_children: 0,
+          elapsed_ms: 0,
+          message: "已创建",
+        },
+      };
+    } else if (path.startsWith("/algo/") && request.method() === "DELETE") {
+      body = { success: true, task_id: path.slice("/algo/".length) };
     }
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
   });
@@ -212,7 +306,136 @@ test("options UI switches to American surface and renders IV", async ({ page }) 
   const requests = await mockApi(page, true);
   await page.goto("/?view=options&theme=dark");
   await expect(page.getByRole("heading", { name: /期权链/ })).toBeVisible();
-  await expect(page.locator(".option-table tbody tr").first()).toBeVisible();
+  await expect(page.locator(".option-wing-table tbody tr").first()).toBeVisible();
+  await expect(page.locator(".option-head-table th")).toHaveCount(20);
+  await expect(page.locator(".option-head-table").first().locator("th")).toHaveText([
+    "Vega",
+    "Theta",
+    "Gamma",
+    "Delta",
+    "持仓量",
+    "成交量",
+    "IV",
+    "涨跌",
+    "最新",
+    "选",
+  ]);
+  await expect(page.locator(".option-head-table").nth(1).locator("th")).toHaveText([
+    "选",
+    "最新",
+    "涨跌",
+    "IV",
+    "成交量",
+    "持仓量",
+    "Delta",
+    "Gamma",
+    "Theta",
+    "Vega",
+  ]);
+  await expect(
+    page.locator(".option-wing-table tbody tr:not(.option-spacer)").first().locator(".greek-cell"),
+  ).toHaveCount(4);
+  await expect(
+    page.locator(".option-wing-table tbody tr:not(.option-spacer)").first().locator(".option-select-cell"),
+  ).toHaveCount(1);
+  await expect(page.locator(".option-atm-row").first()).toBeVisible();
+  const strikeGap = await page.evaluate(() => {
+    const call = document.querySelector(".option-wing-call .option-wing-table")?.getBoundingClientRect();
+    const strike = document.querySelector(".option-head-strike")?.getBoundingClientRect();
+    return call && strike ? Math.round(strike.left - call.right) : null;
+  });
+  expect(strikeGap).toBe(0);
+  const rowAlignment = await page.evaluate(() => {
+    const rects = (selector: string) =>
+      Array.from(document.querySelectorAll<HTMLElement>(selector)).map((row) => {
+        const rect = row.getBoundingClientRect();
+        return { top: rect.top, height: rect.height };
+      });
+    const calls = rects(".option-wing-call tbody tr:not(.option-spacer)");
+    const strikes = rects(".option-strike-table tbody tr:not(.option-spacer)");
+    const puts = rects(".option-wing-put tbody tr:not(.option-spacer)");
+    return calls.map((call, index) => ({
+      call,
+      strike: strikes[index],
+      put: puts[index],
+    }));
+  });
+  expect(rowAlignment.length).toBeGreaterThan(0);
+  for (const row of rowAlignment) {
+    if (!row.strike || !row.put) throw new Error("option row alignment elements missing");
+    expect(Math.abs(row.call.top - row.strike.top)).toBeLessThanOrEqual(1);
+    expect(Math.abs(row.put.top - row.strike.top)).toBeLessThanOrEqual(1);
+    expect(Math.abs(row.call.height - row.strike.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(row.put.height - row.strike.height)).toBeLessThanOrEqual(1);
+  }
+  const wingRange = page.getByLabel("展开或收起T型报价外侧列");
+  await expect(wingRange).toBeVisible();
+  const maxShift = Number(await wingRange.getAttribute("max"));
+  expect(maxShift).toBeGreaterThan(0);
+  await wingRange.evaluate((element) => {
+    const input = element as HTMLInputElement;
+    input.value = input.max;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await expect
+    .poll(() =>
+      page.locator(".option-wing-call").evaluate((element) => element.scrollLeft),
+    )
+    .toBe(0);
+  await expect
+    .poll(() =>
+      page.locator(".option-wing-put").evaluate((element) => element.scrollLeft),
+    )
+    .toBe(maxShift);
+  await expect(page.locator(".option-kline-grid .selected-chart")).toHaveCount(2);
+  expect(
+    await page
+      .locator(".option-kline-grid .selected-chart")
+      .first()
+      .evaluate((element) => element.getBoundingClientRect().height),
+  ).toBeGreaterThanOrEqual(420);
+  await page.getByRole("button", { name: "5m", exact: true }).click();
+  await expect
+    .poll(() => requests.some((item) => item.path.endsWith("/300000000000")))
+    .toBe(true);
+  await page
+    .locator(".option-wing-call tbody tr:not(.option-spacer)")
+    .nth(1)
+    .locator('td[data-side="call"]')
+    .first()
+    .click();
+  await expect(page.locator(".option-kline-grid .selected-chart").first()).toContainText(
+    "SHFE.rb2701C3900",
+  );
+  await page.reload();
+  await expect(page.getByRole("heading", { name: /期权链/ })).toBeVisible();
+  await expect(page.locator(".option-kline-grid .selected-chart").first()).toContainText(
+    "SHFE.rb2701C3900",
+  );
+
+  const optionChecks = page.locator(".option-select-cell input");
+  await optionChecks.nth(0).check();
+  await optionChecks.nth(1).check();
+  await expect(page.locator(".payoff-pro")).toBeVisible();
+  await expect(page.getByLabel("波动范围")).toHaveValue(/\d+/);
+  await expect(page.getByLabel("IV")).toHaveValue(/\d+/);
+  await expect(page.getByLabel("剩余到期天数")).toHaveValue(/\d+/);
+  await expect(page.locator(".payoff-axis-text").first()).toBeVisible();
+  await expect(page.locator(".payoff-line.expiry")).toHaveCount(1);
+  await expect(page.locator(".payoff-line.current")).toHaveCount(1);
+  const currentPathBefore = await page.locator(".payoff-line.current").getAttribute("d");
+  await page.getByLabel("IV").fill("35");
+  await expect
+    .poll(() => page.locator(".payoff-line.current").getAttribute("d"))
+    .not.toBe(currentPathBefore);
+  const chartBox = await page.locator(".payoff-chart-canvas svg").boundingBox();
+  expect(chartBox).not.toBeNull();
+  if (chartBox) {
+    await page.mouse.move(chartBox.x + chartBox.width * 0.56, chartBox.y + chartBox.height * 0.5);
+  }
+  await expect(page.locator(".payoff-tooltip-bg")).toBeVisible();
+  await expect(page.locator(".payoff-tooltip-text").first()).toContainText("标的");
+
   await page.locator(".option-model select").selectOption("american");
   await page.getByRole("button", { name: "波动率曲面" }).click();
   await expect(page.getByRole("heading", { name: "隐含波动率曲面" })).toBeVisible();
@@ -236,13 +459,142 @@ test("options UI switches to American surface and renders IV", async ({ page }) 
 });
 
 test("trading UI preflights, reverses and flattens", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1200 });
   await installStableWebSocket(page);
   const requests = await mockApi(page, false);
   await page.goto("/?theme=dark");
   await expect(page.locator(".positions-table")).toContainText("SHFE.rb2701");
+  await expect(page.locator(".right-rail > .panel h2")).toHaveText([
+    "行情信息",
+    "分笔成交",
+    "盘口",
+  ]);
+  await expect(page.locator(".bottom-desk-toggle strong")).toHaveText("交易面板");
+  await expect(page.locator(".trade-desk-ticket .ticket")).toHaveCount(1);
+  await expect(page.locator(".right-rail .ticket")).toHaveCount(0);
+  const deskRatios = await page.evaluate(() => {
+    const desk = document.querySelector(".bottom-desk")?.getBoundingClientRect();
+    const ticket = document.querySelector(".trade-desk-ticket .ticket")?.getBoundingClientRect();
+    return desk && ticket ? { ratio: ticket.width / desk.width, table: false } : null;
+  });
+  expect(deskRatios).not.toBeNull();
+  expect(deskRatios!.ratio).toBeGreaterThan(0.19);
+  expect(deskRatios!.ratio).toBeLessThan(0.26);
+  const railSpacing = await page.evaluate(() => {
+    const panels = [...document.querySelectorAll(".right-rail > .panel")].map((panel) =>
+      panel.getBoundingClientRect(),
+    );
+    return panels.slice(1).map((rect, index) => rect.top - panels[index].bottom);
+  });
+  expect(railSpacing.every((gap) => gap >= 3 && gap <= 10)).toBe(true);
+
+  const layoutAudit = await page.evaluate(() => {
+    const rail = document.querySelector(".right-rail")?.getBoundingClientRect();
+    const panels = [...document.querySelectorAll(".right-rail > .panel")].map((panel) =>
+      panel.getBoundingClientRect(),
+    );
+    const section = document
+      .querySelector(".trading-area > .trading-section")
+      ?.getBoundingClientRect();
+    const tradingArea = document.querySelector(".trading-area")?.getBoundingClientRect();
+    const tablePanel = document.querySelector(".trading-tables")?.getBoundingClientRect();
+    const tableScroll = document
+      .querySelector(".trading-tables .table-scroll")
+      ?.getBoundingClientRect();
+    const heading = document.querySelector(".right-rail .panel-heading");
+    const quoteValue = document.querySelector<HTMLElement>(".right-rail .quote-cell strong");
+    const depthHead = document.querySelector<HTMLElement>(".right-rail .depth-head");
+    return {
+      railTopGap: rail && panels[0] ? panels[0].top - rail.top : null,
+      railBottomGap: rail && panels.at(-1) ? rail.bottom - panels.at(-1)!.bottom : null,
+      tableBottomGap: tablePanel && tableScroll ? tablePanel.bottom - tableScroll.bottom : null,
+      sectionBottomGap: tradingArea && section ? tradingArea.bottom - section.bottom : null,
+      tableScrollHeight: tableScroll?.height ?? 0,
+      headingPaddingLeft: heading ? getComputedStyle(heading).paddingLeft : "",
+      depthHeadPaddingLeft: depthHead ? getComputedStyle(depthHead).paddingLeft : "",
+      quoteValueFontSize: quoteValue ? getComputedStyle(quoteValue).fontSize : "",
+    };
+  });
+  expect(Math.abs(layoutAudit.railTopGap ?? 99)).toBeLessThanOrEqual(1);
+  expect(Math.abs(layoutAudit.railBottomGap ?? 99)).toBeLessThanOrEqual(1);
+  expect(Math.abs(layoutAudit.tableBottomGap ?? 99)).toBeLessThanOrEqual(2);
+  expect(Math.abs(layoutAudit.sectionBottomGap ?? 99)).toBeLessThanOrEqual(1);
+  expect(layoutAudit.tableScrollHeight).toBeGreaterThanOrEqual(280);
+  expect(layoutAudit.headingPaddingLeft).toBe("10px");
+  expect(layoutAudit.depthHeadPaddingLeft).toBe("10px");
+  expect(layoutAudit.quoteValueFontSize).toBe("12.5px");
+
+  const quoteBefore = await page.locator(".right-rail .quote-panel").boundingBox();
+  const tapeBefore = await page.locator(".right-rail .tape-panel").boundingBox();
+  const railHandle = await page.locator(".right-rail > .rail-resizer").first().boundingBox();
+  if (!quoteBefore || !tapeBefore || !railHandle) throw new Error("right rail boxes missing");
+  await page.mouse.move(railHandle.x + railHandle.width / 2, railHandle.y + 2);
+  await page.mouse.down();
+  await page.mouse.move(railHandle.x + railHandle.width / 2, railHandle.y + 52, { steps: 6 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => Math.round((await page.locator(".quote-panel").boundingBox())?.height ?? 0))
+    .toBeGreaterThan(Math.round(quoteBefore.height) + 20);
+  await expect
+    .poll(async () => Math.round((await page.locator(".tape-panel").boundingBox())?.height ?? 0))
+    .toBeLessThan(Math.round(tapeBefore.height) - 10);
+  const storedWeights = await page.evaluate(() => {
+    const raw = localStorage.getItem("tqsdk.workspace.layout.v1");
+    return raw ? (JSON.parse(raw).rightRailWeights as number[]) : [];
+  });
+  expect(storedWeights).toHaveLength(3);
+  expect(storedWeights[0]).toBeGreaterThan(1.2);
+
+  const deskBefore = await page.locator(".bottom-desk").boundingBox();
+  const deskHandle = await page.locator(".trade-desk-resizer").boundingBox();
+  if (!deskBefore || !deskHandle) throw new Error("trade desk boxes missing");
+  await page.mouse.move(deskHandle.x + deskHandle.width / 2, deskHandle.y + 2);
+  await page.mouse.down();
+  await page.mouse.move(deskHandle.x + deskHandle.width / 2, deskHandle.y - 58, { steps: 6 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => Math.round((await page.locator(".bottom-desk").boundingBox())?.height ?? 0))
+    .toBeGreaterThan(Math.round(deskBefore.height) + 30);
+  const storedDeskHeight = await page.evaluate(() => {
+    const raw = localStorage.getItem("tqsdk.workspace.layout.v1");
+    return raw ? Number(JSON.parse(raw).tradeDeskHeight) : 0;
+  });
+  expect(storedDeskHeight).toBeGreaterThan(430);
+
+  await expect(page.locator(".ticket .quick-order")).toHaveCount(3);
+  await expect(page.locator(".ticket .quick-order strong")).toHaveText(["买开", "卖开", "平仓"]);
+  await expect(page.locator(".ticket-option-group > span")).toHaveText(["指令", "数量条件"]);
   await page.getByRole("button", { name: "保证金预检" }).click();
   await expect(page.locator(".ticket-message")).toContainText("预检通过");
   expect(requests.some((item) => item.path === "/pre-insert")).toBe(true);
+
+  await page.getByRole("button", { name: "算法下单", exact: true }).click();
+  const algoDialog = page.getByRole("dialog", { name: "算法下单" });
+  await expect(algoDialog).toBeVisible();
+  await expect(algoDialog.locator(".algo-option")).toHaveCount(3);
+  await expect(algoDialog.locator(".algo-option strong")).toHaveText([
+    "冰山下单",
+    "高效冰山",
+    "定时拆单",
+  ]);
+  await page.getByRole("radio", { name: /定时拆单/ }).click();
+  await page.getByLabel("算法总手数").fill("5");
+  await page.getByLabel("算法单笔手数").fill("2");
+  await page.getByLabel("算法总时长").fill("60");
+  await page.getByLabel("算法拆单间隔").fill("5");
+  await expect(algoDialog).toContainText("预计子单");
+  await algoDialog.getByRole("button", { name: "创建算法任务" }).click();
+  await expect(algoDialog.locator(".algo-result")).toContainText("algo-2");
+  const algoRequest = requests.find((item) => item.path === "/algo" && item.method === "POST");
+  expect(algoRequest?.body).toContain('"algo":"TWAP"');
+  expect(algoRequest?.body).toContain('"instrument_id":"SHFE.rb2701"');
+  await expect(algoDialog.locator(".algo-task-row")).not.toHaveCount(0);
+  await algoDialog.getByRole("button", { name: "撤销" }).first().click();
+  await expect
+    .poll(() => requests.some((item) => item.path === "/algo/algo-1" && item.method === "DELETE"))
+    .toBe(true);
+  await page.getByRole("button", { name: "关闭算法下单" }).click();
+  await expect(algoDialog).toHaveCount(0);
 
   await page.keyboard.press("Alt+q");
   await expect
@@ -260,8 +612,17 @@ test("trading UI preflights, reverses and flattens", async ({ page }) => {
   await page.reload();
   await expect(page.locator(".positions-table")).toContainText("SHFE.rb2701");
   await expect(page.locator(".positions-table th", { hasText: "保证金" })).toHaveCount(0);
+  const restoredDesk = await page.locator(".bottom-desk").boundingBox();
+  const restoredWeights = await page.evaluate(() => {
+    const raw = localStorage.getItem("tqsdk.workspace.layout.v1");
+    return raw ? (JSON.parse(raw).rightRailWeights as number[]) : [];
+  });
+  expect(restoredDesk).not.toBeNull();
+  expect(Math.abs((restoredDesk?.height ?? 0) - storedDeskHeight)).toBeLessThanOrEqual(1);
+  expect(restoredWeights[0]).toBeGreaterThan(1.2);
 
-  await page.locator(".layout-select select").selectOption("research");
+  await page.locator(".layout-menu-trigger").click();
+  await page.locator(".layout-menu-panel select").selectOption("research");
   const watchWidth = await page
     .locator(".workspace")
     .evaluate((element) => getComputedStyle(element).getPropertyValue("--watchlist-width").trim());

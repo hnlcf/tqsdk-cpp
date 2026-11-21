@@ -35,12 +35,12 @@ struct IpcTlsIdentity {
 };
 
 struct IpcTlsConfig {
-    bool        enabled = false;
-    std::string ca_file;
-    std::string server_name;
-    bool        verify_peer         = true;
-    bool        require_client_cert = true;
-    std::string min_version         = "1.3";
+    bool           enabled = false;
+    std::string    ca_file;
+    std::string    server_name;
+    bool           verify_peer         = true;
+    bool           require_client_cert = true;
+    std::string    min_version         = "1.3";
     IpcTlsIdentity gateway;
     IpcTlsIdentity node;
 };

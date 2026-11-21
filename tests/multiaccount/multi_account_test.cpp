@@ -110,9 +110,8 @@ TEST(MultiAccount, RoutesOrdersByAccountAndAggregatesSnapshots) {
     const auto portfolio = manager.portfolio();
     EXPECT_EQ(portfolio["positions"].size(), 2u);
     EXPECT_DOUBLE_EQ(portfolio["totals"]["balance"].get<double>(), 2'999'998.0);
-    const auto expected_available =
-        snap["A"]["account"]["available"].get<double>() +
-        snap["B"]["account"]["available"].get<double>();
+    const auto expected_available = snap["A"]["account"]["available"].get<double>() +
+                                    snap["B"]["account"]["available"].get<double>();
     EXPECT_DOUBLE_EQ(portfolio["totals"]["available"].get<double>(), expected_available);
 
     manager.close();

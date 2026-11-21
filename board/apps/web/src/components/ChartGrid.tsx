@@ -28,6 +28,9 @@ interface Props {
   selected: string;
   onSelect: (symbol: string) => void;
   onChangeSymbol: (index: number, symbol: string) => void;
+  hasOlderHistory?: (index: number) => boolean;
+  loadingOlder?: (index: number) => boolean;
+  onLoadOlder?: (index: number) => void;
 }
 
 /**
@@ -126,6 +129,9 @@ export default function ChartGrid(props: Props) {
                     priceDecimals={decimals()}
                     syncTime={syncTime()}
                     onCrosshairTime={setSyncTime}
+                    hasOlderHistory={props.hasOlderHistory?.(index())}
+                    loadingOlder={props.loadingOlder?.(index())}
+                    onLoadOlder={() => props.onLoadOlder?.(index())}
                   />
                 </Show>
               </div>

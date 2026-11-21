@@ -56,6 +56,7 @@
 | [MULTI_ACCOUNT_ACCEPTANCE.md](MULTI_ACCOUNT_ACCEPTANCE.md) | 双 Sim 网关多账户验收 |
 | [MULTI_ACCOUNT_BACKTEST.md](MULTI_ACCOUNT_BACKTEST.md) | 多账户门面与 bar 回测 |
 | [ORDER_TASKS.md](ORDER_TASKS.md) | `TargetPosTask` / `InsertOrderTask` |
+| [ALGO_ORDERS.md](ALGO_ORDERS.md) | 冰山/高效冰山/TWAP 算法任务与 REST |
 | [RISK_CONTROL.md](RISK_CONTROL.md) | `RiskManager` 和风控规则 |
 | [TRADING_STATUS.md](TRADING_STATUS.md) | 交易状态与动态 MD/TD URL |
 

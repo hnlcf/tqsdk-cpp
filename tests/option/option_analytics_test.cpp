@@ -69,7 +69,7 @@ TEST(OptionAnalytics, ChainContainsCallsAndPutsNearAtm) {
 } // namespace
 
 TEST(OptionAnalytics, BinomialConvergesToBlackScholesForEuropean) {
-    auto spec = atm(OptionRight::CALL);
+    auto       spec     = atm(OptionRight::CALL);
     const auto european = binomial_option(spec, OptionExerciseStyle::European, 500);
     const auto closed   = black_scholes(spec);
     EXPECT_NEAR(european.price, closed.price, 0.02);
@@ -93,26 +93,26 @@ TEST(OptionAnalytics, AmericanPutHasEarlyExercisePremium) {
 }
 
 TEST(OptionAnalytics, AmericanImpliedVolatilityRoundTrips) {
-    auto spec = atm(OptionRight::CALL);
+    auto       spec        = atm(OptionRight::CALL);
     const auto theoretical = binomial_option(spec, OptionExerciseStyle::American, 200).price;
-    const auto iv = implied_volatility(
-        theoretical, spec, OptionExerciseStyle::American, 1e-6, 100, 200);
+    const auto iv =
+        implied_volatility(theoretical, spec, OptionExerciseStyle::American, 1e-6, 100, 200);
     ASSERT_TRUE(iv.has_value());
     EXPECT_NEAR(*iv, spec.volatility, 5e-3);
 }
 
 TEST(OptionAnalytics, SurfaceIncludesExpiriesAndImpliedVolatility) {
-    auto spec = atm(OptionRight::CALL);
+    auto               spec = atm(OptionRight::CALL);
     OptionSurfaceInput input;
-    input.instrument_id = "TEST.OPT.C100";
-    input.right = OptionRight::CALL;
-    input.strike = 100.0;
-    input.time_to_expiry = 0.5;
-    auto pricing_spec = spec;
+    input.instrument_id         = "TEST.OPT.C100";
+    input.right                 = OptionRight::CALL;
+    input.strike                = 100.0;
+    input.time_to_expiry        = 0.5;
+    auto pricing_spec           = spec;
     pricing_spec.time_to_expiry = input.time_to_expiry;
-    input.market_price = black_scholes(pricing_spec).price;
-    const auto surface = compute_option_surface(
-        100.0, 0.05, 0.0, 0.2, {input}, OptionExerciseStyle::European, 100);
+    input.market_price          = black_scholes(pricing_spec).price;
+    const auto surface =
+        compute_option_surface(100.0, 0.05, 0.0, 0.2, {input}, OptionExerciseStyle::European, 100);
     ASSERT_EQ(surface.size(), 1u);
     EXPECT_TRUE(surface[0].implied_volatility.has_value());
     EXPECT_NEAR(*surface[0].implied_volatility, 0.2, 1e-4);

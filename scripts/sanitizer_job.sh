@@ -76,20 +76,32 @@ ctest --test-dir "$BUILD" -E 'PythonTests' --output-on-failure
 rc=$?
 echo "${MODE}_ctest_rc=$rc"
 
+is_elf() {
+    [[ -f "$1" ]] || return 1
+    local magic
+    magic="$(dd if="$1" bs=1 count=4 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+    [[ "$magic" == "7f454c46" ]]
+}
+
 PRELOAD="${TQSDK_SANITIZER_PRELOAD:-}"
-if [[ -z "$PRELOAD" ]]; then
-    if [[ "$CXX" == *g++* || "$CXX" == *gcc* ]]; then
-        candidate="$("$CXX" -print-file-name=libasan.so 2>/dev/null || true)"
-        [[ -f "$candidate" ]] && PRELOAD="$candidate"
-    else
-        runtime_base="${RUNTIME%.so}"
-        for candidate in "$("$CXX" -print-resource-dir)"/lib/*/"${runtime_base}"*.so; do
-            if [[ -f "$candidate" ]]; then
-                PRELOAD="$candidate"
-                break
-            fi
-        done
+if [[ -n "$PRELOAD" ]] && ! is_elf "$PRELOAD"; then
+    echo "ignoring non-ELF sanitizer preload: $PRELOAD"
+    PRELOAD=""
+fi
+if [[ -z "$PRELOAD" ]] && [[ "$CXX" == *g++* || "$CXX" == *gcc* ]]; then
+    candidate="$("$CXX" -print-file-name=libasan.so 2>/dev/null || true)"
+    if is_elf "$candidate"; then
+        PRELOAD="$candidate"
     fi
+fi
+if [[ -z "$PRELOAD" ]] && command -v clang++ >/dev/null 2>&1; then
+    runtime_base="${RUNTIME%.so}"
+    for candidate in "$(clang++ -print-resource-dir)"/lib/*/"${runtime_base}"*.so; do
+        if is_elf "$candidate"; then
+            PRELOAD="$candidate"
+            break
+        fi
+    done
 fi
 if [[ -n "$PRELOAD" ]]; then
     PY_SAN_OPTIONS="$SAN_OPTIONS"

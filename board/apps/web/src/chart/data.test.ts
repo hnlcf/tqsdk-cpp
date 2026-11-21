@@ -29,4 +29,11 @@ describe("chart data", () => {
     expect(merged.map((row) => row.time)).toEqual([1, 2, 3]);
     expect(merged[1].close).toBe(13);
   });
+
+  it("keeps full historical pages unless a live-tail cap is requested", () => {
+    const previous = toOHLCV([bar(1_000_000_000, 10), bar(2_000_000_000, 12)]);
+    const incoming = toOHLCV([bar(3_000_000_000, 14), bar(4_000_000_000, 16)]);
+    expect(mergeBars(previous, incoming).map((row) => row.time)).toEqual([1, 2, 3, 4]);
+    expect(mergeBars(previous, incoming, 2).map((row) => row.time)).toEqual([3, 4]);
+  });
 });

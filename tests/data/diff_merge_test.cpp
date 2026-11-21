@@ -246,6 +246,52 @@ TEST(DiffMerge, KlineUpdateAppend) {
     EXPECT_EQ(k->bars.back().datetime, 192837400000000);
 }
 
+TEST(DiffMerge, KlineChunkedOutOfOrderFramesMergeByDatetime) {
+    DataManager       dm;
+    DiffMergeEngine   eng(dm);
+    constexpr int64_t kDuration = 86'400'000'000'000LL;
+
+    auto frame = [](std::vector<std::pair<int64_t, double>> rows) {
+        json data = json::array();
+        for (const auto& [dt, close] : rows) {
+            data.push_back(json{
+                {"datetime", dt},
+                {"open", close},
+                {"high", close + 1},
+                {"low", close - 1},
+                {"close", close},
+                {"volume", 10},
+            });
+        }
+        json durations                       = json::object();
+        durations[std::to_string(kDuration)] = std::move(data);
+        json symbols                         = json::object();
+        symbols["KQ.m@DCE.m"]                = std::move(durations);
+        return json{{"klines", std::move(symbols)}};
+    };
+
+    // 近端分片先到，随后较老的远端分片到达，最后才是单独的最新 bar。
+    eng.apply(frame({{500, 5.0}, {600, 6.0}}));
+    eng.apply(frame({{100, 1.0}, {200, 2.0}, {300, 3.0}, {400, 4.0}}));
+    eng.apply(frame({{700, 7.0}}));
+
+    auto* k = dm.klines.find("KQ.m@DCE.m", kDuration);
+    ASSERT_NE(k, nullptr);
+    ASSERT_EQ(k->bars.size(), 7u);
+    for (size_t i = 1; i < k->bars.size(); ++i) {
+        EXPECT_LT(k->bars[i - 1].datetime, k->bars[i].datetime);
+    }
+    EXPECT_EQ(k->bars.front().datetime, 100);
+    EXPECT_EQ(k->bars.back().datetime, 700);
+
+    // 乱序到达的单根更新必须原位更新，不能追加到尾部。
+    eng.apply(frame({{500, 55.0}}));
+    ASSERT_EQ(k->bars.size(), 7u);
+    EXPECT_EQ(k->bars[4].datetime, 500);
+    EXPECT_DOUBLE_EQ(k->bars[4].close, 55.0);
+    EXPECT_TRUE(k->changed_fields & KlineChangeDetail::Reset);
+}
+
 // ===================== 边界 =====================
 
 TEST(DiffMerge, EmptyAndMalformed) {

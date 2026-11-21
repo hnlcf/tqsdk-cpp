@@ -210,6 +210,7 @@ const KEY_DENSITY = "tqsdk.workspace.density.v1";
 const KEY_FOCUS = "tqsdk.workspace.focus.v1";
 const KEY_CHART_GRID = "tqsdk.workspace.chartGrid.v1";
 const KEY_GRID_SYMBOLS = "tqsdk.workspace.gridSymbols.v1";
+const KEY_BOTTOM_PANEL = "tqsdk.workspace.bottomPanel.v1";
 
 export function readDensity(): Density {
   try {
@@ -272,10 +273,31 @@ export function saveGridSymbols(symbols: string[]): void {
   writeJson(KEY_GRID_SYMBOLS, [...new Set(symbols.filter(Boolean))].slice(0, 8));
 }
 
+export function readBottomPanelOpen(): boolean {
+  try {
+    return window.localStorage.getItem(KEY_BOTTOM_PANEL) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function saveBottomPanelOpen(open: boolean): void {
+  try {
+    window.localStorage.setItem(KEY_BOTTOM_PANEL, open ? "1" : "0");
+  } catch {
+    // private mode / quota: the panel still works for this session.
+  }
+}
+
+/** Flex weights for the three stacked right-rail panels. */
+export type RightRailWeights = [number, number, number];
+
 export interface WorkspaceLayout {
   watchlistWidth: number;
   rightRailWidth: number;
-  tableHeight: number;
+  /** Overall height of the trade desk (tables + order ticket). */
+  tradeDeskHeight: number;
+  rightRailWeights: RightRailWeights;
 }
 
 export type WorkspacePreset = "standard" | "research" | "trading" | "compact";
@@ -287,22 +309,42 @@ export const WORKSPACE_PRESETS: Record<
   standard: {
     label: "标准",
     description: "均衡的看盘与下单布局",
-    layout: { watchlistWidth: 236, rightRailWidth: 294, tableHeight: 260 },
+    layout: {
+      watchlistWidth: 236,
+      rightRailWidth: 294,
+      tradeDeskHeight: 430,
+      rightRailWeights: [1.2, 0.9, 1.1],
+    },
   },
   research: {
     label: "研究",
     description: "更宽的图表和自选列表",
-    layout: { watchlistWidth: 300, rightRailWidth: 250, tableHeight: 180 },
+    layout: {
+      watchlistWidth: 300,
+      rightRailWidth: 250,
+      tradeDeskHeight: 340,
+      rightRailWeights: [1.25, 0.85, 1.05],
+    },
   },
   trading: {
     label: "交易",
-    description: "更宽的下单面板和持仓表",
-    layout: { watchlistWidth: 190, rightRailWidth: 390, tableHeight: 360 },
+    description: "更高的持仓表、下单面板和右侧盘口",
+    layout: {
+      watchlistWidth: 190,
+      rightRailWidth: 390,
+      tradeDeskHeight: 520,
+      rightRailWeights: [1.15, 0.95, 1.15],
+    },
   },
   compact: {
     label: "紧凑",
     description: "小屏幕或单屏多窗口",
-    layout: { watchlistWidth: 180, rightRailWidth: 240, tableHeight: 180 },
+    layout: {
+      watchlistWidth: 180,
+      rightRailWidth: 240,
+      tradeDeskHeight: 360,
+      rightRailWeights: [1.1, 0.8, 1.1],
+    },
   },
 };
 
@@ -311,7 +353,8 @@ const KEY_WORKSPACE_PRESET = "tqsdk.workspace.preset.v1";
 export const DEFAULT_WORKSPACE_LAYOUT: WorkspaceLayout = {
   watchlistWidth: 236,
   rightRailWidth: 294,
-  tableHeight: 260,
+  tradeDeskHeight: 430,
+  rightRailWeights: [1.2, 0.9, 1.1],
 };
 
 function clamp(value: unknown, min: number, max: number, fallback: number): number {
@@ -320,8 +363,29 @@ function clamp(value: unknown, min: number, max: number, fallback: number): numb
     : fallback;
 }
 
+function readRightRailWeights(value: unknown): RightRailWeights {
+  if (!Array.isArray(value) || value.length !== 3) {
+    return [...DEFAULT_WORKSPACE_LAYOUT.rightRailWeights];
+  }
+  const weights = value.map((entry) =>
+    typeof entry === "number" && Number.isFinite(entry)
+      ? Math.min(4, Math.max(0.2, entry))
+      : 0.2,
+  );
+  return [weights[0], weights[1], weights[2]];
+}
+
 export function readWorkspaceLayout(): WorkspaceLayout {
-  const raw = readJson<Partial<WorkspaceLayout>>(KEY_WORKSPACE_LAYOUT, {});
+  // Version 1 stored `tableHeight` (120..520) for the old table-only drag.
+  // Migrate usable saved values to the new whole-panel height; small legacy
+  // values fall back to a complete 430px ticket so the panel is not cramped.
+  const raw = readJson<Partial<WorkspaceLayout> & { tableHeight?: unknown }>(
+    KEY_WORKSPACE_LAYOUT,
+    {},
+  );
+  const legacyHeight = clamp(raw.tableHeight, 0, 10_000, 0);
+  const tradeDeskFallback =
+    legacyHeight >= 280 ? legacyHeight : DEFAULT_WORKSPACE_LAYOUT.tradeDeskHeight;
   return {
     watchlistWidth: clamp(
       raw.watchlistWidth,
@@ -335,7 +399,13 @@ export function readWorkspaceLayout(): WorkspaceLayout {
       520,
       DEFAULT_WORKSPACE_LAYOUT.rightRailWidth,
     ),
-    tableHeight: clamp(raw.tableHeight, 120, 520, DEFAULT_WORKSPACE_LAYOUT.tableHeight),
+    tradeDeskHeight: clamp(
+      raw.tradeDeskHeight,
+      280,
+      760,
+      tradeDeskFallback,
+    ),
+    rightRailWeights: readRightRailWeights(raw.rightRailWeights),
   };
 }
 
@@ -375,4 +445,34 @@ export function saveChartDrawings(symbol: string, drawings: ChartDrawing[]): voi
   const all = readJson<Record<string, ChartDrawing[]>>(KEY_DRAWINGS, {});
   all[symbol] = drawings;
   writeJson(KEY_DRAWINGS, all);
+}
+
+const KEY_OPTION_FOCUS = "tqsdk.options.focus.v1";
+
+function readOptionFocusMap(): Record<string, string> {
+  const raw = readJson<Record<string, unknown>>(KEY_OPTION_FOCUS, {});
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  return Object.fromEntries(
+    Object.entries(raw).filter(
+      (entry): entry is [string, string] =>
+        entry[0].length > 0 && typeof entry[1] === "string" && entry[1].length > 0,
+    ),
+  );
+}
+
+/** Remember the last clicked option contract per underlying/chain. */
+export function readOptionFocus(scope: string): string | undefined {
+  if (!scope) return undefined;
+  return readOptionFocusMap()[scope];
+}
+
+export function saveOptionFocus(scope: string, instrumentId: string): void {
+  if (!scope || !instrumentId) return;
+  const map = readOptionFocusMap();
+  map[scope] = instrumentId;
+  // Bound the map so switching many option chains does not grow forever.
+  writeJson(
+    KEY_OPTION_FOCUS,
+    Object.fromEntries(Object.entries(map).slice(-64)),
+  );
 }

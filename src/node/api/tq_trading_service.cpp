@@ -5,7 +5,7 @@
 namespace tqsdk {
 
 asio::awaitable<Order*> TqTradingService::insert_order(const InsertOrderReq&  req,
-                                            std::optional<OrderId> order_id) {
+                                                       std::optional<OrderId> order_id) {
     // 1) 本地造占位单，返回其指针（生命周期到 close 前，发单 ack 前即可见）。
     std::string rid = order_id.value_or("");
     if (rid.empty()) {
@@ -193,9 +193,8 @@ std::uint64_t net_short(const Position* position) {
 }
 
 template <typename Predicate>
-asio::awaitable<void> cancel_matching_orders(TqTradingService&                   api,
-                                             Predicate&&            predicate,
-                                             BatchTradingResult&     result) {
+asio::awaitable<void>
+cancel_matching_orders(TqTradingService& api, Predicate&& predicate, BatchTradingResult& result) {
     std::vector<OrderId> ids;
     for (const auto& [id, order] : api.data().orders) {
         if (!order.is_dead && order.status == OrderStatus::ALIVE && predicate(order)) {
@@ -258,16 +257,16 @@ PreInsertCheck TqTradingService::pre_insert_order(const InsertOrderReq& req) con
 
     if (req.offset == Offset::OPEN) {
         const auto capacity = margin_per_lot + commission_per_lot;
-        check.max_volume = capacity > 0.0 && std::isfinite(check.available)
-                               ? static_cast<std::uint64_t>(
-                                     std::floor(std::max(0.0, check.available) / capacity))
-                               : 0;
+        check.max_volume =
+            capacity > 0.0 && std::isfinite(check.available)
+                ? static_cast<std::uint64_t>(std::floor(std::max(0.0, check.available) / capacity))
+                : 0;
         if (std::isfinite(check.available) && check.available < check.margin + check.commission) {
             check.error = "insufficient available funds";
             return check;
         }
     } else {
-        const auto* position = position_for(*this, req.instrument_id);
+        const auto* position        = position_for(*this, req.instrument_id);
         const auto  long_available  = net_long(position);
         const auto  short_available = net_short(position);
         const auto  usable = (req.direction == Direction::SELL) ? long_available : short_available;
@@ -281,7 +280,7 @@ PreInsertCheck TqTradingService::pre_insert_order(const InsertOrderReq& req) con
             }
         } else if (req.offset == Offset::CLOSEYESTERDAY && position != nullptr) {
             const auto his = (req.direction == Direction::SELL) ? position->volume_long_his
-                                                               : position->volume_short_his;
+                                                                : position->volume_short_his;
             if (usable < req.volume || his < req.volume) {
                 check.error = "insufficient historical position";
                 return check;
@@ -303,7 +302,7 @@ PreInsertCheck TqTradingService::pre_insert_order(const InsertOrderReq& req) con
 }
 
 asio::awaitable<BatchTradingResult> TqTradingService::cancel_all_orders() {
-    BatchTradingResult result;
+    BatchTradingResult   result;
     std::vector<OrderId> ids;
     ids.reserve(data_.orders.size());
     for (const auto& [id, order] : data_.orders) {
@@ -348,37 +347,45 @@ asio::awaitable<BatchTradingResult> TqTradingService::flatten_positions(std::str
             result.errors.push_back(fmt::format("{}: quote/position unavailable", name));
             continue;
         }
-        auto close = [&](Direction direction, Offset offset, std::uint64_t volume, double price)
-            -> asio::awaitable<void> {
+        auto close = [&](Direction     direction,
+                         Offset        offset,
+                         std::uint64_t volume,
+                         double        price) -> asio::awaitable<void> {
             if (volume == 0) {
                 co_return;
             }
-            auto* order = co_await insert_order(make_order(name, direction, offset, price, volume, quote));
+            auto* order =
+                co_await insert_order(make_order(name, direction, offset, price, volume, quote));
             if (order != nullptr && !order->is_error) {
                 result.order_ids.push_back(order->order_id);
             } else {
                 result.success = false;
-                result.errors.push_back(
-                    fmt::format("{}: {}", name, order != nullptr ? order->last_msg : "order rejected"));
+                result.errors.push_back(fmt::format(
+                    "{}: {}", name, order != nullptr ? order->last_msg : "order rejected"));
             }
         };
         if (position->volume_long > 0) {
-            co_await close(Direction::SELL, Offset::CLOSE, position->volume_long,
+            co_await close(Direction::SELL,
+                           Offset::CLOSE,
+                           position->volume_long,
                            executable_price(*quote, Direction::SELL));
         }
         if (position->volume_short > 0) {
-            co_await close(Direction::BUY, Offset::CLOSE, position->volume_short,
+            co_await close(Direction::BUY,
+                           Offset::CLOSE,
+                           position->volume_short,
                            executable_price(*quote, Direction::BUY));
         }
     }
     co_return result;
 }
 
-asio::awaitable<BatchTradingResult> TqTradingService::roll_position(const RollPositionRequest& req) {
+asio::awaitable<BatchTradingResult>
+TqTradingService::roll_position(const RollPositionRequest& req) {
     BatchTradingResult result;
-    const auto* from_position = position_for(*this, req.from_symbol);
-    const auto* from_quote    = quote_for(*this, req.from_symbol);
-    const auto* to_quote      = quote_for(*this, req.to_symbol);
+    const auto*        from_position = position_for(*this, req.from_symbol);
+    const auto*        from_quote    = quote_for(*this, req.from_symbol);
+    const auto*        to_quote      = quote_for(*this, req.to_symbol);
     if (from_position == nullptr || from_quote == nullptr || to_quote == nullptr) {
         result.success = false;
         result.errors.push_back("source/destination quote or position unavailable");
@@ -397,7 +404,7 @@ asio::awaitable<BatchTradingResult> TqTradingService::roll_position(const RollPo
     }
     const bool long_position = from_position->volume_long > 0;
     const auto available = long_position ? from_position->volume_long : from_position->volume_short;
-    const auto volume = req.volume == 0 ? available : std::min(req.volume, available);
+    const auto volume    = req.volume == 0 ? available : std::min(req.volume, available);
     if (volume == 0) {
         result.success = false;
         result.errors.push_back("source position is empty");
@@ -412,18 +419,10 @@ asio::awaitable<BatchTradingResult> TqTradingService::roll_position(const RollPo
         result.errors.push_back("executable price unavailable");
         co_return result;
     }
-    auto* close_order = co_await insert_order(make_order(req.from_symbol,
-                                                         close_direction,
-                                                         Offset::CLOSE,
-                                                         close_price,
-                                                         volume,
-                                                         from_quote));
-    auto* open_order  = co_await insert_order(make_order(req.to_symbol,
-                                                         open_direction,
-                                                         Offset::OPEN,
-                                                         open_price,
-                                                         volume,
-                                                         to_quote));
+    auto* close_order = co_await insert_order(make_order(
+        req.from_symbol, close_direction, Offset::CLOSE, close_price, volume, from_quote));
+    auto* open_order  = co_await insert_order(
+        make_order(req.to_symbol, open_direction, Offset::OPEN, open_price, volume, to_quote));
     for (auto* order : {close_order, open_order}) {
         if (order != nullptr && !order->is_error) {
             result.order_ids.push_back(order->order_id);
@@ -435,7 +434,8 @@ asio::awaitable<BatchTradingResult> TqTradingService::roll_position(const RollPo
     co_return result;
 }
 
-asio::awaitable<BatchTradingResult> TqTradingService::reverse_position(const ReversePositionRequest& req) {
+asio::awaitable<BatchTradingResult>
+TqTradingService::reverse_position(const ReversePositionRequest& req) {
     BatchTradingResult result;
     // Cancel live orders first; otherwise a resting close/open order can
     // combine with the reversal pair and produce an unintended position.
@@ -454,7 +454,7 @@ asio::awaitable<BatchTradingResult> TqTradingService::reverse_position(const Rev
         co_return result;
     }
     const bool long_position = position->volume_long > 0;
-    const auto volume = long_position ? position->volume_long : position->volume_short;
+    const auto volume        = long_position ? position->volume_long : position->volume_short;
     if (volume == 0) {
         result.success = false;
         result.errors.push_back("position is empty");
@@ -469,18 +469,10 @@ asio::awaitable<BatchTradingResult> TqTradingService::reverse_position(const Rev
         result.errors.push_back("executable price unavailable");
         co_return result;
     }
-    auto* close_order = co_await insert_order(make_order(req.symbol,
-                                                         close_direction,
-                                                         Offset::CLOSE,
-                                                         close_price,
-                                                         volume,
-                                                         quote));
-    auto* open_order  = co_await insert_order(make_order(req.symbol,
-                                                         open_direction,
-                                                         Offset::OPEN,
-                                                         open_price,
-                                                         volume,
-                                                         quote));
+    auto* close_order = co_await insert_order(
+        make_order(req.symbol, close_direction, Offset::CLOSE, close_price, volume, quote));
+    auto* open_order = co_await insert_order(
+        make_order(req.symbol, open_direction, Offset::OPEN, open_price, volume, quote));
     for (auto* order : {close_order, open_order}) {
         if (order != nullptr && !order->is_error) {
             result.order_ids.push_back(order->order_id);

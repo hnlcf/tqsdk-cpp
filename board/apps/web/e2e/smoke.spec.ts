@@ -22,17 +22,40 @@ test("indicator picker, multi-EMA editing, output visibility and symbol casing",
   expect(fontState.simsun).toBe(true);
 
   const rail = page.locator(".right-rail");
-  const railMetrics = await rail.evaluate((element) => ({
-    overflowY: getComputedStyle(element).overflowY,
-    scrollHeight: element.scrollHeight,
-    clientHeight: element.clientHeight,
-  }));
-  expect(railMetrics.overflowY).toBe("auto");
-  expect(railMetrics.scrollHeight).toBeGreaterThan(railMetrics.clientHeight);
-  await rail.evaluate((element) => {
-    element.scrollTop = element.scrollHeight;
+  const railMetrics = await rail.evaluate((element) => {
+    const railRect = element.getBoundingClientRect();
+    const panels = Array.from(element.querySelectorAll<HTMLElement>(":scope > .panel")).map(
+      (panel) => {
+        const rect = panel.getBoundingClientRect();
+        return { top: rect.top, bottom: rect.bottom, height: rect.height };
+      },
+    );
+    return {
+      overflowY: getComputedStyle(element).overflowY,
+      scrollHeight: element.scrollHeight,
+      clientHeight: element.clientHeight,
+      firstTop: panels[0]?.top ?? 0,
+      lastBottom: panels.at(-1)?.bottom ?? 0,
+      panelHeights: panels.map((panel) => panel.height),
+      railTop: railRect.top,
+      railBottom: railRect.bottom,
+      gaps: panels.slice(1).map((panel, index) => panel.top - panels[index].bottom),
+    };
   });
-  await expect(page.locator(".tape-panel")).toBeInViewport();
+  expect(railMetrics.overflowY).toBe("hidden");
+  expect(railMetrics.scrollHeight).toBeLessThanOrEqual(railMetrics.clientHeight + 1);
+  expect(Math.abs(railMetrics.firstTop - railMetrics.railTop)).toBeLessThanOrEqual(1);
+  expect(Math.abs(railMetrics.lastBottom - railMetrics.railBottom)).toBeLessThanOrEqual(1);
+  expect(railMetrics.panelHeights.every((height) => height > 80)).toBe(true);
+  expect(railMetrics.gaps.every((gap) => gap >= 2 && gap <= 10)).toBe(true);
+  await expect(page.locator(".right-rail .depth-panel")).toBeInViewport();
+  await expect(page.locator(".trade-desk-ticket .ticket")).toBeVisible();
+
+  const watchRowHeight = await page
+    .locator(".watch-row")
+    .first()
+    .evaluate((element) => element.getBoundingClientRect().height);
+  expect(watchRowHeight).toBeLessThanOrEqual(36);
   const watchlist = page.locator(".watchlist");
   const beforeResize = await watchlist.boundingBox();
   const leftSplitter = page.locator(".panel-resizer.vertical").first();
@@ -45,17 +68,17 @@ test("indicator picker, multi-EMA editing, output visibility and symbol casing",
   await expect
     .poll(async () => Math.round((await watchlist.boundingBox())?.width ?? 0))
     .toBeGreaterThan(Math.round(beforeResize.width) + 30);
-  await expect(page.locator(".chart-wasm")).toHaveText([
+  await expect(page.locator(".chart-wasm-name")).toHaveText([
     "EMA5",
     "EMA10",
     "EMA20",
     "EMA60",
     "EMA120",
     "EMA200",
-    "MACD DIF",
-    "MACD DEA",
-    "MACD HIST",
   ]);
+  await expect(page.locator(".pane-legend-entry", { hasText: "MACD DIF" })).toBeVisible();
+  await expect(page.locator(".pane-legend-entry", { hasText: "MACD DEA" })).toBeVisible();
+  await expect(page.locator(".pane-legend-entry", { hasText: "MACD HIST" })).toBeVisible();
   await expect(page.locator(".account-select select")).toHaveValue("default");
   const fiveMinute = page.getByRole("button", { name: "5m", exact: true });
   await fiveMinute.click();
@@ -91,11 +114,13 @@ test("indicator picker, multi-EMA editing, output visibility and symbol casing",
   const search = page.locator('.watch-add input[placeholder^="代码/名称"]');
   await expect(search).toBeVisible();
   await search.fill("ao");
-  const suggestion = page.locator(".watch-suggestion", { hasText: "SHFE.ao2701" }).first();
+  const suggestion = page.locator(".watch-suggestion", { hasText: /SHFE\.ao/ }).first();
   await expect(suggestion).toBeVisible();
+  const suggestionSymbol = ((await suggestion.locator("strong").first().textContent()) ?? "").trim();
+  expect(suggestionSymbol).toMatch(/^SHFE\.ao\d+$/);
   await suggestion.click();
-  await expect(page.locator(".symbol-title h1")).toHaveText("SHFE.ao2701");
-  await expect(page.locator(".watch-row", { hasText: "SHFE.ao2701" })).toBeVisible();
+  await expect(page.locator(".symbol-title h1")).toHaveText(suggestionSymbol);
+  await expect(page.locator(".watch-row", { hasText: suggestionSymbol })).toBeVisible();
 
   await page.locator(".indicator-settings-trigger").click();
   const popover = page.locator(".indicator-popover");
@@ -128,8 +153,8 @@ test("indicator picker, multi-EMA editing, output visibility and symbol casing",
   await expect(maToggle).toBeChecked();
   await expect(maRow).toHaveClass(/active/);
   await popover.locator('.indicator-popover-head .icon-button[title="关闭"]').click();
-  await expect(page.locator(".chart-wasm").first()).toHaveText("EMA8");
-  await expect(page.locator(".chart-wasm", { hasText: "MA5" })).toBeVisible();
+  await expect(page.locator(".chart-wasm-name").first()).toHaveText("EMA8");
+  await expect(page.locator(".chart-wasm-name", { hasText: "MA5" })).toBeVisible();
 
   await page.locator(".indicator-settings-trigger").click();
   const popover2 = page.locator(".indicator-popover");
@@ -137,16 +162,16 @@ test("indicator picker, multi-EMA editing, output visibility and symbol casing",
   const difRow = popover2.locator(".output-config-row").first();
   await difRow.locator('input[type="checkbox"]').uncheck();
   await popover2.locator('.indicator-popover-head .icon-button[title="关闭"]').click();
-  await expect(page.locator(".chart-wasm", { hasText: "MACD DIF" })).toHaveCount(0);
-  await expect(page.locator(".chart-wasm", { hasText: "MACD HIST" })).toBeVisible();
+  await expect(page.locator(".pane-legend-entry", { hasText: "MACD DIF" })).toHaveCount(0);
+  await expect(page.locator(".pane-legend-entry", { hasText: "MACD HIST" })).toBeVisible();
 
   await page.reload();
   await expect
     .poll(async () => Math.round((await page.locator(".watchlist").boundingBox())?.width ?? 0))
     .toBeGreaterThan(Math.round(beforeResize.width) + 30);
-  await expect(page.locator(".chart-wasm").first()).toHaveText("EMA8");
-  await expect(page.locator(".chart-wasm", { hasText: "MA5" })).toBeVisible();
-  await expect(page.locator(".chart-wasm", { hasText: "MACD DIF" })).toHaveCount(0);
+  await expect(page.locator(".chart-wasm-name").first()).toHaveText("EMA8");
+  await expect(page.locator(".chart-wasm-name", { hasText: "MA5" })).toBeVisible();
+  await expect(page.locator(".pane-legend-entry", { hasText: "MACD DIF" })).toHaveCount(0);
 
   await page.locator(".indicator-settings-trigger").click();
   const restored = page.locator(".indicator-popover");
@@ -157,4 +182,37 @@ test("indicator picker, multi-EMA editing, output visibility and symbol casing",
   await expect(restored.locator(".indicator-line-config select").first()).toHaveValue("dashed");
 
   expect(pageErrors).toEqual([]);
+});
+
+test("layout menu, footer metrics, collapsible desk and watchlist drag", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/?theme=light");
+  await expect(page.locator(".brand-mark")).toBeVisible();
+  await expect(page.locator(".brand strong")).toHaveCount(0);
+  await expect(page.locator(".footer-account")).toContainText("权益");
+  await expect(page.locator(".footer")).not.toContainText("SolidJS");
+
+  await page.locator(".layout-menu-trigger").click();
+  await expect(page.locator(".layout-menu-panel")).toBeVisible();
+  await expect(page.getByLabel("切换密度")).toBeVisible();
+  await expect(page.getByLabel("切换专注图表")).toBeVisible();
+  await page.locator(".layout-menu-trigger").click();
+
+  const firstSymbol = (await page.locator(".watch-row").first().locator("strong").first().textContent()) ?? "";
+  await page.locator(".watch-row").first().dragTo(page.locator(".watch-row").nth(2));
+  await expect(page.locator(".watch-row").nth(2).locator("strong").first()).toHaveText(firstSymbol);
+
+  await page.locator(".bottom-desk-toggle").click();
+  await expect(page.locator(".trading-area")).toHaveCount(0);
+  await page.locator(".bottom-desk-toggle").click();
+  await expect(page.locator(".trading-area")).toHaveCount(1);
+
+  const tableGeometry = await page
+    .locator(".trading-area .trading-tables .table-scroll")
+    .evaluate((element) => ({
+      height: element.getBoundingClientRect().height,
+      overflowY: getComputedStyle(element).overflowY,
+    }));
+  expect(tableGeometry.height).toBeGreaterThanOrEqual(190);
+  expect(tableGeometry.overflowY).toBe("auto");
 });

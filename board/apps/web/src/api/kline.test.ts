@@ -29,4 +29,24 @@ describe("getKline adjustment query", () => {
     await getKline("X", 1);
     expect(called).not.toContain("adjust=");
   });
+
+  it("forwards the history before cursor and page limit", async () => {
+    let called = "";
+    vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+      called = String(input);
+      return new Response(
+        JSON.stringify({
+          symbol: "X",
+          duration_ns: 1,
+          bars: [],
+          has_more: false,
+          next_before: 123,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    await getKline("X", 1, "none", undefined, { before: 123, limit: 300 });
+    expect(called).toContain("before=123");
+    expect(called).toContain("limit=300");
+  });
 });

@@ -40,6 +40,7 @@ public:
     struct LoadResult {
         std::vector<KlineBar> bars;
         SeriesMeta            meta;
+        bool                  has_more = false;
     };
 
     explicit KlineStore(Config cfg);
@@ -55,6 +56,11 @@ public:
 
     /// 读取最近 limit 根，按 datetime 升序返回。失败返回空。
     LoadResult load_recent(const std::string& symbol, int64_t duration_ns, int limit);
+
+    /// 读取严格早于 before_ns 的最近 limit 根，按 datetime 升序返回。
+    /// has_more 表示是否还存在更早（未返回）的缓存行。
+    LoadResult
+    load_before(const std::string& symbol, int64_t duration_ns, int64_t before_ns, int limit);
 
     /// 判断缓存是否足够新；无记录返回 false。
     /// duration_ns > 0 时还会限制最大可接受年龄为 2 根 bar，避免 1m 周期

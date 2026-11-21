@@ -9,18 +9,14 @@ import {
   onMount,
   untrack,
 } from "solid-js";
-import {
-  API_BASE,
-  getInstruments,
-  type KlineAdjust,
-  type Quote,
-} from "./api/client";
+import { getInstruments, type KlineAdjust, type Quote } from "./api/client";
 import Topbar from "./components/Topbar";
 import WatchlistPanel from "./components/WatchlistPanel";
 import ChartPanel, { type PeriodOption } from "./components/ChartPanel";
 import ChartGrid from "./components/ChartGrid";
 import OrderTicketPanel from "./components/OrderTicketPanel";
 import OrderBookPanel from "./components/OrderBookPanel";
+import QuoteSnapshotPanel from "./components/QuoteSnapshotPanel";
 import TradeTapePanel, { type TapeRow } from "./components/TradeTapePanel";
 import TradingTables from "./components/TradingTables";
 import FuturesPage from "./pages/FuturesPage";
@@ -28,7 +24,7 @@ import OptionsPage from "./pages/OptionsPage";
 import OpsPage from "./pages/OpsPage";
 import ConnectionSettings from "./components/ConnectionSettings";
 import { useWasmIndicators } from "./hooks/useWasmIndicators";
-import { finite, priceDecimals } from "./lib/format";
+import { finite, formatMoney, priceDecimals } from "./lib/format";
 import { currentConnection } from "./lib/connection";
 import { useWorkspaceLayout } from "./hooks/useWorkspaceLayout";
 import { useMarketStream } from "./hooks/useMarketStream";
@@ -36,6 +32,7 @@ import { useChartData } from "./hooks/useChartData";
 import { useTradingSession } from "./hooks/useTradingSession";
 import {
   createWatchlistGroup,
+  readBottomPanelOpen,
   readChartGrid,
   readChartMode,
   readDensity,
@@ -45,6 +42,7 @@ import {
   readSelected,
   readTheme,
   readWatchlists,
+  saveBottomPanelOpen,
   saveChartGrid,
   saveChartMode,
   saveDensity,
@@ -91,7 +89,8 @@ export default function App() {
   const [density, setDensity] = createSignal<"standard" | "compact">(readDensity());
   const [focusMode, setFocusMode] = createSignal(readFocusMode());
   const [chartGrid, setChartGrid] = createSignal<"1x1" | "2x2" | "2x4">(readChartGrid());
-  const { layout, preset, presets, applyPreset, startResize } = useWorkspaceLayout();
+  const { layout, preset, presets, applyPreset, startResize, startRailResize } =
+    useWorkspaceLayout();
   const [watchlistGroups, setWatchlistGroups] = createSignal<WatchlistGroup[]>(
     initialWatchlists.groups,
   );
@@ -111,10 +110,12 @@ export default function App() {
   const [ticketSideHint, setTicketSideHint] = createSignal<"BUY" | "SELL" | "">("");
   const [toast, setToast] = createSignal("");
   const [connectionOpen, setConnectionOpen] = createSignal(false);
+  const [bottomPanelOpen, setBottomPanelOpen] = createSignal(readBottomPanelOpen());
 
   let loadGeneration = 0;
   let tapeSequence = 0;
   let priceSymbol = "";
+  let rightRailRef: HTMLDivElement | undefined;
   const lastVolume = new Map<string, number>();
   const lastPrice = new Map<string, number>();
 
@@ -143,6 +144,9 @@ export default function App() {
     onError: notify,
   });
   const chartBars = chartData.chartBars;
+  const loadOlderKline = chartData.loadOlder;
+  const loadingOlderKline = chartData.loadingOlder;
+  const hasOlderKline = chartData.hasOlderHistory;
   const GRID_CELLS = 8;
   const [gridSymbols, setGridSymbols] = createSignal<string[]>(readGridSymbols());
   const gridCellCount = createMemo(() => (chartGrid() === "2x4" ? 8 : chartGrid() === "2x2" ? 4 : 1));
@@ -330,6 +334,25 @@ export default function App() {
     });
   }
 
+  function reorderSymbol(source: string, target: string) {
+    if (source === target) return;
+    updateActiveGroup((symbols) => {
+      const from = symbols.indexOf(source);
+      const to = symbols.indexOf(target);
+      if (from < 0 || to < 0) return symbols;
+      const next = symbols.slice();
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      return next;
+    });
+  }
+
+  function toggleBottomPanel() {
+    const next = !bottomPanelOpen();
+    setBottomPanelOpen(next);
+    saveBottomPanelOpen(next);
+  }
+
   function selectWatchlistGroup(id: string) {
     setActiveListId(id);
     const next = watchlistGroups().find((group) => group.id === id);
@@ -510,9 +533,6 @@ export default function App() {
       <Topbar
         view={view()}
         theme={theme()}
-        streamStatus={streamStatus()}
-        ready={ready()}
-        account={displayAccount()}
         accounts={accounts()}
         selectedAccount={selectedAccount()}
         density={density()}
@@ -557,6 +577,7 @@ export default function App() {
               onAdd={addSymbol}
               onRemove={removeSymbol}
               onMove={moveSymbol}
+              onReorder={reorderSymbol}
               onSearch={searchInstruments}
             />
             <div
@@ -584,6 +605,13 @@ export default function App() {
                   selected={selected()}
                   onSelect={selectSymbol}
                   onChangeSymbol={changeGridSymbol}
+                  hasOlderHistory={(index) =>
+                    gridChartData[index]?.hasOlderHistory() ?? false
+                  }
+                  loadingOlder={(index) => gridChartData[index]?.loadingOlder() ?? false}
+                  onLoadOlder={(index) => {
+                    void gridChartData[index]?.loadOlder();
+                  }}
                 />
               }
             >
@@ -610,6 +638,9 @@ export default function App() {
                 adjust={chartAdjust()}
                 onAdjust={setAdjustMode}
                 onPopout={popoutTerminal}
+                hasOlderHistory={hasOlderKline()}
+                loadingOlder={loadingOlderKline()}
+                onLoadOlder={() => void loadOlderKline()}
               />
             </Show>
             <div
@@ -617,19 +648,30 @@ export default function App() {
               title="拖动调整右侧栏宽度"
               onPointerDown={(event) => startResize("rightRail", event)}
             />
-            <div class="right-rail">
-              <OrderTicketPanel
-                symbol={selected()}
-                quote={selectedQuote()}
-                account={account()}
-                position={positions()[selected()]}
-                ready={tradingReady()}
-                decimals={decimals()}
-                price={ticketPrice()}
-                onPriceChange={setTicketPrice}
-                sideHint={ticketSideHint()}
-                onSubmit={submitTicket}
-                onPreflight={preflightTicket}
+            <div
+              class="right-rail"
+              ref={rightRailRef}
+              style={
+                `--rail-quote-weight:${layout().rightRailWeights[0]};` +
+                `--rail-tape-weight:${layout().rightRailWeights[1]};` +
+                `--rail-depth-weight:${layout().rightRailWeights[2]}`
+              }
+            >
+              <QuoteSnapshotPanel quote={selectedQuote()} decimals={decimals()} />
+              <div
+                class="panel-resizer horizontal rail-resizer"
+                title="拖动调整行情信息高度"
+                onPointerDown={(event) =>
+                  startRailResize(0, event, rightRailRef?.clientHeight ?? 0)
+                }
+              />
+              <TradeTapePanel rows={tape()} decimals={decimals()} />
+              <div
+                class="panel-resizer horizontal rail-resizer"
+                title="拖动调整分笔成交高度"
+                onPointerDown={(event) =>
+                  startRailResize(1, event, rightRailRef?.clientHeight ?? 0)
+                }
               />
               <OrderBookPanel
                 quote={selectedQuote()}
@@ -639,36 +681,74 @@ export default function App() {
                   setTicketSideHint(side);
                 }}
               />
-              <TradeTapePanel rows={tape()} decimals={decimals()} />
             </div>
           </main>
 
-          <div
-            class="panel-resizer horizontal"
-            title="拖动调整持仓表高度"
-            onPointerDown={(event) => startResize("table", event)}
-          />
-          <div
-            class="trading-area"
-            style={`--table-max-height:${layout().tableHeight}px`}
+          <section
+            class={`bottom-desk ${bottomPanelOpen() ? "" : "collapsed"}`}
+            style={`--trade-desk-height:${layout().tradeDeskHeight}px`}
           >
-            <TradingTables
-              account={displayAccount()}
-              positions={positions()}
-              quotes={quotes()}
-              orders={orders()}
-              trades={trades()}
-              selected={selected()}
-              ready={tradingReady()}
-              density={density()}
-              onCancel={cancelLiveOrder}
-              onCancelAll={cancelAllOrders}
-              onFlatten={flattenPositions}
-              onReverse={reversePosition}
-              onRoll={rollPosition}
-              onSelect={selectSymbol}
-            />
-          </div>
+            <Show when={bottomPanelOpen()}>
+              <div
+                class="panel-resizer horizontal trade-desk-resizer"
+                title="拖动调整交易面板高度"
+                onPointerDown={(event) => startResize("tradeDesk", event)}
+              />
+            </Show>
+            <div class="bottom-desk-head">
+              <button
+                type="button"
+                class="bottom-desk-toggle"
+                aria-expanded={bottomPanelOpen()}
+                onClick={toggleBottomPanel}
+              >
+                <span class={`panel-caret ${bottomPanelOpen() ? "open" : ""}`} />
+                <strong>交易面板</strong>
+                <span>{bottomPanelOpen() ? "收起" : "展开"}</span>
+              </button>
+              <span class="bottom-desk-meta">
+                权益 {formatMoney(displayAccount()?.balance)}
+              </span>
+            </div>
+            <Show when={bottomPanelOpen()}>
+              <div class="trade-desk-body">
+                <div class="trading-area">
+                  <TradingTables
+                    account={displayAccount()}
+                    positions={positions()}
+                    quotes={quotes()}
+                    orders={orders()}
+                    trades={trades()}
+                    selected={selected()}
+                    ready={tradingReady()}
+                    density={density()}
+                    onCancel={cancelLiveOrder}
+                    onCancelAll={cancelAllOrders}
+                    onFlatten={flattenPositions}
+                    onReverse={reversePosition}
+                    onRoll={rollPosition}
+                    onSelect={selectSymbol}
+                  />
+                </div>
+                <div class="trade-desk-ticket">
+                  <OrderTicketPanel
+                    symbol={selected()}
+                    quote={selectedQuote()}
+                    account={account()}
+                    accountId={selectedAccount()}
+                    position={positions()[selected()]}
+                    ready={tradingReady()}
+                    decimals={decimals()}
+                    price={ticketPrice()}
+                    onPriceChange={setTicketPrice}
+                    sideHint={ticketSideHint()}
+                    onSubmit={submitTicket}
+                    onPreflight={preflightTicket}
+                  />
+                </div>
+              </div>
+            </Show>
+          </section>
         </Match>
         <Match when={view() === "futures"}>
           <FuturesPage onSelect={addSymbol} />
@@ -690,12 +770,53 @@ export default function App() {
       </Show>
 
       <footer class="footer">
-        <span>{API_BASE}</span>
-        <span>
-          WS {streamStatus()} · TD {ready()?.td?.phase ?? "unknown"} ·{" "}
-          {ready()?.td?.expected_disconnect ? "结算预期断线" : "正常"}
-        </span>
-        <span class="mono">SolidJS · pnpm · Lightweight Charts</span>
+        <div class="footer-status">
+          <span class={`status-dot ${streamStatus() === "online" ? "live" : "offline"}`} />
+          <span>
+            {streamStatus() === "online"
+              ? "行情在线"
+              : streamStatus() === "connecting"
+                ? "连接中"
+                : "已断开"}
+          </span>
+          <Show when={streamStatus() !== "online"}>
+            <span class="stream-reconnect" role="status" aria-live="polite">
+              {streamStatus() === "connecting"
+                ? "正在连接行情…"
+                : "行情已断开，自动重连中…"}
+            </span>
+          </Show>
+          <span class="footer-divider" />
+          <span>TD {ready()?.td?.phase ?? "unknown"}</span>
+          <Show when={ready()?.td?.expected_disconnect}>
+            <span class="warning-pill">结算预期断线</span>
+          </Show>
+          <span
+            class={`source-badge ${
+              Boolean(ready()?.ready) && streamStatus() === "online" ? "live" : ""
+            }`}
+          >
+            {Boolean(ready()?.ready) && streamStatus() === "online" ? "LIVE" : "READONLY"}
+          </span>
+        </div>
+        <div class="footer-account">
+          <span>
+            <small>权益</small>
+            <strong>{formatMoney(displayAccount()?.balance)}</strong>
+          </span>
+          <span>
+            <small>可用</small>
+            <strong>{formatMoney(displayAccount()?.available)}</strong>
+          </span>
+          <span>
+            <small>保证金</small>
+            <strong>{formatMoney(displayAccount()?.margin)}</strong>
+          </span>
+          <span class={(displayAccount()?.float_profit ?? 0) >= 0 ? "positive" : "negative"}>
+            <small>浮动盈亏</small>
+            <strong>{formatMoney(displayAccount()?.float_profit)}</strong>
+          </span>
+        </div>
       </footer>
     </div>
   );

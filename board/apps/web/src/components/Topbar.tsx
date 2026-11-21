@@ -1,14 +1,10 @@
 import { For, Show } from "solid-js";
-import type { AccountSnapshot, AccountsResponse, ReadyState } from "../api/client";
+import type { AccountsResponse } from "../api/client";
 import type { Theme, View } from "../lib/storage";
-import { formatMoney } from "../lib/format";
 
 interface Props {
   view: View;
   theme: Theme;
-  streamStatus: "connecting" | "online" | "offline";
-  ready?: ReadyState;
-  account?: AccountSnapshot;
   accounts?: AccountsResponse;
   selectedAccount: string;
   layoutPreset: string;
@@ -34,20 +30,25 @@ const NAV: Array<{ id: View; label: string }> = [
   { id: "ops", label: "运维" },
 ];
 
+const GRID_OPTIONS: Array<"1x1" | "2x2" | "2x4"> = ["1x1", "2x2", "2x4"];
+
 export default function Topbar(props: Props) {
-  const phase = () => props.ready?.td?.phase ?? "unknown";
-  const online = () => props.streamStatus === "online";
-  const tradingReady = () => Boolean(props.ready?.ready) && online();
+  let layoutMenu: HTMLDetailsElement | undefined;
+
+  function closeLayoutMenu() {
+    layoutMenu?.removeAttribute("open");
+  }
+
+  function chooseLayoutPreset(value: string) {
+    props.onLayoutPreset(value);
+    closeLayoutMenu();
+  }
 
   return (
     <header class="topbar">
-      <div class="brand">
-        <span class="brand-mark">TQ</span>
-        <div>
-          <strong>TQSDK Board</strong>
-          <small>Futures workstation · REST + WebSocket</small>
-        </div>
-      </div>
+      <span class="brand-mark" title="TQSDK Board">
+        TQ
+      </span>
 
       <nav class="main-nav" aria-label="主导航">
         <For each={NAV}>
@@ -63,22 +64,6 @@ export default function Topbar(props: Props) {
         </For>
       </nav>
 
-      <div class="topbar-meta">
-        <span class={`status-dot ${online() ? "live" : "offline"}`} />
-        <span>
-          {online() ? "行情在线" : props.streamStatus === "connecting" ? "连接中" : "已断开"}
-        </span>
-        <span class="divider" />
-        <span>TD {phase()}</span>
-        <Show when={props.ready?.td?.expected_disconnect}>
-          <span class="warning-pill">结算预期断线</span>
-        </Show>
-        <span class="divider" />
-        <span class={`source-badge ${tradingReady() ? "live" : ""}`}>
-          {tradingReady() ? "LIVE" : "READONLY"}
-        </span>
-      </div>
-
       <button
         type="button"
         class="node-switch"
@@ -89,12 +74,6 @@ export default function Topbar(props: Props) {
         <span class="node-switch-label">节点</span>
         <span class="node-switch-host">{props.connectionHost}</span>
       </button>
-
-      <Show when={props.streamStatus !== "online"}>
-        <span class="stream-reconnect" role="status" aria-live="polite">
-          {props.streamStatus === "connecting" ? "正在连接行情…" : "行情已断开，自动重连中…"}
-        </span>
-      </Show>
 
       <label class="account-select">
         <small>账户</small>
@@ -109,76 +88,91 @@ export default function Topbar(props: Props) {
         </select>
       </label>
 
-      <div class="account-strip">
-        <div>
-          <small>权益</small>
-          <strong>{formatMoney(props.account?.balance)}</strong>
-        </div>
-        <div>
-          <small>可用</small>
-          <strong>{formatMoney(props.account?.available)}</strong>
-        </div>
-        <div>
-          <small>保证金</small>
-          <strong>{formatMoney(props.account?.margin)}</strong>
-        </div>
-        <div class={(props.account?.float_profit ?? 0) >= 0 ? "positive" : "negative"}>
-          <small>浮动盈亏</small>
-          <strong>{formatMoney(props.account?.float_profit)}</strong>
-        </div>
-      </div>
+      <div class="topbar-spacer" />
 
-      <label class="layout-select">
-        <span>布局</span>
-        <select
-          aria-label="布局模板"
-          value={props.layoutPreset}
-          onChange={(event) => props.onLayoutPreset(event.currentTarget.value)}
-        >
-          <Show when={props.layoutPreset === "custom"}>
-            <option value="custom" disabled>自定义</option>
-          </Show>
-          <For each={props.layoutPresets}>
-            {(preset) => <option value={preset.value} title={preset.description}>{preset.label}</option>}
-          </For>
-        </select>
-      </label>
+      <details ref={layoutMenu} class="layout-menu">
+        <summary class="layout-menu-trigger" aria-label="界面布局选项">
+          布局
+        </summary>
+        <div class="layout-menu-panel">
+          <div class="layout-menu-head">
+            <strong>界面布局</strong>
+            <span>{props.layoutPreset === "custom" ? "自定义" : "预设"}</span>
+          </div>
 
-      <div class="view-controls" aria-label="视图控制">
-        <button
-          type="button"
-          class={`view-toggle ${props.density === "compact" ? "active" : ""}`}
-          aria-label="切换密度"
-          aria-pressed={props.density === "compact"}
-          title={props.density === "compact" ? "切换标准密度" : "切换专业紧凑密度"}
-          onClick={props.onDensity}
-        >
-          {props.density === "compact" ? "标准" : "紧凑"}
-        </button>
-        <button
-          type="button"
-          class={`view-toggle ${props.focusMode ? "active" : ""}`}
-          aria-label="切换专注图表"
-          aria-pressed={props.focusMode}
-          title={props.focusMode ? "退出专注图表" : "专注图表，隐藏侧栏和持仓表"}
-          onClick={props.onFocus}
-        >
-          专注
-        </button>
-        <select
-          class="chart-grid-select"
-          aria-label="图表网格"
-          value={props.chartGrid}
-          onChange={(event) =>
-            props.onGrid(event.currentTarget.value as "1x1" | "2x2" | "2x4")
-          }
-          title="图表网格"
-        >
-          <option value="1x1">1×1</option>
-          <option value="2x2">2×2</option>
-          <option value="2x4">2×4</option>
-        </select>
-      </div>
+          <label class="layout-menu-row">
+            <span>布局模板</span>
+            <select
+              aria-label="布局模板"
+              value={props.layoutPreset}
+              onChange={(event) => chooseLayoutPreset(event.currentTarget.value)}
+            >
+              <Show when={props.layoutPreset === "custom"}>
+                <option value="custom" disabled>
+                  自定义
+                </option>
+              </Show>
+              <For each={props.layoutPresets}>
+                {(preset) => (
+                  <option value={preset.value} title={preset.description}>
+                    {preset.label}
+                  </option>
+                )}
+              </For>
+            </select>
+          </label>
+
+          <div class="layout-menu-choices">
+            <button
+              type="button"
+              class={`layout-choice ${props.density === "compact" ? "active" : ""}`}
+              aria-label="切换密度"
+              aria-pressed={props.density === "compact"}
+              onClick={() => {
+                props.onDensity();
+                closeLayoutMenu();
+              }}
+            >
+              <span>紧凑模式</span>
+              <small>{props.density === "compact" ? "已开启" : "标准间距"}</small>
+            </button>
+            <button
+              type="button"
+              class={`layout-choice ${props.focusMode ? "active" : ""}`}
+              aria-label="切换专注图表"
+              aria-pressed={props.focusMode}
+              onClick={() => {
+                props.onFocus();
+                closeLayoutMenu();
+              }}
+            >
+              <span>专注图表</span>
+              <small>{props.focusMode ? "已开启" : "隐藏侧栏"}</small>
+            </button>
+          </div>
+
+          <div class="layout-menu-row layout-menu-grid-row">
+            <span>图表网格</span>
+            <div class="layout-segment" role="group" aria-label="图表网格">
+              <For each={GRID_OPTIONS}>
+                {(grid) => (
+                  <button
+                    type="button"
+                    class={props.chartGrid === grid ? "active" : ""}
+                    aria-pressed={props.chartGrid === grid}
+                    onClick={() => {
+                      props.onGrid(grid);
+                      closeLayoutMenu();
+                    }}
+                  >
+                    {grid.replace("x", "×")}
+                  </button>
+                )}
+              </For>
+            </div>
+          </div>
+        </div>
+      </details>
 
       <button
         type="button"

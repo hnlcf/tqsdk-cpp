@@ -38,6 +38,9 @@ interface Props {
   adjust?: KlineAdjust;
   onAdjust?: (mode: KlineAdjust) => void;
   onPopout?: () => void;
+  hasOlderHistory?: boolean;
+  loadingOlder?: boolean;
+  onLoadOlder?: () => void;
 }
 
 export default function ChartPanel(props: Props) {
@@ -209,6 +212,9 @@ export default function ChartPanel(props: Props) {
             drawings={drawings()}
             drawMode={drawMode()}
             onDrawing={addDrawing}
+            hasOlderHistory={props.hasOlderHistory}
+            loadingOlder={props.loadingOlder}
+            onLoadOlder={props.onLoadOlder}
           />
         </Show>
       </div>
