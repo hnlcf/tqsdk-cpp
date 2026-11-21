@@ -1,0 +1,292 @@
+#include "tqsdk/archive/archive_http_server.h"
+
+#include <boost/beast/core.hpp>
+#include <boost/beast/http.hpp>
+
+namespace tqsdk::archive {
+
+namespace beast = boost::beast;
+namespace http  = boost::beast::http;
+using tcp       = boost::asio::ip::tcp;
+
+namespace {
+
+std::string url_decode(std::string_view input) {
+    std::string out;
+    out.reserve(input.size());
+    for (std::size_t i = 0; i < input.size(); ++i) {
+        if (input[i] == '%' && i + 2 < input.size()) {
+            auto hex = [](char c) -> int {
+                if (c >= '0' && c <= '9') {
+                    return c - '0';
+                }
+                if (c >= 'a' && c <= 'f') {
+                    return c - 'a' + 10;
+                }
+                if (c >= 'A' && c <= 'F') {
+                    return c - 'A' + 10;
+                }
+                return -1;
+            };
+            const int hi = hex(input[i + 1]);
+            const int lo = hex(input[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out.push_back(static_cast<char>((hi << 4) | lo));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(input[i] == '+' ? ' ' : input[i]);
+    }
+    return out;
+}
+
+std::map<std::string, std::string> parse_query(std::string_view target) {
+    std::map<std::string, std::string> out;
+    const auto query_pos = target.find('?');
+    if (query_pos == std::string_view::npos) {
+        return out;
+    }
+    auto query = target.substr(query_pos + 1);
+    while (!query.empty()) {
+        const auto amp = query.find('&');
+        const auto pair = query.substr(0, amp);
+        const auto eq  = pair.find('=');
+        if (eq != std::string_view::npos) {
+            out[url_decode(pair.substr(0, eq))] = url_decode(pair.substr(eq + 1));
+        }
+        if (amp == std::string_view::npos) {
+            break;
+        }
+        query = query.substr(amp + 1);
+    }
+    return out;
+}
+
+bool parse_int64(std::string_view text, int64_t& out) {
+    if (text.empty()) {
+        return false;
+    }
+    const auto* begin = text.data();
+    const auto* end   = text.data() + text.size();
+    auto        result = std::from_chars(begin, end, out);
+    return result.ec == std::errc{} && result.ptr == end;
+}
+
+std::pair<unsigned, std::string> json_response(unsigned status, nlohmann::json body) {
+    return {status, body.dump()};
+}
+
+} // namespace
+
+ArchiveHttpServer::ArchiveHttpServer(ArchiveDb& db,
+                                     std::string bind_address,
+                                     int         port,
+                                     std::string token)
+    : db_(db),
+      bind_(std::move(bind_address)),
+      requested_port_(port),
+      token_(std::move(token)) {}
+
+ArchiveHttpServer::~ArchiveHttpServer() {
+    stop();
+}
+
+bool ArchiveHttpServer::listen(std::string& error) {
+    try {
+        tcp::endpoint endpoint(asio::ip::make_address(bind_),
+                               static_cast<unsigned short>(requested_port_));
+        acceptor_ = std::make_unique<tcp::acceptor>(io_);
+        acceptor_->open(endpoint.protocol());
+        acceptor_->set_option(tcp::acceptor::reuse_address(true));
+        acceptor_->bind(endpoint);
+        acceptor_->listen(asio::socket_base::max_listen_connections);
+        return true;
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
+}
+
+std::uint16_t ArchiveHttpServer::port() const {
+    if (!acceptor_ || !acceptor_->is_open()) {
+        return 0;
+    }
+    return acceptor_->local_endpoint().port();
+}
+
+void ArchiveHttpServer::stop() {
+    running_ = false;
+    if (acceptor_) {
+        boost::system::error_code ec;
+        acceptor_->close(ec);
+    }
+}
+
+void ArchiveHttpServer::run_one() {
+    if (!acceptor_) {
+        return;
+    }
+    beast::tcp_stream stream(io_);
+    boost::system::error_code ec;
+    acceptor_->accept(stream.socket(), ec);
+    if (ec) {
+        return;
+    }
+    beast::flat_buffer              buffer;
+    http::request<http::string_body> request;
+    http::read(stream, buffer, request, ec);
+    if (ec) {
+        return;
+    }
+    auto [status, body] =
+        handle_request(request.target(), request[http::field::authorization]);
+    http::response<http::string_body> response{
+        static_cast<http::status>(status), request.version()};
+    response.set(http::field::server, "tqsdk-archive");
+    response.set(http::field::content_type, "application/json; charset=utf-8");
+    response.keep_alive(false);
+    response.body() = std::move(body);
+    response.prepare_payload();
+    http::write(stream, response, ec);
+    stream.socket().shutdown(tcp::socket::shutdown_send, ec);
+}
+
+void ArchiveHttpServer::run() {
+    if (!acceptor_) {
+        return;
+    }
+    running_ = true;
+    while (running_) {
+        run_one();
+    }
+}
+
+std::pair<unsigned, std::string> ArchiveHttpServer::handle_request(
+    std::string_view target,
+    std::string_view authorization) {
+    const auto path_end = target.find('?');
+    const auto path     = std::string(target.substr(0, path_end));
+
+    if (!token_.empty()) {
+        const auto expected = "Bearer " + token_;
+        if (authorization != expected && authorization != token_) {
+            return json_response(401, {{"error", "unauthorized"}});
+        }
+    }
+
+    if (path == "/healthz") {
+        return json_response(200, {{"ok", true}, {"service", "tqsdk-archive"}});
+    }
+    if (path == "/v1/status") {
+        return json_response(200, db_.status_json());
+    }
+
+    const auto query = parse_query(target);
+    if (path == "/v1/klines") {
+        const auto symbol_it = query.find("symbol");
+        const auto dur_it    = query.find("duration_ns");
+        if (symbol_it == query.end() || dur_it == query.end()) {
+            return json_response(400, {{"error", "symbol and duration_ns are required"}});
+        }
+        int64_t duration = 0;
+        if (!parse_int64(dur_it->second, duration) || duration <= 0) {
+            return json_response(400, {{"error", "invalid duration_ns"}});
+        }
+        int limit = 1000;
+        if (auto it = query.find("limit"); it != query.end()) {
+            int64_t parsed = 0;
+            if (!parse_int64(it->second, parsed) || parsed <= 0) {
+                return json_response(400, {{"error", "invalid limit"}});
+            }
+            limit = static_cast<int>(std::clamp<int64_t>(parsed, 1, 5000));
+        }
+
+        if (auto it = query.find("before_ns"); it != query.end()) {
+            int64_t before = 0;
+            if (!parse_int64(it->second, before) || before <= 0) {
+                return json_response(400, {{"error", "invalid before_ns"}});
+            }
+            auto page = db_.page_before(symbol_it->second, duration, before, limit);
+            if (!page) {
+                return json_response(500, {{"error", page.error()}});
+            }
+            nlohmann::json bars = nlohmann::json::array();
+            for (const auto& bar : page->bars) {
+                bars.push_back(bar);
+            }
+            nlohmann::json out{
+                {"symbol", symbol_it->second},
+                {"duration_ns", duration},
+                {"bars", std::move(bars)},
+                {"has_more", page->has_more},
+                {"source", "archive"},
+                {"limit", limit},
+            };
+            if (!page->bars.empty()) {
+                out["next_before"] = page->bars.front().datetime;
+            }
+            return json_response(200, std::move(out));
+        }
+
+        int64_t start = 0;
+        int64_t end   = std::numeric_limits<int64_t>::max();
+        if (auto it = query.find("start_ns"); it != query.end()) {
+            if (!parse_int64(it->second, start)) {
+                return json_response(400, {{"error", "invalid start_ns"}});
+            }
+        }
+        if (auto it = query.find("end_ns"); it != query.end()) {
+            if (!parse_int64(it->second, end)) {
+                return json_response(400, {{"error", "invalid end_ns"}});
+            }
+        }
+        auto rows = db_.page_range(symbol_it->second, duration, start, end, limit);
+        if (!rows) {
+            return json_response(500, {{"error", rows.error()}});
+        }
+        nlohmann::json bars = nlohmann::json::array();
+        for (const auto& bar : *rows) {
+            bars.push_back(bar);
+        }
+        return json_response(200,
+                             {{"symbol", symbol_it->second},
+                              {"duration_ns", duration},
+                              {"bars", std::move(bars)},
+                              {"has_more", false},
+                              {"source", "archive"},
+                              {"limit", limit}});
+    }
+
+    if (path == "/v1/coverage") {
+        const auto symbol_it = query.find("symbol");
+        const auto dur_it    = query.find("duration_ns");
+        if (symbol_it == query.end() || dur_it == query.end()) {
+            return json_response(400, {{"error", "symbol and duration_ns are required"}});
+        }
+        int64_t duration = 0;
+        if (!parse_int64(dur_it->second, duration) || duration <= 0) {
+            return json_response(400, {{"error", "invalid duration_ns"}});
+        }
+        auto state = db_.series_state(symbol_it->second, duration);
+        if (!state) {
+            return json_response(500, {{"error", state.error()}});
+        }
+        return json_response(200,
+                             {{"symbol", state->symbol},
+                              {"duration_ns", state->duration_ns},
+                              {"earliest_ns", state->earliest_ns},
+                              {"latest_ns", state->latest_ns},
+                              {"complete_before_ns", state->complete_before_ns},
+                              {"status", state->status},
+                              {"last_error", state->last_error},
+                              {"last_run_ns", state->last_run_ns}});
+    }
+
+    if (path == "/v1/ticks") {
+        return json_response(501, {{"error", "tick query is not implemented yet"}});
+    }
+    return json_response(404, {{"error", "not found"}});
+}
+
+} // namespace tqsdk::archive

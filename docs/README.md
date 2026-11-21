@@ -67,6 +67,7 @@
 | [CONSTANTS.md](CONSTANTS.md) | 跨模块默认值、容量和协议上限 |
 | [INSTRUMENTS.md](INSTRUMENTS.md) | 标准合约目录 |
 | [KLINE_CACHE.md](KLINE_CACHE.md) | SQLite K 线缓存 |
+| [ARCHIVE.md](ARCHIVE.md) | 全量历史归档：DuckDB K 线 + Parquet tick + 只读 gateway |
 | [CONTINUOUS_CONTRACTS.md](CONTINUOUS_CONTRACTS.md) | KQ 主连/指数与 1d 复权 |
 | [TICK_DATA.md](TICK_DATA.md) | Tick / DataSeries / DataDownloader |
 | [OPTION_ANALYTICS.md](OPTION_ANALYTICS.md) | 期权 ATM、Black-Scholes、Greeks |

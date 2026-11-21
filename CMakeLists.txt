@@ -33,6 +33,14 @@ find_package(spdlog CONFIG REQUIRED)
 find_package(fmt CONFIG REQUIRED)
 find_package(CLI11 CONFIG REQUIRED)
 find_package(SQLiteCpp CONFIG REQUIRED)
+find_package(DuckDB CONFIG REQUIRED)
+if(TARGET duckdb)
+    set(TQSDK_DUCKDB_TARGET duckdb)
+elseif(TARGET duckdb_static)
+    set(TQSDK_DUCKDB_TARGET duckdb_static)
+else()
+    message(FATAL_ERROR "DuckDB package did not provide duckdb/duckdb_static target")
+endif()
 
 # GoogleTest (仅在启用测试时)
 option(TQSDK_BUILD_TESTS "Build tests" OFF)
@@ -65,6 +73,7 @@ set(TQSDK_IPC_SOURCES
     src/ipc/remote_metrics_service.cpp
 )
 set(TQSDK_ADAPTER_SOURCES
+    src/adapters/archive/archive_md_gateway.cpp
     src/adapters/sim/sim_td_gateway.cpp
     src/adapters/tq/tq_md_protocol.cpp
     src/adapters/tq/tq_md_gateway.cpp
@@ -120,6 +129,14 @@ set(TQSDK_NODE_SOURCES
     src/node/config/node_engine_factory.cpp
 )
 
+set(TQSDK_ARCHIVE_SOURCES
+    src/archive/period.cpp
+    src/archive/symbol_universe.cpp
+    src/archive/archive_config.cpp
+    src/archive/archive_db.cpp
+    src/archive/archive_http_server.cpp
+)
+
 set(TQSDK_COMMON_LIBS
     Boost::asio
     Boost::beast
@@ -169,6 +186,11 @@ target_link_libraries(tqsdk_node PUBLIC tqsdk_base tqsdk_ipc tqsdk_adapters PRIV
 add_library(tqsdk_config SHARED src/config/config_parser.cpp)
 tqsdk_component(tqsdk_config)
 target_link_libraries(tqsdk_config PUBLIC tqsdk_base tqsdk_ipc)
+
+# 全量历史归档：独占 DuckDB，tick 以 Parquet 分片保存。
+add_library(tqsdk_archive SHARED ${TQSDK_ARCHIVE_SOURCES})
+tqsdk_component(tqsdk_archive)
+target_link_libraries(tqsdk_archive PUBLIC tqsdk_base ${TQSDK_DUCKDB_TARGET})
 
 # 兼容目标：保留旧调用方/单测使用的 tqsdk_core 名称，但不再吞掉所有源文件。
 add_library(tqsdk_core SHARED src/base/core_anchor.cpp)
@@ -326,6 +348,9 @@ if(TQSDK_BUILD_APPS)
     add_executable(tqsdk-node apps/node_main.cpp)
     target_link_libraries(tqsdk-node PRIVATE tqsdk_node tqsdk_config)
 
+    add_executable(tqsdk-archive apps/archive_main.cpp)
+    target_link_libraries(tqsdk-archive PRIVATE tqsdk_archive)
+
     if(UNIX AND TQSDK_BUILD_TESTS)
         add_test(NAME ComponentBoundary
                  COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_component_boundaries.sh
@@ -420,6 +445,7 @@ if(TQSDK_BUILD_TESTS)
         tests/trading/algo_tasks_test.cpp
         tests/trading/trading_operations_test.cpp
         tests/trading/tqapi_gateway_fault_test.cpp
+        tests/archive/archive_test.cpp
         tests/e2e/tq_md_network_test.cpp
     )
     target_include_directories(tqsdk_tests PRIVATE
@@ -428,7 +454,7 @@ if(TQSDK_BUILD_TESTS)
     target_compile_definitions(tqsdk_tests PRIVATE
         TQSDK_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     target_precompile_headers(tqsdk_tests PRIVATE tests/test_pch.h)
-    target_link_libraries(tqsdk_tests PRIVATE tqsdk_core GTest::gtest)
+    target_link_libraries(tqsdk_tests PRIVATE tqsdk_core tqsdk_archive GTest::gtest)
 
     if(TQSDK_ENABLE_CTP)
         target_sources(tqsdk_tests PRIVATE
@@ -448,6 +474,7 @@ if(TQSDK_BUILD_TESTS)
     if(TQSDK_BUILD_APPS)
         add_test(NAME CliHelpNode COMMAND $<TARGET_FILE:tqsdk-node> --help)
         add_test(NAME CliHelpGateway COMMAND $<TARGET_FILE:tqsdk-gw> --help)
+        add_test(NAME CliHelpArchive COMMAND $<TARGET_FILE:tqsdk-archive> --help)
     endif()
 
     # ctypes binding test: the C++ target is built by the normal build, then
@@ -498,22 +525,22 @@ endif()
 # 组件库都安装在 lib 下；可执行文件通过 ../lib 找到它们，
 # lib 下的组件库可找到同目录的 CTP SDK 动态库。
 if(UNIX)
-    set_target_properties(tqsdk_core tqsdk_base tqsdk_ipc tqsdk_adapters tqsdk_gateway tqsdk_node tqsdk_config
+    set_target_properties(tqsdk_core tqsdk_base tqsdk_ipc tqsdk_adapters tqsdk_gateway tqsdk_node tqsdk_config tqsdk_archive
                           PROPERTIES INSTALL_RPATH "$ORIGIN")
     if(TQSDK_ENABLE_CTP)
         set_target_properties(tqsdk_ctp PROPERTIES INSTALL_RPATH "$ORIGIN")
     endif()
     if(TQSDK_BUILD_APPS)
-        set_target_properties(tqsdk-gw tqsdk-node PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
+        set_target_properties(tqsdk-gw tqsdk-node tqsdk-archive PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
     endif()
 endif()
 
 if(TQSDK_BUILD_APPS)
-    install(TARGETS tqsdk-gw tqsdk-node
+    install(TARGETS tqsdk-gw tqsdk-node tqsdk-archive
             RUNTIME DESTINATION bin)
 endif()
 
-install(TARGETS tqsdk_core tqsdk_base tqsdk_ipc tqsdk_adapters tqsdk_gateway tqsdk_node tqsdk_config
+install(TARGETS tqsdk_core tqsdk_base tqsdk_ipc tqsdk_adapters tqsdk_gateway tqsdk_node tqsdk_config tqsdk_archive
         EXPORT tqsdkTargets
         ARCHIVE DESTINATION lib
         LIBRARY DESTINATION lib

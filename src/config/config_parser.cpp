@@ -52,6 +52,9 @@ MdKind parse_md_kind(std::string_view s) {
     if (s == "mock") {
         return MdKind::Mock;
     }
+    if (s == "archive") {
+        return MdKind::Archive;
+    }
     fail_parse(config::ConfigErrorCode::invalid_value, fmt::format("unknown [md].kind = '{}'", s));
     return MdKind::None;
 }
@@ -258,6 +261,12 @@ MdConfig parse_md(const toml::table& root) {
         cfg.kind = parse_md_kind(get_str(t, "kind", "none"));
         if (const auto* tq = t.get("tq"); tq != nullptr && tq->is_table()) {
             cfg.tq = parse_tq_md(*tq->as_table());
+        }
+        if (const auto* archive = t.get("archive");
+            archive != nullptr && archive->is_table()) {
+            const auto& table       = *archive->as_table();
+            cfg.archive.endpoint    = get_str(table, "endpoint", cfg.archive.endpoint);
+            cfg.archive.token       = get_str(table, "token", cfg.archive.token);
         }
     }
     return cfg;

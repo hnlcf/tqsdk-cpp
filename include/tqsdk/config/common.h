@@ -13,6 +13,7 @@ enum class MdKind {
     Ctp,
     Remote,
     Mock,
+    Archive,
 };
 
 enum class TdKind {
@@ -67,9 +68,15 @@ struct TqMdConfig {
     bool        auto_url = false;
 };
 
+struct ArchiveMdConfig {
+    std::string endpoint = "http://127.0.0.1:18093";
+    std::string token;
+};
+
 struct MdConfig {
-    MdKind     kind = MdKind::None;
-    TqMdConfig tq;
+    MdKind          kind = MdKind::None;
+    TqMdConfig      tq;
+    ArchiveMdConfig archive;
 };
 
 struct SimSpec {

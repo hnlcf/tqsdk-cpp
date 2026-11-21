@@ -5,6 +5,7 @@
 #include "tqsdk/config/parse.h"
 #include "tqsdk/ipc/tls_options.h"
 #include "tqsdk/gateway/gateway_host.h"
+#include "tqsdk/adapters/archive/archive_md_gateway.h"
 #include "tqsdk/adapters/sim/sim_td_gateway.h"
 #include "tqsdk/adapters/tq/tq_md_gateway.h"
 #include "tqsdk/adapters/tq/tq_td_gateway.h"
@@ -53,6 +54,9 @@ make_real_md(const MdConfig& md, const CtpConfig& ctp, asio::any_io_executor ex)
     switch (md.kind) {
     case MdKind::Tq:
         return std::make_unique<TqMdGateway>(ex, md.tq.host, md.tq.port, md.tq.path);
+    case MdKind::Archive:
+        return std::make_unique<archive::ArchiveMdGateway>(
+            ex, md.archive.endpoint, md.archive.token);
     case MdKind::Ctp:
 #ifdef TQSDK_ENABLE_CTP
         return std::make_unique<CtpMdGateway>(ex, ctp);

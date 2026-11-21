@@ -1,0 +1,59 @@
+#include "tqsdk/archive/archive_config.h"
+
+#include <toml++/toml.hpp>
+
+namespace tqsdk::archive {
+
+std::expected<ArchiveConfig, std::string>
+load_archive_config(const std::filesystem::path& file) {
+    toml::table root;
+    try {
+        root = toml::parse_file(file.string());
+    } catch (const toml::parse_error& e) {
+        return std::unexpected("parse archive config failed: " + std::string(e.description()));
+    }
+
+    auto* archive = root["archive"].as_table();
+    if (archive == nullptr) {
+        return std::unexpected("archive config requires [archive] table");
+    }
+
+    ArchiveConfig cfg;
+    if (auto value = (*archive)["db"].value<std::string>(); value.has_value()) {
+        cfg.db = *value;
+    }
+    if (auto value = (*archive)["symbols_file"].value<std::string>(); value.has_value()) {
+        cfg.symbols_file = *value;
+    }
+    if (auto value = (*archive)["ticks_dir"].value<std::string>(); value.has_value()) {
+        cfg.ticks_dir = *value;
+    }
+    if (auto value = (*archive)["page_limit"].value<int64_t>(); value.has_value()) {
+        cfg.page_limit = static_cast<int>(std::clamp<int64_t>(*value, 1, 5000));
+    }
+    if (auto value = (*archive)["request_interval_ms"].value<int64_t>(); value.has_value()) {
+        cfg.request_interval_ms = static_cast<int>(std::clamp<int64_t>(*value, 0, 60000));
+    }
+    if (auto value = (*archive)["kline_run_at"].value<std::string>(); value.has_value()) {
+        cfg.kline_run_at = *value;
+    }
+
+    if (auto* http = (*archive)["http"].as_table(); http != nullptr) {
+        if (auto value = (*http)["bind"].value<std::string>(); value.has_value()) {
+            cfg.bind = *value;
+        }
+        if (auto value = (*http)["port"].value<int64_t>(); value.has_value()) {
+            cfg.port = static_cast<int>(std::clamp<int64_t>(*value, 1, 65535));
+        }
+        if (auto value = (*http)["token"].value<std::string>(); value.has_value()) {
+            cfg.token = *value;
+        }
+    }
+
+    if (cfg.db.empty() || cfg.ticks_dir.empty()) {
+        return std::unexpected("archive.db and archive.ticks_dir must not be empty");
+    }
+    return cfg;
+}
+
+} // namespace tqsdk::archive

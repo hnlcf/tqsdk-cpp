@@ -1,0 +1,216 @@
+#include "tqsdk/base/pch.h"
+
+#include "tqsdk/adapters/archive/archive_md_gateway.h"
+#include "tqsdk/archive/archive_db.h"
+#include "tqsdk/archive/archive_http_server.h"
+#include "tqsdk/archive/period.h"
+#include "tqsdk/archive/symbol_universe.h"
+
+#include <fstream>
+
+namespace asio = boost::asio;
+
+namespace {
+
+class TempDir {
+public:
+    TempDir() {
+        path_ = std::filesystem::temp_directory_path() /
+                ("tqsdk_archive_test_" + std::to_string(std::random_device{}()));
+        std::filesystem::create_directories(path_);
+    }
+    ~TempDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(path_, ec);
+    }
+    const std::filesystem::path& path() const { return path_; }
+
+private:
+    std::filesystem::path path_;
+};
+
+tqsdk::KlineBar bar(int64_t datetime, double open, double close, uint64_t volume = 1) {
+    tqsdk::KlineBar out;
+    out.datetime = datetime;
+    out.open     = open;
+    out.high     = std::max(open, close) + 1;
+    out.low      = std::min(open, close) - 1;
+    out.close    = close;
+    out.volume   = volume;
+    out.open_oi  = 10;
+    out.close_oi = 20;
+    return out;
+}
+
+} // namespace
+
+TEST(ArchivePeriod, DerivesTenMinuteAndMonthlyPeriods) {
+    using namespace tqsdk::archive;
+    const auto five_min = period_duration("5m");
+    std::vector<tqsdk::KlineBar> source{
+        bar(0, 10, 11, 1),
+        bar(five_min, 11, 12, 2),
+        bar(five_min * 2, 12, 13, 3),
+        bar(five_min * 3, 13, 14, 4),
+        bar(five_min * 4, 14, 15, 5),
+        bar(five_min * 5, 15, 16, 6),
+    };
+    auto ten = derive_bars(period_duration("10m"), source);
+    ASSERT_TRUE(ten.has_value()) << ten.error();
+    ASSERT_EQ(ten->size(), 3u);
+    EXPECT_EQ(ten->at(0).open, 10);
+    EXPECT_EQ(ten->at(0).close, 12);
+    EXPECT_EQ(ten->at(0).high, 13);
+    EXPECT_EQ(ten->at(0).low, 9);
+    EXPECT_EQ(ten->at(0).volume, 3u);
+    EXPECT_EQ(ten->at(1).open, 12);
+    EXPECT_EQ(ten->at(2).close, 16);
+
+    // 2026-01-01, 02-01, 03-01, 04-01 CST 月初时间（UTC 前一日 16:00）。
+    std::vector<tqsdk::KlineBar> months{
+        bar(1'767'196'800'000'000'000LL, 1, 2, 1),
+        bar(1'769'875'200'000'000'000LL, 2, 3, 2),
+        bar(1'772'294'400'000'000'000LL, 3, 4, 3),
+        bar(1'774'972'800'000'000'000LL, 4, 5, 4),
+    };
+    auto quarters = derive_bars(period_duration("3M"), months);
+    ASSERT_TRUE(quarters.has_value()) << quarters.error();
+    ASSERT_EQ(quarters->size(), 2u);
+    EXPECT_EQ(quarters->at(0).open, 1);
+    EXPECT_EQ(quarters->at(0).close, 4);
+    EXPECT_EQ(quarters->at(0).volume, 6u);
+    EXPECT_EQ(quarters->at(1).open, 4);
+    EXPECT_EQ(quarters->at(1).close, 5);
+}
+
+TEST(ArchivePeriod, RejectsNativeAndUnknownTargets) {
+    using namespace tqsdk::archive;
+    auto result = derive_bars(period_duration("5m"), {bar(0, 1, 2)});
+    EXPECT_FALSE(result.has_value());
+    auto unsupported = derive_bars(999, {bar(0, 1, 2)});
+    EXPECT_FALSE(unsupported.has_value());
+}
+
+TEST(ArchiveUniverse, KeepsActiveFuturesContinuationAndIndex) {
+    TempDir temp;
+    const auto path = temp.path() / "symbol.json";
+    std::ofstream(path) << R"JSON({
+      "SHFE.rb2701": {"class":"FUTURE","instrument_id":"SHFE.rb2701","exchange_id":"SHFE","ins_id":"rb2701","expired":false},
+      "SHFE.rb2601": {"class":"FUTURE","instrument_id":"SHFE.rb2601","exchange_id":"SHFE","ins_id":"rb2601","expired":true},
+      "KQ.m@SHFE.rb": {"class":"FUTURE_CONT","instrument_id":"KQ.m@SHFE.rb","exchange_id":"SHFE","expired":false},
+      "KQ.i@SHFE.rb": {"class":"FUTURE_INDEX","instrument_id":"KQ.i@SHFE.rb","exchange_id":"SHFE","expired":false},
+      "SPD.rb": {"class":"FUTURE_COMBINE","instrument_id":"SPD.rb","expired":false}
+    })JSON";
+    auto universe = tqsdk::archive::load_symbol_universe(path);
+    ASSERT_TRUE(universe.has_value()) << universe.error();
+    ASSERT_EQ(universe->size(), 3u);
+    EXPECT_EQ(universe->at(0).symbol, "KQ.i@SHFE.rb");
+    EXPECT_EQ(universe->at(1).symbol, "KQ.m@SHFE.rb");
+    EXPECT_EQ(universe->at(2).symbol, "SHFE.rb2701");
+    EXPECT_EQ(universe->at(2).product, "rb");
+}
+
+TEST(ArchiveDb, PersistsBarsAndReportsCoverage) {
+    TempDir temp;
+    tqsdk::archive::ArchiveDb db(temp.path() / "archive.duckdb");
+    std::string error;
+    ASSERT_TRUE(db.open(error)) << error;
+    ASSERT_TRUE(db.initialize(error)) << error;
+
+    const int64_t duration = tqsdk::archive::period_duration("1m");
+    std::vector<tqsdk::KlineBar> bars{
+        bar(1, 10, 11, 1),
+        bar(2, 11, 12, 2),
+        bar(3, 12, 13, 3),
+        bar(4, 13, 14, 4),
+    };
+    ASSERT_TRUE(db.upsert_bars("SHFE.rb2701", duration, bars, "test", error)) << error;
+
+    auto page = db.page_before("SHFE.rb2701", duration, 4, 2);
+    ASSERT_TRUE(page.has_value()) << page.error();
+    ASSERT_EQ(page->bars.size(), 2u);
+    EXPECT_TRUE(page->has_more);
+    EXPECT_EQ(page->bars.front().datetime, 2);
+    EXPECT_EQ(page->bars.back().datetime, 3);
+
+    auto state = db.series_state("SHFE.rb2701", duration);
+    ASSERT_TRUE(state.has_value()) << state.error();
+    EXPECT_EQ(state->status, "missing");
+
+    tqsdk::archive::ArchiveSeriesState series;
+    series.symbol      = "SHFE.rb2701";
+    series.duration_ns = duration;
+    series.earliest_ns = 1;
+    series.latest_ns   = 4;
+    series.status      = "ok";
+    ASSERT_TRUE(db.upsert_state(series, error)) << error;
+    auto written = db.series_state("SHFE.rb2701", duration);
+    ASSERT_TRUE(written.has_value()) << written.error();
+    EXPECT_EQ(written->earliest_ns, 1);
+    EXPECT_EQ(written->latest_ns, 4);
+    EXPECT_EQ(written->status, "ok");
+
+    auto status = db.status_json();
+    EXPECT_TRUE(status["ok"].get<bool>());
+    EXPECT_EQ(status["kline_rows"].get<int64_t>(), 4);
+}
+
+TEST(ArchiveDb, WritesTickParquetShard) {
+    TempDir temp;
+    tqsdk::archive::ArchiveDb db(temp.path() / "archive.duckdb");
+    std::string error;
+    ASSERT_TRUE(db.open(error)) << error;
+    ASSERT_TRUE(db.initialize(error)) << error;
+
+    tqsdk::Tick tick;
+    tick.instrument_id = "SHFE.rb2701";
+    tick.datetime      = "2026-11-21 10:00:00.000000";
+    tick.last_price    = 3000;
+    tick.highest       = 3010;
+    tick.lowest        = 2990;
+    tick.volume        = 10;
+    const auto file    = temp.path() / "ticks" / "SHFE" / "2026" / "11" / "part-0.parquet";
+    ASSERT_TRUE(db.write_ticks_parquet({tick}, file, error)) << error;
+    ASSERT_TRUE(std::filesystem::exists(file));
+    EXPECT_GT(std::filesystem::file_size(file), 0u);
+}
+
+
+TEST(ArchiveGateway, FetchesPageThroughHttpService) {
+    TempDir temp;
+    tqsdk::archive::ArchiveDb db(temp.path() / "archive.duckdb");
+    std::string error;
+    ASSERT_TRUE(db.open(error)) << error;
+    ASSERT_TRUE(db.initialize(error)) << error;
+
+    const int64_t duration = tqsdk::archive::period_duration("1m");
+    ASSERT_TRUE(db.upsert_bars("SHFE.rb2701",
+                               duration,
+                               {bar(1, 10, 11), bar(2, 11, 12), bar(3, 12, 13)},
+                               "test",
+                               error))
+        << error;
+
+    tqsdk::archive::ArchiveHttpServer server(db, "127.0.0.1", 0);
+    ASSERT_TRUE(server.listen(error)) << error;
+    std::thread server_thread([&] { server.run_one(); });
+    const auto  endpoint = fmt::format("http://127.0.0.1:{}", server.port());
+
+    asio::io_context io;
+    tqsdk::archive::ArchiveMdGateway gateway(io.get_executor(), endpoint);
+    const std::string symbol = "SHFE.rb2701";
+    auto page_future = asio::co_spawn(
+        io,
+        gateway.fetch_kline_history(symbol, duration, 4, 2),
+        asio::use_future);
+    io.run();
+    auto page = page_future.get();
+    ASSERT_TRUE(page.has_value()) << page.error();
+    ASSERT_EQ(page->bars.size(), 2u);
+    EXPECT_TRUE(page->has_more);
+    EXPECT_EQ(page->bars.front().datetime, 2);
+    EXPECT_EQ(page->bars.back().datetime, 3);
+
+    server.stop();
+    server_thread.join();
+}
