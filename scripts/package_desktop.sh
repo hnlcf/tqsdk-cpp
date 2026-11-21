@@ -58,15 +58,23 @@ for binary in tqsdk-gw tqsdk-node; do
 done
 
 mkdir -p "$RESOURCE_BIN" "$OUT"
+# Resources/bin is generated and ignored, but an older run may have left
+# dereferenced copies of the .so symlink chain here. Remove only files this
+# script owns; keep unrelated/custom sidecars and .gitkeep.
+rm -f "$RESOURCE_BIN"/tqsdk-gw "$RESOURCE_BIN"/tqsdk-node \
+    "$RESOURCE_BIN"/libtqsdk_*.so* "$RESOURCE_BIN"/libtqsdk_*.dylib \
+    "$RESOURCE_BIN"/libthost*.so* "$RESOURCE_BIN"/libthost*.dylib
 cp -f "$BUILD_DIR/tqsdk-gw" "$RESOURCE_BIN/tqsdk-gw"
 cp -f "$BUILD_DIR/tqsdk-node" "$RESOURCE_BIN/tqsdk-node"
-find "$BUILD_DIR" -maxdepth 1 -type f \
+# Preserve the symlink chain (.so -> .so.0 -> .so.X.Y.Z) instead of copying
+# the same ELF payload three times.
+find "$BUILD_DIR" -maxdepth 1 \
     \( -name 'libtqsdk_*.so*' -o -name 'libtqsdk_*.dylib' \) \
-    -exec cp -f {} "$RESOURCE_BIN/" \;
+    -exec cp -a {} "$RESOURCE_BIN/" \;
 if [[ -d "$BUILD_DIR/ctp-libs" ]]; then
-    find "$BUILD_DIR/ctp-libs" -maxdepth 1 -type f \
-        \( -name '*.so' -o -name '*.dylib' \) \
-        -exec cp -f {} "$RESOURCE_BIN/" \;
+    find "$BUILD_DIR/ctp-libs" -maxdepth 1 \
+        \( -name '*.so*' -o -name '*.dylib' \) \
+        -exec cp -a {} "$RESOURCE_BIN/" \;
 fi
 echo "desktop resources: $RESOURCE_BIN"
 

@@ -169,6 +169,9 @@ AppDir 的 `usr/bin/../lib/tqsdk-board` 正好满足 Tauri 的
 `resource_dir = exe_dir/../lib/<productName>`，因此 AppImage 不需要安装即可
 找到 sidecar、配置和扩展。
 
+`resources/bin` 保留 `.so -> .so.0 -> .so.X.Y.Z` 的符号链接层级；打包脚本会
+先清理上一轮遗留副本，因此同一份 ELF 不会在 DEB/RPM/AppImage 中被复制三次。
+
 运行：
 
 ```bash

@@ -182,6 +182,10 @@ usr/bin/tqsdk-board
 usr/lib/tqsdk-board/resources/{config,bin,extensions}
 ```
 
+`resources/bin` 会保留 `.so -> .so.0 -> .so.X.Y.Z` 的符号链接层级；每次打包
+先清理上一轮遗留的 sidecar/库副本，因此 DEB、RPM 和 AppImage 不会把同一份
+ELF 重复打包三次。
+
 AppImage 运行：
 
 ```bash
