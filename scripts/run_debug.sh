@@ -6,7 +6,7 @@
 #   gateway IPC : 14340
 #   node HTTP   : 18091
 #   run dir     : run/debug
-#   build dir   : build-041
+#   build dir   : build（linux-default / linux-dev）
 #
 # 默认优先使用 config/debug.local.env；不存在时回退到 config/simnow_b.env。
 # 这样不会复用 CTP 账户 A，避免和正在运行的 7 天 soak 抢登录。
@@ -42,7 +42,7 @@ fi
 
 export TQSDK_LIVE_CONFIG="$CONFIG_FILE"
 export TQSDK_RUN_DIR="${TQSDK_DEBUG_RUN_DIR:-$ROOT/run/debug}"
-export TQSDK_BUILD_DIR="${TQSDK_DEBUG_BUILD_DIR:-$ROOT/build-041}"
+export TQSDK_BUILD_DIR="${TQSDK_DEBUG_BUILD_DIR:-$ROOT/build}"
 export GW_PORT="${GW_PORT:-14340}"
 export HTTP_PORT="${HTTP_PORT:-18091}"
 export SYMBOLS="${SYMBOLS:-SHFE.rb2701}"

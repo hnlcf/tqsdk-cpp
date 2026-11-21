@@ -8,10 +8,10 @@ C++23 期货数据与交易基础设施：`tqsdk-gw` 接入 Tq/CTP/Sim，`tqsdk-
 ## 快速开始
 
 ```bash
-# C++：测试构建
-cmake --preset ui-dev
-cmake --build --preset ui-dev
-ctest --test-dir build-ui --output-on-failure
+# C++：测试构建（本机 CMakeUserPresets 使用 linux-default / linux-dev）
+cmake --preset linux-default
+cmake --build --preset linux-dev
+ctest --test-dir build --output-on-failure -E PythonTests
 
 # Board：安装、检查、构建
 pnpm --dir board install
@@ -20,8 +20,8 @@ pnpm --dir board test
 pnpm --dir board build
 
 # 本地 Sim 后端（两个终端保持运行）
-./build-ui/tqsdk-gw -c config
-./build-ui/tqsdk-node -c config
+./build/tqsdk-gw -c config
+./build/tqsdk-node -c config
 
 # 浏览器开发（/api 代理到 node:18081）
 pnpm --dir board dev
@@ -41,7 +41,7 @@ $EDITOR config/live.local.env
 
 ```bash
 pnpm --dir board desktop:dev
-./scripts/package_desktop.sh --build-dir build-ui
+./scripts/package_desktop.sh --build-dir build
 ```
 
 ## 进程拓扑
@@ -98,8 +98,8 @@ tests/                   GTest / E2E / fuzz
 手工启动时 `-c` 可以指向 TOML 文件或目录：
 
 ```bash
-./build-ui/tqsdk-gw -c config
-./build-ui/tqsdk-node -c config
+./build/tqsdk-gw -c config
+./build/tqsdk-node -c config
 ```
 
 默认 node：`http://127.0.0.1:18081`，WS：`ws://127.0.0.1:18081/stream`。

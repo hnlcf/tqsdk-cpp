@@ -11,11 +11,11 @@
 //   - 每收到一次更新，打印最新价、涨跌、成交量与最新一根 K 线。
 //   - 运行约 20 秒或按 Ctrl+C 退出（本示例用定时器自动退出，便于脚本化验证）。
 
-#include "tqsdk/pch.h"
+#include "tqsdk/base/pch.h"
 
-#include "tqsdk/gateway/tq/tq_md_gateway.h"
+#include "tqsdk/adapters/tq/tq_md_gateway.h"
+#include "tqsdk/base/util/log.h"
 #include "tqsdk/tqapi.h"
-#include "tqsdk/util/log.h"
 
 #include <ctime>
 

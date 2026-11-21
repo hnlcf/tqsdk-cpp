@@ -49,7 +49,8 @@ IPC 组在 `config/ipc/<key>.toml`，gw 用 `[gateway].ipc`、node 用
 - 默认优先读 `config/debug.local.env`，不存在时使用 `config/simnow_b.env`；
 - 默认使用 SimNow **B** 账户，避免与 `run/live` 的 SimNow A soak 抢 CTP 登录；
 - 运行目录为 `run/debug`，与 `run/live` 的缓存、CTP flow 完全隔离；
-- 默认构建目录 `build-041`，可设 `TQSDK_DEBUG_BUILD_DIR` 覆盖；
+- 默认构建目录 `build`（用户 preset `linux-default` / `linux-dev`），可设
+  `TQSDK_DEBUG_BUILD_DIR` 覆盖；
 - 首次或改代码后用 `--build`，仅重启调试后端不会碰 18081 的生产 soak。
 
 ## Soak 与性能

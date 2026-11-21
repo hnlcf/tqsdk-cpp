@@ -33,31 +33,14 @@
                 "TQSDK_BUILD_EXAMPLES": "OFF",
                 "TQSDK_BUILD_TESTS": "OFF"
             }
-        },
-        {
-            "name": "ui-dev",
-            "binaryDir": "${sourceDir}/build-ui",
-            "cacheVariables": {
-                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-                "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
-                "CMAKE_CXX_COMPILER": "clang++",
-                "CMAKE_EXE_LINKER_FLAGS": "-fuse-ld=mold",
-                "CMAKE_SHARED_LINKER_FLAGS": "-fuse-ld=mold",
-                "TQSDK_ENABLE_CTP": "ON",
-                "TQSDK_BUILD_EXAMPLES": "OFF",
-                "TQSDK_BUILD_TESTS": "ON"
-            },
-            "generator": "Ninja"
         }
     ],
     "buildPresets": [
         {
-            "name": "ui-dev",
-            "configurePreset": "ui-dev",
+            "name": "dev",
+            "configurePreset": "default",
             "targets": [
-                "tqsdk-gw",
-                "tqsdk-node",
-                "tqsdk_tests"
+                "all"
             ]
         }
     ],

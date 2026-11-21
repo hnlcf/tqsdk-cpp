@@ -21,16 +21,21 @@ third_party/ctp/lib/libthostmduserapi_se.so
 ## 2. 构建
 
 ```bash
-cmake --preset ui-dev
-cmake --build --preset ui-dev
-ctest --test-dir build-ui --output-on-failure
+cmake --preset linux-default
+cmake --build --preset linux-dev
+ctest --test-dir build --output-on-failure -E PythonTests
 ```
+
+`linux-default` / `linux-dev` 来自被 `.gitignore` 排除的
+`CMakeUserPresets.json`，二进制写入 `build/`。当前该 preset 继承 `default`
+构建（RelWithDebInfo + ASan），适合日常调试；PythonTests 在 ASan 下需要
+sanitizer 脚本的 preload，单独运行 CTest 时用 `-E PythonTests`。
 
 CTP 构建开关和 preset 以 `CMakePresets.json` 为准。仓库通常使用：
 
 ```text
-build/              默认核心构建
-build-ui/           开发构建目录（保留历史名称）
+build/              日常开发构建（linux-default / linux-dev）
+build-ui/           旧开发构建目录（保留兼容）
 build-ctp/          CTP/live 构建
 build-release/      release 性能/soak
 build-package/      打包
@@ -49,8 +54,8 @@ cmake --build build
 推荐使用目录式配置，完整规则见 [CONFIG.md](CONFIG.md)：
 
 ```bash
-./build-ui/tqsdk-gw   -c config
-./build-ui/tqsdk-node -c config
+./build/tqsdk-gw   -c config
+./build/tqsdk-node -c config
 ```
 
 `-c` 也可指向单个 TOML 文件，继续兼容旧入口。
@@ -147,8 +152,8 @@ TD-only 时把 **gw** 的 `[md].kind` 设为 `"none"`；node 仍只通过 IPC �
 ### 配置检查
 
 ```bash
-./build-ui/tqsdk-gw -c config --check-config
-./build-ui/tqsdk-node -c config --check-config
+./build/tqsdk-gw -c config --check-config
+./build/tqsdk-node -c config --check-config
 ./scripts/run_live.sh --generate-only
 ```
 
@@ -184,7 +189,8 @@ TD-only 时把 **gw** 的 `[md].kind` 设为 `"none"`；node 仍只通过 IPC �
 - 默认 CTP 账户为 SimNow B，**不会复用** `run/live` 的 SimNow A，避免和
   连续 soak 抢登录；
 - 运行目录 `run/debug/`，缓存、CTP flow、日志均与 `run/live/` 隔离；
-- 默认构建目录 `build-041`，可用 `TQSDK_DEBUG_BUILD_DIR` 覆盖；
+- 默认构建目录 `build`（用户 preset `linux-default` / `linux-dev`），可用
+  `TQSDK_DEBUG_BUILD_DIR` 覆盖；
 - 端口可用 `GW_PORT=... HTTP_PORT=...` 覆盖，Board 端口用
   `TQSDK_WEB_PORT`；调试实例退出不会影响 18081 soak。
 
@@ -277,8 +283,8 @@ IPC `auth` service 获取只读快照，再用快照中的 Bearer token 下载�
 ### 手工启动
 
 ```bash
-./build-ui/tqsdk-gw -c run/live/gw.toml
-./build-ui/tqsdk-node -c run/live/node.toml
+./build/tqsdk-gw -c run/live/gw.toml
+./build/tqsdk-node -c run/live/node.toml
 ```
 
 ### 验证
@@ -306,8 +312,8 @@ printf '%s\n' '{"op":"subscribe","symbols":["SHFE.rb2701"],"klines":[]}' |
 ## 5. 测试
 
 ```bash
-ctest --test-dir build-ui --output-on-failure
-ctest --test-dir build-ui -R 'Ws|DiffMerge|CTP' --output-on-failure
+ctest --test-dir build --output-on-failure -E PythonTests
+ctest --test-dir build -R 'Ws|DiffMerge|CTP' --output-on-failure
 ```
 
 Web:
@@ -357,8 +363,8 @@ python3 scripts/simnow_acceptance.py \
 python3 scripts/soak_two_process.py \
   --duration 86400 \
   --load-threads 8 \
-  --gw-bin ./build-ui/tqsdk-gw \
-  --node-bin ./build-ui/tqsdk-node \
+  --gw-bin ./build/tqsdk-gw \
+  --node-bin ./build/tqsdk-node \
   --out artifacts/soak_24h.csv
 ```
 
