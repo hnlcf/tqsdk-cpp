@@ -19,12 +19,12 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/SPECS" "$TMP/SOURCES" "$TMP/BUILD" "$TMP/BUILDROOT" "$TMP/RPMS" "$TMP/SRPMS"
 CTP_LIBS=""
-if compgen -G "$STAGE/usr/lib/libthost*.so*" >/dev/null; then
-    CTP_LIBS="/usr/lib/libthost*.so*"
+if compgen -G "$STAGE/opt/tqsdk-cpp/lib/libthost*.so*" >/dev/null; then
+    CTP_LIBS="/opt/tqsdk-cpp/lib/libthost*.so*"
 fi
 CTP_HEADERS=""
-if compgen -G "$STAGE/usr/include/*.h" >/dev/null; then
-    CTP_HEADERS="/usr/include/*.h"
+if compgen -G "$STAGE/opt/tqsdk-cpp/include/*.h" >/dev/null; then
+    CTP_HEADERS="/opt/tqsdk-cpp/include/*.h"
 fi
 sed -e "s#@STAGE@#$STAGE#g" \
     -e "s#@VERSION@#$VERSION#g" \

@@ -484,7 +484,7 @@ TEST(TqApiConfigTest, LoadsRepositoryConfigDirectory) {
     EXPECT_EQ(node->primary_account, "default");
     EXPECT_EQ(node->accounts[0].ipc.name, "gw-a");
     EXPECT_EQ(node->accounts[0].ipc.encoding, ipc::FrameEncoding::MessagePack);
-    EXPECT_EQ(node->serve.port, 8080);
+    EXPECT_EQ(node->serve.port, 18081);
 }
 
 TEST(TqApiConfigTest, RejectsTlsOnUds) {

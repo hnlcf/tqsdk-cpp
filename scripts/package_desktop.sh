@@ -1,12 +1,42 @@
 #!/usr/bin/env bash
-# Copy the built C++ sidecars and their shared libraries into the Tauri
-# resources directory, then optionally build the desktop bundle.
+# Build TQSDK Board desktop and package it under /opt/tqsdk-board.
+#
+# Layout:
+#   /opt/tqsdk-board/bin/tqsdk-board
+#   /opt/tqsdk-board/lib/tqsdk-board/resources/{config,bin,extensions}
+#   /usr/bin/tqsdk-board -> /opt/tqsdk-board/bin/tqsdk-board
+#   /usr/share/applications/tqsdk-board.desktop
+#
+# The path /opt/tqsdk-board/lib/<productName> is required by Tauri's Linux
+# resource_dir resolver; the symlink makes desktop launchers work without
+# copying the binary to /usr/bin.
 set -Eeuo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-BUILD_DIR=${TQSDK_DESKTOP_BUILD_DIR:-$ROOT/build-041}
-RESOURCE_BIN="$ROOT/apps/desktop/src-tauri/resources/bin"
-SKIP_TAURI=${TQSDK_SKIP_TAURI_BUILD:-0}
+BUILD_DIR=${TQSDK_DESKTOP_BUILD_DIR:-$ROOT/build-package}
+OUT=${TQSDK_DESKTOP_OUTPUT_DIR:-$ROOT/dist}
+VERSION=${TQSDK_DESKTOP_VERSION:-}
+FORMATS=${TQSDK_DESKTOP_FORMATS:-deb,rpm}
+SKIP_BUILD=${TQSDK_SKIP_TAURI_BUILD:-0}
+APP_DIR="$ROOT/board/apps/desktop"
+RESOURCE_DIR="$APP_DIR/src-tauri/resources"
+TAURI_TARGET="$APP_DIR/target/release"
+RESOURCE_BIN="$RESOURCE_DIR/bin"
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+    --build-dir) BUILD_DIR=$2; shift 2 ;;
+    --output-dir) OUT=$2; shift 2 ;;
+    --version) VERSION=$2; shift 2 ;;
+    --formats) FORMATS=$2; shift 2 ;;
+    --skip-build) SKIP_BUILD=1; shift ;;
+    -h|--help)
+        sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+        exit 0
+        ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+    esac
+done
 
 for binary in tqsdk-gw tqsdk-node; do
     if [[ ! -x "$BUILD_DIR/$binary" ]]; then
@@ -15,11 +45,9 @@ for binary in tqsdk-gw tqsdk-node; do
     fi
 done
 
-mkdir -p "$RESOURCE_BIN"
+mkdir -p "$RESOURCE_BIN" "$OUT"
 cp -f "$BUILD_DIR/tqsdk-gw" "$RESOURCE_BIN/tqsdk-gw"
 cp -f "$BUILD_DIR/tqsdk-node" "$RESOURCE_BIN/tqsdk-node"
-# Linux/macOS runtimes resolve shared objects from this directory via the
-# supervisor-provided LD_LIBRARY_PATH/DYLD_LIBRARY_PATH.
 find "$BUILD_DIR" -maxdepth 1 -type f \
     \( -name 'libtqsdk_*.so*' -o -name 'libtqsdk_*.dylib' \) \
     -exec cp -f {} "$RESOURCE_BIN/" \;
@@ -28,12 +56,97 @@ if [[ -d "$BUILD_DIR/ctp-libs" ]]; then
         \( -name '*.so' -o -name '*.dylib' \) \
         -exec cp -f {} "$RESOURCE_BIN/" \;
 fi
-
 echo "desktop resources: $RESOURCE_BIN"
-if [[ "$SKIP_TAURI" != "1" ]]; then
+
+if [[ "$SKIP_BUILD" != "1" ]]; then
     if ! command -v pnpm >/dev/null 2>&1; then
-        echo "pnpm is required for Tauri CLI" >&2
+        echo "pnpm is required for the Tauri build" >&2
         exit 3
     fi
-    (cd "$ROOT/apps/desktop" && pnpm install --silent && pnpm build)
+    (cd "$ROOT/board" && pnpm install --frozen-lockfile)
+    (cd "$ROOT/board" && pnpm --filter tqsdk-board-desktop exec tauri build --no-bundle)
 fi
+
+BINARY="$TAURI_TARGET/tqsdk-board"
+[[ -x "$BINARY" ]] || {
+    echo "missing desktop binary: $BINARY" >&2
+    exit 2
+}
+
+if [[ -z "$VERSION" ]]; then
+    VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$APP_DIR/src-tauri/Cargo.toml" | head -1)
+fi
+[[ -n "$VERSION" ]] || { echo "cannot determine desktop version" >&2; exit 2; }
+
+ARCH=$(uname -m)
+case "$ARCH" in
+    x86_64|amd64) DEB_ARCH=amd64; RPM_ARCH=x86_64 ;;
+    aarch64|arm64) DEB_ARCH=arm64; RPM_ARCH=aarch64 ;;
+    *) DEB_ARCH=$ARCH; RPM_ARCH=$ARCH ;;
+esac
+OUT=$(cd "$OUT" && pwd)
+STAGE="$OUT/stage/tqsdk-board-desktop-$VERSION"
+rm -rf "$STAGE"
+mkdir -p \
+    "$STAGE/opt/tqsdk-board/bin" \
+    "$STAGE/opt/tqsdk-board/lib/tqsdk-board" \
+    "$STAGE/usr/bin" \
+    "$STAGE/usr/share/applications" \
+    "$STAGE/usr/share/icons/hicolor/128x128/apps"
+
+install -m 0755 "$BINARY" "$STAGE/opt/tqsdk-board/bin/tqsdk-board"
+cp -a "$RESOURCE_DIR/." "$STAGE/opt/tqsdk-board/lib/tqsdk-board/resources/"
+ln -s /opt/tqsdk-board/bin/tqsdk-board "$STAGE/usr/bin/tqsdk-board"
+install -m 0644 "$APP_DIR/src-tauri/icons/128x128.png" \
+    "$STAGE/usr/share/icons/hicolor/128x128/apps/tqsdk-board.png"
+
+cat >"$STAGE/usr/share/applications/tqsdk-board.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=TQSDK Board
+Comment=Futures and options workstation
+Exec=/opt/tqsdk-board/bin/tqsdk-board
+Icon=tqsdk-board
+Terminal=false
+Categories=Office;Finance;
+StartupNotify=true
+DESKTOP
+
+echo "desktop staging: $STAGE"
+
+IFS=',' read -r -a REQUESTED <<<"$FORMATS"
+for format in "${REQUESTED[@]}"; do
+    case "$format" in
+    deb)
+        python3 "$ROOT/scripts/package_deb.py" \
+            --stage "$STAGE" \
+            --output "$OUT/tqsdk-board_${VERSION}_${DEB_ARCH}.deb" \
+            --name tqsdk-board \
+            --version "$VERSION" \
+            --architecture "$DEB_ARCH" \
+            --depends "libwebkit2gtk-4.1-0, libgtk-3-0, libc6, libstdc++6, libgcc-s1" \
+            --description "TQSDK Board desktop workstation" \
+            --description-body " Tauri desktop shell installed under /opt/tqsdk-board with local or remote tqsdk-node support." \
+            --allow-no-node
+        ;;
+    rpm)
+        if command -v rpmbuild >/dev/null 2>&1; then
+            "$ROOT/scripts/package_rpm.sh" "$STAGE" "$OUT" "$VERSION" "$RPM_ARCH" tqsdk-board.spec.in
+        else
+            echo "skip rpm: rpmbuild not found" >&2
+        fi
+        ;;
+    *)
+        echo "unsupported desktop package format: $format" >&2
+        exit 2
+        ;;
+    esac
+done
+
+SUM_FILE="$OUT/tqsdk-board-desktop-$VERSION.SHA256SUMS"
+: >"$SUM_FILE"
+for file in "$OUT/tqsdk-board_${VERSION}"*.deb "$OUT/tqsdk-board-${VERSION}"*.rpm; do
+    [[ -f "$file" ]] || continue
+    (cd "$OUT" && sha256sum "$(basename "$file")") >>"$SUM_FILE"
+done
+echo "desktop packages: $OUT"

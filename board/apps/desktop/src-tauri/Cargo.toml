@@ -1,0 +1,35 @@
+[package]
+name = "tqsdk-board"
+version = "0.4.2"
+edition = "2021"
+license = "MIT"
+description = "Tauri shell for TQSDK Board with supervised C++ sidecars and WASM extensions"
+
+[lib]
+name = "tqsdk_board_lib"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tqsdk-board"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-log = "2"
+tauri-plugin-shell = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+rand = "0.8"
+hex = "0.4"
+ureq = "2"
+tqsdk-wasm-host = { path = "../../../extensions/host/crates/tqsdk-wasm-host" }
+tqsdk-wasm-abi = { path = "../../../extensions/host/crates/tqsdk-wasm-abi" }
+
+[features]
+default = []

@@ -31,13 +31,13 @@ done
 if [[ -z "$ENGINE" ]]; then
     if command -v podman >/dev/null 2>&1; then ENGINE=podman; else ENGINE=docker; fi
 fi
-[[ -f "$ROOT/$RELEASE_DIR/usr/bin/tqsdk-node" ]] || {
+[[ -f "$ROOT/$RELEASE_DIR/opt/tqsdk-cpp/bin/tqsdk-node" ]] || {
     echo "release tree missing: $ROOT/$RELEASE_DIR" >&2
     echo "run ./scripts/package_release.sh --formats tgz first" >&2
     exit 2
 }
-[[ -f "$ROOT/web/dist/index.html" ]] || {
-    echo "web/dist missing; run the package release first" >&2
+[[ -f "$ROOT/$RELEASE_DIR/opt/tqsdk-board/web/index.html" ]] || {
+    echo "release tree missing board web: $ROOT/$RELEASE_DIR" >&2
     exit 2
 }
 

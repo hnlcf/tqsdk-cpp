@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 
 const ROOT = new URL("..", import.meta.url).pathname;
-const PLUGIN_ROOT = join(ROOT, "web/public/plugins");
+const PLUGIN_ROOT = join(ROOT, "board/apps/web/public/plugins");
 const HEADER = 24;
 const FIELD_COUNT = 5;
 const BARS = 5000;

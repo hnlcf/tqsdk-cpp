@@ -14,7 +14,7 @@ clang++ C++20（历史基线；当前构建标准已升级为 C++23）
 
 ## 2. WASM 指标 ABI
 
-脚本直接加载 `web/public/plugins/*/*.wasm`，5000 根 K 线预热后执行 100 次：
+脚本直接加载 `board/apps/web/public/plugins/*/*.wasm`，5000 根 K 线预热后执行 100 次：
 
 ```bash
 node scripts/bench_wasm_plugins.mjs

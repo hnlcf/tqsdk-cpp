@@ -20,10 +20,10 @@
 
 ```text
 dist/stage/tqsdk-0.4.1/
-  usr/bin/tqsdk-gw
-  usr/bin/tqsdk-node
-  usr/lib/libtqsdk_*.so*
-  usr/share/tqsdk/web/
+  opt/tqsdk-cpp/bin/tqsdk-gw
+  opt/tqsdk-cpp/bin/tqsdk-node
+  opt/tqsdk-cpp/lib/libtqsdk_*.so*
+  opt/tqsdk-board/web/
 ```
 
 ## 2. 构建镜像

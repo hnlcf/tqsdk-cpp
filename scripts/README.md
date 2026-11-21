@@ -7,7 +7,7 @@
 
 | 脚本 | 用途 |
 |---|---|
-| `ci_local.sh` | 本地完整回归：构建、CTest、Web、WASM ABI、部署检查 |
+| `ci_local.sh` | 本地完整回归：构建、CTest、Board、WASM ABI、部署检查 |
 | `asan_job.sh` / `tsan_job.sh` / `ubsan_job.sh` | 独立 sanitizer 构建与测试 |
 | `sanitizer_job.sh` | sanitizer 公共驱动（离线 vcpkg / CTP 开关 / Python preload） |
 | `coverage.sh` | Clang coverage + line coverage gate |
@@ -27,7 +27,7 @@
 |---|---|
 | `run_live.sh` | 启动 gw/node；默认读取 `config/live.local.env` |
 | `run_live_supervisor.sh` | 最小 live supervisor，按退避重启 |
-| `run_web.sh` | 启动 gw/node + Vite Web |
+| `run_web.sh` | 启动 gw/node + Vite Board |
 | `live_healthcheck.sh` | `/healthz`、`/readyz`、交易阶段检查 |
 | `ctp_week_preflight.sh` | 连续交易周前的只读检查 |
 
@@ -91,8 +91,9 @@ python3 scripts/simnow_dual_acceptance.py --orders --yes --symbol DCE.v2701
 | `package_deb.py` | 不依赖 dpkg-deb 的 DEB 构建 |
 | `package_rpm.sh` | 从 staging tree 构建 RPM |
 | `build_container.sh` | Docker/Podman 镜像构建和 smoke |
-| `package_desktop.sh` | 复制 C++ sidecar/shared libs 并构建 Tauri deb/rpm |
-| `check_desktop.sh` | Rust 扩展 host 单测/clippy + Tauri cargo check |
+| `package_desktop.sh` | 复制 sidecar、构建 Tauri，安装到 `/opt/tqsdk-board` |
+| `check_desktop.sh` | Rust 扩展 host/Tauri 单测、clippy、Board typecheck、字体检查 |
+| `../board/scripts/prepare-fonts.sh` | 生成 Roboto + SimSun WOFF2 子集 |
 
 ## 约定
 
@@ -102,7 +103,7 @@ python3 scripts/simnow_dual_acceptance.py --orders --yes --symbol DCE.v2701
 - 删除或替换脚本时同步更新本文件和 `docs/README.md`。
 
 
-## Web UI 验收
+## TQSDK Board UI 验收
 
 - `web_ui_acceptance.sh`：连接已有 node，启动隔离 Vite，执行只读 UI smoke，
   保存截图、视频和 `result.json`；

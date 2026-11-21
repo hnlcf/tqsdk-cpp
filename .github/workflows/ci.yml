@@ -160,14 +160,14 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
+          cache-dependency-path: board/pnpm-lock.yaml
 
-      - name: Install web dependencies
-        working-directory: web
+      - name: Install board dependencies
+        working-directory: board
         run: pnpm install --frozen-lockfile
 
-      - name: Web checks
-        working-directory: web
+      - name: Board checks
+        working-directory: board
         run: |
           pnpm typecheck
           pnpm test
@@ -175,3 +175,58 @@ jobs:
 
       - name: WASM ABI smoke
         run: node scripts/check_wasm_plugins.mjs
+
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.16.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: board/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            board/extensions/host -> target
+            board/apps/desktop -> target
+
+      - name: Install WebKitGTK dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            librsvg2-dev patchelf
+
+      - name: Install board dependencies
+        working-directory: board
+        run: pnpm install --frozen-lockfile
+
+      - name: Board typecheck and fonts
+        run: |
+          pnpm --dir board typecheck
+          test -s board/apps/web/public/fonts/roboto-regular.woff2
+          test -s board/apps/web/public/fonts/simsun.woff2
+
+      - name: Rust extension host
+        working-directory: board/extensions/host
+        run: |
+          cargo test --workspace
+          cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Tauri shell
+        working-directory: board/apps/desktop
+        run: |
+          cargo test --workspace
+          cargo clippy --workspace --all-targets -- -D warnings

@@ -1,0 +1,31 @@
+%define __brp_check_rpaths %{nil}
+%define _stage @STAGE@
+%define _pkg_version @VERSION@
+
+Name:           tqsdk-board
+Version:        %{_pkg_version}
+Release:        1
+Summary:        TQSDK Board desktop workstation
+License:        Proprietary
+URL:            https://github.com/
+BuildArch:      @ARCH@
+AutoReqProv:    no
+Requires:       glibc, libstdc++, webkit2gtk4.1, gtk3
+
+%description
+Tauri desktop shell for the TQSDK Board futures workstation. It can run the
+bundled gateway/node sidecars or connect to a remote tqsdk-node. Installed
+under /opt/tqsdk-board to keep the desktop and server layouts separate.
+
+%install
+rm -rf %{buildroot}
+mkdir -p %{buildroot}
+cp -a %{_stage}/. %{buildroot}/
+
+%files
+%defattr(-,root,root,-)
+/opt/tqsdk-board/bin/tqsdk-board
+/opt/tqsdk-board/lib/tqsdk-board
+/usr/bin/tqsdk-board
+/usr/share/applications/tqsdk-board.desktop
+/usr/share/icons/hicolor/128x128/apps/tqsdk-board.png

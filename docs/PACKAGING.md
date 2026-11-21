@@ -1,140 +1,172 @@
-# DEB / RPM 打包发布
+# DEB / RPM / TGZ 打包发布
 
-本文描述如何把 C++ 后端、WASM 插件和 SolidJS 前端打成一个可安装的
-`tqsdk` 包。包布局与 [DEPLOYMENT.md](DEPLOYMENT.md) 一致。
+服务器包和桌面包使用两个独立根目录：
 
-## 1. 构建依赖
+```text
+/opt/tqsdk-cpp       C++ 运行时、库、头文件、文档
+/opt/tqsdk-board     Web 静态资源和 Tauri 桌面程序
+```
 
-Release 打包机需要：
+这样 gw/node 可以单独升级，Board 也可以单独替换；桌面包不会把 C++ 运行时
+污染到 `/usr`。
+
+## 1. 包与目录
+
+### 1.1 服务器包
+
+| 包 | 内容 |
+|---|---|
+| `tqsdk` | gw/node 二进制、systemd、配置模板、`/opt/tqsdk-board/web`、`/opt/tqsdk-board/docs` |
+| `tqsdk-libs` | `/opt/tqsdk-cpp/lib` 共享库 + CTP runtime |
+| `tqsdk-dev` / `tqsdk-devel` | `/opt/tqsdk-cpp/include`、`/opt/tqsdk-cpp/lib/cmake` |
+
+```text
+/opt/tqsdk-cpp/
+  bin/tqsdk-gw
+  bin/tqsdk-node
+  lib/libtqsdk_*.so*
+  lib/libthost*.so*
+  lib/cmake/tqsdk/
+  include/tqsdk/
+  include/Thost*.h
+  share/doc/tqsdk/
+  share/examples/{caddy,nginx}/
+  share/tqsdk/config/          # CMake 安装的示例
+  share/tqsdk/python/          # Python 适配器
+/opt/tqsdk-board/
+  web/                         # SolidJS 静态站点 + 字体 + WASM 插件
+  docs/                        # Board 文档
+/usr/lib/systemd/system/tqsdk-{gw,node}.service
+/usr/lib/systemd/system/tqsdk.target
+/etc/tqsdk/
+  gw.toml.example
+  node.toml.example
+  shared/*.toml
+  ipc/*.toml
+  tqsdk.env.example
+```
+
+运行时通过 `RUNPATH=$ORIGIN/../lib` 找到
+`/opt/tqsdk-cpp/lib`，systemd 还会显式设置
+`LD_LIBRARY_PATH=/opt/tqsdk-cpp/lib`。
+
+### 1.2 桌面包
+
+| 包 | 内容 |
+|---|---|
+| `tqsdk-board`（deb/rpm） | Tauri 二进制、sidecar 资源、desktop entry |
+
+```text
+/opt/tqsdk-board/bin/tqsdk-board
+/opt/tqsdk-board/lib/tqsdk-board/resources/
+  bin/{tqsdk-gw,tqsdk-node,libtqsdk_*.so,libthost*.so}
+  config/{gw,node}.toml
+  extensions/ema6/
+/usr/bin/tqsdk-board -> /opt/tqsdk-board/bin/tqsdk-board
+/usr/share/applications/tqsdk-board.desktop
+/usr/share/icons/hicolor/128x128/apps/tqsdk-board.png
+```
+
+Tauri 在 Linux 上用 `exe_dir/../lib/<productName>` 找资源目录。
+`productName = tqsdk-board`，因此资源路径没有空格。
+
+## 2. 构建依赖
 
 ```text
 cmake >= 3.20
 ninja
-clang++
+clang++ / g++
 vcpkg（VCPKG_ROOT）
 pnpm / Node.js >= 22
 python3 + tar + ar
-rpm-build（仅生成 RPM 时需要）
+rpm-build（生成 RPM）
+WebKitGTK 4.1 + GTK3（生成桌面包）
 ```
 
-DEB 由仓库内的 `scripts/package_deb.py` 生成，不要求安装 `dpkg-deb`；
-DEB 依赖 `passwd`（创建系统用户）和常见 libc/libstdc++；
-RPM 需要 `rpmbuild`，也可以通过 `TQSDK_RPMBUILD` 指定路径。
+DEB 由 `scripts/package_deb.py` 生成，不要求 `dpkg-deb`。
+RPM 需要 `rpmbuild`。
 
-## 2. 一键打包
+## 3. 构建服务器包
 
 ```bash
 export VCPKG_ROOT=/path/to/vcpkg
 
-# 默认 deb+rpm+tgz+container（本地有 podman 或 docker 时）
+# 默认 deb+rpm+tgz+container
 ./scripts/package_release.sh
 
 # 只生成指定格式
-./scripts/package_release.sh --formats deb
-./scripts/package_release.sh --formats rpm
 ./scripts/package_release.sh --formats deb,rpm,tgz
-./scripts/package_release.sh --formats deb,rpm,tgz,container
+./scripts/package_release.sh --formats tgz
+
+# 复用已有 C++ build 和 Web dist
+./scripts/package_release.sh --skip-build --skip-web
 ```
 
-首次运行会：
+脚本步骤：
 
-1. 配置 `build-package/`（Release、CTP、无测试）；
-2. 构建 `tqsdk-gw` / `tqsdk-node`；
-3. 如果 `web/node_modules` 不存在则 `pnpm install --frozen-lockfile`；
-4. 构建前端 `web/dist`；
-5. `cmake --install --prefix /usr` 到 staging；
-6. 注入 Web、systemd、配置模板、Caddy/nginx 示例和文档；
-7. 生成 `.deb`、`.rpm`、`.tar.gz`。
+1. 配置/构建 `build-package/`；
+2. `pnpm --dir board install --frozen-lockfile`（如需要）；
+3. `VITE_API_BASE=/api pnpm --dir board build`；
+4. `cmake --install --prefix /opt/tqsdk-cpp`；
+5. 复制前端到 `/opt/tqsdk-board/web`；
+6. 复制 systemd、配置、代理示例和文档；
+7. 拆分 runtime/app/libs/dev；
+8. 生成 DEB/RPM/TGZ，必要时生成容器镜像和 Python wheel。
 
 输出：
 
 ```text
 dist/
-  tqsdk_0.4.1_amd64.deb                 # gateway/node/web runtime
-  tqsdk-libs_0.4.1_amd64.deb            # shared libraries
-  tqsdk-dev_0.4.1_amd64.deb             # headers + CMake exports
+  tqsdk_0.4.1_amd64.deb
+  tqsdk-libs_0.4.1_amd64.deb
+  tqsdk-dev_0.4.1_amd64.deb
   tqsdk-0.4.1-1.x86_64.rpm
   tqsdk-libs-0.4.1-1.x86_64.rpm
   tqsdk-devel-0.4.1-1.x86_64.rpm
-  tqsdk-0.4.1-linux-x86_64.tar.gz       # runnable runtime tree
+  tqsdk-0.4.1-linux-x86_64.tar.gz
   tqsdk-libs-0.4.1-linux-x86_64.tar.gz
   tqsdk-dev-0.4.1-linux-x86_64.tar.gz
-  tqsdk-image-0.4.1-x86_64.tar.gz       # podman/docker image archive
-  tqsdk_py-0.4.1-py3-none-any.whl       # uv-built Python package (if uv exists)
+  tqsdk-image-0.4.1-x86_64.tar.gz     # 可选
+  tqsdk_py-0.4.1-py3-none-any.whl     # 可选
   tqsdk-0.4.1.files.txt
   SHA256SUMS
   stage/tqsdk-0.4.1/
 ```
 
-指定版本：
+## 4. 构建桌面包
 
 ```bash
-./scripts/package_release.sh --version 0.4.1
+# 先构建 C++ sidecar（或使用已有 build 目录）
+cmake --preset ui-dev
+cmake --build --preset ui-dev --target tqsdk-gw tqsdk-node
+
+# 复制 sidecar + 构建 Tauri + 组装 /opt/tqsdk-board
+./scripts/package_desktop.sh --build-dir build-ui
 ```
 
-只复用已有 C++ 构建和 Web dist：
-
-```bash
-./scripts/package_release.sh --skip-build --skip-web
-```
-
-RPM 工具不在 PATH 时：
-
-```bash
-TQSDK_RPMBUILD=/path/to/rpmbuild ./scripts/package_release.sh --formats rpm
-```
-
-## 3. 包内容
+输出：
 
 ```text
-/usr/bin/tqsdk-gw
-/usr/bin/tqsdk-node
-/usr/lib/libtqsdk_core.so*              # tqsdk-libs，兼容 umbrella
-/usr/lib/libtqsdk_base.so*              # tqsdk-libs，共享基础层
-/usr/lib/libtqsdk_ipc.so*               # tqsdk-libs，共享 IPC
-/usr/lib/libtqsdk_adapters.so*          # tqsdk-libs，sim/tq 适配器
-/usr/lib/libtqsdk_gateway.so*           # tqsdk-libs，gw host/services
-/usr/lib/libtqsdk_node.so*              # tqsdk-libs，node 核心
-/usr/lib/libtqsdk_config.so*            # tqsdk-libs，共享配置解析
-/usr/lib/libtqsdk_ctp.so*               # tqsdk-libs，仅 gw 使用的 CTP 网关
-/usr/lib/libtqsdk_backtest.so*          # tqsdk-libs
-/usr/lib/libthost*.so*                  # tqsdk-libs，CTP runtime
-/usr/include/tqsdk/                     # tqsdk-dev / tqsdk-devel
-/usr/lib/cmake/tqsdk/                   # tqsdk-dev / tqsdk-devel
-/usr/lib/systemd/system/tqsdk-gw.service
-/usr/lib/systemd/system/tqsdk-node.service
-/usr/lib/systemd/system/tqsdk.target
-/usr/share/tqsdk/web/                  # SolidJS 静态站点 + WASM 插件
-/usr/share/tqsdk/examples/caddy/
-/usr/share/tqsdk/examples/nginx/
-/usr/share/doc/tqsdk/
-/etc/tqsdk/gw.toml.example
-/etc/tqsdk/node.toml.example
-/etc/tqsdk/ipc/*.toml
-/etc/tqsdk/shared/*.toml              # *.real.toml 永不打包
-/etc/tqsdk/tqsdk.env.example
+dist/stage/tqsdk-board-desktop-0.4.2/
+dist/tqsdk-board_0.4.2_amd64.deb
+dist/tqsdk-board-0.4.2-1.x86_64.rpm
+dist/tqsdk-board-desktop-0.4.2.SHA256SUMS
 ```
 
-安装后 post-install 会创建 `tqsdk` 用户/组和状态/日志目录，并在**不覆盖**已有
-配置的前提下把示例复制为：
+跳过 Tauri 编译，只重打已有二进制：
 
-```text
-/etc/tqsdk/gw.toml
-/etc/tqsdk/node.toml
-/etc/tqsdk/tqsdk.env
+```bash
+TQSDK_SKIP_TAURI_BUILD=1 ./scripts/package_desktop.sh --build-dir build-ui
 ```
 
-`tqsdk.env` 为 0600，必须编辑 token；`gw.toml` / `node.toml` 为 root:tqsdk 0640。
-
-## 4. 安装
+## 5. 安装
 
 Debian/Ubuntu：
 
 ```bash
 sudo dpkg -i dist/tqsdk-libs_0.4.1_amd64.deb \
              dist/tqsdk_0.4.1_amd64.deb
-# 开发时需要：
-sudo dpkg -i dist/tqsdk-dev_0.4.1_amd64.deb
+sudo dpkg -i dist/tqsdk-dev_0.4.1_amd64.deb   # 可选
 ```
 
 Fedora/RHEL：
@@ -142,11 +174,18 @@ Fedora/RHEL：
 ```bash
 sudo rpm -Uvh dist/tqsdk-libs-0.4.1-1.x86_64.rpm \
              dist/tqsdk-0.4.1-1.x86_64.rpm
-# 开发时需要：
-sudo rpm -Uvh dist/tqsdk-devel-0.4.1-1.x86_64.rpm
+sudo rpm -Uvh dist/tqsdk-devel-0.4.1-1.x86_64.rpm  # 可选
 ```
 
-安装后：
+桌面：
+
+```bash
+sudo dpkg -i dist/tqsdk-board_0.4.2_amd64.deb
+# 或
+sudo rpm -Uvh dist/tqsdk-board-0.4.2-1.x86_64.rpm
+```
+
+然后：
 
 ```bash
 sudoedit /etc/tqsdk/tqsdk.env
@@ -154,47 +193,52 @@ sudoedit /etc/tqsdk/gw.toml
 sudoedit /etc/tqsdk/node.toml
 sudo systemctl enable --now tqsdk.target
 systemctl status tqsdk-gw tqsdk-node
-journalctl -u tqsdk-node -f
+curl -s http://127.0.0.1:18081/readyz
 ```
 
-TLS/静态站点：按 [DEPLOYMENT.md](DEPLOYMENT.md) 安装
-`/usr/share/tqsdk/examples/caddy/Caddyfile` 或 nginx 配置。node 只监听本机，
-Caddy/nginx 负责 `/usr/share/tqsdk/web` 静态资源和 `/api` 反向代理。
+静态站点由 Caddy/nginx 指向 `/opt/tqsdk-board/web`；
+`/api` 反向代理到 node。示例见
+`/opt/tqsdk-cpp/share/examples/{caddy,nginx}`。
 
-## 5. 验证
+## 6. 验证
 
 ```bash
-# Debian（三个包）
-for f in dist/tqsdk_0.4.1_amd64.deb dist/tqsdk-libs_0.4.1_amd64.deb dist/tqsdk-dev_0.4.1_amd64.deb; do
-  ar p "$f" control.tar.gz | tar -xzO ./control
-done
+# 查看 DEB 控制信息（无需安装 dpkg-deb）
+cd /tmp && rm -rf deb-inspect && mkdir deb-inspect && cd deb-inspect
+ar x /path/to/tqsdk_0.4.1_amd64.deb
+tar -xOzf control.tar.gz ./control
+tar -tzf data.tar.gz | grep /opt/tqsdk
 
-# RPM（三个包）
-for f in dist/tqsdk-0.4.1-1.x86_64.rpm dist/tqsdk-libs-0.4.1-1.x86_64.rpm dist/tqsdk-devel-0.4.1-1.x86_64.rpm; do
-  rpm -qpR "$f"
-  rpm -qpl "$f" | head
-done
+# RPM
+rpm -qpR dist/tqsdk-0.4.1-1.x86_64.rpm
+rpm -qpl dist/tqsdk-0.4.1-1.x86_64.rpm | head
 
-# 二进制 RPATH（应包含 $ORIGIN/../lib）
-readelf -d dist/stage/tqsdk-0.4.1/usr/bin/tqsdk-node | grep RUNPATH
+# 安装树 RPATH（应包含 $ORIGIN/../lib）
+readelf -d dist/stage/tqsdk-0.4.1/opt/tqsdk-cpp/bin/tqsdk-node | grep RUNPATH
 
-# 包内 systemd 语法（安装前可做静态替换检查）
+# systemd/Caddy 静态检查
 ./scripts/verify_deploy.sh
 ```
 
-## 6. 发布
+本仓库已实际验证：
 
-生成校验文件后，把 `dist/` 作为 release artifact：
+- `tqsdk_0.4.1_amd64.deb` 安装树包含 `/opt/tqsdk-cpp/bin`、`/opt/tqsdk-board/web`；
+- `tqsdk-0.4.1-1.x86_64.rpm`、`tqsdk-devel`、`tqsdk-libs` 的 `rpm -qlp`
+  路径正确；
+- `tqsdk-board_0.4.2_amd64.deb` 和
+  `tqsdk-board-0.4.2-1.x86_64.rpm` 安装到 `/opt/tqsdk-board`；
+- 前端字体和 WASM 插件已进入 `/opt/tqsdk-board/web`。
+
+## 7. 发布
 
 ```bash
 (cd dist && sha256sum -c SHA256SUMS)
 gh release create v0.4.1 \
   dist/tqsdk_0.4.1_amd64.deb dist/tqsdk-libs_0.4.1_amd64.deb dist/tqsdk-dev_0.4.1_amd64.deb \
   dist/tqsdk-0.4.1-1.x86_64.rpm dist/tqsdk-libs-0.4.1-1.x86_64.rpm dist/tqsdk-devel-0.4.1-1.x86_64.rpm \
-  dist/tqsdk-0.4.1-linux-x86_64.tar.gz dist/tqsdk-libs-0.4.1-linux-x86_64.tar.gz \
+  dist/tqsdk-0.4.1-linux-x86_64.tar.gz \
+  dist/tqsdk-libs-0.4.1-linux-x86_64.tar.gz \
   dist/tqsdk-dev-0.4.1-linux-x86_64.tar.gz \
-  dist/tqsdk-image-0.4.1-x86_64.tar.gz \
-  dist/tqsdk_py-0.4.1-py3-none-any.whl \
   dist/SHA256SUMS --title "TQSDK 0.4.1" --notes "release"
 ```
 
@@ -205,32 +249,17 @@ gh release create v0.4.1 \
 - HTTPS 仓库和客户端公钥安装；
 - 保留每次 release 的 `SHA256SUMS` 和构建日志。
 
-## 7. 容器镜像
-
-DEB/RPM 之外还提供 Docker/Podman 镜像入口：
-
-```bash
-./scripts/build_container.sh --engine podman --smoke-test
-```
-
-详见 [CONTAINERS.md](CONTAINERS.md)。
-
 ## 8. 注意事项
 
-- `VITE_API_TOKEN` 如果参与构建，会嵌入前端静态资源；仅限受控部署，生产优先
-  使用反向代理认证/OIDC。
-- runtime、libs、dev/devel 已拆分：runtime 不包含头文件/CMake；
-  libs 只包含共享库和 CTP runtime；dev/devel 只包含头文件和 CMake 导出；
-- RPM 的开发包命名为 `tqsdk-devel`，DEB/TGZ 命名为 `tqsdk-dev`。
-- 本机 2026-11-11 已实际生成并验证：
-  `dist/tqsdk_0.4.1_amd64.deb`、`dist/tqsdk-0.4.1-1.x86_64.rpm`、
-  `dist/tqsdk-0.4.1-linux-x86_64.tar.gz`；DEB 通过 `dpkg-deb` 容器校验，
-  RPM 通过 `rpm -qpi/-qpl` 校验，包内 `tqsdk-node --version` 可执行。
-- `.deb`/`.rpm` 未签名；正式发布应在 CI 中使用 GPG 签名并发布到 apt/yum 仓库。
-- RPM 的 `rpmbuild` 必须完整安装 `rpm-build` 脚本；仅复制一个 `rpmbuild`
-  可执行文件可能在 `%install` 的 brp/check 阶段缺脚本。
-- DEB 的 postinst 会创建系统用户，容器/无 systemd 环境安装后需手动启动。
-
+- `VITE_API_TOKEN` 如果参与构建，会嵌入前端静态资源；仅限受控部署；
+- runtime/libs/dev 已拆分，runtime 不包含头文件/CMake；
+- RPM 开发包名为 `tqsdk-devel`，DEB/TGZ 为 `tqsdk-dev`；
+- 桌面包 RPM 的 `%__brp_check_rpaths` 被关闭：随包 sidecar 来自
+  Release build，带有构建目录 RPATH；运行时由 supervisor 设置
+  `LD_LIBRARY_PATH`。后续应在 C++ release 构建中统一改为 `$ORIGIN`；
+- `.deb`/`.rpm` 未签名；正式发布应在 CI 中签名；
+- DEB postinst 会创建系统用户，容器/无 systemd 环境需手动启动；
+- 桌面 AppImage 未作为发布目标（需要额外下载 AppRun）。
 
 ## 9. Tag 触发的 GitHub Release Action
 
@@ -238,19 +267,15 @@ DEB/RPM 之外还提供 Docker/Podman 镜像入口：
 
 1. 安装 CMake/Ninja/clang/uv/pnpm/rpm；
 2. vcpkg 构建 `tqsdk-gw`、`tqsdk-node`、`tqsdk_backtest`；
-   仓库 `third_party/ctp/` 已内置 CTP SDK，因此 Action 构建
-   `TQSDK_ENABLE_CTP=ON`，包含真实 CTP runtime；
-3. 构建 Web；
+3. `pnpm --dir board install` + `board` 构建；
 4. 跑 Python tests；
 5. 调用 `scripts/package_release.sh` 生成 DEB/RPM/TGZ、image archive、wheel；
-6. 用 `softprops/action-gh-release` 直接上传到该 tag 的 Release。
-
-发版：
+6. 用 `softprops/action-gh-release` 上传到该 tag 的 Release。
 
 ```bash
 git tag -a v0.4.1 -m "TQSDK 0.4.1"
 git push origin v0.4.1
 ```
 
-不需要本机构建后再 `gh release upload`。如果仓库没有 `third_party/ctp`（例如 SDK 未随仓库分发），
-才需要改为 `TQSDK_ENABLE_CTP=OFF` 或使用自托管 runner。
+桌面包目前由有 WebKitGTK 的机器执行 `scripts/package_desktop.sh` 生成，
+不在通用 Linux release runner 的默认步骤里。

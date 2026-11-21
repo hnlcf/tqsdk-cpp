@@ -162,12 +162,20 @@ margin_rate = 0.1
 ```toml
 [serve]
 bind = "127.0.0.1"
-port = 8080
+port = 18081
 symbols = ["SHFE.rb2701"]
 
 [serve.auth]
-enabled = false
+enabled = false              # 本机开发可关闭；跨机必须开启
 token_env = "TQSDK_SERVE_TOKEN"
+allow_query_token = true     # Board/浏览器 WebSocket 用 query token
+exempt_healthz = true
+allowed_origins = [
+    "http://127.0.0.1:5173",
+    "https://board.example.com",
+    "tauri://localhost",
+    "http://tauri.localhost",
+]
 
 [serve.ws]
 path = "/stream"
@@ -206,6 +214,41 @@ refresh_interval_sec = 86400
 
 `[cache].file` 是 kline/tick 的默认共享 SQLite 文件；`[cache.kline].file` 或
 `[cache.tick].file` 显式设置时才覆盖。
+
+### 5.1 跨机/远端 node
+
+只需要 Board 远程连接 node 时：
+
+1. node 的 `[serve].bind` 改为可被 Board 访问的地址；
+2. 启用 `[serve.auth]`，token 从环境变量注入；
+3. 把 Board 页面的准确 origin 加入 `allowed_origins`；
+4. 防火墙放行 node 端口，最好只通过 TLS 反向代理暴露；
+5. 保证反向代理保留 `Upgrade`/`Connection` 到 `/stream`。
+
+Board 侧：
+
+```bash
+# 桌面
+TQSDK_NODE_URL=http://node-host:18081 TQSDK_NODE_TOKEN='<token>' /opt/tqsdk-board/bin/tqsdk-board
+
+# 浏览器开发
+VITE_PROXY_TARGET=http://node-host:18081 pnpm --dir board dev
+```
+
+桌面 UI 顶栏「节点」保存后会写 `connection.json`；浏览器保存到 localStorage。
+数据路径见 [../board/docs/DATA_FLOW.md](../board/docs/DATA_FLOW.md)。
+
+### 5.2 安装包配置位置
+
+服务器包安装后配置在 `/etc/tqsdk/`，程序在
+`/opt/tqsdk-cpp/bin/`，静态前端在 `/opt/tqsdk-board/web/`：
+
+```bash
+sudoedit /etc/tqsdk/gw.toml
+sudoedit /etc/tqsdk/node.toml
+sudoedit /etc/tqsdk/tqsdk.env
+sudo systemctl restart tqsdk.target
+```
 
 ## 6. 配置归属
 

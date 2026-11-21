@@ -2,7 +2,7 @@
 # Build a release tree and Debian/RPM packages.
 #
 # Typical release host:
-#   VCPKG_ROOT=/opt/vcpkg pnpm --dir web install --frozen-lockfile
+#   VCPKG_ROOT=/opt/vcpkg pnpm --dir board install --frozen-lockfile
 #   VCPKG_ROOT=/opt/vcpkg ./scripts/package_release.sh
 #
 # Useful overrides:
@@ -82,34 +82,35 @@ if (( ! SKIP_BUILD )); then
 fi
 
 if (( ! SKIP_WEB )); then
-    if [[ ! -d "$ROOT/web/node_modules" ]]; then
-        pnpm --dir "$ROOT/web" install --frozen-lockfile
+    if [[ ! -d "$ROOT/board/node_modules" ]]; then
+        pnpm --dir "$ROOT/board" install --frozen-lockfile
     fi
-    VITE_API_BASE="${VITE_API_BASE:-/api}" pnpm --dir "$ROOT/web" build
+    VITE_API_BASE="${VITE_API_BASE:-/api}" pnpm --dir "$ROOT/board" build
 fi
-[[ -f "$ROOT/web/dist/index.html" ]] || {
-    echo "web/dist/index.html missing; run without --skip-web" >&2
+[[ -f "$ROOT/board/apps/web/dist/index.html" ]] || {
+    echo "board/apps/web/dist/index.html missing; run without --skip-web" >&2
     exit 2
 }
 
 STAGE="$OUT/stage/tqsdk-$VERSION"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
-DESTDIR="$STAGE" cmake --install "$BUILD" --prefix /usr
+# C++ runtime, headers and CMake exports live under one stable root so the
+# server layout is independent of the distribution prefix policy.
+DESTDIR="$STAGE" cmake --install "$BUILD" --prefix /opt/tqsdk-cpp
 
 # The full staging tree is used by the container image. Package-specific
 # runtime/app/libs/dev trees are split below.
 
-# Static web terminal.
-mkdir -p "$STAGE/usr/share/tqsdk/web"
-cp -a "$ROOT/web/dist/." "$STAGE/usr/share/tqsdk/web/"
+# Static web terminal. The board tree is deliberately separate from the C++
+# runtime: /opt/tqsdk-cpp and /opt/tqsdk-board can be mounted or upgraded alone.
+mkdir -p "$STAGE/opt/tqsdk-board/web"
+cp -a "$ROOT/board/apps/web/dist/." "$STAGE/opt/tqsdk-board/web/"
 
-# Package-specific systemd units (relocate from /opt/tqsdk to /usr).
+# Package-specific systemd units.
 mkdir -p "$STAGE/usr/lib/systemd/system"
 for unit in tqsdk-gw.service tqsdk-node.service tqsdk.target; do
-    sed -e 's#/opt/tqsdk/bin/#/usr/bin/#g' \
-        -e 's#/opt/tqsdk/docs/#/usr/share/doc/tqsdk/#g' \
-        "$ROOT/deploy/systemd/$unit" >"$STAGE/usr/lib/systemd/system/$unit"
+    install -m 0644 "$ROOT/deploy/systemd/$unit" "$STAGE/usr/lib/systemd/system/$unit"
 done
 
 mkdir -p "$STAGE/etc/tqsdk/shared" "$STAGE/etc/tqsdk/ipc"
@@ -128,14 +129,16 @@ done
 find "$STAGE/etc/tqsdk" -type f -name '*.real.toml' -delete
 install -m 0640 "$ROOT/deploy/systemd/tqsdk.env.example" "$STAGE/etc/tqsdk/tqsdk.env.example"
 
-mkdir -p "$STAGE/usr/share/tqsdk/examples/caddy"
-mkdir -p "$STAGE/usr/share/tqsdk/examples/nginx"
-install -m 0644 "$ROOT/deploy/caddy/Caddyfile" "$STAGE/usr/share/tqsdk/examples/caddy/Caddyfile"
-install -m 0644 "$ROOT/deploy/nginx/tqsdk.conf" "$STAGE/usr/share/tqsdk/examples/nginx/tqsdk.conf"
+mkdir -p "$STAGE/opt/tqsdk-cpp/share/examples/caddy"
+mkdir -p "$STAGE/opt/tqsdk-cpp/share/examples/nginx"
+install -m 0644 "$ROOT/deploy/caddy/Caddyfile" "$STAGE/opt/tqsdk-cpp/share/examples/caddy/Caddyfile"
+install -m 0644 "$ROOT/deploy/nginx/tqsdk.conf" "$STAGE/opt/tqsdk-cpp/share/examples/nginx/tqsdk.conf"
 
 # Keep deployment docs available even if the CMake install list changes.
-mkdir -p "$STAGE/usr/share/doc/tqsdk"
-cp -a "$ROOT/docs/." "$STAGE/usr/share/doc/tqsdk/"
+mkdir -p "$STAGE/opt/tqsdk-cpp/share/doc/tqsdk" "$STAGE/opt/tqsdk-board/docs"
+cp -a "$ROOT/README.md" "$STAGE/opt/tqsdk-cpp/share/doc/tqsdk/"
+cp -a "$ROOT/docs/." "$STAGE/opt/tqsdk-cpp/share/doc/tqsdk/"
+cp -a "$ROOT/board/docs/." "$STAGE/opt/tqsdk-board/docs/"
 
 # A stable manifest is useful for release review.
 (
@@ -151,17 +154,22 @@ LIBS_STAGE="$OUT/stage/tqsdk-libs-$VERSION"
 DEV_STAGE="$OUT/stage/tqsdk-dev-$VERSION"
 rm -rf "$RUNTIME_STAGE" "$APP_STAGE" "$LIBS_STAGE" "$DEV_STAGE"
 cp -a "$STAGE" "$RUNTIME_STAGE"
-rm -rf "$RUNTIME_STAGE/usr/include" "$RUNTIME_STAGE/usr/lib/cmake"
+rm -rf "$RUNTIME_STAGE/opt/tqsdk-cpp/include" "$RUNTIME_STAGE/opt/tqsdk-cpp/lib/cmake"
 cp -a "$RUNTIME_STAGE" "$APP_STAGE"
-find "$APP_STAGE/usr/lib" -maxdepth 1 \( -name 'libtqsdk*' -o -name 'libthost*' \) -delete 2>/dev/null || true
+find "$APP_STAGE/opt/tqsdk-cpp/lib" -maxdepth 1 \( -name 'libtqsdk*' -o -name 'libthost*' \) -delete 2>/dev/null || true
 
-mkdir -p "$LIBS_STAGE/usr/lib"
-find "$STAGE/usr/lib" -maxdepth 1 \( -name 'libtqsdk*' -o -name 'libthost*' \) -exec cp -a -t "$LIBS_STAGE/usr/lib" {} +
+mkdir -p "$LIBS_STAGE/opt/tqsdk-cpp/lib"
+if [[ -d "$STAGE/opt/tqsdk-cpp/lib" ]]; then
+    find "$STAGE/opt/tqsdk-cpp/lib" -maxdepth 1 \( -name 'libtqsdk*' -o -name 'libthost*' \) -exec cp -a -t "$LIBS_STAGE/opt/tqsdk-cpp/lib" {} +
+fi
 
-mkdir -p "$DEV_STAGE/usr/include" "$DEV_STAGE/usr/lib"
-cp -a "$STAGE/usr/include/." "$DEV_STAGE/usr/include/"
-if [[ -d "$STAGE/usr/lib/cmake" ]]; then
-    cp -a "$STAGE/usr/lib/cmake" "$DEV_STAGE/usr/lib/"
+mkdir -p "$DEV_STAGE/opt/tqsdk-cpp"
+if [[ -d "$STAGE/opt/tqsdk-cpp/include" ]]; then
+    cp -a "$STAGE/opt/tqsdk-cpp/include" "$DEV_STAGE/opt/tqsdk-cpp/"
+fi
+mkdir -p "$DEV_STAGE/opt/tqsdk-cpp/lib"
+if [[ -d "$STAGE/opt/tqsdk-cpp/lib/cmake" ]]; then
+    cp -a "$STAGE/opt/tqsdk-cpp/lib/cmake" "$DEV_STAGE/opt/tqsdk-cpp/lib/"
 fi
 
 TGZ="$OUT/tqsdk-$VERSION-linux-$RPM_ARCH.tar.gz"

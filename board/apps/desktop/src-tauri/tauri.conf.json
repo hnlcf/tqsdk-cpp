@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "tqsdk-board",
+  "version": "0.4.2",
+  "identifier": "com.tqsdk.board",
+  "build": {
+    "beforeDevCommand": "pnpm --dir ../../apps/web dev --host 127.0.0.1",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeBuildCommand": "pnpm --dir ../../apps/web build",
+    "frontendDist": "../../../apps/web/dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' http: https: ws: wss:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; script-src 'self' 'wasm-unsafe-eval'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "resources": [
+      "resources/config/*",
+      "resources/bin/*",
+      "resources/extensions/**/*"
+    ],
+    "category": "Finance",
+    "shortDescription": "TQSDK futures workstation",
+    "longDescription": "TQSDK Board desktop workstation with supervised gateway/node sidecars and sandboxed WASM extensions.",
+    "icon": [
+      "icons/128x128.png"
+    ]
+  }
+}

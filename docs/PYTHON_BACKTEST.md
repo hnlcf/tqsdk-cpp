@@ -40,8 +40,8 @@ build/libtqsdk_backtest.so
 安装包中会安装：
 
 ```text
-/usr/lib/libtqsdk_backtest.so
-/usr/share/tqsdk/python/tqsdk_backtest.py
+/opt/tqsdk-cpp/lib/libtqsdk_backtest.so
+/opt/tqsdk-cpp/share/tqsdk/python/tqsdk_backtest.py
 ```
 
 ## 3. 最小示例

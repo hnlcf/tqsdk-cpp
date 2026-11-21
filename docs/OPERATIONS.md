@@ -195,6 +195,54 @@ INSTRUMENTS_INITIAL_DELAY_SEC=3600 INSTRUMENTS_REFRESH_INTERVAL_SEC=21600 \
 
 需要立即更新目录时，在独立维护窗口执行下载/校验后重启 node。
 
+### TQSDK Board
+
+浏览器开发：
+
+```bash
+pnpm --dir board install
+VITE_PROXY_TARGET=http://127.0.0.1:18081 pnpm --dir board dev
+# http://127.0.0.1:5173
+```
+
+生产静态构建：
+
+```bash
+VITE_API_BASE=/api pnpm --dir board build
+# 将 board/apps/web/dist 部署到反向代理
+```
+
+桌面本地/远端 node：
+
+```bash
+pnpm --dir board desktop:dev
+
+TQSDK_NODE_URL=http://node-host:18081 \
+TQSDK_NODE_TOKEN='<token>' \
+pnpm --dir board desktop:dev
+```
+
+Board 顶栏「节点」可在运行时切换。数据流、Rust bridge 和远端 CORS 配置见
+[../board/docs/DATA_FLOW.md](../board/docs/DATA_FLOW.md)。
+
+### 已安装布局
+
+```text
+/opt/tqsdk-cpp/bin/tqsdk-gw
+/opt/tqsdk-cpp/bin/tqsdk-node
+/opt/tqsdk-cpp/lib/*.so
+/opt/tqsdk-board/web/
+/etc/tqsdk/gw.toml
+/etc/tqsdk/node.toml
+/etc/tqsdk/tqsdk.env
+```
+
+```bash
+sudo systemctl enable --now tqsdk.target
+systemctl status tqsdk-gw tqsdk-node
+curl -s http://127.0.0.1:18081/readyz
+```
+
 ### 快期账户认证（可选）
 
 在 `config/live.local.env` 中设置：

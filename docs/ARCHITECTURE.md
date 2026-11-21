@@ -69,7 +69,9 @@ instrument/             合约目录
 tqapi/                  TqApi 门面与本地订单路径
 serve/                  REST/WS/路由/快照投影
 apps/                   gw_main / node_main
-web/                    TQSDK Board：SolidJS + pnpm + Lightweight Charts
+board/apps/web/         TQSDK Board：SolidJS + pnpm + Lightweight Charts
+board/apps/desktop/     Tauri 2 桌面壳
+board/extensions/       指标 WASM 插件 + Rust wasmtime host
 ```
 
 依赖必须朝向抽象：

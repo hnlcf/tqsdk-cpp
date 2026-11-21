@@ -58,9 +58,9 @@ artifacts/ubsan/ubsan.log
 - Static analysis：CI 使用 `clang-tidy-21` 执行 `./scripts/clang_tidy.sh`，当前全部 `src/apps` 通过；
 - `ConfigPublishRegression` 校验 install 配置、run_live/soak/multi-account 生成配置。
 - Python：21/21；
-- Web：typecheck/test/build 通过；Playwright E2E 11 项（含实时行情模拟和操作回归）；Vitest 41 项；
+- Board：typecheck/build 通过；Playwright E2E 13 项（含实时行情模拟、HiDPI、窄窗口与操作回归）；Vitest 45 项；
 - Rust：`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`；
-- Desktop：`cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml`，有系统 WebKit 依赖的 runner 构建 Tauri bundle；
+- Desktop：`./scripts/check_desktop.sh`（扩展 host/Tauri 单测、clippy、Board typecheck、字体）；有 WebKitGTK 的 runner 再执行 `package_desktop.sh`；
 - 本地 Clang 与 GCC 构建均通过；
 - `check_secrets.py`：PASS。
 
@@ -71,9 +71,9 @@ artifacts/ubsan/ubsan.log
 `.github/workflows/ci.yml`：
 
 - `cpp`：格式、Ubuntu 24.04 + GCC 14 + LLVM 21 工具链 + vcpkg 核心依赖、CTest、clang-tidy-21；
-- `desktop`：Rust host 单测/clippy；Linux 安装 WebKitGTK 4.1 后构建 Tauri；
+- `desktop`：Rust host 8 个单测/clippy；Tauri 8 个单测/clippy；Linux 安装 WebKitGTK 4.1 后构建；
 - `sanitizer`：LLVM 21 ASan 独立构建，全量 C++ 测试和 PythonTests；
-- `web`：pnpm/typecheck/test/build + WASM ABI 检查；
+- `board`：`pnpm --dir board typecheck/test/build` + WASM ABI 检查；
 - `python`：uv sync、策略注册表和 Python 绑定测试。
 
 GCC 14 直接提供 C++23 `std::expected`，避免旧 clang/libstdc++ 组合的兼容问题。

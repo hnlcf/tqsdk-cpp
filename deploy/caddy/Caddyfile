@@ -1,5 +1,5 @@
 # TLS termination + static web terminal for TQSDK.
-# Install web assets at /usr/share/tqsdk/web (the DEB/RPM does this) and keep
+# Install web assets at /opt/tqsdk-board/web (the DEB/RPM does this) and keep
 # node on 127.0.0.1:18081.
 {
 	email {$TQSDK_ACME_EMAIL}
@@ -7,7 +7,7 @@
 
 {$TQSDK_DOMAIN} {
 	encode zstd gzip
-	root * /usr/share/tqsdk/web
+	root * /opt/tqsdk-board/web
 
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"

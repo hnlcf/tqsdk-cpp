@@ -22,13 +22,13 @@ cp -a %{_stage}/. %{buildroot}/
 
 %files
 %defattr(-,root,root,-)
-/usr/lib/libtqsdk_core.so*
-/usr/lib/libtqsdk_base.so*
-/usr/lib/libtqsdk_ipc.so*
-/usr/lib/libtqsdk_adapters.so*
-/usr/lib/libtqsdk_gateway.so*
-/usr/lib/libtqsdk_node.so*
-/usr/lib/libtqsdk_config.so*
-/usr/lib/libtqsdk_ctp.so*
-/usr/lib/libtqsdk_backtest.so*
+/opt/tqsdk-cpp/lib/libtqsdk_core.so*
+/opt/tqsdk-cpp/lib/libtqsdk_base.so*
+/opt/tqsdk-cpp/lib/libtqsdk_ipc.so*
+/opt/tqsdk-cpp/lib/libtqsdk_adapters.so*
+/opt/tqsdk-cpp/lib/libtqsdk_gateway.so*
+/opt/tqsdk-cpp/lib/libtqsdk_node.so*
+/opt/tqsdk-cpp/lib/libtqsdk_config.so*
+/opt/tqsdk-cpp/lib/libtqsdk_ctp.so*
+/opt/tqsdk-cpp/lib/libtqsdk_backtest.so*
 @CTP_LIBS@

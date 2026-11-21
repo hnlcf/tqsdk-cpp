@@ -1,0 +1,20 @@
+{
+  "name": "tqsdk-board-workspace",
+  "private": true,
+  "version": "0.4.2",
+  "packageManager": "pnpm@12.16.1",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "generate:plugins": "node scripts/generate-indicator-registry.mjs",
+    "dev": "pnpm --filter tqsdk-board dev",
+    "build": "pnpm --filter tqsdk-board build",
+    "typecheck": "pnpm --filter tqsdk-board typecheck",
+    "test": "pnpm --filter tqsdk-board test",
+    "e2e": "pnpm --filter tqsdk-board e2e",
+    "desktop:dev": "pnpm --filter tqsdk-board-desktop dev",
+    "desktop:build": "pnpm --filter tqsdk-board-desktop build",
+    "desktop:check": "pnpm --filter tqsdk-board-desktop check"
+  }
+}

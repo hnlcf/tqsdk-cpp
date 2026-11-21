@@ -8,9 +8,9 @@ STATUS=0
 if command -v systemd-analyze >/dev/null 2>&1; then
     TMP=$(mktemp -d)
     trap 'rm -rf "$TMP"' EXIT
-    sed 's#/opt/tqsdk/bin/tqsdk-gw#/bin/true#' \
+    sed 's#/opt/tqsdk-cpp/bin/tqsdk-gw#/bin/true#' \
         "$ROOT/deploy/systemd/tqsdk-gw.service" >"$TMP/tqsdk-gw.service"
-    sed 's#/opt/tqsdk/bin/tqsdk-node#/bin/true#' \
+    sed 's#/opt/tqsdk-cpp/bin/tqsdk-node#/bin/true#' \
         "$ROOT/deploy/systemd/tqsdk-node.service" >"$TMP/tqsdk-node.service"
     cp "$ROOT/deploy/systemd/tqsdk.target" "$TMP/"
     if systemd-analyze verify \

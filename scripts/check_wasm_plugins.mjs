@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 const ROOT = new URL("..", import.meta.url).pathname;
-const PLUGIN_ROOT = join(ROOT, "web/public/plugins");
+const PLUGIN_ROOT = join(ROOT, "board/apps/web/public/plugins");
 const HEADER = 24;
 const MAGIC = 0x31575154;
 const FIELD_COUNT = 5;

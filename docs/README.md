@@ -1,11 +1,21 @@
 # 文档索引
 
-本目录只保留**当前实现和维护入口**。历史设计、一次性 campaign 记录不再维护；
-需要追溯时使用 Git 历史，不再堆叠 `archive/` 副本。
+先看 **[START_HERE.md](START_HERE.md)**：构建、配置、启动、远端 node 和已安装
+目录都在这一页。
 
-根目录 [README.md](../README.md) 是项目入口。
+本目录只保留当前实现和维护入口。一次性 campaign 结果写入 `artifacts/`，不再
+堆叠按日期命名的临时文档。
 
-## 1. 架构与协议
+## 推荐阅读顺序
+
+1. [START_HERE.md](START_HERE.md) — 我最该改哪个配置、怎么启动
+2. [ARCHITECTURE.md](ARCHITECTURE.md) — 三进程拓扑和数据所有权
+3. [CONFIG.md](CONFIG.md) — TOML 模型、IPC 组、include、auth/CORS
+4. [OPERATIONS.md](OPERATIONS.md) — 构建、运行、诊断
+5. [PROTOCOLS.md](PROTOCOLS.md) — REST/WS/IPC 协议
+6. [../board/docs/DATA_FLOW.md](../board/docs/DATA_FLOW.md) — Board 的 REST/WS/Rust bridge 数据图
+
+## 架构与协议
 
 | 文档 | 内容 |
 |---|---|
@@ -17,17 +27,18 @@
 | [PROTOCOLS.md](PROTOCOLS.md) | IPC 帧、REST、WebSocket 协议 |
 | [IPC_TLS.md](IPC_TLS.md) | TCP TLS/mTLS、证书和跨机 IPC 安全 |
 | [ERROR_HANDLING.md](ERROR_HANDLING.md) | `std::expected`、错误边界、异常隔离和日志 |
-| [TQ_PROTOCOL.md](TQ_PROTOCOL.md) | TQ OTG 全部 aid、消息结构、TqTdGateway |
+| [TQ_PROTOCOL.md](TQ_PROTOCOL.md) | TQ OTG aid、消息结构、TqTdGateway |
 | [TQ_AUTH.md](TQ_AUTH.md) | 快期账户认证、token 和动态 URL |
 
-## 2. 构建、部署与运维
+## 构建、部署与运维
 
 | 文档 | 内容 |
 |---|---|
+| [START_HERE.md](START_HERE.md) | 构建/配置/启动总入口 |
 | [OPERATIONS.md](OPERATIONS.md) | 依赖、构建、启动、健康检查、诊断 |
-| [CONFIG.md](CONFIG.md) | 配置模型、IPC 组、serve/cache、include 和本地凭据 |
+| [CONFIG.md](CONFIG.md) | 配置模型、IPC 组、serve/cache、auth/CORS、include |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | TLS、token 认证、systemd、日志脱敏和审计 |
-| [PACKAGING.md](PACKAGING.md) | DEB/RPM/TGZ 打包和发布 |
+| [PACKAGING.md](PACKAGING.md) | `/opt/tqsdk-cpp`、`/opt/tqsdk-board`、DEB/RPM/TGZ |
 | [CONTAINERS.md](CONTAINERS.md) | Docker/Podman 镜像 |
 | [CI.md](CI.md) | CI、sanitizer、短 soak 和回归门禁 |
 | [SOAK_PERF.md](SOAK_PERF.md) | 长稳工具、通过标准、CTP session soak |
@@ -35,7 +46,7 @@
 | [RELEASE_0.4.1.md](RELEASE_0.4.1.md) | 当前 0.4.1 release 说明 |
 | [RELEASE_0.4.0.md](RELEASE_0.4.0.md) | 历史 0.4.0 release 说明 |
 
-## 3. 交易、CTP 与验收
+## 交易、CTP 与验收
 
 | 文档 | 内容 |
 |---|---|
@@ -48,7 +59,7 @@
 | [RISK_CONTROL.md](RISK_CONTROL.md) | `RiskManager` 和风控规则 |
 | [TRADING_STATUS.md](TRADING_STATUS.md) | 交易状态与动态 MD/TD URL |
 
-## 4. 数据、合约与期权
+## 数据、合约与期权
 
 | 文档 | 内容 |
 |---|---|
@@ -59,16 +70,20 @@
 | [TICK_DATA.md](TICK_DATA.md) | Tick / DataSeries / DataDownloader |
 | [OPTION_ANALYTICS.md](OPTION_ANALYTICS.md) | 期权 ATM、Black-Scholes、Greeks |
 
-## 5. Web 前端
+## TQSDK Board 前端
+
+前端源码和构建全部在 `board/`。系统文档不再复制一份前端说明。
 
 | 文档 | 内容 |
 |---|---|
-| [WEB_FRONTEND.md](WEB_FRONTEND.md) | TQSDK Board 架构、功能、构建 |
-| [DESKTOP.md](DESKTOP.md) | Tauri 客户端、sidecar、token/CORS、桌面构建 |
-| [WASM_EXTENSIONS.md](WASM_EXTENSIONS.md) | TQW1/TQW2、manifest、wasmtime 沙箱、签名 |
-| [WEB_CUSTOM_INDICATORS.md](WEB_CUSTOM_INDICATORS.md) | WASM 指标 ABI、Manifest、SDK 和 Worker |
+| [../board/README.md](../board/README.md) | 工作区目录和 pnpm 命令 |
+| [../board/docs/FRONTEND.md](../board/docs/FRONTEND.md) | 功能、构建、持久化、测试 |
+| [../board/docs/DATA_FLOW.md](../board/docs/DATA_FLOW.md) | 浏览器/桌面/远端 node 数据流（含图） |
+| [../board/docs/DESKTOP.md](../board/docs/DESKTOP.md) | Tauri、sidecar、token/CORS、桌面打包 |
+| [../board/docs/EXTENSIONS.md](../board/docs/EXTENSIONS.md) | TQW1/TQW2、manifest、wasmtime 沙箱、签名 |
+| [../board/docs/INDICATORS.md](../board/docs/INDICATORS.md) | WASM 指标 ABI、Manifest、SDK 和 Worker |
 
-## 6. 策略、回测与 Python
+## 策略、回测与 Python
 
 | 文档 | 内容 |
 |---|---|
@@ -80,9 +95,9 @@
 | [PYTHON_LIBRARY.md](PYTHON_LIBRARY.md) | `tqsdk_py` 策略库 |
 | [PYTHON_PACKAGING.md](PYTHON_PACKAGING.md) | uv、wheel 和 native 打包 |
 
-## 7. 未来计划
+## 计划
 
 - [ROADMAP.md](ROADMAP.md)
 
-文档更新原则：协议或行为变更先改 canonical doc，再改专题文档；不再新增按日期堆积的
-一次性验收记录，结果写入 `artifacts/` 或对应维护页的“当前状态”小节。
+文档更新原则：协议或行为变更先改 canonical doc，再改专题文档；一次性验收结果
+写入 `artifacts/` 或对应维护页的“当前状态”小节。

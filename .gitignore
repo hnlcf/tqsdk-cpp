@@ -2,7 +2,8 @@
 build/
 build-*/
 
-*/target/
+**/target/
+**/node_modules/
 
 vcpkg_installed/
 
@@ -31,10 +32,13 @@ latest.json
 # 天勤标准合约目录（由 node 下载/本地维护）
 symbol.json
 
-# K 线 SQLite 缓存
+# 行情/K 线 SQLite 缓存
 kline_cache.sqlite3
 kline_cache.sqlite3-wal
 kline_cache.sqlite3-shm
+market_cache.sqlite3
+market_cache.sqlite3-wal
+market_cache.sqlite3-shm
 
 # 本机 Tq+CTP 启动配置和运行日志
 config/live.local.env
@@ -50,16 +54,16 @@ actual-ui-*.png
 __pycache__/
 *.pyc
 
-# Web frontend
-web/node_modules/
-web/dist/
-web/.vite/
-web/coverage/
-web/test-results/
-web/playwright-report/
+# TQSDK Board workspace
+board/apps/web/dist/
+board/apps/web/.vite/
+board/apps/web/coverage/
+board/apps/web/test-results/
+board/apps/web/playwright-report/
+board/apps/desktop/src-tauri/gen/
 
 # WASM plugin build output
-wasm/**/target/
+board/extensions/**/target/
 
 # release package output
 dist/
@@ -82,13 +86,8 @@ config/pki/
 config/shared/*.real.toml
 
 # desktop sidecars/libs are produced by scripts/package_desktop.sh
-apps/desktop/src-tauri/resources/bin/*
-!apps/desktop/src-tauri/resources/bin/.gitkeep
-apps/desktop/target/
-apps/desktop/src-tauri/target/
-
-# desktop generated/downloaded files
-apps/desktop/node_modules/
-apps/desktop/src-tauri/gen/
-apps/desktop/target/
+board/apps/desktop/src-tauri/resources/bin/*
+!board/apps/desktop/src-tauri/resources/bin/.gitkeep
+board/apps/desktop/target/
+board/apps/desktop/src-tauri/target/
 logs/

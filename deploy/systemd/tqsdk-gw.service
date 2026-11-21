@@ -1,6 +1,6 @@
 [Unit]
 Description=TQSDK gateway (CTP/Sim market and trading upstream)
-Documentation=file:/opt/tqsdk/docs/OPERATIONS.md
+Documentation=file:/opt/tqsdk-cpp/share/doc/tqsdk/OPERATIONS.md
 After=network-online.target
 Wants=network-online.target
 
@@ -10,7 +10,8 @@ User=tqsdk
 Group=tqsdk
 WorkingDirectory=/var/lib/tqsdk
 EnvironmentFile=-/etc/tqsdk/tqsdk.env
-ExecStart=/opt/tqsdk/bin/tqsdk-gw -c /etc/tqsdk/gw.toml
+Environment=LD_LIBRARY_PATH=/opt/tqsdk-cpp/lib
+ExecStart=/opt/tqsdk-cpp/bin/tqsdk-gw -c /etc/tqsdk/gw.toml
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=20

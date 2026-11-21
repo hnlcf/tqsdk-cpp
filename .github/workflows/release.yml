@@ -45,7 +45,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
+          cache-dependency-path: board/pnpm-lock.yaml
 
       - name: Checkout and bootstrap vcpkg
         run: |
@@ -78,10 +78,10 @@ jobs:
           cmake --build build-package -j $(nproc) \
             --target tqsdk-gw tqsdk-node tqsdk_backtest tqsdk_core
 
-      - name: Build Web terminal
+      - name: Build TQSDK Board
         run: |
-          pnpm --dir web install --frozen-lockfile
-          VITE_API_BASE=/api pnpm --dir web build
+          pnpm --dir board install --frozen-lockfile
+          VITE_API_BASE=/api pnpm --dir board build
 
       - name: Python tests
         env:
@@ -117,5 +117,7 @@ jobs:
             dist/tqsdk*.deb
             dist/tqsdk-*.rpm
             dist/tqsdk-*.tar.gz
+            dist/tqsdk-board*.deb
+            dist/tqsdk-board*.rpm
             dist/*.whl
             dist/SHA256SUMS

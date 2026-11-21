@@ -9,7 +9,8 @@
 set -Eeuo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-WEB_DIR="$ROOT/web"
+BOARD_DIR="$ROOT/board"
+WEB_DIR="$BOARD_DIR/apps/web"
 WEB_PORT=${TQSDK_WEB_PORT:-5173}
 HTTP_PORT=${TQSDK_HTTP_PORT:-18081}
 LOG=${TQSDK_WEB_LOG:-$ROOT/run/live/logs/web.log}
@@ -27,9 +28,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-if [[ ! -d "$WEB_DIR/node_modules" ]]; then
-    echo "installing web dependencies with pnpm ..."
-    (cd "$WEB_DIR" && pnpm install)
+if [[ ! -d "$BOARD_DIR/node_modules" ]]; then
+    echo "installing board dependencies with pnpm ..."
+    (cd "$BOARD_DIR" && pnpm install)
 fi
 
 echo "starting gw/node (web mode) ..."
@@ -51,6 +52,6 @@ done
 echo "TQSDK Board: http://127.0.0.1:$WEB_PORT"
 echo "node:       http://127.0.0.1:$HTTP_PORT"
 echo "backend log: $LOG"
-cd "$WEB_DIR"
+cd "$BOARD_DIR"
 VITE_PROXY_TARGET="http://127.0.0.1:$HTTP_PORT" \
-    pnpm dev --host 127.0.0.1 --port "$WEB_PORT" --strictPort
+    pnpm --dir "$WEB_DIR" dev --host 127.0.0.1 --port "$WEB_PORT" --strictPort

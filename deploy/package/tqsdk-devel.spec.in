@@ -21,6 +21,6 @@ cp -a %{_stage}/. %{buildroot}/
 
 %files
 %defattr(-,root,root,-)
-/usr/include/tqsdk
+/opt/tqsdk-cpp/include/tqsdk
 @CTP_HEADERS@
-/usr/lib/cmake/tqsdk
+/opt/tqsdk-cpp/lib/cmake/tqsdk

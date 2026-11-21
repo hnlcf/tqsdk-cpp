@@ -12,7 +12,7 @@ fi
 if (($# > 0)); then
     PLUGINS=("$@")
 else
-    PLUGINS=("$ROOT"/wasm/plugins/*)
+    PLUGINS=("$ROOT"/board/extensions/plugins/*)
 fi
 
 rustup target add wasm32-unknown-unknown >/dev/null
@@ -20,7 +20,7 @@ rustup target add wasm32-unknown-unknown >/dev/null
 for PLUGIN in "${PLUGINS[@]}"; do
     [[ -f "$PLUGIN/Cargo.toml" ]] || continue
     NAME=$(basename "$PLUGIN")
-    TARGET="$ROOT/web/public/plugins/$NAME"
+    TARGET="$ROOT/board/apps/web/public/plugins/$NAME"
     cargo build --manifest-path "$PLUGIN/Cargo.toml" --target wasm32-unknown-unknown --release
 
     CRATE=$(python3 -c '
@@ -36,4 +36,4 @@ print(manifest["package"]["name"].replace("-", "_"))
     echo "built $TARGET"
 done
 
-(cd "$ROOT/web" && node scripts/generate-indicator-registry.mjs)
+node "$ROOT/board/scripts/generate-indicator-registry.mjs"

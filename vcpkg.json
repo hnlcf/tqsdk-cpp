@@ -10,14 +10,6 @@
     "openssl",
     "spdlog",
     "sqlitecpp",
-    "tomlplusplus",
-    {
-      "name": "qtbase",
-      "features": [
-        "wayland"
-      ]
-    },
-    "qtwayland",
-    "qtwebsockets"
+    "tomlplusplus"
   ]
 }

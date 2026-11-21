@@ -230,18 +230,18 @@ apps/gw_main.cpp       启动真实网关 + IPC server
 apps/node_main.cpp     Remote 网关 + TqApi + serve + catalog/cache
 ```
 
-## 11. Web 前端 `web/`
+## 11. TQSDK Board `board/apps/web/`
 
 ```text
-web/src/node/api/client.ts           REST/WS、重连、订阅
-web/src/chart/                  K线、分时、指标
-web/src/components/             自选/下单/盘口/分笔/交易表/顶栏
-web/src/pages/                  期货列表、期权链
-web/src/indicators/             WASM manifest/ABI + KDJ/CCI/OBV/VWAP
-web/src/lib/                    localStorage、格式化
+board/apps/web/src/api/client.ts            REST/WS、重连、订阅
+board/apps/web/src/chart/                  K线、分时、指标
+board/apps/web/src/components/             自选/下单/盘口/分笔/交易表/顶栏
+board/apps/web/src/pages/                  期货列表、期权链
+board/apps/web/src/indicators/             WASM manifest/ABI + KDJ/CCI/OBV/VWAP
+board/apps/web/src/lib/                    localStorage、格式化
 ```
 
-详见 [WEB_FRONTEND.md](WEB_FRONTEND.md)。Qt UI 代码已删除。
+详见 [board/docs/FRONTEND.md](../board/docs/FRONTEND.md)。Qt UI 代码已删除。
 
 ## 12. 依赖规则速查
 
@@ -254,7 +254,7 @@ web/src/lib/                    localStorage、格式化
 | ipc | base/protocol | UI |
 | node | base/adapters/ipc/data | gateway host/UI |
 | serve | node/data | UI |
-| web | 仅 REST/WS | C++ 组件库 |
+| board | 仅 REST/WS | C++ 组件库 |
 
 ## 13. 测试对应
 
@@ -265,11 +265,11 @@ tests/ipc/           帧/会话/重连/replay/幂等/订阅账本
 tests/gateway/       TQ 协议、CTP 映射、故障注入
 tests/serve/         router/REST/WS/filter/snapshot/readiness
 tests/e2e/           Sim/Mock 全链路
-web/src/**/*.test.ts  指标/session 单测
+board/apps/web/src/**/*.test.ts  指标/session 单测
 ```
 
 
-## 13. 账户上下文与交易服务
+## 14. 账户上下文与交易服务
 
 - `AccountContext` 绑定账户 id、`TqApi`、`DataManager` 和账户级快照；
   `MultiAccountManager` 以 context 为生命周期单元；

@@ -15,7 +15,7 @@ Requires(pre):  shadow-utils
 %description
 TQSDK C++ data/trading gateway, node API and SolidJS web terminal.
 This package contains the gateway and node binaries, systemd units,
-configuration templates, web assets and docs. Shared libraries are in
+configuration templates, web assets under /opt/tqsdk-board and docs under /opt/tqsdk-cpp/share/doc. Shared libraries are in
 tqsdk-libs; C++ headers/CMake exports are in tqsdk-devel.
 
 %pre
@@ -49,16 +49,19 @@ if [ -f /etc/tqsdk/tqsdk.env.example ] && [ ! -e /etc/tqsdk/tqsdk.env ]; then
 fi
 systemctl daemon-reload >/dev/null 2>&1 || true
 echo "tqsdk: edit /etc/tqsdk/gw.toml and node.toml, set TQSDK_SERVE_TOKEN in tqsdk.env, then systemctl enable --now tqsdk.target"
+echo "tqsdk: binaries=/opt/tqsdk-cpp/bin web=/opt/tqsdk-board/web"
 
 %files
 %defattr(-,root,root,-)
-/usr/bin/tqsdk-gw
-/usr/bin/tqsdk-node
+/opt/tqsdk-cpp/bin/tqsdk-gw
+/opt/tqsdk-cpp/bin/tqsdk-node
+/opt/tqsdk-cpp/share/doc
+/opt/tqsdk-cpp/share/examples
+/opt/tqsdk-cpp/share/tqsdk
+/opt/tqsdk-board
 /usr/lib/systemd/system/tqsdk-gw.service
 /usr/lib/systemd/system/tqsdk-node.service
 /usr/lib/systemd/system/tqsdk.target
-/usr/share/tqsdk
-/usr/share/doc/tqsdk
 %attr(0640,root,tqsdk) /etc/tqsdk/*.example
 %dir %attr(0750,root,tqsdk) /etc/tqsdk/shared
 %attr(0640,root,tqsdk) /etc/tqsdk/shared/*.toml

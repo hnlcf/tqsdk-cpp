@@ -8,7 +8,8 @@
 set -Eeuo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-WEB_DIR="$ROOT/web"
+BOARD_DIR="$ROOT/board"
+WEB_DIR="$BOARD_DIR/apps/web"
 NODE_URL=${TQSDK_NODE_URL:-http://127.0.0.1:18081}
 WEB_PORT=${TQSDK_WEB_ACCEPT_PORT:-5176}
 OUT=${TQSDK_UI_OUT:-$ROOT/artifacts/web_ui_live_$(date +%Y%m%d_%H%M%S)}
@@ -34,9 +35,9 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-cd "$WEB_DIR"
+cd "$BOARD_DIR"
 setsid env VITE_PROXY_TARGET="$NODE_URL" \
-    pnpm dev --host 127.0.0.1 --port "$WEB_PORT" --strictPort >"$LOG" 2>&1 &
+    pnpm --dir "$WEB_DIR" dev --host 127.0.0.1 --port "$WEB_PORT" --strictPort >"$LOG" 2>&1 &
 VITE_PID=$!
 
 for _ in $(seq 1 60); do
@@ -54,7 +55,7 @@ if ! curl -fsS -m 2 "http://127.0.0.1:$WEB_PORT" >/dev/null 2>&1; then
     exit 3
 fi
 
-cd "$WEB_DIR"
+cd "$BOARD_DIR"
 TQSDK_WEB_URL="http://127.0.0.1:$WEB_PORT" \
 TQSDK_UI_OUT="$OUT" \
     node scripts/live-ui-check.mjs

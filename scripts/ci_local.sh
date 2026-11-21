@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local CI entrypoint: compile, C++ tests, web checks, optionally sanitizers.
+# Local CI entrypoint: compile, C++ tests, board checks, optionally sanitizers.
 #
 #   ./scripts/ci_local.sh
 #   ./scripts/ci_local.sh --asan
@@ -43,9 +43,9 @@ cmake --build "$BUILD_DIR" --target tqsdk_tests tqsdk-gw tqsdk-node tqsdk_backte
 echo "== C++ tests =="
 ctest --test-dir "$BUILD_DIR" --output-on-failure -j $(nproc)
 
-echo "== web =="
+echo "== board =="
 (
-    cd "$ROOT/web"
+    cd "$ROOT/board"
     pnpm typecheck
     pnpm test
     pnpm build
@@ -67,7 +67,7 @@ if (( RUN_UBSAN )); then
 fi
 if (( RUN_E2E )); then
     echo "== Playwright E2E =="
-    (cd "$ROOT/web" && pnpm e2e)
+    (cd "$ROOT/board" && pnpm e2e)
 fi
 
 echo "ci_local: PASS"

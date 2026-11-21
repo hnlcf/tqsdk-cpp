@@ -9,7 +9,10 @@
 - Tq 行情 / CTP 真实交易 / Sim 交易；
 - `tqsdk-gw` + `tqsdk-node` 两进程、IPC seq/replay；
 - REST/WS 数据面、多账户路由、账户级 task/risk；
-- TQSDK Board Web（SolidJS/pnpm/Lightweight Charts）；
+- TQSDK Board（`board/` 单工作区：SolidJS Web + Tauri 桌面壳 + WASM 扩展）；
+- Board 可通过顶栏「节点」/环境变量/`connection.json` 连接远端 node；
+- Roboto + SimSun 子集、HiDPI、终端锁视口与右栏独立滚动；
+- 服务端与 Board 采用 `/opt/tqsdk-cpp`、`/opt/tqsdk-board` 双目录安装；
 - WASM 指标、K 线缓存、合约目录、节假日、连续合约；
 - C++ BacktestEngine、Python `tqsdk_py`、实盘策略适配器；
 - 高级报单、TargetPosTask/InsertOrderTask、RiskManager；
@@ -24,10 +27,8 @@
 2. **CTP 连续交易日验证**：`scripts/ctp_week_supervised.sh` 新启动 7 天 soak
    （`artifacts/ctp_week_045/`），完成跨结算日 session、每日对账和
    平今/平昨矩阵前不宣称通过；旧 `ctp_week_043` 只运行约 2.5 天，仅保留作诊断。
-3. **前端 E2E/视觉回归**：补齐账户切换、断线重连和视觉基线；现有 E2E 覆盖
-   搜索/K 线/下单板等基础路径。
-4. **Windows CTP**：编译、SDK 打包和 SimNow 验证。
-5. **性能/协议**：WS binary/MessagePack 已有 opt-in 实现；WS 队列字节上限、
+3. **Windows CTP**：编译、SDK 打包和 SimNow 验证。
+4. **性能/协议**：WS binary/MessagePack 已有 opt-in 实现；WS 队列字节上限、
    慢消费者断开策略和 `/metrics.ws` 已完成；虚拟列表和 IPC 共享内存仍按
    profile 结果决定是否推进。
 
@@ -39,7 +40,8 @@
 - 多账户 TqApi/回测、Tick/DataSeries/期权分析；
 - WASM 指标插件和 Worker 沙箱；
 - 生产化入口：token 认证、日志脱敏、JSONL 审计、systemd、TLS 反向代理模板；
-- GitHub Actions cpp/web/python 三个 job 与本地 sanitizer 回归。
+- Board 回归：Vitest 45、Playwright 13（含账户切换、断线、视觉基线、HiDPI/字体、窄窗口工具栏）；
+- GitHub Actions cpp/board/python 三个 job 与本地 sanitizer 回归。
 
 ## 4. 验收定义
 

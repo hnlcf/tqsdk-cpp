@@ -107,8 +107,10 @@ def build_deb(control_tar: Path, data_tar: Path, target: Path) -> None:
 def main() -> int:
     args = parse_args()
     stage = args.stage.resolve()
-    if not args.allow_no_node and not (stage / "usr" / "bin" / "tqsdk-node").is_file():
-        raise SystemExit(f"staging tree is missing usr/bin/tqsdk-node: {stage}")
+    node = stage / "opt" / "tqsdk-cpp" / "bin" / "tqsdk-node"
+    legacy_node = stage / "usr" / "bin" / "tqsdk-node"
+    if not args.allow_no_node and not node.is_file() and not legacy_node.is_file():
+        raise SystemExit(f"staging tree is missing opt/tqsdk-cpp/bin/tqsdk-node: {stage}")
 
     with tempfile.TemporaryDirectory(prefix="tqsdk-deb-build-") as tmp:
         tmpdir = Path(tmp)

@@ -7,15 +7,15 @@
 
 ```bash
 sudo useradd --system --home /var/lib/tqsdk --shell /usr/sbin/nologin tqsdk
-sudo install -d -o tqsdk -g tqsdk -m 0750 /opt/tqsdk /etc/tqsdk /var/lib/tqsdk /var/log/tqsdk
-sudo install -d -o tqsdk -g tqsdk -m 0750 /opt/tqsdk/bin /opt/tqsdk/docs
+sudo install -d -o tqsdk -g tqsdk -m 0750 /opt/tqsdk-cpp /etc/tqsdk /var/lib/tqsdk /var/log/tqsdk
+sudo install -d -o tqsdk -g tqsdk -m 0750 /opt/tqsdk-cpp/bin /opt/tqsdk-cpp/share/doc/tqsdk
 ```
 
 安装二进制、配置和文档：
 
 ```text
-/opt/tqsdk/bin/tqsdk-gw
-/opt/tqsdk/bin/tqsdk-node
+/opt/tqsdk-cpp/bin/tqsdk-gw
+/opt/tqsdk-cpp/bin/tqsdk-node
 /etc/tqsdk/gw.toml
 /etc/tqsdk/node.toml
 /etc/tqsdk/tqsdk.env       # 0600
@@ -39,6 +39,12 @@ enabled = true
 token_env = "TQSDK_SERVE_TOKEN"
 allow_query_token = true
 exempt_healthz = true
+allowed_origins = [
+  "https://board.example.com",
+  "http://127.0.0.1:5173",
+  "tauri://localhost",
+  "http://tauri.localhost",
+]
 ```
 
 `/etc/tqsdk/tqsdk.env`（mode 0600）：
@@ -87,12 +93,26 @@ VITE_API_TOKEN=<token> pnpm build
 前端会为 REST 添加 `Authorization: Bearer`，并在 WS URL 加 `token`。这只适合
 受控部署；公开站点应使用登录/OIDC 会话，不应把长期 token 编译进静态资源。
 
+### 2.4 Board 跨机连接
+
+gw/node 可以在一台机器，Board 在另一台。Board 只需要 node 的 REST/WS：
+
+- node `[serve].bind` 改为反向代理可访问的地址（推荐仍只让代理访问）；
+- 启用 `[serve.auth]`，并把 Board 的准确 origin 加入 `allowed_origins`；
+- 桌面端可用 `TQSDK_NODE_URL` + `TQSDK_NODE_TOKEN`，或在 UI 顶栏「节点」配置；
+- 浏览器生产部署推荐同源 `/api` 反代，不要直接把带 token 的 node 暴露公网；
+- WebSocket `/stream` 必须保留 Upgrade/Connection 头，query token 需要
+  `allow_query_token = true`。
+
+Board 桌面端 REST 走 Rust bridge，WebSocket 直连 node；详见
+[../board/docs/DATA_FLOW.md](../board/docs/DATA_FLOW.md)。
+
 ## 3. TLS
 
 ### 3.1 设计
 
 TLS 在反向代理层终止，node 只监听 `127.0.0.1:18081`。DEB/RPM 会把 Web 静态资源
-安装到 `/usr/share/tqsdk/web`；反向代理同时负责静态站点和 `/api`。这样：
+安装到 `/opt/tqsdk-board/web`；反向代理同时负责静态站点和 `/api`。这样：
 
 - HTTP 与 WebSocket 共用普通上游连接；
 - 证书/ACME 与 C++ 进程解耦；
@@ -160,7 +180,7 @@ sudo systemctl enable --now tqsdk.target
 - `LimitNOFILE=65536`；
 - `ExecStart` 固定配置路径。
 
-`systemd-analyze verify` 在未安装 `/opt/tqsdk/bin/*` 时会报可执行文件不存在；
+`systemd-analyze verify` 在未安装 `/opt/tqsdk-cpp/bin/*` 时会报可执行文件不存在；
 这属于部署前预期提示，不是单元语法错误。安装二进制后可复验：
 
 ```bash

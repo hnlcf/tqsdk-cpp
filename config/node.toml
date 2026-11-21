@@ -39,8 +39,23 @@ heartbeat_timeout_ms = 15000
 
 [serve]
 bind = "127.0.0.1"
-port = 8080
+port = 18081
 symbols = []
+
+# 跨机/远端访问时启用鉴权。token 本身不要写进 TOML。
+# [serve.auth]
+# enabled = true
+# token_env = "TQSDK_SERVE_TOKEN"
+# allow_query_token = true
+# exempt_healthz = true
+# # 显式列出 Board 的 origin；不要使用通配符。
+# allowed_origins = [
+#     "http://127.0.0.1:5173",
+#     "http://192.168.1.10:5173",
+#     "https://board.example.com",
+#     "tauri://localhost",
+#     "http://tauri.localhost",
+# ]
 
 [serve.ws]
 path = "/stream"
