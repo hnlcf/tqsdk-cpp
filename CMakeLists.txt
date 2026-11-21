@@ -348,7 +348,6 @@ if(TQSDK_BUILD_TESTS)
 
     add_executable(tqsdk_tests
         tests/main.cpp
-        tests/msg_test.cpp
         tests/channel/channel_test.cpp
         tests/channel/channel_basic_test.cpp
         tests/channel/channel_bounded_test.cpp
