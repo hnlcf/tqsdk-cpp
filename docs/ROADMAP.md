@@ -16,7 +16,7 @@
 - WASM 指标、K 线缓存、合约目录、节假日、连续合约；
 - C++ BacktestEngine、Python `tqsdk_py`、实盘策略适配器；
 - 高级报单、TargetPosTask/InsertOrderTask、RiskManager；
-- 认证/审计/systemd/TLS 部署模板、DEB/RPM/TGZ/容器；
+- 认证/审计/systemd/TLS 部署模板、DEB/RPM/TGZ/容器、桌面 DEB/RPM/AppImage；
 - TQ OTG 全部 aid 的结构化消息与 TqTdGateway；
 - error handling 已统一到 `std::expected` / noexcept 边界。
 

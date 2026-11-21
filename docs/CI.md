@@ -60,7 +60,7 @@ artifacts/ubsan/ubsan.log
 - Python：21/21；
 - Board：typecheck/build 通过；Playwright E2E 13 项（含实时行情模拟、HiDPI、窄窗口与操作回归）；Vitest 45 项；
 - Rust：`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`；
-- Desktop：`./scripts/check_desktop.sh`（扩展 host/Tauri 单测、clippy、Board typecheck、字体）；有 WebKitGTK 的 runner 再执行 `package_desktop.sh`；
+- Desktop：`./scripts/check_desktop.sh`（扩展 host/Tauri 单测、clippy、Board typecheck、字体）；有 WebKitGTK 的 runner 可执行 `package_desktop.sh` 生成 DEB/RPM/AppImage；
 - 本地 Clang 与 GCC 构建均通过；
 - `check_secrets.py`：PASS。
 

@@ -126,7 +126,11 @@ board/apps/desktop/src-tauri/
 `resources/bin/` 不提交二进制和 `.so`。发布前：
 
 ```bash
+# 默认 DEB/RPM
 ./scripts/package_desktop.sh --build-dir build-ui
+
+# 追加 AppImage
+./scripts/package_desktop.sh --build-dir build-ui --formats deb,rpm,appimage
 ```
 
 脚本会：
@@ -134,15 +138,49 @@ board/apps/desktop/src-tauri/
 1. 复制 sidecar、TQSDK shared libs 和 CTP runtime；
 2. 执行 `tauri build --no-bundle`；
 3. 组装 `/opt/tqsdk-board` staging；
-4. 生成 DEB/RPM。
+4. 生成 DEB/RPM；
+5. 请求 `appimage` 时组装 `usr/AppDir` 并调用 appimagetool。
+
+AppImage 工具按 `TQSDK_APPIMAGETOOL`、仓库根目录/`tools/` 下的
+`appimagetool-<arch>.AppImage`、`PATH` 顺序查找；使用
+`--appimage-extract-and-run`，构建机不需要 FUSE。
 
 产物：
 
 ```text
 dist/stage/tqsdk-board-desktop-<version>/
+dist/stage/tqsdk-board-appimage-<version>/
 dist/tqsdk-board_<version>_amd64.deb
 dist/tqsdk-board-<version>-1.x86_64.rpm
+dist/tqsdk-board-<version>-x86_64.AppImage
 ```
+
+AppImage 内部布局：
+
+```text
+tqsdk-board.desktop
+tqsdk-board.png
+AppRun
+usr/bin/tqsdk-board
+usr/lib/tqsdk-board/resources/{config,bin,extensions}
+```
+
+AppDir 的 `usr/bin/../lib/tqsdk-board` 正好满足 Tauri 的
+`resource_dir = exe_dir/../lib/<productName>`，因此 AppImage 不需要安装即可
+找到 sidecar、配置和扩展。
+
+运行：
+
+```bash
+chmod +x dist/tqsdk-board-0.4.2-x86_64.AppImage
+./dist/tqsdk-board-0.4.2-x86_64.AppImage
+
+# 无 FUSE 的容器/CI
+./dist/tqsdk-board-0.4.2-x86_64.AppImage --appimage-extract-and-run
+```
+
+AppImage 不内置 GTK/WebKitGTK；目标机仍需安装 WebKitGTK 4.1/GTK3 运行库，
+与 DEB/RPM 的运行时依赖一致。
 
 安装布局：
 

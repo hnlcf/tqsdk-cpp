@@ -18,8 +18,11 @@ pnpm --dir board desktop:check
 ## 打包
 
 ```bash
-# 先构建 C++ sidecar
+# 先构建 C++ sidecar；默认 deb/rpm
 ./scripts/package_desktop.sh --build-dir build-ui
+
+# 额外生成 AppImage
+./scripts/package_desktop.sh --build-dir build-ui --formats deb,rpm,appimage
 ```
 
 输出：
@@ -27,7 +30,11 @@ pnpm --dir board desktop:check
 ```text
 dist/tqsdk-board_<version>_amd64.deb
 dist/tqsdk-board-<version>-1.x86_64.rpm
+dist/tqsdk-board-<version>-x86_64.AppImage
 ```
+
+AppImage 需要 `appimagetool`；脚本会查找 `TQSDK_APPIMAGETOOL`、
+仓库根目录/`tools/` 下的 `appimagetool-<arch>.AppImage` 或 `PATH`。
 
 安装布局：
 

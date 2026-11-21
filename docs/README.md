@@ -38,7 +38,7 @@
 | [OPERATIONS.md](OPERATIONS.md) | 依赖、构建、启动、健康检查、诊断 |
 | [CONFIG.md](CONFIG.md) | 配置模型、IPC 组、serve/cache、auth/CORS、include |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | TLS、token 认证、systemd、日志脱敏和审计 |
-| [PACKAGING.md](PACKAGING.md) | `/opt/tqsdk-cpp`、`/opt/tqsdk-board`、DEB/RPM/TGZ |
+| [PACKAGING.md](PACKAGING.md) | `/opt/tqsdk-cpp`、`/opt/tqsdk-board`、DEB/RPM/TGZ/AppImage |
 | [CONTAINERS.md](CONTAINERS.md) | Docker/Podman 镜像 |
 | [CI.md](CI.md) | CI、sanitizer、短 soak 和回归门禁 |
 | [SOAK_PERF.md](SOAK_PERF.md) | 长稳工具、通过标准、CTP session soak |

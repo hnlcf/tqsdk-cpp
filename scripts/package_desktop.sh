@@ -7,9 +7,21 @@
 #   /usr/bin/tqsdk-board -> /opt/tqsdk-board/bin/tqsdk-board
 #   /usr/share/applications/tqsdk-board.desktop
 #
+# Optional AppImage layout (usr/AppDir):
+#   tqsdk-board.desktop, tqsdk-board.png, AppRun
+#   usr/bin/tqsdk-board
+#   usr/lib/tqsdk-board/resources/{config,bin,extensions}
+#
 # The path /opt/tqsdk-board/lib/<productName> is required by Tauri's Linux
-# resource_dir resolver; the symlink makes desktop launchers work without
-# copying the binary to /usr/bin.
+# resource_dir resolver; the same relative layout is used under AppDir/usr so
+# the AppImage resolves resources without installation. The symlink makes
+# desktop launchers work without copying the binary to /usr/bin.
+#
+# AppImage requires appimagetool. It is resolved from TQSDK_APPIMAGETOOL,
+# $ROOT/appimagetool-<arch>.AppImage, $ROOT/tools/..., or PATH.
+#
+# Formats: deb,rpm,appimage (default deb,rpm). AppImage output is
+# tqsdk-board-<version>-<arch>.AppImage.
 set -Eeuo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -31,7 +43,7 @@ while [[ $# -gt 0 ]]; do
     --formats) FORMATS=$2; shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
     -h|--help)
-        sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
         exit 0
         ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -80,9 +92,9 @@ fi
 
 ARCH=$(uname -m)
 case "$ARCH" in
-    x86_64|amd64) DEB_ARCH=amd64; RPM_ARCH=x86_64 ;;
-    aarch64|arm64) DEB_ARCH=arm64; RPM_ARCH=aarch64 ;;
-    *) DEB_ARCH=$ARCH; RPM_ARCH=$ARCH ;;
+    x86_64|amd64) DEB_ARCH=amd64; RPM_ARCH=x86_64; APPIMAGE_ARCH=x86_64 ;;
+    aarch64|arm64) DEB_ARCH=arm64; RPM_ARCH=aarch64; APPIMAGE_ARCH=aarch64 ;;
+    *) DEB_ARCH=$ARCH; RPM_ARCH=$ARCH; APPIMAGE_ARCH=$ARCH ;;
 esac
 OUT=$(cd "$OUT" && pwd)
 STAGE="$OUT/stage/tqsdk-board-desktop-$VERSION"
@@ -114,6 +126,91 @@ DESKTOP
 
 echo "desktop staging: $STAGE"
 
+resolve_appimagetool() {
+    local explicit=${TQSDK_APPIMAGETOOL:-}
+    if [[ -n "$explicit" ]]; then
+        if [[ -x "$explicit" ]]; then
+            printf '%s\n' "$explicit"
+            return 0
+        fi
+        echo "TQSDK_APPIMAGETOOL is not executable: $explicit" >&2
+        return 1
+    fi
+
+    local candidates=(
+        "$ROOT/appimagetool-${APPIMAGE_ARCH}.AppImage"
+        "$ROOT/tools/appimagetool-${APPIMAGE_ARCH}.AppImage"
+    )
+    if command -v appimagetool >/dev/null 2>&1; then
+        candidates+=("$(command -v appimagetool)")
+    fi
+    local candidate
+    for candidate in "${candidates[@]}"; do
+        if [[ -x "$candidate" ]]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+build_appimage() {
+    local appdir tool tool_args=()
+    appdir="$OUT/stage/tqsdk-board-appimage-$VERSION"
+    tool=$(resolve_appimagetool) || {
+        echo "appimagetool not found: set TQSDK_APPIMAGETOOL or place appimagetool-${APPIMAGE_ARCH}.AppImage in $ROOT" >&2
+        return 2
+    }
+
+    rm -rf "$appdir"
+    mkdir -p \
+        "$appdir/usr/bin" \
+        "$appdir/usr/lib/tqsdk-board" \
+        "$appdir/usr/share/icons/hicolor/128x128/apps"
+    install -m 0755 "$BINARY" "$appdir/usr/bin/tqsdk-board"
+    cp -a "$RESOURCE_DIR/." "$appdir/usr/lib/tqsdk-board/resources/"
+    install -m 0644 "$APP_DIR/src-tauri/icons/128x128.png" \
+        "$appdir/tqsdk-board.png"
+    install -m 0644 "$APP_DIR/src-tauri/icons/128x128.png" \
+        "$appdir/usr/share/icons/hicolor/128x128/apps/tqsdk-board.png"
+
+    cat >"$appdir/AppRun" <<'APPRUN'
+#!/bin/sh
+set -eu
+HERE=$(dirname "$(readlink -f "$0")")
+export APPDIR="$HERE"
+exec "$HERE/usr/bin/tqsdk-board" "$@"
+APPRUN
+    chmod 0755 "$appdir/AppRun"
+
+    cat >"$appdir/tqsdk-board.desktop" <<'APPDESKTOP'
+[Desktop Entry]
+Type=Application
+Name=TQSDK Board
+Comment=Futures and options workstation
+Exec=tqsdk-board
+Icon=tqsdk-board
+Terminal=false
+Categories=Office;Finance;
+StartupNotify=true
+X-AppImage-Name=TQSDK Board
+APPDESKTOP
+
+    # Tauri resolves ../lib/tqsdk-board relative to usr/bin, so the AppDir
+    # mirrors the installed /opt/tqsdk-board layout under usr/.
+    if [[ "$tool" == *.AppImage ]]; then
+        tool_args+=(--appimage-extract-and-run)
+    fi
+    (
+        cd "$OUT"
+        ARCH="$APPIMAGE_ARCH" VERSION="$VERSION" \
+            "$tool" "${tool_args[@]}" --no-appstream \
+            --comp "${TQSDK_APPIMAGE_COMP:-gzip}" \
+            "$appdir" "$OUT/tqsdk-board-${VERSION}-${APPIMAGE_ARCH}.AppImage"
+    )
+    echo "built $OUT/tqsdk-board-${VERSION}-${APPIMAGE_ARCH}.AppImage"
+}
+
 IFS=',' read -r -a REQUESTED <<<"$FORMATS"
 for format in "${REQUESTED[@]}"; do
     case "$format" in
@@ -136,6 +233,9 @@ for format in "${REQUESTED[@]}"; do
             echo "skip rpm: rpmbuild not found" >&2
         fi
         ;;
+    appimage)
+        build_appimage
+        ;;
     *)
         echo "unsupported desktop package format: $format" >&2
         exit 2
@@ -145,7 +245,10 @@ done
 
 SUM_FILE="$OUT/tqsdk-board-desktop-$VERSION.SHA256SUMS"
 : >"$SUM_FILE"
-for file in "$OUT/tqsdk-board_${VERSION}"*.deb "$OUT/tqsdk-board-${VERSION}"*.rpm; do
+for file in \
+    "$OUT/tqsdk-board_${VERSION}"*.deb \
+    "$OUT/tqsdk-board-${VERSION}"*.rpm \
+    "$OUT/tqsdk-board-${VERSION}"*.AppImage; do
     [[ -f "$file" ]] || continue
     (cd "$OUT" && sha256sum "$(basename "$file")") >>"$SUM_FILE"
 done

@@ -125,7 +125,8 @@ C++ 运行时和 Board 分开安装：
 ```
 
 服务器包由 `./scripts/package_release.sh` 生成，桌面包由
-`./scripts/package_desktop.sh` 生成。详见 [docs/PACKAGING.md](docs/PACKAGING.md)。
+`./scripts/package_desktop.sh` 生成（DEB/RPM，可选 AppImage）。详见
+[docs/PACKAGING.md](docs/PACKAGING.md)。
 
 ## 已实现能力
 

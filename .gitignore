@@ -68,6 +68,10 @@ board/extensions/**/target/
 # release package output
 dist/
 
+# local AppImage packaging tool (not part of the repo)
+appimagetool*.AppImage
+tools/appimagetool*.AppImage
+
 # ---- Python / uv ----
 .venv/
 .pytest_cache/

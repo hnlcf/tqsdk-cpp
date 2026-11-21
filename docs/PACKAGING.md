@@ -54,7 +54,7 @@
 
 | 包 | 内容 |
 |---|---|
-| `tqsdk-board`（deb/rpm） | Tauri 二进制、sidecar 资源、desktop entry |
+| `tqsdk-board`（deb/rpm/AppImage） | Tauri 二进制、sidecar 资源、desktop entry；AppImage 免安装但有 GTK/WebKitGTK 运行时依赖 |
 
 ```text
 /opt/tqsdk-board/bin/tqsdk-board
@@ -81,10 +81,11 @@ pnpm / Node.js >= 22
 python3 + tar + ar
 rpm-build（生成 RPM）
 WebKitGTK 4.1 + GTK3（生成桌面包）
+appimagetool（生成 AppImage，可选）
 ```
 
 DEB 由 `scripts/package_deb.py` 生成，不要求 `dpkg-deb`。
-RPM 需要 `rpmbuild`。
+RPM 需要 `rpmbuild`；AppImage 需要 appimagetool。
 
 ## 3. 构建服务器包
 
@@ -140,23 +141,64 @@ dist/
 cmake --preset ui-dev
 cmake --build --preset ui-dev --target tqsdk-gw tqsdk-node
 
-# 复制 sidecar + 构建 Tauri + 组装 /opt/tqsdk-board
+# 复制 sidecar + 构建 Tauri + 组装 /opt/tqsdk-board（默认 deb/rpm）
 ./scripts/package_desktop.sh --build-dir build-ui
+
+# 同时生成 AppImage
+./scripts/package_desktop.sh --build-dir build-ui --formats deb,rpm,appimage
 ```
 
 输出：
 
 ```text
 dist/stage/tqsdk-board-desktop-0.4.2/
+dist/stage/tqsdk-board-appimage-0.4.2/       # AppDir
 dist/tqsdk-board_0.4.2_amd64.deb
 dist/tqsdk-board-0.4.2-1.x86_64.rpm
+dist/tqsdk-board-0.4.2-x86_64.AppImage
 dist/tqsdk-board-desktop-0.4.2.SHA256SUMS
 ```
+
+AppImage 需要 appimagetool。脚本依次查找
+`TQSDK_APPIMAGETOOL`、仓库根目录/`tools/` 下的
+`appimagetool-<arch>.AppImage`，最后查 `PATH`。AppImage 工具的
+`--appimage-extract-and-run` 会被自动使用，因此构建机不需要 FUSE。
+
+```bash
+# 例如用户已把官方工具放在仓库根目录
+./scripts/package_desktop.sh \
+  --build-dir build-ui \
+  --formats appimage \
+  --version 0.4.2
+```
+
+AppDir 内部布局：
+
+```text
+tqsdk-board.desktop
+tqsdk-board.png
+AppRun
+usr/bin/tqsdk-board
+usr/lib/tqsdk-board/resources/{config,bin,extensions}
+```
+
+AppImage 运行：
+
+```bash
+chmod +x dist/tqsdk-board-0.4.2-x86_64.AppImage
+./dist/tqsdk-board-0.4.2-x86_64.AppImage
+
+# 无 FUSE 的容器/CI
+./dist/tqsdk-board-0.4.2-x86_64.AppImage --appimage-extract-and-run
+```
+
+AppImage 只打包 Board 二进制、sidecar 和资源，不内置 GTK/WebKitGTK；
+目标机仍需安装与 DEB/RPM 相同的 WebKitGTK 4.1/GTK3 运行库。
 
 跳过 Tauri 编译，只重打已有二进制：
 
 ```bash
-TQSDK_SKIP_TAURI_BUILD=1 ./scripts/package_desktop.sh --build-dir build-ui
+TQSDK_SKIP_TAURI_BUILD=1 ./scripts/package_desktop.sh --build-dir build-ui --formats deb,rpm,appimage
 ```
 
 ## 5. 安装
@@ -227,6 +269,8 @@ readelf -d dist/stage/tqsdk-0.4.1/opt/tqsdk-cpp/bin/tqsdk-node | grep RUNPATH
   路径正确；
 - `tqsdk-board_0.4.2_amd64.deb` 和
   `tqsdk-board-0.4.2-1.x86_64.rpm` 安装到 `/opt/tqsdk-board`；
+- `tqsdk-board-0.4.2-x86_64.AppImage` 的 AppDir 内含
+  `usr/bin/tqsdk-board`、`usr/lib/tqsdk-board/resources`、`AppRun` 和桌面文件；
 - 前端字体和 WASM 插件已进入 `/opt/tqsdk-board/web`。
 
 ## 7. 发布
@@ -257,25 +301,28 @@ gh release create v0.4.1 \
 - 桌面包 RPM 的 `%__brp_check_rpaths` 被关闭：随包 sidecar 来自
   Release build，带有构建目录 RPATH；运行时由 supervisor 设置
   `LD_LIBRARY_PATH`。后续应在 C++ release 构建中统一改为 `$ORIGIN`；
-- `.deb`/`.rpm` 未签名；正式发布应在 CI 中签名；
+- `.deb`/`.rpm`/AppImage 未签名；正式发布应在 CI 中签名或发布校验和；
 - DEB postinst 会创建系统用户，容器/无 systemd 环境需手动启动；
-- 桌面 AppImage 未作为发布目标（需要额外下载 AppRun）。
+- AppImage 需要构建机有 appimagetool；脚本使用
+  `--appimage-extract-and-run`，不要求构建机启用 FUSE。
 
 ## 9. Tag 触发的 GitHub Release Action
 
 `.github/workflows/release.yml` 在推送 `v*` tag 时执行：
 
-1. 安装 CMake/Ninja/clang/uv/pnpm/rpm；
+1. 安装 CMake/Ninja/clang/uv/pnpm/rpm、WebKitGTK/Tauri 依赖和 Rust 工具链；
 2. vcpkg 构建 `tqsdk-gw`、`tqsdk-node`、`tqsdk_backtest`；
 3. `pnpm --dir board install` + `board` 构建；
 4. 跑 Python tests；
 5. 调用 `scripts/package_release.sh` 生成 DEB/RPM/TGZ、image archive、wheel；
-6. 用 `softprops/action-gh-release` 上传到该 tag 的 Release。
+6. 下载 appimagetool，调用 `scripts/package_desktop.sh` 生成桌面 DEB/RPM/AppImage；
+7. 校验服务端和桌面端两个 `SHA256SUMS`；
+8. 用 `softprops/action-gh-release` 上传到该 tag 的 Release。
 
 ```bash
 git tag -a v0.4.1 -m "TQSDK 0.4.1"
 git push origin v0.4.1
 ```
 
-桌面包目前由有 WebKitGTK 的机器执行 `scripts/package_desktop.sh` 生成，
-不在通用 Linux release runner 的默认步骤里。
+桌面包也可由有 WebKitGTK 的机器独立执行 `scripts/package_desktop.sh` 生成，
+不依赖 release 工作流。

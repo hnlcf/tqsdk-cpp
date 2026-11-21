@@ -253,6 +253,15 @@ curl -s http://127.0.0.1:18081/readyz
 /usr/share/applications/tqsdk-board.desktop
 ```
 
+AppImage 不需要安装，直接运行：
+
+```bash
+chmod +x tqsdk-board-<version>-x86_64.AppImage
+./tqsdk-board-<version>-x86_64.AppImage
+```
+
+无 FUSE 的开发机/容器使用 `--appimage-extract-and-run`。
+
 ## 6. 测试与诊断
 
 ```bash
