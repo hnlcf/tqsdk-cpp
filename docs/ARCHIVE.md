@@ -193,6 +193,9 @@ token = ""
   `--limit` 只是提示，归档实际按 2000 根窗口入库。
 - 每日增量只拉最近窗口（`backfill --all --refresh --max-pages 1`）；首次完整
   回填使用 `archive_backfill_all.sh`。
+- 首次全市场回填会长时间独占 DuckDB，进而阻止 tick 采集。建议在周末/长假
+  运行；交易日前停止回填并启动 `serve --collect-ticks`，下个休市窗口再续跑。
+  两者不能同时运行。
 - tick 采集和 K 线更新不能同时由不同进程打开 DuckDB；使用
   `serve --collect-ticks` 或按 systemd 单元的顺序先停 tick 服务再跑日更。
 
