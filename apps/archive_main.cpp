@@ -40,6 +40,7 @@ struct Options {
     bool                     all            = false;
     bool                     refresh        = false;
     bool                     serve_collect  = false;
+    bool                     priority       = false;
     int                      max_pages      = 0;
     int                      max_symbols    = 0;
     int                      retries        = 3;
@@ -442,6 +443,10 @@ int command_backfill(const Options& options) {
         }
         std::size_t count = 0;
         for (const auto& contract : *universe) {
+            if (options.priority && contract.kind != "FUTURE_CONT" &&
+                contract.kind != "FUTURE_INDEX") {
+                continue;
+            }
             if (options.max_symbols > 0 && count >= static_cast<std::size_t>(options.max_symbols)) {
                 break;
             }
@@ -554,6 +559,10 @@ int command_derive(const Options& options) {
             return 1;
         }
         for (const auto& contract : *universe) {
+            if (options.priority && contract.kind != "FUTURE_CONT" &&
+                contract.kind != "FUTURE_INDEX") {
+                continue;
+            }
             if (options.max_symbols > 0 &&
                 symbols.size() >= static_cast<std::size_t>(options.max_symbols)) {
                 break;
@@ -1050,6 +1059,8 @@ int main(int argc, char** argv) {
     backfill_cmd->add_option("--period", options.period, "Native period, e.g. 1d");
     backfill_cmd->add_flag(
         "--all", options.all, "Backfill all active contracts and native periods");
+    backfill_cmd->add_flag(
+        "--priority", options.priority, "Only FUTURE_CONT/FUTURE_INDEX when --all");
     backfill_cmd->add_flag("--refresh", options.refresh, "Start from now instead of resuming");
     backfill_cmd->add_option(
         "--max-pages", options.max_pages, "Maximum pages per series (0=unlimited)");
@@ -1064,6 +1075,8 @@ int main(int argc, char** argv) {
         ->default_val(1);
     derive_cmd->add_option("--symbol", options.symbol, "Instrument id");
     derive_cmd->add_flag("--all", options.all, "Derive all active contracts");
+    derive_cmd->add_flag(
+        "--priority", options.priority, "Only FUTURE_CONT/FUTURE_INDEX when --all");
     derive_cmd->add_option("--max-symbols", options.max_symbols, "Limit symbols in --all mode");
     ticks_cmd->add_option("--symbol", options.collect_symbols, "Instrument id (repeatable)");
     ticks_cmd->add_flag("--all", options.all, "Collect all archive universe symbols");

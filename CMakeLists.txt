@@ -541,6 +541,7 @@ if(TQSDK_BUILD_APPS)
             RUNTIME DESTINATION bin)
     install(PROGRAMS
             scripts/archive_backfill_all.sh
+            scripts/archive_priority_backfill.sh
             scripts/archive_daily.sh
             scripts/archive_ticks_service.sh
             DESTINATION share/tqsdk/scripts)

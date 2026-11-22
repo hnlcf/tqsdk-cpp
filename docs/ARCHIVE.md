@@ -151,6 +151,10 @@ token = ""
   --symbol KQ.m@SHFE.rb --period 1d
 ./build/tqsdk-archive -c config/archive.toml backfill --all --workers 6
 
+# 只优先回填主连 + 指数（FUTURE_CONT / FUTURE_INDEX），复用已有 DB
+./build/tqsdk-archive -c config/archive.toml backfill --all --priority
+./build/tqsdk-archive -c config/archive.toml derive --all --priority
+
 # 由本地数据生成 1M/10m/3M/12M
 ./build/tqsdk-archive -c config/archive.toml derive --all
 
@@ -193,6 +197,9 @@ token = ""
   `--limit` 只是提示，归档实际按 2000 根窗口入库。
 - 每日增量只拉最近窗口（`backfill --all --refresh --max-pages 1`）；首次完整
   回填使用 `archive_backfill_all.sh`。
+- 需要先覆盖主连/指数时使用 `archive_priority_backfill.sh` 或
+  `backfill --all --priority`；该模式不会删除已有 archive 数据，只追加/更新
+  目标合约。
 - 首次全市场回填会长时间独占 DuckDB，进而阻止 tick 采集。建议在周末/长假
   运行；交易日前停止回填并启动 `serve --collect-ticks`，下个休市窗口再续跑。
   两者不能同时运行。
@@ -213,7 +220,7 @@ token = ""
 - `serve --collect-ticks` 同进程查询 + 采集；
 - 每日 systemd timer / 脚本模板：
   `scripts/archive_daily.sh`、`scripts/archive_backfill_all.sh`、
-  `scripts/archive_ticks_service.sh`、
+  `scripts/archive_priority_backfill.sh`、`scripts/archive_ticks_service.sh`、
   `deploy/systemd/tqsdk-archive-{ticks,daily}.service`、
   `deploy/systemd/tqsdk-archive-daily.timer`。
 

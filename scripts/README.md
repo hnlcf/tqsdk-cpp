@@ -116,6 +116,7 @@ python3 scripts/simnow_dual_acceptance.py --orders --yes --symbol DCE.v2701
 | 脚本 | 用途 |
 |---|---|
 | `archive_backfill_all.sh` | 首次全量 K 线回填（可中断续跑） |
+| `archive_priority_backfill.sh` | 优先回填主连与指数合约，复用已有 DB |
 | `archive_daily.sh` | 夜盘后更新最新 K 线并派生 1M/10m/3M/12M |
 | `archive_ticks_service.sh` | 同进程 archive HTTP + 实时 tick 采集守护进程 |
 
