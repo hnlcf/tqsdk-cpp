@@ -44,7 +44,7 @@ public:
 
     /// 拉取早于 before_ns 的 limit 条 bar。连接由客户端复用。
     asio::awaitable<std::expected<Page, std::string>>
-    fetch(const std::string& symbol, int64_t duration_ns, int64_t before_ns, int limit);
+    fetch(std::string symbol, int64_t duration_ns, int64_t before_ns, int limit);
 
     struct BatchPage {
         std::map<std::string, Page> pages;
@@ -53,7 +53,7 @@ public:
     /// 以一个 set_chart(ins_list="s1,s2,...") 请求同周期多个合约。
     /// TQ 会按第一个合约的交易时间轴对齐其余合约，只应在相同时段分组调用。
     asio::awaitable<std::expected<BatchPage, std::string>> fetch_many(
-        const std::vector<std::string>& symbols, int64_t duration_ns, int64_t before_ns, int limit);
+        std::vector<std::string> symbols, int64_t duration_ns, int64_t before_ns, int limit);
 
     asio::awaitable<void> close();
 
@@ -84,6 +84,7 @@ private:
     uint64_t                   request_count_       = 0;
     uint64_t                   connection_requests_ = 0;
     uint64_t                   reconnects_          = 0;
+    uint64_t                   connect_generation_  = 0;
     bool                       closed_              = false;
 };
 

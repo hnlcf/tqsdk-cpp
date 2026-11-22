@@ -217,7 +217,9 @@ token = ""
 已实现并通过真实 TQ 验证：
 
 - 持久化 TQ 历史连接（每 200 次请求主动重连），可续跑 backfill；
-- DuckDB C API 的 RAII 包装（Result/Statement/Connection），append-only 版本化 upsert；
+- DuckDB C API 的 RAII 包装（Result/Statement/Connection/Appender），append-only 版本化 upsert；
+- K 线批量写入使用 `duckdb_appender` 直写目标表，绕开长时间回填中触发过的
+  `duckdb_execute_prepared`/`VectorCache` 崩溃路径；
 - `history_complete`/`last_probe_ns` coverage 字段与本地预判；
 - 多合约 `set_chart(ins_list=...)` 的每日批量更新，按交易所分组避免 session 对齐错误；
 - 1048 个活跃合约/主连/指数与 15 个周期规划；

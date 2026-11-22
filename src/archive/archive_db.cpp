@@ -189,47 +189,42 @@ bool ArchiveDb::upsert_bars(const std::string&           symbol,
         return true;
     }
     auto& con = impl_->connection;
-    if (!exec(con, "BEGIN TRANSACTION", error) ||
-        !exec(con,
-              "CREATE OR REPLACE TEMP TABLE _kline_import ("
-              "symbol VARCHAR, duration_ns BIGINT, datetime_ns BIGINT, "
-              "open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE, "
-              "volume UBIGINT, open_oi UBIGINT, close_oi UBIGINT, "
-              "source VARCHAR, updated_ns BIGINT)",
-              error)) {
+    if (!exec(con, "BEGIN TRANSACTION", error)) {
         rollback(con);
         return false;
     }
 
-    DbStatement insert;
-    if (!prepare(con,
-                 "INSERT INTO _kline_import VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                 insert,
-                 error)) {
-        rollback(con);
-        return false;
-    }
-    const int64_t     updated = now_ns();
-    const std::string source_text(source);
-    for (const auto& bar : bars) {
-        if (!bind_text(insert, 1, symbol, error) || !bind_int64(insert, 2, duration_ns, error) ||
-            !bind_int64(insert, 3, bar.datetime, error) ||
-            !bind_double(insert, 4, bar.open, error) || !bind_double(insert, 5, bar.high, error) ||
-            !bind_double(insert, 6, bar.low, error) || !bind_double(insert, 7, bar.close, error) ||
-            !bind_uint64(insert, 8, bar.volume, error) ||
-            !bind_uint64(insert, 9, bar.open_oi, error) ||
-            !bind_uint64(insert, 10, bar.close_oi, error) ||
-            !bind_text(insert, 11, source_text, error) || !bind_int64(insert, 12, updated, error) ||
-            !execute(insert, error)) {
+    // Appender 直接写入目标表，避免每页 CREATE TEMP TABLE + INSERT SELECT
+    // 走 DuckDB 的 executor/prepared 路径。长时间 append-only 回填时该路径
+    // 曾在 VectorCache 分配处崩溃（core 显示 duckdb_execute_prepared）。
+    {
+        duckdb::Appender appender;
+        if (!appender.open(con, "kline_bars", error)) {
+            rollback(con);
+            return false;
+        }
+        const int64_t     updated = now_ns();
+        const std::string source_text(source);
+        for (const auto& bar : bars) {
+            if (!appender.append_text(symbol, error) || !appender.append_i64(duration_ns, error) ||
+                !appender.append_i64(bar.datetime, error) ||
+                !appender.append_f64(bar.open, error) || !appender.append_f64(bar.high, error) ||
+                !appender.append_f64(bar.low, error) || !appender.append_f64(bar.close, error) ||
+                !appender.append_u64(bar.volume, error) ||
+                !appender.append_u64(bar.open_oi, error) ||
+                !appender.append_u64(bar.close_oi, error) ||
+                !appender.append_text(source_text, error) || !appender.append_i64(updated, error) ||
+                !appender.end_row(error)) {
+                rollback(con);
+                return false;
+            }
+        }
+        if (!appender.close(error)) {
             rollback(con);
             return false;
         }
     }
-    // 归档采用 append-only 版本化写入：重复抓取只追加，查询按 updated_ns
-    // 取最新版本。这样完全绕开 DuckDB UNIQUE INDEX 的 DELETE/ON CONFLICT
-    // 内部路径（在 1.5.6 大页写入时会触发索引删除/executor 崩溃）。
-    if (!exec(con, "INSERT INTO kline_bars SELECT DISTINCT * FROM _kline_import", error) ||
-        !exec(con, "DROP TABLE _kline_import", error) || !exec(con, "COMMIT", error)) {
+    if (!exec(con, "COMMIT", error)) {
         rollback(con);
         return false;
     }

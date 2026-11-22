@@ -5,6 +5,7 @@
 #include "tqsdk/archive/archive_http_server.h"
 #include "tqsdk/archive/period.h"
 #include "tqsdk/archive/symbol_universe.h"
+#include "tqsdk/archive/tq_history_client.h"
 
 #include <fstream>
 
@@ -241,6 +242,39 @@ TEST(ArchiveGateway, FetchesPageThroughHttpService) {
 
     server.stop();
     server_thread.join();
+}
+
+TEST(ArchiveDb, AppenderWritesManyPagesLikeBackfill) {
+    using namespace tqsdk::archive;
+    TempDir     dir;
+    ArchiveDb   db(dir.path() / "archive.duckdb");
+    std::string error;
+    ASSERT_TRUE(db.open(error)) << error;
+    ASSERT_TRUE(db.initialize(error)) << error;
+
+    const int64_t duration = period_duration("1m");
+    constexpr int pages    = 320;
+    constexpr int per_page = 2000;
+    for (int page = 0; page < pages; ++page) {
+        std::vector<tqsdk::KlineBar> bars;
+        bars.reserve(per_page);
+        for (int i = 0; i < per_page; ++i) {
+            bars.push_back(bar(static_cast<int64_t>(page) * per_page + i + 1,
+                               100.0 + i,
+                               100.5 + i,
+                               static_cast<uint64_t>(i + 1)));
+        }
+        ASSERT_TRUE(db.upsert_bars("SHFE.rb2701", duration, bars, "test", error)) << error;
+    }
+
+    auto status = db.status_json();
+    EXPECT_TRUE(status.value("ok", false));
+    EXPECT_EQ(status.value("kline_rows", 0), static_cast<int64_t>(pages * per_page));
+
+    auto latest = db.page_before("SHFE.rb2701", duration, 1'000'000, 2);
+    ASSERT_TRUE(latest.has_value()) << latest.error();
+    ASSERT_EQ(latest->bars.size(), 2u);
+    EXPECT_EQ(latest->bars.back().datetime, pages * per_page);
 }
 
 TEST(ArchivePeriod, DerivesMonthlyFromDaily) {

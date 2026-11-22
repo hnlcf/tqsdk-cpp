@@ -201,4 +201,123 @@ bool Connection::prepare(const std::string& sql, Statement& statement, std::stri
     return true;
 }
 
+Appender::~Appender() {
+    if (appender_ != nullptr) {
+        duckdb_appender_destroy(&appender_);
+    }
+}
+
+Appender::Appender(Appender&& other) noexcept
+    : appender_(other.appender_) {
+    other.appender_ = nullptr;
+}
+
+Appender& Appender::operator=(Appender&& other) noexcept {
+    if (this != &other) {
+        if (appender_ != nullptr) {
+            duckdb_appender_destroy(&appender_);
+        }
+        appender_       = other.appender_;
+        other.appender_ = nullptr;
+    }
+    return *this;
+}
+
+bool Appender::fail(const char* operation, std::string& error) const {
+    const char* detail = appender_ == nullptr ? nullptr : duckdb_appender_error(appender_);
+    error = detail == nullptr ? std::string(operation) : fmt::format("{}: {}", operation, detail);
+    return false;
+}
+
+bool Appender::open(Connection& connection, const std::string& table, std::string& error) {
+    if (appender_ != nullptr) {
+        duckdb_appender_destroy(&appender_);
+    }
+    if (duckdb_appender_create(connection.raw(), nullptr, table.c_str(), &appender_) !=
+        DuckDBSuccess) {
+        return fail("duckdb_appender_create failed", error);
+    }
+    return true;
+}
+
+bool Appender::flush(std::string& error) {
+    if (appender_ == nullptr) {
+        error = "appender is not open";
+        return false;
+    }
+    if (duckdb_appender_flush(appender_) != DuckDBSuccess) {
+        return fail("duckdb_appender_flush failed", error);
+    }
+    return true;
+}
+
+bool Appender::close(std::string& error) {
+    if (appender_ == nullptr) {
+        return true;
+    }
+    if (!flush(error)) {
+        return false;
+    }
+    if (duckdb_appender_close(appender_) != DuckDBSuccess) {
+        return fail("duckdb_appender_close failed", error);
+    }
+    return true;
+}
+
+bool Appender::append_text(const std::string& value, std::string& error) {
+    if (appender_ == nullptr) {
+        error = "appender is not open";
+        return false;
+    }
+    if (duckdb_append_varchar_length(appender_, value.data(), static_cast<idx_t>(value.size())) !=
+        DuckDBSuccess) {
+        return fail("duckdb_append_varchar failed", error);
+    }
+    return true;
+}
+
+bool Appender::append_i64(int64_t value, std::string& error) {
+    if (appender_ == nullptr) {
+        error = "appender is not open";
+        return false;
+    }
+    if (duckdb_append_int64(appender_, value) != DuckDBSuccess) {
+        return fail("duckdb_append_int64 failed", error);
+    }
+    return true;
+}
+
+bool Appender::append_u64(uint64_t value, std::string& error) {
+    if (appender_ == nullptr) {
+        error = "appender is not open";
+        return false;
+    }
+    if (duckdb_append_uint64(appender_, value) != DuckDBSuccess) {
+        return fail("duckdb_append_uint64 failed", error);
+    }
+    return true;
+}
+
+bool Appender::append_f64(double value, std::string& error) {
+    if (appender_ == nullptr) {
+        error = "appender is not open";
+        return false;
+    }
+    if (duckdb_append_double(appender_, value) != DuckDBSuccess) {
+        return fail("duckdb_append_double failed", error);
+    }
+    return true;
+}
+
+bool Appender::end_row(std::string& error) {
+    if (appender_ == nullptr) {
+        error = "appender is not open";
+        return false;
+    }
+    if (duckdb_appender_end_row(appender_) != DuckDBSuccess) {
+        return fail("duckdb_appender_end_row failed", error);
+    }
+    return true;
+}
+
 } // namespace tqsdk::archive::duckdb

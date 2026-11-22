@@ -84,8 +84,11 @@ asio::awaitable<std::expected<void, std::string>> TqHistoryClient::connect() {
         const auto  index = (host_index_ + attempt) % hosts_.size();
         const auto& host  = hosts_[index];
         try {
-            tcp::resolver resolver(ex_);
-            const auto    results =
+            const uint64_t generation = ++connect_generation_;
+            auto           timed_out  = std::make_shared<std::atomic<bool>>(false);
+            auto           active     = std::make_shared<std::atomic<bool>>(true);
+            tcp::resolver  resolver(ex_);
+            const auto     results =
                 co_await resolver.async_resolve(host, options_.port, use_awaitable);
             if (results.empty()) {
                 last_error = fmt::format("resolve {}:{} returned empty", host, options_.port);
@@ -93,22 +96,26 @@ asio::awaitable<std::expected<void, std::string>> TqHistoryClient::connect() {
             }
             ws_ = std::make_unique<ws_stream>(ex_, ssl_ctx_);
             boost::system::error_code connect_ec;
-            bool                      connect_timed_out = false;
             asio::steady_timer        connect_timer(ex_);
             connect_timer.expires_after(std::chrono::seconds(4));
             connect_timer.async_wait(
-                [this, &connect_timed_out](const boost::system::error_code& timer_ec) {
-                    if (!timer_ec) {
-                        connect_timed_out = true;
-                        boost::system::error_code ignored;
-                        beast::get_lowest_layer(*ws_).close(ignored);
+                [this, generation, timed_out, active](const boost::system::error_code& timer_ec) {
+                    if (!timer_ec && active->load()) {
+                        timed_out->store(true);
+                        // 只在仍属于当前连接尝试时关闭 socket，避免旧 timer
+                        // 回调误伤后续新的 ws_。
+                        if (generation == connect_generation_ && ws_) {
+                            boost::system::error_code ignored;
+                            beast::get_lowest_layer(*ws_).close(ignored);
+                        }
                     }
                 });
             co_await asio::async_connect(beast::get_lowest_layer(*ws_),
                                          results,
                                          asio::redirect_error(asio::use_awaitable, connect_ec));
+            active->store(false);
             connect_timer.cancel();
-            if (connect_ec || connect_timed_out) {
+            if (connect_ec || timed_out->load()) {
                 last_error = fmt::format("history connect {}:{} timed out/failed: {}",
                                          host,
                                          options_.port,
@@ -205,8 +212,8 @@ asio::awaitable<void> TqHistoryClient::pace() {
     last_request_ns_ = now_ns();
 }
 
-asio::awaitable<std::expected<TqHistoryClient::Page, std::string>> TqHistoryClient::fetch(
-    const std::string& symbol, int64_t duration_ns, int64_t before_ns, int limit) {
+asio::awaitable<std::expected<TqHistoryClient::Page, std::string>>
+TqHistoryClient::fetch(std::string symbol, int64_t duration_ns, int64_t before_ns, int limit) {
     if (closed_) {
         co_return std::unexpected("history client is closed");
     }
@@ -349,7 +356,7 @@ asio::awaitable<std::expected<TqHistoryClient::Page, std::string>> TqHistoryClie
 }
 
 asio::awaitable<std::expected<TqHistoryClient::BatchPage, std::string>> TqHistoryClient::fetch_many(
-    const std::vector<std::string>& symbols, int64_t duration_ns, int64_t before_ns, int limit) {
+    std::vector<std::string> symbols, int64_t duration_ns, int64_t before_ns, int limit) {
     if (closed_) {
         co_return std::unexpected("history client is closed");
     }

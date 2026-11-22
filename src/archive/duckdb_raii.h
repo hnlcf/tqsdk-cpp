@@ -79,9 +79,40 @@ public:
     bool query(const std::string& sql, std::string& error);
     bool prepare(const std::string& sql, Statement& statement, std::string& error);
 
+    duckdb_connection raw() const noexcept { return connection_; }
+
 private:
     duckdb_database   database_   = nullptr;
     duckdb_connection connection_ = nullptr;
+};
+
+/// RAII owner for DuckDB's bulk appender. Unlike repeated prepared INSERTs,
+/// the appender writes directly into the table and avoids the executor path
+/// that crashed under long append-only backfills.
+class Appender {
+public:
+    Appender() = default;
+    ~Appender();
+
+    Appender(const Appender&)            = delete;
+    Appender& operator=(const Appender&) = delete;
+    Appender(Appender&& other) noexcept;
+    Appender& operator=(Appender&& other) noexcept;
+
+    bool open(Connection& connection, const std::string& table, std::string& error);
+    bool close(std::string& error);
+    bool flush(std::string& error);
+
+    bool append_text(const std::string& value, std::string& error);
+    bool append_i64(int64_t value, std::string& error);
+    bool append_u64(uint64_t value, std::string& error);
+    bool append_f64(double value, std::string& error);
+    bool end_row(std::string& error);
+
+private:
+    bool fail(const char* operation, std::string& error) const;
+
+    duckdb_appender appender_ = nullptr;
 };
 
 } // namespace tqsdk::archive::duckdb
