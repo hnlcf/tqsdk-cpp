@@ -183,8 +183,9 @@ token = ""
 - K 线不做盘中写入；默认在夜盘结束后（配置样例 `03:30`）由外部
   systemd timer / cron 调用归档任务。
 - tick 采集仅在交易时段运行；tick 写入 Parquet，不与 DuckDB K 线写入冲突。
-- TQ backfill 每个 worker 复用一条历史连接，默认 1 个 worker；全市场可使用
-  `--workers 4..8` 并行。每 200 次请求主动重连，避免服务端 chart 状态过多。
+- TQ backfill 每个 worker 复用一条历史连接，默认 1 个 worker。实测 6/8 个
+  并发连接会触发 TQ 读超时，建议保持 1（最多 2）。每 200 次请求主动重连，
+  避免服务端 chart 状态过多。
 - 主 host 超时/失败后自动尝试 `[archive.tq].fallback_hosts`（默认
   `openmd.shinnytech.com`），连接超时 4 秒，避免卡死在一个被限流的 IP。
 - 为绕过 TQ 对 `view_width=1001` 提前返回 `more_data=false` 的行为，archive

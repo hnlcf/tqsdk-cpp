@@ -37,7 +37,7 @@ fi
 # 上游偶发超时不应中止整批；series_state 会保留断点，下一轮继续。
 for pass in 1 2 3; do
     echo "[archive] full backfill pass $pass" >&2
-    if "$BIN" -c "$CONFIG" backfill --all --max-pages 0 --workers "${TQSDK_ARCHIVE_WORKERS:-4}"; then
+    if "$BIN" -c "$CONFIG" backfill --all --max-pages 0 --workers "${TQSDK_ARCHIVE_WORKERS:-1}"; then
         break
     fi
     echo "[archive] WARN: pass $pass had failures; retrying" >&2
