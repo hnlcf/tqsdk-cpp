@@ -189,7 +189,8 @@ token = ""
 - 主 host 超时/失败后自动尝试 `[archive.tq].fallback_hosts`（默认
   `openmd.shinnytech.com`），连接超时 4 秒，避免卡死在一个被限流的 IP。
 - 为绕过 TQ 对 `view_width=1001` 提前返回 `more_data=false` 的行为，archive
-  固定请求 `view_width=2000`（服务端上限），因此翻页不会被截断。
+  固定请求 `view_width=2000`（服务端上限），因此翻页不会被截断；CLI 的
+  `--limit` 只是提示，归档实际按 2000 根窗口入库。
 - 每日增量只拉最近窗口（`backfill --all --refresh --max-pages 1`）；首次完整
   回填使用 `archive_backfill_all.sh`。
 - tick 采集和 K 线更新不能同时由不同进程打开 DuckDB；使用

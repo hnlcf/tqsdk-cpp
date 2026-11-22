@@ -1054,7 +1054,9 @@ int main(int argc, char** argv) {
     backfill_cmd->add_option(
         "--max-pages", options.max_pages, "Maximum pages per series (0=unlimited)");
     backfill_cmd->add_option("--max-symbols", options.max_symbols, "Limit symbols in --all mode");
-    backfill_cmd->add_option("--limit", options.limit, "Bars per TQ page")->default_val(1000);
+    backfill_cmd
+        ->add_option("--limit", options.limit, "Page size hint (TQ archive uses 2000-bar windows)")
+        ->default_val(1000);
     backfill_cmd->add_option("--retries", options.retries, "Retries per page")->default_val(3);
     backfill_cmd->add_option("--retry-delay-ms", options.retry_delay_ms, "Initial retry delay")
         ->default_val(5000);
