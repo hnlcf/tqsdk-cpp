@@ -37,6 +37,8 @@ kline_bars(
   volume, open_oi, close_oi,
   source, updated_ns
 )
+-- 查询按主键取 updated_ns 最新版本；普通索引，不是 UNIQUE
+
 
 series_state(
   symbol, duration_ns,
@@ -48,8 +50,14 @@ sync_runs(run_id, started_ns, finished_ns, kind, status, message)
 schema_meta(key, value)
 ```
 
-`kline_bars` 对 `(symbol,duration_ns,datetime_ns)` 建唯一索引。写入时先进入
-临时表，再删除同主键旧行并插入新行，保证重复抓取幂等。
+`kline_bars` 采用 append-only 版本化存储：每次 upsert 写入一批带
+`updated_ns` 的行，查询按 `(symbol,duration_ns,datetime_ns)` 取
+`updated_ns` 最新的版本。`(symbol,duration_ns,datetime_ns)` 只建普通 lookup
+索引，不建 UNIQUE INDEX，绕开 DuckDB 1.5.6 在大页写入时 OR REPLACE /
+ON CONFLICT 的索引删除崩溃。
+
+`series_state` 同样 append-only；读取时取 `last_run_ns` 最新一条。重复抓取
+不会破坏历史，重复行由查询层去重；后续 `compact` 可物理合并旧版本。
 
 ### tick Parquet
 
@@ -191,7 +199,7 @@ token = ""
 已实现并通过真实 TQ 验证：
 
 - 持久化 TQ 历史连接（每 200 次请求主动重连），可续跑 backfill；
-- DuckDB schema、`INSERT OR REPLACE` 幂等 upsert、page-before/range/all 查询；
+- DuckDB schema、append-only 版本化 upsert、page-before/range/all 去重查询；
 - 1048 个活跃合约/主连/指数与 15 个周期规划；
 - `10m/1M/3M/12M` 派生及测试；
 - tick 实时采集、Parquet 分片写入、`read_parquet` 查询；

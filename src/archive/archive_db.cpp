@@ -222,7 +222,8 @@ bool ArchiveDb::initialize(std::string& error) {
             source VARCHAR NOT NULL,
             updated_ns BIGINT NOT NULL
         );
-        CREATE UNIQUE INDEX IF NOT EXISTS kline_bars_unique
+        DROP INDEX IF EXISTS kline_bars_unique;
+        CREATE INDEX IF NOT EXISTS kline_bars_lookup
             ON kline_bars(symbol, duration_ns, datetime_ns);
         CREATE TABLE IF NOT EXISTS series_state (
             symbol VARCHAR NOT NULL,
@@ -234,8 +235,9 @@ bool ArchiveDb::initialize(std::string& error) {
             last_error VARCHAR NOT NULL,
             last_run_ns BIGINT NOT NULL
         );
-        CREATE UNIQUE INDEX IF NOT EXISTS series_state_unique
-            ON series_state(symbol, duration_ns);
+        DROP INDEX IF EXISTS series_state_unique;
+        CREATE INDEX IF NOT EXISTS series_state_lookup
+            ON series_state(symbol, duration_ns, last_run_ns);
         CREATE TABLE IF NOT EXISTS sync_runs (
             run_id VARCHAR NOT NULL,
             started_ns BIGINT NOT NULL,
@@ -248,7 +250,7 @@ bool ArchiveDb::initialize(std::string& error) {
             key VARCHAR NOT NULL PRIMARY KEY,
             value VARCHAR NOT NULL
         );
-        INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('schema_version', '1');
+        INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('schema_version', '2');
     )SQL";
     return exec(impl_->connection, schema, error);
 }
@@ -307,23 +309,11 @@ bool ArchiveDb::upsert_bars(const std::string&           symbol,
             return false;
         }
     }
-    // 使用 INSERT ... ON CONFLICT 更新，避免对 UNIQUE INDEX 做 DELETE/REPLACE。
-    const std::string upsert_sql = R"SQL(
-        INSERT INTO kline_bars
-        SELECT DISTINCT * FROM _kline_import
-        ON CONFLICT (symbol, duration_ns, datetime_ns) DO UPDATE SET
-            open = excluded.open,
-            high = excluded.high,
-            low = excluded.low,
-            close = excluded.close,
-            volume = excluded.volume,
-            open_oi = excluded.open_oi,
-            close_oi = excluded.close_oi,
-            source = excluded.source,
-            updated_ns = excluded.updated_ns
-    )SQL";
-    if (!exec(con, upsert_sql, error) || !exec(con, "DROP TABLE _kline_import", error) ||
-        !exec(con, "COMMIT", error)) {
+    // 归档采用 append-only 版本化写入：重复抓取只追加，查询按 updated_ns
+    // 取最新版本。这样完全绕开 DuckDB UNIQUE INDEX 的 DELETE/ON CONFLICT
+    // 内部路径（在 1.5.6 大页写入时会触发索引删除/executor 崩溃）。
+    if (!exec(con, "INSERT INTO kline_bars SELECT DISTINCT * FROM _kline_import", error) ||
+        !exec(con, "DROP TABLE _kline_import", error) || !exec(con, "COMMIT", error)) {
         rollback(con);
         return false;
     }
@@ -346,8 +336,11 @@ std::expected<ArchiveBarPage, std::string> ArchiveDb::page_before(const std::str
         std::string error;
         if (!prepare(impl_->connection,
                      "SELECT datetime_ns, open, high, low, close, volume, open_oi, close_oi "
-                     "FROM kline_bars WHERE symbol=? AND duration_ns=? AND datetime_ns<? "
-                     "ORDER BY datetime_ns DESC LIMIT ?",
+                     "FROM (SELECT datetime_ns, open, high, low, close, volume, open_oi, "
+                     "close_oi, row_number() OVER (PARTITION BY symbol, duration_ns, datetime_ns "
+                     "ORDER BY updated_ns DESC, rowid DESC) AS rn FROM kline_bars "
+                     "WHERE symbol=? AND duration_ns=? AND datetime_ns<?) "
+                     "WHERE rn=1 ORDER BY datetime_ns DESC LIMIT ?",
                      statement,
                      error) ||
             !bind_text(statement.statement, 1, symbol, error) ||
@@ -389,8 +382,11 @@ std::expected<std::vector<KlineBar>, std::string> ArchiveDb::page_range(
         std::string   error;
         if (!prepare(impl_->connection,
                      "SELECT datetime_ns, open, high, low, close, volume, open_oi, close_oi "
-                     "FROM kline_bars WHERE symbol=? AND duration_ns=? "
-                     "AND datetime_ns>=? AND datetime_ns<? ORDER BY datetime_ns ASC LIMIT ?",
+                     "FROM (SELECT datetime_ns, open, high, low, close, volume, open_oi, "
+                     "close_oi, row_number() OVER (PARTITION BY symbol, duration_ns, datetime_ns "
+                     "ORDER BY updated_ns DESC, rowid DESC) AS rn FROM kline_bars "
+                     "WHERE symbol=? AND duration_ns=? AND datetime_ns>=? AND datetime_ns<?) "
+                     "WHERE rn=1 ORDER BY datetime_ns ASC LIMIT ?",
                      statement,
                      error) ||
             !bind_text(statement.statement, 1, symbol, error) ||
@@ -426,7 +422,10 @@ std::expected<std::vector<KlineBar>, std::string> ArchiveDb::all_bars(const std:
         std::string error;
         if (!prepare(impl_->connection,
                      "SELECT datetime_ns, open, high, low, close, volume, open_oi, close_oi "
-                     "FROM kline_bars WHERE symbol=? AND duration_ns=? ORDER BY datetime_ns ASC",
+                     "FROM (SELECT datetime_ns, open, high, low, close, volume, open_oi, "
+                     "close_oi, row_number() OVER (PARTITION BY symbol, duration_ns, datetime_ns "
+                     "ORDER BY updated_ns DESC, rowid DESC) AS rn FROM kline_bars "
+                     "WHERE symbol=? AND duration_ns=?) WHERE rn=1 ORDER BY datetime_ns ASC",
                      statement,
                      error) ||
             !bind_text(statement.statement, 1, symbol, error) ||
@@ -456,14 +455,7 @@ bool ArchiveDb::upsert_state(const ArchiveSeriesState& state, std::string& error
     }
     auto& con = impl_->connection;
     try {
-        StmtGuard del;
-        if (!prepare(
-                con, "DELETE FROM series_state WHERE symbol=? AND duration_ns=?", del, error) ||
-            !bind_text(del.statement, 1, state.symbol, error) ||
-            !bind_int64(del.statement, 2, state.duration_ns, error) ||
-            !execute(del.statement, error)) {
-            return false;
-        }
+        // series_state 也按 append-only 保存，读取时取 last_run_ns 最新记录。
         StmtGuard ins;
         if (!prepare(con, "INSERT INTO series_state VALUES (?, ?, ?, ?, ?, ?, ?, ?)", ins, error) ||
             !bind_text(ins.statement, 1, state.symbol, error) ||
@@ -492,12 +484,13 @@ std::expected<ArchiveSeriesState, std::string> ArchiveDb::series_state(const std
     try {
         StmtGuard   statement;
         std::string error;
-        if (!prepare(impl_->connection,
-                     "SELECT symbol, duration_ns, earliest_ns, latest_ns, complete_before_ns, "
-                     "status, last_error, last_run_ns FROM series_state "
-                     "WHERE symbol=? AND duration_ns=?",
-                     statement,
-                     error) ||
+        if (!prepare(
+                impl_->connection,
+                "SELECT symbol, duration_ns, earliest_ns, latest_ns, complete_before_ns, "
+                "status, last_error, last_run_ns FROM series_state "
+                "WHERE symbol=? AND duration_ns=? ORDER BY last_run_ns DESC, rowid DESC LIMIT 1",
+                statement,
+                error) ||
             !bind_text(statement.statement, 1, symbol, error) ||
             !bind_int64(statement.statement, 2, duration_ns, error)) {
             return std::unexpected(error);
@@ -541,9 +534,12 @@ nlohmann::json ArchiveDb::status_json() const {
         return nlohmann::json{
             {"ok", true},
             {"path", path_.string()},
-            {"kline_rows", count("SELECT count(*) FROM kline_bars")},
-            {"kline_series", count("SELECT count(*) FROM series_state")},
-            {"schema_version", "1"},
+            {"kline_rows",
+             count("SELECT count(*) FROM (SELECT DISTINCT symbol, duration_ns, datetime_ns "
+                   "FROM kline_bars)")},
+            {"kline_series",
+             count("SELECT count(*) FROM (SELECT DISTINCT symbol, duration_ns FROM series_state)")},
+            {"schema_version", "2"},
         };
     } catch (const std::exception& e) {
         return nlohmann::json{{"ok", false}, {"error", e.what()}};
