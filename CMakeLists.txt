@@ -135,6 +135,7 @@ set(TQSDK_ARCHIVE_SOURCES
     src/archive/archive_config.cpp
     src/archive/archive_db.cpp
     src/archive/archive_http_server.cpp
+    src/archive/tq_history_client.cpp
 )
 
 set(TQSDK_COMMON_LIBS
@@ -349,7 +350,7 @@ if(TQSDK_BUILD_APPS)
     target_link_libraries(tqsdk-node PRIVATE tqsdk_node tqsdk_config)
 
     add_executable(tqsdk-archive apps/archive_main.cpp)
-    target_link_libraries(tqsdk-archive PRIVATE tqsdk_archive)
+    target_link_libraries(tqsdk-archive PRIVATE tqsdk_archive tqsdk_adapters)
 
     if(UNIX AND TQSDK_BUILD_TESTS)
         add_test(NAME ComponentBoundary
@@ -538,6 +539,11 @@ endif()
 if(TQSDK_BUILD_APPS)
     install(TARGETS tqsdk-gw tqsdk-node tqsdk-archive
             RUNTIME DESTINATION bin)
+    install(PROGRAMS
+            scripts/archive_backfill_all.sh
+            scripts/archive_daily.sh
+            scripts/archive_ticks_service.sh
+            DESTINATION share/tqsdk/scripts)
 endif()
 
 install(TARGETS tqsdk_core tqsdk_base tqsdk_ipc tqsdk_adapters tqsdk_gateway tqsdk_node tqsdk_config tqsdk_archive

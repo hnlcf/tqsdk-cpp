@@ -1,0 +1,31 @@
+[Unit]
+Description=TQSDK archive daily K-line backfill and derivation
+Documentation=file:/opt/tqsdk-cpp/share/doc/tqsdk/ARCHIVE.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=tqsdk
+Group=tqsdk
+WorkingDirectory=/var/lib/tqsdk
+EnvironmentFile=-/etc/tqsdk/tqsdk.env
+Environment=LD_LIBRARY_PATH=/opt/tqsdk-cpp/lib
+Environment=PATH=/opt/tqsdk-cpp/bin:/usr/local/bin:/usr/bin:/bin
+Environment=TQSDK_ARCHIVE_CONFIG=/etc/tqsdk/archive.toml
+Environment=TZ=Asia/Shanghai
+# tick 服务长期持有 DuckDB；每日任务期间暂停，结束后恢复。
+ExecStartPre=+/bin/systemctl stop tqsdk-archive-ticks.service
+ExecStart=/opt/tqsdk-cpp/share/tqsdk/scripts/archive_daily.sh
+ExecStartPost=+/bin/systemctl start tqsdk-archive-ticks.service
+TimeoutStartSec=6h
+Nice=10
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/tqsdk /var/log/tqsdk
+
+[Install]
+WantedBy=multi-user.target

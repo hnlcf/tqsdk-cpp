@@ -9,9 +9,10 @@
 - 合约范围：`symbol.json` 中 `FUTURE`（仅 `expired=false`）、`FUTURE_CONT`、
   `FUTURE_INDEX`；当前为 870 + 89 + 89 = 1048 个序列。
 - K 线周期：`1m 5m 10m 15m 30m 1h 2h 4h 1d 3d 1w 2w 1M 3M 12M`。
-- 原生周期：`1m 5m 15m 30m 1h 2h 4h 1d 3d 1w 2w 1M`；
-  派生周期：`10m ← 5m`、`3M ← 1M`、`12M ← 1M`，写入时标记
-  `source=derived`。
+- 原生周期：`1m 5m 15m 30m 1h 2h 4h 1d 3d 1w 2w`；
+  派生周期：`10m ← 5m`、`1M ← 1d`、`3M ← 1M`、`12M ← 1M`，写入时标记
+  `source=derived`。TQ 免费 MD 对 `1M` 会直接断开连接，因此归档用日线
+  按自然月派生 1M；这不是“原生 1M”。
 - tick：只从归档工具上线后持续采集，不宣称存在历史回填。
 - 不复用 live node 的 `market_cache.sqlite3`；live cache 仍然是 SQLite，
   归档使用独立 DuckDB + Parquet。
@@ -52,7 +53,8 @@ schema_meta(key, value)
 
 ### tick Parquet
 
-tick 使用分片的 Parquet 文件，不追加已有文件。每个 part 文件包含：
+tick 使用分片的 Parquet 文件，不追加已有文件；查询通过 DuckDB
+`read_parquet(<ticks_dir>/**/*.parquet)` 完成。每个 part 文件包含：
 
 ```text
 datetime VARCHAR, symbol VARCHAR,
@@ -86,7 +88,7 @@ GET /v1/status
 GET /v1/klines?symbol=&duration_ns=&before_ns=&limit=
 GET /v1/klines?symbol=&duration_ns=&start_ns=&end_ns=&limit=
 GET /v1/coverage?symbol=&duration_ns=
-GET /v1/ticks?symbol=&start_ns=&end_ns=&limit=   # 规划中
+GET /v1/ticks?symbol=&limit=
 ```
 
 `/v1/klines?before_ns=` 返回严格早于游标的页，响应：
@@ -135,6 +137,26 @@ token = ""
 ./build/tqsdk-archive -c config/archive.toml init
 ./build/tqsdk-archive -c config/archive.toml plan
 ./build/tqsdk-archive -c config/archive.toml status
+
+# 原生周期回填：单序列 / 全部活跃合约
+./build/tqsdk-archive -c config/archive.toml backfill \
+  --symbol KQ.m@SHFE.rb --period 1d
+./build/tqsdk-archive -c config/archive.toml backfill --all --workers 6
+
+# 由本地数据生成 1M/10m/3M/12M
+./build/tqsdk-archive -c config/archive.toml derive --all
+
+# 单独实时采集（不带 HTTP）
+./build/tqsdk-archive -c config/archive.toml collect-ticks --all
+
+# 查询已写入的 tick Parquet
+./build/tqsdk-archive -c config/archive.toml query-ticks \
+  --symbol SHFE.rb2701 --limit 100
+
+# HTTP + 实时 tick 采集（同一进程独占 DuckDB）
+./build/tqsdk-archive -c config/archive.toml serve --collect-ticks --all
+
+# 只启动 HTTP 查询
 ./build/tqsdk-archive -c config/archive.toml serve
 ```
 
@@ -153,29 +175,50 @@ token = ""
 - K 线不做盘中写入；默认在夜盘结束后（配置样例 `03:30`）由外部
   systemd timer / cron 调用归档任务。
 - tick 采集仅在交易时段运行；tick 写入 Parquet，不与 DuckDB K 线写入冲突。
-- 后续 TQ backfill 必须复用一条历史连接、全局并发 1、请求间限速、失败指数
-  退避，并按 `series_state` 断点续跑。不能一页新建一条 TLS 连接，否则容易
-  触发上游 IP 频控。
-- 每日增量只拉最近窗口；发现 coverage 缺口时才向更早历史回填。
+- TQ backfill 每个 worker 复用一条历史连接，默认 1 个 worker；全市场可使用
+  `--workers 4..8` 并行。每 200 次请求主动重连，避免服务端 chart 状态过多。
+- 主 host 超时/失败后自动尝试 `[archive.tq].fallback_hosts`（默认
+  `openmd.shinnytech.com`），连接超时 4 秒，避免卡死在一个被限流的 IP。
+- 为绕过 TQ 对 `view_width=1001` 提前返回 `more_data=false` 的行为，archive
+  固定请求 `view_width=2000`（服务端上限），因此翻页不会被截断。
+- 每日增量只拉最近窗口（`backfill --all --refresh --max-pages 1`）；首次完整
+  回填使用 `archive_backfill_all.sh`。
+- tick 采集和 K 线更新不能同时由不同进程打开 DuckDB；使用
+  `serve --collect-ticks` 或按 systemd 单元的顺序先停 tick 服务再跑日更。
 
 ## 8. 当前实现状态
 
-已实现：
+已实现并通过真实 TQ 验证：
 
-- DuckDB schema、镜像 temp-table upsert、page-before/range 查询；
-- 1048 个活跃合约/主连/指数与周期规划；
-- `10m/3M/12M` 派生及测试；
-- tick Parquet 分片写入；
-- archive HTTP 查询服务；
+- 持久化 TQ 历史连接（每 200 次请求主动重连），可续跑 backfill；
+- DuckDB schema、`INSERT OR REPLACE` 幂等 upsert、page-before/range/all 查询；
+- 1048 个活跃合约/主连/指数与 15 个周期规划；
+- `10m/1M/3M/12M` 派生及测试；
+- tick 实时采集、Parquet 分片写入、`read_parquet` 查询；
+- archive HTTP 查询服务与 `/v1/ticks`；
 - `ArchiveMdGateway`（archive 只读行情适配器）及 HTTP 集成测试；
-- 配置示例 `config/archive.toml.example`。
+- `serve --collect-ticks` 同进程查询 + 采集；
+- 每日 systemd timer / 脚本模板：
+  `scripts/archive_daily.sh`、`scripts/archive_backfill_all.sh`、
+  `scripts/archive_ticks_service.sh`、
+  `deploy/systemd/tqsdk-archive-{ticks,daily}.service`、
+  `deploy/systemd/tqsdk-archive-daily.timer`。
 
-尚未接入：
+实测数据限制（上游免费 MD 决定，不是归档 bug）：
 
-- 真实 TQ 历史 backfill/每日调度（等 TQ MD 恢复后接入）；
-- 实时 tick 订阅与归档 daemon；
-- DuckDB/Parquet 的 compact、ticks 查询和 systemd timer；
-- 历史 tick 回填（免费 MD 不提供，需另接数据源）。
+- 1m 历史约 3.5 万根/合约，5m 约 1.4 万根/合约；不同合约可能不同；
+- TQ `1M` 原生窗口不可用，已改为 1d 自然月派生；
+- tick 无历史回填，只能从工具运行后开始采集。
 
-当前 TQ 免费 MD 端点受到 IP/端口级限制，实际抓取必须等待恢复；上述未完成
-部分不应被标记为已通过。
+尚未完成：
+
+- 全市场 1048 个序列的完整历史下载尚未在本机跑完（命令、断点状态和脚本已
+  就绪；单连接实测约 2 分钟/合约，全量预计数十小时，且 TQ 会周期性限流）。
+  后台运行日志建议写到 `artifacts/archive_backfill.log`，中断后重跑
+  `archive_backfill_all.sh` 即从 `series_state` 续跑；
+- Parquet compact、tick 按时间范围下推查询；
+- 历史 tick 回填（需要付费/其他数据源）。
+
+`serve` 和 `collect-ticks` 各自都会独占 DuckDB；日常运行请用
+`serve --collect-ticks`，或在每日 K 线任务开始前停掉 tick 服务。systemd
+单元已按这个顺序编排。

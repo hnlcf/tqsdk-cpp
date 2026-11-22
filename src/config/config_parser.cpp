@@ -262,11 +262,10 @@ MdConfig parse_md(const toml::table& root) {
         if (const auto* tq = t.get("tq"); tq != nullptr && tq->is_table()) {
             cfg.tq = parse_tq_md(*tq->as_table());
         }
-        if (const auto* archive = t.get("archive");
-            archive != nullptr && archive->is_table()) {
-            const auto& table       = *archive->as_table();
-            cfg.archive.endpoint    = get_str(table, "endpoint", cfg.archive.endpoint);
-            cfg.archive.token       = get_str(table, "token", cfg.archive.token);
+        if (const auto* archive = t.get("archive"); archive != nullptr && archive->is_table()) {
+            const auto& table    = *archive->as_table();
+            cfg.archive.endpoint = get_str(table, "endpoint", cfg.archive.endpoint);
+            cfg.archive.token    = get_str(table, "token", cfg.archive.token);
         }
     }
     return cfg;

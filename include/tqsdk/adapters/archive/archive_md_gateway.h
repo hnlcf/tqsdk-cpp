@@ -37,16 +37,15 @@ private:
     };
 
     static Endpoint parse_endpoint(const std::string& endpoint);
-    asio::awaitable<std::expected<nlohmann::json, std::string>>
-    get_json(const std::string& target);
+    asio::awaitable<std::expected<nlohmann::json, std::string>> get_json(const std::string& target);
     std::string base_target(const std::string& path) const;
     void        push_error(std::string message);
 
-    asio::any_io_executor           ex_;
-    Endpoint                        endpoint_;
-    std::string                     token_;
-    Channel<MarketDataEvent>        channel_;
-    bool                            started_ = false;
+    asio::any_io_executor    ex_;
+    Endpoint                 endpoint_;
+    std::string              token_;
+    Channel<MarketDataEvent> channel_;
+    bool                     started_ = false;
 };
 
 } // namespace tqsdk::archive

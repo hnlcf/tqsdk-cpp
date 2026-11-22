@@ -4,8 +4,7 @@
 
 namespace tqsdk::archive {
 
-std::expected<ArchiveConfig, std::string>
-load_archive_config(const std::filesystem::path& file) {
+std::expected<ArchiveConfig, std::string> load_archive_config(const std::filesystem::path& file) {
     toml::table root;
     try {
         root = toml::parse_file(file.string());
@@ -36,6 +35,33 @@ load_archive_config(const std::filesystem::path& file) {
     }
     if (auto value = (*archive)["kline_run_at"].value<std::string>(); value.has_value()) {
         cfg.kline_run_at = *value;
+    }
+    if (auto* tq = (*archive)["tq"].as_table(); tq != nullptr) {
+        if (auto value = (*tq)["host"].value<std::string>(); value.has_value()) {
+            cfg.tq_host = *value;
+        }
+        if (auto value = (*tq)["port"].value<std::string>(); value.has_value()) {
+            cfg.tq_port = *value;
+        }
+        if (auto value = (*tq)["path"].value<std::string>(); value.has_value()) {
+            cfg.tq_path = *value;
+        }
+        if (auto value = (*tq)["ca_file"].value<std::string>(); value.has_value()) {
+            cfg.tq_ca_file = *value;
+        }
+        if (auto value = (*tq)["reconnect_after"].value<int64_t>(); value.has_value()) {
+            cfg.tq_reconnect_after = static_cast<int>(std::clamp<int64_t>(*value, 1, 100000));
+        }
+        if (auto value = (*tq)["read_timeout_seconds"].value<int64_t>(); value.has_value()) {
+            cfg.tq_read_timeout_seconds = static_cast<int>(std::clamp<int64_t>(*value, 5, 300));
+        }
+        if (auto* hosts = (*tq)["fallback_hosts"].as_array(); hosts != nullptr) {
+            for (const auto& host : *hosts) {
+                if (auto value = host.value<std::string>(); value.has_value() && !value->empty()) {
+                    cfg.tq_fallback_hosts.push_back(*value);
+                }
+            }
+        }
     }
 
     if (auto* http = (*archive)["http"].as_table(); http != nullptr) {

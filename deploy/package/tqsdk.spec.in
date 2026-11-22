@@ -55,6 +55,7 @@ echo "tqsdk: binaries=/opt/tqsdk-cpp/bin web=/opt/tqsdk-board/web"
 %defattr(-,root,root,-)
 /opt/tqsdk-cpp/bin/tqsdk-gw
 /opt/tqsdk-cpp/bin/tqsdk-node
+/opt/tqsdk-cpp/bin/tqsdk-archive
 /opt/tqsdk-cpp/share/doc
 /opt/tqsdk-cpp/share/examples
 /opt/tqsdk-cpp/share/tqsdk
@@ -62,6 +63,9 @@ echo "tqsdk: binaries=/opt/tqsdk-cpp/bin web=/opt/tqsdk-board/web"
 /usr/lib/systemd/system/tqsdk-gw.service
 /usr/lib/systemd/system/tqsdk-node.service
 /usr/lib/systemd/system/tqsdk.target
+/usr/lib/systemd/system/tqsdk-archive-ticks.service
+/usr/lib/systemd/system/tqsdk-archive-daily.service
+/usr/lib/systemd/system/tqsdk-archive-daily.timer
 %attr(0640,root,tqsdk) /etc/tqsdk/*.example
 %dir %attr(0750,root,tqsdk) /etc/tqsdk/shared
 %attr(0640,root,tqsdk) /etc/tqsdk/shared/*.toml

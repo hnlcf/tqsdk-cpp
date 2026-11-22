@@ -1,0 +1,12 @@
+[Unit]
+Description=Schedule TQSDK archive daily K-line update after night session
+Documentation=file:/opt/tqsdk-cpp/share/doc/tqsdk/ARCHIVE.md
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+RandomizedDelaySec=300
+Unit=tqsdk-archive-daily.service
+
+[Install]
+WantedBy=timers.target

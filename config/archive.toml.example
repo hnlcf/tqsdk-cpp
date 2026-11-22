@@ -12,6 +12,14 @@ request_interval_ms = 500
 # 夜盘结束后的归档窗口；只做调度提示，实际由 systemd timer/手动命令触发
 kline_run_at = "03:30"
 
+[archive.tq]
+host = "free-openmd.shinnytech.com"
+port = "443"
+path = "/t/md/front/mobile"
+fallback_hosts = ["openmd.shinnytech.com"]
+read_timeout_seconds = 30
+reconnect_after = 200
+
 [archive.http]
 bind = "127.0.0.1"
 port = 18093

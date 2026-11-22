@@ -58,7 +58,7 @@ rc=$?
 echo "configure_rc=$rc"
 ((rc == 0)) || exit "$rc"
 
-cmake --build "$BUILD" --target tqsdk-gw tqsdk-node tqsdk_tests tqsdk_backtest -j $(nproc)
+cmake --build "$BUILD" --target tqsdk-gw tqsdk-node tqsdk-archive tqsdk_tests tqsdk_backtest -j $(nproc)
 rc=$?
 echo "build_rc=$rc"
 ((rc == 0)) || exit "$rc"

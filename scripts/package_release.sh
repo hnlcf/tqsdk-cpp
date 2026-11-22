@@ -109,13 +109,15 @@ cp -a "$ROOT/board/apps/web/dist/." "$STAGE/opt/tqsdk-board/web/"
 
 # Package-specific systemd units.
 mkdir -p "$STAGE/usr/lib/systemd/system"
-for unit in tqsdk-gw.service tqsdk-node.service tqsdk.target; do
+for unit in tqsdk-gw.service tqsdk-node.service tqsdk.target \
+            tqsdk-archive-ticks.service tqsdk-archive-daily.service tqsdk-archive-daily.timer; do
     install -m 0644 "$ROOT/deploy/systemd/$unit" "$STAGE/usr/lib/systemd/system/$unit"
 done
 
 mkdir -p "$STAGE/etc/tqsdk/shared" "$STAGE/etc/tqsdk/ipc"
 install -m 0644 "$ROOT/config/gw.toml" "$STAGE/etc/tqsdk/gw.toml.example"
 install -m 0644 "$ROOT/config/node.toml" "$STAGE/etc/tqsdk/node.toml.example"
+install -m 0644 "$ROOT/config/archive.toml.example" "$STAGE/etc/tqsdk/archive.toml.example"
 for shared in "$ROOT"/config/shared/*.toml; do
     case "$shared" in
         *.real.toml) continue ;;

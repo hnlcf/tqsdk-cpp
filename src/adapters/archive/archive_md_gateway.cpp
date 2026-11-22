@@ -30,8 +30,8 @@ std::string url_encode(std::string_view value) {
 } // namespace
 
 ArchiveMdGateway::ArchiveMdGateway(asio::any_io_executor ex,
-                                   std::string         endpoint,
-                                   std::string         token)
+                                   std::string           endpoint,
+                                   std::string           token)
     : ex_(ex),
       endpoint_(parse_endpoint(endpoint)),
       token_(std::move(token)),
@@ -42,17 +42,17 @@ ArchiveMdGateway::~ArchiveMdGateway() {
 }
 
 ArchiveMdGateway::Endpoint ArchiveMdGateway::parse_endpoint(const std::string& endpoint) {
-    Endpoint out;
+    Endpoint    out;
     std::string value = endpoint;
     if (value.rfind("http://", 0) == 0) {
         value.erase(0, 7);
     } else if (value.rfind("https://", 0) == 0) {
         value.erase(0, 8);
     }
-    const auto slash = value.find('/');
+    const auto slash     = value.find('/');
     const auto host_port = value.substr(0, slash);
-    out.path = slash == std::string::npos ? "/" : value.substr(slash);
-    const auto colon = host_port.rfind(':');
+    out.path             = slash == std::string::npos ? "/" : value.substr(slash);
+    const auto colon     = host_port.rfind(':');
     if (colon == std::string::npos) {
         out.host = host_port;
         out.port = "80";
@@ -133,14 +133,18 @@ ArchiveMdGateway::subscribe_kline(const std::string& symbol, int64_t duration_ns
     const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                             std::chrono::system_clock::now().time_since_epoch())
                             .count();
-    const auto target = base_target(fmt::format("/v1/klines?symbol={}&duration_ns={}&before_ns={}&limit={}",
-                                                url_encode(symbol),
-                                                duration_ns,
-                                                now_ns + duration_ns,
-                                                std::max(1, view_width)));
+    const auto target =
+        base_target(fmt::format("/v1/klines?symbol={}&duration_ns={}&before_ns={}&limit={}",
+                                url_encode(symbol),
+                                duration_ns,
+                                now_ns + duration_ns,
+                                std::max(1, view_width)));
     SPDLOG_DEBUG("[ArchiveMd] subscribe_kline {} {} width={} target={}",
-                 symbol, duration_ns, view_width, target);
-    auto       page   = co_await get_json(target);
+                 symbol,
+                 duration_ns,
+                 view_width,
+                 target);
+    auto page = co_await get_json(target);
     if (!page) {
         SPDLOG_WARN("[ArchiveMd] subscribe_kline failed: {}", page.error());
         co_await channel_.async_send(
@@ -149,36 +153,33 @@ ArchiveMdGateway::subscribe_kline(const std::string& symbol, int64_t duration_ns
     }
     SPDLOG_DEBUG("[ArchiveMd] subscribe_kline {} got {} bars",
                  symbol,
-                 page->contains("bars") && (*page)["bars"].is_array()
-                     ? (*page)["bars"].size()
-                     : 0);
+                 page->contains("bars") && (*page)["bars"].is_array() ? (*page)["bars"].size() : 0);
     if (!page->contains("bars") || !(*page)["bars"].is_array()) {
         co_await channel_.async_send(MarketDataEvent{
             MarketDataEvent::Kind::Error, nlohmann::json{}, "archive page has no bars array"});
         co_return;
     }
-    nlohmann::json klines = nlohmann::json::object();
-    klines[symbol]        = nlohmann::json::object();
+    nlohmann::json klines                       = nlohmann::json::object();
+    klines[symbol]                              = nlohmann::json::object();
     klines[symbol][std::to_string(duration_ns)] = (*page)["bars"];
     nlohmann::json diff{{"klines", std::move(klines)}};
-    co_await channel_.async_send(
-        MarketDataEvent{MarketDataEvent::Kind::Diff, std::move(diff), {}});
+    co_await channel_.async_send(MarketDataEvent{MarketDataEvent::Kind::Diff, std::move(diff), {}});
 }
 
-asio::awaitable<KlineHistoryResult>
-ArchiveMdGateway::fetch_kline_history(const std::string& symbol,
-                                      int64_t            duration_ns,
-                                      int64_t            before_ns,
-                                      int                limit) {
+asio::awaitable<KlineHistoryResult> ArchiveMdGateway::fetch_kline_history(const std::string& symbol,
+                                                                          int64_t duration_ns,
+                                                                          int64_t before_ns,
+                                                                          int     limit) {
     if (symbol.empty() || duration_ns <= 0 || before_ns <= 0 || limit <= 0) {
         co_return std::unexpected("invalid archive kline history request");
     }
-    const auto target = base_target(fmt::format("/v1/klines?symbol={}&duration_ns={}&before_ns={}&limit={}",
-                                                url_encode(symbol),
-                                                duration_ns,
-                                                before_ns,
-                                                limit));
-    auto       page   = co_await get_json(target);
+    const auto target =
+        base_target(fmt::format("/v1/klines?symbol={}&duration_ns={}&before_ns={}&limit={}",
+                                url_encode(symbol),
+                                duration_ns,
+                                before_ns,
+                                limit));
+    auto page = co_await get_json(target);
     if (!page) {
         co_return std::unexpected(page.error());
     }

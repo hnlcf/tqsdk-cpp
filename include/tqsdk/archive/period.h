@@ -25,7 +25,7 @@ inline constexpr std::array<ArchivePeriod, 15> kArchivePeriods{{
     {"3d", 259'200'000'000'000LL, true},
     {"1w", 604'800'000'000'000LL, true},
     {"2w", 1'209'600'000'000'000LL, true},
-    {"1M", 2'592'000'000'000'000LL, true},
+    {"1M", 2'592'000'000'000'000LL, false},
     {"3M", 7'776'000'000'000'000LL, false},
     {"12M", 31'104'000'000'000'000LL, false},
 }};
@@ -39,7 +39,7 @@ std::optional<int64_t> derived_source_duration(int64_t target_duration_ns);
 
 /// 将源 K 线聚合到目标周期。仅支持 10m / 3M / 12M。
 /// 输入按 datetime 升序或乱序均可；输出按 datetime 升序。
-std::expected<std::vector<KlineBar>, std::string>
-derive_bars(int64_t target_duration_ns, std::vector<KlineBar> source_bars);
+std::expected<std::vector<KlineBar>, std::string> derive_bars(int64_t target_duration_ns,
+                                                              std::vector<KlineBar> source_bars);
 
 } // namespace tqsdk::archive

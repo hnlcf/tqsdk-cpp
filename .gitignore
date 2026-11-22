@@ -95,3 +95,8 @@ board/apps/desktop/src-tauri/resources/bin/*
 board/apps/desktop/target/
 board/apps/desktop/src-tauri/target/
 logs/
+
+# archive data (DuckDB + Parquet + WAL)
+/archive/
+*.duckdb
+*.duckdb.wal

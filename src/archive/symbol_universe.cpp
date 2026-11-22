@@ -78,12 +78,11 @@ load_symbol_universe(const std::filesystem::path& symbols_file) {
             continue;
         }
         ArchiveContract contract;
-        contract.symbol   = instrument.value("instrument_id", it.key());
-        contract.kind     = kind;
-        contract.exchange = exchange_from_symbol(
-            contract.symbol, instrument.value("exchange_id", ""));
-        contract.product =
-            product_from_symbol(contract.symbol, instrument.value("ins_id", ""));
+        contract.symbol = instrument.value("instrument_id", it.key());
+        contract.kind   = kind;
+        contract.exchange =
+            exchange_from_symbol(contract.symbol, instrument.value("exchange_id", ""));
+        contract.product = product_from_symbol(contract.symbol, instrument.value("ins_id", ""));
         if (contract.symbol.empty()) {
             continue;
         }

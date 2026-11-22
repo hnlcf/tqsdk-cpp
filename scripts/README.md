@@ -111,6 +111,16 @@ python3 scripts/simnow_dual_acceptance.py --orders --yes --symbol DCE.v2701
 | `check_desktop.sh` | Rust 扩展 host/Tauri 单测、clippy、Board typecheck、字体检查 |
 | `../board/scripts/prepare-fonts.sh` | 生成 Roboto + SimSun WOFF2 子集 |
 
+## 历史归档
+
+| 脚本 | 用途 |
+|---|---|
+| `archive_backfill_all.sh` | 首次全量 K 线回填（可中断续跑） |
+| `archive_daily.sh` | 夜盘后更新最新 K 线并派生 1M/10m/3M/12M |
+| `archive_ticks_service.sh` | 同进程 archive HTTP + 实时 tick 采集守护进程 |
+
+配合 `config/archive.toml` 和 `deploy/systemd/tqsdk-archive-*.service` 使用。
+
 ## 约定
 
 - 不在脚本提交真实账号、密码、token；

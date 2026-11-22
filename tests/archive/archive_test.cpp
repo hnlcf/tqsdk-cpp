@@ -46,7 +46,7 @@ tqsdk::KlineBar bar(int64_t datetime, double open, double close, uint64_t volume
 
 TEST(ArchivePeriod, DerivesTenMinuteAndMonthlyPeriods) {
     using namespace tqsdk::archive;
-    const auto five_min = period_duration("5m");
+    const auto                   five_min = period_duration("5m");
     std::vector<tqsdk::KlineBar> source{
         bar(0, 10, 11, 1),
         bar(five_min, 11, 12, 2),
@@ -92,7 +92,7 @@ TEST(ArchivePeriod, RejectsNativeAndUnknownTargets) {
 }
 
 TEST(ArchiveUniverse, KeepsActiveFuturesContinuationAndIndex) {
-    TempDir temp;
+    TempDir    temp;
     const auto path = temp.path() / "symbol.json";
     std::ofstream(path) << R"JSON({
       "SHFE.rb2701": {"class":"FUTURE","instrument_id":"SHFE.rb2701","exchange_id":"SHFE","ins_id":"rb2701","expired":false},
@@ -111,13 +111,13 @@ TEST(ArchiveUniverse, KeepsActiveFuturesContinuationAndIndex) {
 }
 
 TEST(ArchiveDb, PersistsBarsAndReportsCoverage) {
-    TempDir temp;
+    TempDir                   temp;
     tqsdk::archive::ArchiveDb db(temp.path() / "archive.duckdb");
-    std::string error;
+    std::string               error;
     ASSERT_TRUE(db.open(error)) << error;
     ASSERT_TRUE(db.initialize(error)) << error;
 
-    const int64_t duration = tqsdk::archive::period_duration("1m");
+    const int64_t                duration = tqsdk::archive::period_duration("1m");
     std::vector<tqsdk::KlineBar> bars{
         bar(1, 10, 11, 1),
         bar(2, 11, 12, 2),
@@ -125,6 +125,11 @@ TEST(ArchiveDb, PersistsBarsAndReportsCoverage) {
         bar(4, 13, 14, 4),
     };
     ASSERT_TRUE(db.upsert_bars("SHFE.rb2701", duration, bars, "test", error)) << error;
+    // 重复抓取同一窗口必须幂等（UNIQUE INDEX + INSERT OR REPLACE）。
+    ASSERT_TRUE(db.upsert_bars("SHFE.rb2701", duration, bars, "test", error)) << error;
+    auto all = db.all_bars("SHFE.rb2701", duration);
+    ASSERT_TRUE(all.has_value()) << all.error();
+    EXPECT_EQ(all->size(), 4u);
 
     auto page = db.page_before("SHFE.rb2701", duration, 4, 2);
     ASSERT_TRUE(page.has_value()) << page.error();
@@ -156,9 +161,9 @@ TEST(ArchiveDb, PersistsBarsAndReportsCoverage) {
 }
 
 TEST(ArchiveDb, WritesTickParquetShard) {
-    TempDir temp;
+    TempDir                   temp;
     tqsdk::archive::ArchiveDb db(temp.path() / "archive.duckdb");
-    std::string error;
+    std::string               error;
     ASSERT_TRUE(db.open(error)) << error;
     ASSERT_TRUE(db.initialize(error)) << error;
 
@@ -173,22 +178,23 @@ TEST(ArchiveDb, WritesTickParquetShard) {
     ASSERT_TRUE(db.write_ticks_parquet({tick}, file, error)) << error;
     ASSERT_TRUE(std::filesystem::exists(file));
     EXPECT_GT(std::filesystem::file_size(file), 0u);
+    auto ticks = db.read_ticks(temp.path() / "ticks", "SHFE.rb2701", 10);
+    ASSERT_TRUE(ticks.has_value()) << ticks.error();
+    ASSERT_EQ(ticks->size(), 1u);
+    EXPECT_EQ(ticks->front().datetime, tick.datetime);
+    EXPECT_EQ(ticks->front().last_price, tick.last_price);
 }
 
-
 TEST(ArchiveGateway, FetchesPageThroughHttpService) {
-    TempDir temp;
+    TempDir                   temp;
     tqsdk::archive::ArchiveDb db(temp.path() / "archive.duckdb");
-    std::string error;
+    std::string               error;
     ASSERT_TRUE(db.open(error)) << error;
     ASSERT_TRUE(db.initialize(error)) << error;
 
     const int64_t duration = tqsdk::archive::period_duration("1m");
-    ASSERT_TRUE(db.upsert_bars("SHFE.rb2701",
-                               duration,
-                               {bar(1, 10, 11), bar(2, 11, 12), bar(3, 12, 13)},
-                               "test",
-                               error))
+    ASSERT_TRUE(db.upsert_bars(
+        "SHFE.rb2701", duration, {bar(1, 10, 11), bar(2, 11, 12), bar(3, 12, 13)}, "test", error))
         << error;
 
     tqsdk::archive::ArchiveHttpServer server(db, "127.0.0.1", 0);
@@ -196,13 +202,11 @@ TEST(ArchiveGateway, FetchesPageThroughHttpService) {
     std::thread server_thread([&] { server.run_one(); });
     const auto  endpoint = fmt::format("http://127.0.0.1:{}", server.port());
 
-    asio::io_context io;
+    asio::io_context                 io;
     tqsdk::archive::ArchiveMdGateway gateway(io.get_executor(), endpoint);
-    const std::string symbol = "SHFE.rb2701";
-    auto page_future = asio::co_spawn(
-        io,
-        gateway.fetch_kline_history(symbol, duration, 4, 2),
-        asio::use_future);
+    const std::string                symbol = "SHFE.rb2701";
+    auto                             page_future =
+        asio::co_spawn(io, gateway.fetch_kline_history(symbol, duration, 4, 2), asio::use_future);
     io.run();
     auto page = page_future.get();
     ASSERT_TRUE(page.has_value()) << page.error();
@@ -213,4 +217,25 @@ TEST(ArchiveGateway, FetchesPageThroughHttpService) {
 
     server.stop();
     server_thread.join();
+}
+
+TEST(ArchivePeriod, DerivesMonthlyFromDaily) {
+    using namespace tqsdk::archive;
+    const int64_t day = period_duration("1d");
+    // 2026-01-01, 2026-01-02, 2026-02-01, 2026-02-02 CST 00:00
+    std::vector<tqsdk::KlineBar> daily{
+        bar(1'767'196'800'000'000'000LL, 1, 2, 1),
+        bar(1'767'283'200'000'000'000LL, 2, 3, 2),
+        bar(1'769'875'200'000'000'000LL, 3, 4, 3),
+        bar(1'769'961'600'000'000'000LL, 4, 5, 4),
+    };
+    auto monthly = derive_bars(period_duration("1M"), daily);
+    ASSERT_TRUE(monthly.has_value()) << monthly.error();
+    ASSERT_EQ(monthly->size(), 2u);
+    EXPECT_EQ(monthly->at(0).open, 1);
+    EXPECT_EQ(monthly->at(0).close, 3);
+    EXPECT_EQ(monthly->at(0).volume, 3u);
+    EXPECT_EQ(monthly->at(1).open, 3);
+    EXPECT_EQ(monthly->at(1).close, 5);
+    (void)day;
 }

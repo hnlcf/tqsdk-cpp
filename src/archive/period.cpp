@@ -22,6 +22,10 @@ std::optional<int64_t> derived_source_duration(int64_t target_duration_ns) {
     if (target_duration_ns == period_duration("10m")) {
         return period_duration("5m");
     }
+    if (target_duration_ns == period_duration("1M")) {
+        // TQ 免费 MD 不支持 1M（服务端会断开）；用 1d 按自然月派生。
+        return period_duration("1d");
+    }
     if (target_duration_ns == period_duration("3M") ||
         target_duration_ns == period_duration("12M")) {
         return period_duration("1M");
@@ -43,6 +47,9 @@ int64_t cst_year_month(int64_t datetime_ns) {
 }
 
 int64_t group_key(int64_t target_duration_ns, int64_t datetime_ns) {
+    if (target_duration_ns == period_duration("1M")) {
+        return cst_year_month(datetime_ns);
+    }
     if (target_duration_ns == period_duration("3M")) {
         const auto ym = cst_year_month(datetime_ns);
         return ym / 3;
@@ -61,9 +68,9 @@ KlineBar aggregate(const std::vector<KlineBar>& source,
     out.datetime = bucket_datetime;
     for (std::size_t i = begin + 1; i < end; ++i) {
         const auto& bar = source[i];
-        out.high     = std::max(out.high, bar.high);
-        out.low      = std::min(out.low, bar.low);
-        out.close    = bar.close;
+        out.high        = std::max(out.high, bar.high);
+        out.low         = std::min(out.low, bar.low);
+        out.close       = bar.close;
         out.volume += bar.volume;
         out.close_oi = bar.close_oi;
     }
@@ -72,8 +79,8 @@ KlineBar aggregate(const std::vector<KlineBar>& source,
 
 } // namespace
 
-std::expected<std::vector<KlineBar>, std::string>
-derive_bars(int64_t target_duration_ns, std::vector<KlineBar> source_bars) {
+std::expected<std::vector<KlineBar>, std::string> derive_bars(int64_t target_duration_ns,
+                                                              std::vector<KlineBar> source_bars) {
     if (!derived_source_duration(target_duration_ns).has_value()) {
         return std::unexpected("period is not derivable by the archive");
     }
@@ -89,8 +96,8 @@ derive_bars(int64_t target_duration_ns, std::vector<KlineBar> source_bars) {
     out.reserve(source_bars.size());
     std::size_t begin = 0;
     while (begin < source_bars.size()) {
-        const int64_t key  = group_key(target_duration_ns, source_bars[begin].datetime);
-        std::size_t   end  = begin + 1;
+        const int64_t key = group_key(target_duration_ns, source_bars[begin].datetime);
+        std::size_t   end = begin + 1;
         while (end < source_bars.size() &&
                group_key(target_duration_ns, source_bars[end].datetime) == key) {
             ++end;

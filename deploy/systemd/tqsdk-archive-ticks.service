@@ -1,0 +1,36 @@
+[Unit]
+Description=TQSDK archive query service + realtime tick collector
+Documentation=file:/opt/tqsdk-cpp/share/doc/tqsdk/ARCHIVE.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tqsdk
+Group=tqsdk
+WorkingDirectory=/var/lib/tqsdk
+EnvironmentFile=-/etc/tqsdk/tqsdk.env
+Environment=LD_LIBRARY_PATH=/opt/tqsdk-cpp/lib
+Environment=PATH=/opt/tqsdk-cpp/bin:/usr/local/bin:/usr/bin:/bin
+Environment=TQSDK_ARCHIVE_CONFIG=/etc/tqsdk/archive.toml
+ExecStart=/opt/tqsdk-cpp/share/tqsdk/scripts/archive_ticks_service.sh
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+KillSignal=SIGTERM
+
+RuntimeDirectory=tqsdk-archive
+StateDirectory=tqsdk
+LogsDirectory=tqsdk
+LimitNOFILE=65536
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/tqsdk /var/log/tqsdk
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

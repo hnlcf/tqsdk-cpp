@@ -3,6 +3,8 @@
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
 
+#include <thread>
+
 namespace tqsdk::archive {
 
 namespace beast = boost::beast;
@@ -43,15 +45,15 @@ std::string url_decode(std::string_view input) {
 
 std::map<std::string, std::string> parse_query(std::string_view target) {
     std::map<std::string, std::string> out;
-    const auto query_pos = target.find('?');
+    const auto                         query_pos = target.find('?');
     if (query_pos == std::string_view::npos) {
         return out;
     }
     auto query = target.substr(query_pos + 1);
     while (!query.empty()) {
-        const auto amp = query.find('&');
+        const auto amp  = query.find('&');
         const auto pair = query.substr(0, amp);
-        const auto eq  = pair.find('=');
+        const auto eq   = pair.find('=');
         if (eq != std::string_view::npos) {
             out[url_decode(pair.substr(0, eq))] = url_decode(pair.substr(eq + 1));
         }
@@ -67,8 +69,8 @@ bool parse_int64(std::string_view text, int64_t& out) {
     if (text.empty()) {
         return false;
     }
-    const auto* begin = text.data();
-    const auto* end   = text.data() + text.size();
+    const auto* begin  = text.data();
+    const auto* end    = text.data() + text.size();
     auto        result = std::from_chars(begin, end, out);
     return result.ec == std::errc{} && result.ptr == end;
 }
@@ -79,14 +81,16 @@ std::pair<unsigned, std::string> json_response(unsigned status, nlohmann::json b
 
 } // namespace
 
-ArchiveHttpServer::ArchiveHttpServer(ArchiveDb& db,
-                                     std::string bind_address,
-                                     int         port,
-                                     std::string token)
+ArchiveHttpServer::ArchiveHttpServer(ArchiveDb&            db,
+                                     std::string           bind_address,
+                                     int                   port,
+                                     std::string           token,
+                                     std::filesystem::path ticks_dir)
     : db_(db),
       bind_(std::move(bind_address)),
       requested_port_(port),
-      token_(std::move(token)) {}
+      token_(std::move(token)),
+      ticks_dir_(std::move(ticks_dir)) {}
 
 ArchiveHttpServer::~ArchiveHttpServer() {
     stop();
@@ -127,29 +131,29 @@ void ArchiveHttpServer::run_one() {
     if (!acceptor_) {
         return;
     }
-    beast::tcp_stream stream(io_);
+    beast::tcp_stream         stream(io_);
     boost::system::error_code ec;
-    acceptor_->accept(stream.socket(), ec);
+    (void)acceptor_->accept(stream.socket(), ec);
     if (ec) {
         return;
     }
-    beast::flat_buffer              buffer;
+    stream.expires_after(std::chrono::seconds(10));
+    beast::flat_buffer               buffer;
     http::request<http::string_body> request;
     http::read(stream, buffer, request, ec);
     if (ec) {
         return;
     }
-    auto [status, body] =
-        handle_request(request.target(), request[http::field::authorization]);
-    http::response<http::string_body> response{
-        static_cast<http::status>(status), request.version()};
+    auto [status, body] = handle_request(request.target(), request[http::field::authorization]);
+    http::response<http::string_body> response{static_cast<http::status>(status),
+                                               request.version()};
     response.set(http::field::server, "tqsdk-archive");
     response.set(http::field::content_type, "application/json; charset=utf-8");
     response.keep_alive(false);
     response.body() = std::move(body);
     response.prepare_payload();
     http::write(stream, response, ec);
-    stream.socket().shutdown(tcp::socket::shutdown_send, ec);
+    (void)stream.socket().shutdown(tcp::socket::shutdown_send, ec);
 }
 
 void ArchiveHttpServer::run() {
@@ -157,14 +161,21 @@ void ArchiveHttpServer::run() {
         return;
     }
     running_ = true;
+    boost::system::error_code ec;
+    acceptor_->non_blocking(true, ec);
     while (running_) {
         run_one();
+        if (!running_) {
+            break;
+        }
+        // 非阻塞 accept + 50ms 轮询，使 stop() 能在独立线程中可靠收敛；
+        // 服务本身是本地低频查询，不需要忙等。
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
 }
 
-std::pair<unsigned, std::string> ArchiveHttpServer::handle_request(
-    std::string_view target,
-    std::string_view authorization) {
+std::pair<unsigned, std::string> ArchiveHttpServer::handle_request(std::string_view target,
+                                                                   std::string_view authorization) {
     const auto path_end = target.find('?');
     const auto path     = std::string(target.substr(0, path_end));
 
@@ -284,7 +295,31 @@ std::pair<unsigned, std::string> ArchiveHttpServer::handle_request(
     }
 
     if (path == "/v1/ticks") {
-        return json_response(501, {{"error", "tick query is not implemented yet"}});
+        if (ticks_dir_.empty()) {
+            return json_response(501, {{"error", "ticks_dir is not configured"}});
+        }
+        const auto symbol_it = query.find("symbol");
+        if (symbol_it == query.end()) {
+            return json_response(400, {{"error", "symbol is required"}});
+        }
+        int limit = 100;
+        if (auto it = query.find("limit"); it != query.end()) {
+            int64_t parsed = 0;
+            if (!parse_int64(it->second, parsed) || parsed <= 0) {
+                return json_response(400, {{"error", "invalid limit"}});
+            }
+            limit = static_cast<int>(std::clamp<int64_t>(parsed, 1, 10000));
+        }
+        auto ticks = db_.read_ticks(ticks_dir_, symbol_it->second, limit);
+        if (!ticks) {
+            return json_response(500, {{"error", ticks.error()}});
+        }
+        nlohmann::json items = nlohmann::json::array();
+        for (const auto& tick : *ticks) {
+            items.push_back(tick);
+        }
+        return json_response(
+            200, {{"symbol", symbol_it->second}, {"ticks", std::move(items)}, {"limit", limit}});
     }
     return json_response(404, {{"error", "not found"}});
 }

@@ -104,6 +104,21 @@ tests/                   GTest / E2E / fuzz
 
 默认 node：`http://127.0.0.1:18081`，WS：`ws://127.0.0.1:18081/stream`。
 
+### 历史归档
+
+`tqsdk-archive` 独立维护 DuckDB K 线 + Parquet tick，并通过 HTTP 暴露给
+gw/node；不要让 gw 直接打开 `archive.duckdb`。
+
+```bash
+cp config/archive.toml.example config/archive.toml
+./build/tqsdk-archive -c config/archive.toml init
+./build/tqsdk-archive -c config/archive.toml backfill --all
+./build/tqsdk-archive -c config/archive.toml derive --all
+./build/tqsdk-archive -c config/archive.toml serve --collect-ticks --all
+```
+
+完整说明和 systemd 定时器见 [docs/ARCHIVE.md](docs/ARCHIVE.md)。
+
 ## 打包目录
 
 C++ 运行时和 Board 分开安装：
@@ -112,6 +127,8 @@ C++ 运行时和 Board 分开安装：
 /opt/tqsdk-cpp/
   bin/tqsdk-gw
   bin/tqsdk-node
+  bin/tqsdk-archive
+  share/tqsdk/scripts/        archive 定时/守护脚本
   lib/*.so
   include/tqsdk/
   lib/cmake/tqsdk/
@@ -140,6 +157,7 @@ C++ 运行时和 Board 分开安装：
 - Tauri 桌面：sidecar 托管、随机 token、REST bridge、wasmtime 扩展；
 - CTP 报单映射、FAK/FOK、TargetPosTask、RiskManager、验收/soak 工具；
 - Python `tqsdk_py`、C++ BacktestEngine C ABI、日线/多账户回测；
+- 独立历史归档：1048 个活跃/主连/指数序列、15 个周期、DuckDB K 线 + Parquet tick；
 - systemd/Caddy/nginx/容器/DEB/RPM/TGZ 部署模板。
 
 ## 状态与测试
