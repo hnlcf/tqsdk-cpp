@@ -143,17 +143,21 @@ TEST(ArchiveDb, PersistsBarsAndReportsCoverage) {
     EXPECT_EQ(state->status, "missing");
 
     tqsdk::archive::ArchiveSeriesState series;
-    series.symbol      = "SHFE.rb2701";
-    series.duration_ns = duration;
-    series.earliest_ns = 1;
-    series.latest_ns   = 4;
-    series.status      = "ok";
+    series.symbol           = "SHFE.rb2701";
+    series.duration_ns      = duration;
+    series.earliest_ns      = 1;
+    series.latest_ns        = 4;
+    series.history_complete = true;
+    series.last_probe_ns    = 9;
+    series.status           = "complete";
     ASSERT_TRUE(db.upsert_state(series, error)) << error;
     auto written = db.series_state("SHFE.rb2701", duration);
     ASSERT_TRUE(written.has_value()) << written.error();
     EXPECT_EQ(written->earliest_ns, 1);
     EXPECT_EQ(written->latest_ns, 4);
-    EXPECT_EQ(written->status, "ok");
+    EXPECT_TRUE(written->history_complete);
+    EXPECT_EQ(written->last_probe_ns, 9);
+    EXPECT_EQ(written->status, "complete");
 
     auto status = db.status_json();
     EXPECT_TRUE(status["ok"].get<bool>());

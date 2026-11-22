@@ -46,6 +46,15 @@ public:
     asio::awaitable<std::expected<Page, std::string>>
     fetch(const std::string& symbol, int64_t duration_ns, int64_t before_ns, int limit);
 
+    struct BatchPage {
+        std::map<std::string, Page> pages;
+    };
+
+    /// 以一个 set_chart(ins_list="s1,s2,...") 请求同周期多个合约。
+    /// TQ 会按第一个合约的交易时间轴对齐其余合约，只应在相同时段分组调用。
+    asio::awaitable<std::expected<BatchPage, std::string>> fetch_many(
+        const std::vector<std::string>& symbols, int64_t duration_ns, int64_t before_ns, int limit);
+
     asio::awaitable<void> close();
 
     nlohmann::json stats() const;

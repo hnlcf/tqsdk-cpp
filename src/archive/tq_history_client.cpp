@@ -348,6 +348,169 @@ asio::awaitable<std::expected<TqHistoryClient::Page, std::string>> TqHistoryClie
     co_return page;
 }
 
+asio::awaitable<std::expected<TqHistoryClient::BatchPage, std::string>> TqHistoryClient::fetch_many(
+    const std::vector<std::string>& symbols, int64_t duration_ns, int64_t before_ns, int limit) {
+    if (closed_) {
+        co_return std::unexpected("history client is closed");
+    }
+    if (symbols.empty() || duration_ns <= 0 || before_ns <= 0 || limit <= 0) {
+        co_return std::unexpected("invalid batch kline history request");
+    }
+    if (symbols.size() > 200) {
+        co_return std::unexpected("too many symbols in one batch request");
+    }
+    constexpr int view_width = 2000;
+    if (!ws_ || connection_requests_ >= static_cast<uint64_t>(options_.reconnect_after)) {
+        const auto connected = co_await connect();
+        if (!connected) {
+            co_return std::unexpected(connected.error());
+        }
+    }
+    co_await pace();
+    ++request_count_;
+    ++connection_requests_;
+
+    std::string           ins_list;
+    std::set<std::string> requested;
+    for (const auto& symbol : symbols) {
+        if (symbol.empty() || !requested.insert(symbol).second) {
+            continue;
+        }
+        if (!ins_list.empty()) {
+            ins_list.push_back(',');
+        }
+        ins_list += symbol;
+    }
+    if (requested.empty()) {
+        co_return std::unexpected("batch contains no valid symbols");
+    }
+
+    const std::string chart_id = make_chart_id();
+    tq::SetChart      set_chart;
+    set_chart.chart_id       = chart_id;
+    set_chart.ins_list       = ins_list;
+    set_chart.duration       = duration_ns;
+    set_chart.view_width     = view_width;
+    set_chart.focus_datetime = before_ns;
+    set_chart.focus_position = view_width;
+    const auto sent          = co_await send_json(tq::serialize(tq::Message{std::move(set_chart)}));
+    if (!sent) {
+        co_return std::unexpected(sent.error());
+    }
+
+    std::map<std::string, std::map<int64_t, KlineBar>> collected;
+    std::string                                        error;
+    bool                                               more_data    = true;
+    bool                                               chart_ready  = false;
+    int                                                ready_frames = 0;
+
+    for (int attempt = 0; attempt < 160; ++attempt) {
+        const auto peek = co_await send_json(tq::serialize(tq::Message{tq::PeekMessage{}}));
+        if (!peek) {
+            error = peek.error();
+            break;
+        }
+        auto frame = co_await read_json();
+        if (!frame) {
+            error = frame.error();
+            break;
+        }
+        if (frame->value("aid", std::string{}) != "rtn_data" || !frame->contains("data") ||
+            !(*frame)["data"].is_array()) {
+            --attempt;
+            continue;
+        }
+        for (const auto& patch : (*frame)["data"]) {
+            if (!patch.is_object()) {
+                continue;
+            }
+            if (auto mdhis = patch.find("mdhis_more_data");
+                mdhis != patch.end() && mdhis->is_boolean()) {
+                more_data = mdhis->get<bool>();
+            }
+            if (auto charts = patch.find("charts"); charts != patch.end() && charts->is_object()) {
+                auto chart = charts->find(chart_id);
+                if (chart != charts->end() && chart->is_object()) {
+                    const nlohmann::json* state = &(*chart);
+                    if (auto nested = chart->find("state");
+                        nested != chart->end() && nested->is_object()) {
+                        state = &*nested;
+                    }
+                    if (auto ready = state->find("ready");
+                        ready != state->end() && ready->is_boolean()) {
+                        chart_ready = ready->get<bool>();
+                    }
+                    if (auto more = state->find("more_data");
+                        more != state->end() && more->is_boolean()) {
+                        more_data = more->get<bool>();
+                    }
+                }
+            }
+            auto klines = patch.find("klines");
+            if (klines == patch.end() || !klines->is_object()) {
+                continue;
+            }
+            for (auto sym_it = klines->begin(); sym_it != klines->end(); ++sym_it) {
+                if (!requested.contains(sym_it.key()) || !sym_it.value().is_object()) {
+                    continue;
+                }
+                auto duration = sym_it.value().find(std::to_string(duration_ns));
+                if (duration == sym_it.value().end() || !duration->is_object()) {
+                    continue;
+                }
+                auto data = duration->find("data");
+                if (data == duration->end() || !data->is_object()) {
+                    continue;
+                }
+                auto& target = collected[sym_it.key()];
+                for (const auto& [_, value] : data->items()) {
+                    auto bar = parse_history_bar(value);
+                    if (bar.datetime > 0 && bar.datetime < before_ns) {
+                        target[bar.datetime] = bar;
+                    }
+                }
+            }
+        }
+
+        bool all_have_data = true;
+        for (const auto& symbol : requested) {
+            auto found = collected.find(symbol);
+            if (found == collected.end() || found->second.empty()) {
+                all_have_data = false;
+                break;
+            }
+        }
+        if (!more_data && all_have_data) {
+            break;
+        }
+        if (chart_ready) {
+            ++ready_frames;
+            if (all_have_data || ready_frames >= 2) {
+                break;
+            }
+        }
+    }
+
+    if (collected.empty() && !error.empty()) {
+        co_return std::unexpected(fmt::format("batch kline history failed: {}", error));
+    }
+
+    BatchPage batch;
+    for (const auto& symbol : requested) {
+        Page page;
+        auto found = collected.find(symbol);
+        if (found != collected.end()) {
+            page.bars.reserve(found->second.size());
+            for (auto& [_, bar] : found->second) {
+                page.bars.push_back(bar);
+            }
+            page.has_more = page.bars.size() >= static_cast<std::size_t>(view_width);
+        }
+        batch.pages.emplace(symbol, std::move(page));
+    }
+    co_return batch;
+}
+
 asio::awaitable<void> TqHistoryClient::close() {
     closed_ = true;
     pace_timer_.cancel();

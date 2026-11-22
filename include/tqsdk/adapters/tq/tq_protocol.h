@@ -256,6 +256,7 @@ struct SetChart {
     int                         view_width = 200;
     std::optional<std::int64_t> focus_datetime;
     std::optional<int>          focus_position;
+    std::optional<std::int64_t> left_kline_id;
 };
 inline void to_json(nlohmann::json& j, const SetChart& r) {
     j = nlohmann::json{{"aid", aid_name(SetChart::kAid)},
@@ -269,6 +270,9 @@ inline void to_json(nlohmann::json& j, const SetChart& r) {
     if (r.focus_position) {
         j["focus_position"] = *r.focus_position;
     }
+    if (r.left_kline_id) {
+        j["left_kline_id"] = *r.left_kline_id;
+    }
 }
 inline void from_json(const nlohmann::json& j, SetChart& r) {
     r.chart_id   = j.value("chart_id", std::string{});
@@ -280,6 +284,9 @@ inline void from_json(const nlohmann::json& j, SetChart& r) {
     }
     if (auto it = j.find("focus_position"); it != j.end() && it->is_number_integer()) {
         r.focus_position = it->get<int>();
+    }
+    if (auto it = j.find("left_kline_id"); it != j.end() && it->is_number_integer()) {
+        r.left_kline_id = it->get<std::int64_t>();
     }
 }
 

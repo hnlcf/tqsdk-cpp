@@ -51,6 +51,7 @@ struct Options {
     int                      flush_interval_ms = 5000;
     int                      max_ticks         = 0;
     int                      subscribe_chunk   = 200;
+    int                      batch_symbols     = 20;
 };
 
 ArchiveConfig effective_config(const Options& options) {
@@ -296,14 +297,23 @@ int64_t wall_now_ns() {
 struct BackfillReport {
     std::string symbol;
     std::string period;
-    int64_t     duration_ns = 0;
-    int64_t     earliest_ns = 0;
-    int64_t     latest_ns   = 0;
-    std::size_t pages       = 0;
-    std::size_t bars        = 0;
-    std::string status      = "ok";
+    int64_t     duration_ns      = 0;
+    int64_t     earliest_ns      = 0;
+    int64_t     latest_ns        = 0;
+    std::size_t pages            = 0;
+    std::size_t bars             = 0;
+    std::size_t changed          = 0;
+    bool        skipped          = false;
+    bool        history_complete = false;
+    std::string status           = "ok";
     std::string error;
 };
+
+bool same_bar(const KlineBar& a, const KlineBar& b) {
+    return a.datetime == b.datetime && a.open == b.open && a.high == b.high && a.low == b.low &&
+           a.close == b.close && a.volume == b.volume && a.open_oi == b.open_oi &&
+           a.close_oi == b.close_oi;
+}
 
 asio::awaitable<BackfillReport> backfill_series(ArchiveDb&       db,
                                                 TqHistoryClient& client,
@@ -320,18 +330,44 @@ asio::awaitable<BackfillReport> backfill_series(ArchiveDb&       db,
     report.period      = std::move(period);
     report.duration_ns = duration_ns;
 
-    int64_t before   = wall_now_ns() + duration_ns;
-    auto    existing = db.series_state(report.symbol, duration_ns);
-    if (existing) {
-        report.earliest_ns = existing->earliest_ns;
-        report.latest_ns   = existing->latest_ns;
-        if (!refresh && existing->earliest_ns > 0) {
-            before = existing->earliest_ns;
+    auto existing = db.series_state(report.symbol, duration_ns);
+    if (!existing) {
+        report.status = "error";
+        report.error  = existing.error();
+        co_return report;
+    }
+    report.earliest_ns      = existing->earliest_ns;
+    report.latest_ns        = existing->latest_ns;
+    report.history_complete = existing->history_complete;
+
+    // 深度回溯已经确认到底：不再请求远端。
+    if (!refresh && existing->history_complete) {
+        report.skipped = true;
+        report.status  = "complete";
+        co_return report;
+    }
+
+    const int64_t now = wall_now_ns();
+    int64_t       before =
+        refresh || existing->earliest_ns == 0 ? now + duration_ns : existing->earliest_ns;
+
+    // 增量刷新时先取本地最新窗口，远程页只落库新增/修订的 bar。
+    std::map<int64_t, KlineBar> local_latest;
+    if (refresh) {
+        auto local_page = db.page_before(report.symbol, duration_ns, now + duration_ns, 2000);
+        if (!local_page) {
+            report.status = "error";
+            report.error  = local_page.error();
+            co_return report;
+        }
+        for (const auto& bar : local_page->bars) {
+            local_latest[bar.datetime] = bar;
         }
     }
 
     const int effective_max_pages = max_pages > 0 ? max_pages : 100000;
     bool      partial             = false;
+    bool      history_complete    = existing->history_complete;
     int       failed_attempts     = 0;
     while (report.pages < static_cast<std::size_t>(effective_max_pages)) {
         auto page = co_await client.fetch(report.symbol, duration_ns, before, limit);
@@ -357,17 +393,23 @@ asio::awaitable<BackfillReport> backfill_series(ArchiveDb&       db,
         }
         failed_attempts = 0;
         if (page->bars.empty()) {
+            if (!refresh) {
+                history_complete = true;
+            }
             break;
         }
-        std::string error;
-        if (!db.upsert_bars(report.symbol, duration_ns, page->bars, "tq", error)) {
-            report.status = "error";
-            report.error  = error;
-            break;
-        }
-        ++report.pages;
-        report.bars += page->bars.size();
+
+        std::vector<KlineBar> changed;
+        changed.reserve(page->bars.size());
         for (const auto& bar : page->bars) {
+            if (refresh) {
+                auto it = local_latest.find(bar.datetime);
+                if (it == local_latest.end() || !same_bar(it->second, bar)) {
+                    changed.push_back(bar);
+                }
+            } else {
+                changed.push_back(bar);
+            }
             if (report.earliest_ns == 0 || bar.datetime < report.earliest_ns) {
                 report.earliest_ns = bar.datetime;
             }
@@ -375,8 +417,26 @@ asio::awaitable<BackfillReport> backfill_series(ArchiveDb&       db,
                 report.latest_ns = bar.datetime;
             }
         }
+        report.bars += page->bars.size();
+        report.changed += changed.size();
+        if (!changed.empty()) {
+            std::string error;
+            if (!db.upsert_bars(report.symbol, duration_ns, changed, "tq", error)) {
+                report.status = "error";
+                report.error  = error;
+                break;
+            }
+        }
+        ++report.pages;
         before = page->bars.front().datetime;
         if (!page->has_more) {
+            if (!refresh) {
+                history_complete = true;
+            }
+            break;
+        }
+        if (refresh && changed.empty()) {
+            // 最新窗口与本地一致：已经追平，不需要继续向历史翻。
             break;
         }
         if (report.pages >= static_cast<std::size_t>(effective_max_pages)) {
@@ -391,9 +451,14 @@ asio::awaitable<BackfillReport> backfill_series(ArchiveDb&       db,
     state.earliest_ns        = report.earliest_ns;
     state.latest_ns          = report.latest_ns;
     state.complete_before_ns = before;
-    state.status             = report.status == "error" ? "error" : (partial ? "partial" : "ok");
+    state.history_complete   = history_complete;
+    state.last_probe_ns      = wall_now_ns();
+    state.status             = report.status == "error"
+                                   ? "error"
+                                   : (history_complete ? "complete" : (partial ? "partial" : "ok"));
     state.last_error         = report.error;
     state.last_run_ns        = wall_now_ns();
+    report.history_complete  = history_complete;
     std::string state_error;
     if (!db.upsert_state(state, state_error) && report.error.empty()) {
         report.status = "error";
@@ -845,6 +910,249 @@ asio::awaitable<nlohmann::json> collect_ticks_coro(TqMdGateway&             md,
                    {"ticks_dir", cfg.ticks_dir.string()}};
 }
 
+int command_update(const Options& options) {
+    auto cfg = effective_config(options);
+
+    std::vector<std::string> symbols = options.collect_symbols;
+    if (options.all) {
+        auto universe = load_symbol_universe(cfg.symbols_file);
+        if (!universe) {
+            fmt::print(stderr, "{}\n", universe.error());
+            return 1;
+        }
+        for (const auto& contract : *universe) {
+            if (options.priority && contract.kind != "FUTURE_CONT" &&
+                contract.kind != "FUTURE_INDEX") {
+                continue;
+            }
+            if (options.max_symbols > 0 &&
+                symbols.size() >= static_cast<std::size_t>(options.max_symbols)) {
+                break;
+            }
+            symbols.push_back(contract.symbol);
+        }
+    }
+    if (symbols.empty()) {
+        fmt::print(stderr, "update requires --symbol or --all\n");
+        return 1;
+    }
+
+    struct PeriodSpec {
+        std::string id;
+        int64_t     duration_ns = 0;
+    };
+    std::vector<PeriodSpec> periods;
+    if (!options.period.empty()) {
+        const auto  duration = period_duration(options.period);
+        const auto* period   = find_period(options.period);
+        if (duration == 0 || period == nullptr || !period->native) {
+            fmt::print(stderr, "update requires a native period, got {}\n", options.period);
+            return 1;
+        }
+        periods.push_back({std::string(period->id), duration});
+    } else {
+        for (const auto& period : kArchivePeriods) {
+            if (period.native) {
+                periods.push_back({std::string(period.id), period.duration_ns});
+            }
+        }
+    }
+
+    // TQ 多合约 K 线按第一个合约的交易时间轴对齐；按交易所分组，避免跨 session 混批。
+    struct BatchJob {
+        std::string              exchange;
+        int64_t                  duration_ns = 0;
+        std::string              period;
+        std::vector<std::string> symbols;
+    };
+    std::vector<BatchJob> batches;
+    for (const auto& period : periods) {
+        std::map<std::string, std::vector<std::string>> by_exchange;
+        for (const auto& symbol : symbols) {
+            by_exchange[exchange_from_symbol(symbol)].push_back(symbol);
+        }
+        const std::size_t chunk = static_cast<std::size_t>(std::max(1, options.batch_symbols));
+        for (auto& [exchange, group] : by_exchange) {
+            for (std::size_t begin = 0; begin < group.size(); begin += chunk) {
+                const auto end = std::min(group.size(), begin + chunk);
+                BatchJob   job;
+                job.exchange    = exchange;
+                job.duration_ns = period.duration_ns;
+                job.period      = period.id;
+                job.symbols.assign(group.begin() + static_cast<std::ptrdiff_t>(begin),
+                                   group.begin() + static_cast<std::ptrdiff_t>(end));
+                batches.push_back(std::move(job));
+            }
+        }
+    }
+
+    ArchiveDb db(cfg.db);
+    if (open_initialized(db) != 0) {
+        return 1;
+    }
+
+    TqHistoryClient::Options tq_options;
+    tq_options.host                 = cfg.tq_host;
+    tq_options.port                 = cfg.tq_port;
+    tq_options.path                 = cfg.tq_path;
+    tq_options.ca_file              = cfg.tq_ca_file;
+    tq_options.fallback_hosts       = cfg.tq_fallback_hosts;
+    tq_options.request_interval_ms  = cfg.request_interval_ms;
+    tq_options.reconnect_after      = cfg.tq_reconnect_after;
+    tq_options.read_timeout_seconds = cfg.tq_read_timeout_seconds;
+
+    asio::io_context io;
+    TqHistoryClient  client(io.get_executor(), tq_options);
+    const int64_t    now = wall_now_ns();
+
+    auto future = asio::co_spawn(
+        io,
+        [&]() -> asio::awaitable<nlohmann::json> {
+            nlohmann::json results       = nlohmann::json::array();
+            int            failed        = 0;
+            int            changed_total = 0;
+            for (const auto& batch : batches) {
+                std::expected<TqHistoryClient::BatchPage, std::string> page =
+                    std::unexpected("not fetched");
+                int attempts = 0;
+                while (attempts <= options.retries) {
+                    page = co_await client.fetch_many(
+                        batch.symbols, batch.duration_ns, now + batch.duration_ns, 2000);
+                    if (page) {
+                        break;
+                    }
+                    ++attempts;
+                    if (attempts > options.retries) {
+                        break;
+                    }
+                    asio::steady_timer timer(co_await asio::this_coro::executor);
+                    timer.expires_after(
+                        std::chrono::milliseconds(static_cast<int64_t>(options.retry_delay_ms) *
+                                                  (1LL << std::min(attempts - 1, 6))));
+                    co_await timer.async_wait(asio::use_awaitable);
+                }
+                if (!page) {
+                    ++failed;
+                    for (const auto& symbol : batch.symbols) {
+                        results.push_back(json{{"symbol", symbol},
+                                               {"period", batch.period},
+                                               {"ok", false},
+                                               {"error", page.error()}});
+                    }
+                    continue;
+                }
+
+                for (const auto& symbol : batch.symbols) {
+                    auto found = page->pages.find(symbol);
+                    if (found == page->pages.end()) {
+                        ++failed;
+                        results.push_back(json{{"symbol", symbol},
+                                               {"period", batch.period},
+                                               {"ok", false},
+                                               {"error", "missing symbol in batch response"}});
+                        continue;
+                    }
+                    const auto& remote = found->second;
+
+                    auto existing = db.series_state(symbol, batch.duration_ns);
+                    if (!existing) {
+                        ++failed;
+                        results.push_back(json{{"symbol", symbol},
+                                               {"period", batch.period},
+                                               {"ok", false},
+                                               {"error", existing.error()}});
+                        continue;
+                    }
+                    auto local_page =
+                        db.page_before(symbol, batch.duration_ns, now + batch.duration_ns, 2000);
+                    if (!local_page) {
+                        ++failed;
+                        results.push_back(json{{"symbol", symbol},
+                                               {"period", batch.period},
+                                               {"ok", false},
+                                               {"error", local_page.error()}});
+                        continue;
+                    }
+                    std::map<int64_t, KlineBar> local;
+                    for (const auto& bar : local_page->bars) {
+                        local[bar.datetime] = bar;
+                    }
+                    std::vector<KlineBar> changed;
+                    for (const auto& bar : remote.bars) {
+                        auto it = local.find(bar.datetime);
+                        if (it == local.end() || !same_bar(it->second, bar)) {
+                            changed.push_back(bar);
+                        }
+                    }
+
+                    std::string error;
+                    if (!changed.empty() &&
+                        !db.upsert_bars(symbol, batch.duration_ns, changed, "tq", error)) {
+                        ++failed;
+                        results.push_back(json{{"symbol", symbol},
+                                               {"period", batch.period},
+                                               {"ok", false},
+                                               {"error", error}});
+                        continue;
+                    }
+
+                    ArchiveSeriesState state;
+                    state.symbol      = symbol;
+                    state.duration_ns = batch.duration_ns;
+                    state.earliest_ns = existing->earliest_ns;
+                    state.latest_ns   = existing->latest_ns;
+                    for (const auto& bar : remote.bars) {
+                        if (state.earliest_ns == 0 || bar.datetime < state.earliest_ns) {
+                            state.earliest_ns = bar.datetime;
+                        }
+                        if (bar.datetime > state.latest_ns) {
+                            state.latest_ns = bar.datetime;
+                        }
+                    }
+                    state.complete_before_ns = existing->complete_before_ns;
+                    state.history_complete   = existing->history_complete;
+                    state.last_probe_ns      = wall_now_ns();
+                    state.status             = "ok";
+                    state.last_error.clear();
+                    state.last_run_ns = wall_now_ns();
+                    if (!db.upsert_state(state, error)) {
+                        ++failed;
+                        results.push_back(json{{"symbol", symbol},
+                                               {"period", batch.period},
+                                               {"ok", false},
+                                               {"error", error}});
+                        continue;
+                    }
+                    changed_total += static_cast<int>(changed.size());
+                    results.push_back(json{{"symbol", symbol},
+                                           {"period", batch.period},
+                                           {"exchange", batch.exchange},
+                                           {"fetched", remote.bars.size()},
+                                           {"changed", changed.size()},
+                                           {"ok", true}});
+                }
+            }
+            co_await client.close();
+            co_return json{{"ok", failed == 0},
+                           {"batches", batches.size()},
+                           {"jobs", results.size()},
+                           {"failed", failed},
+                           {"changed", changed_total},
+                           {"requests", client.stats()},
+                           {"results", std::move(results)}};
+        },
+        asio::use_future);
+    io.run();
+    try {
+        const auto output = future.get();
+        fmt::print("{}\n", output.dump(2));
+        return output.value("failed", 0) == 0 ? 0 : 1;
+    } catch (const std::exception& e) {
+        fmt::print(stderr, "update failed: {}\n", e.what());
+        return 1;
+    }
+}
+
 int command_collect_ticks(const Options& options) {
     auto                     cfg     = effective_config(options);
     std::vector<std::string> symbols = options.collect_symbols;
@@ -907,6 +1215,98 @@ int command_collect_ticks(const Options& options) {
         fmt::print(stderr, "collect-ticks failed: {}\n", e.what());
         return 1;
     }
+}
+
+int command_fetch_many(const Options& options) {
+    if (options.collect_symbols.empty() || options.period.empty()) {
+        fmt::print(stderr, "fetch-many requires repeated --symbol and --period\n");
+        return 1;
+    }
+    const auto duration = period_duration(options.period);
+    if (duration == 0) {
+        fmt::print(stderr, "unknown period: {}\n", options.period);
+        return 1;
+    }
+    auto cfg = effective_config(options);
+
+    TqHistoryClient::Options tq_options;
+    tq_options.host                 = cfg.tq_host;
+    tq_options.port                 = cfg.tq_port;
+    tq_options.path                 = cfg.tq_path;
+    tq_options.ca_file              = cfg.tq_ca_file;
+    tq_options.fallback_hosts       = cfg.tq_fallback_hosts;
+    tq_options.request_interval_ms  = cfg.request_interval_ms;
+    tq_options.reconnect_after      = cfg.tq_reconnect_after;
+    tq_options.read_timeout_seconds = cfg.tq_read_timeout_seconds;
+
+    asio::io_context io;
+    TqHistoryClient  client(io.get_executor(), tq_options);
+    const auto       symbols = options.collect_symbols;
+    const int64_t    before  = wall_now_ns() + duration;
+    auto             future  = asio::co_spawn(
+        io,
+        [&]() -> asio::awaitable<nlohmann::json> {
+            auto page = co_await client.fetch_many(symbols, duration, before, 2000);
+            if (!page) {
+                co_return json{{"ok", false}, {"error", page.error()}};
+            }
+            nlohmann::json pages = nlohmann::json::object();
+            for (const auto& [symbol, value] : page->pages) {
+                pages[symbol] =
+                    json{{"bars", value.bars.size()},
+                         {"has_more", value.has_more},
+                         {"first", value.bars.empty() ? 0 : value.bars.front().datetime},
+                         {"last", value.bars.empty() ? 0 : value.bars.back().datetime}};
+            }
+            co_await client.close();
+            co_return json{{"ok", true}, {"symbols", symbols.size()}, {"pages", pages}};
+        },
+        asio::use_future);
+    io.run();
+    try {
+        const auto output = future.get();
+        fmt::print("{}\n", output.dump(2));
+        return output.value("ok", false) ? 0 : 1;
+    } catch (const std::exception& e) {
+        fmt::print(stderr, "fetch-many failed: {}\n", e.what());
+        return 1;
+    }
+}
+
+int command_coverage(const Options& options) {
+    if (options.symbol.empty() || options.period.empty()) {
+        fmt::print(stderr, "coverage requires --symbol and --period\n");
+        return 1;
+    }
+    const auto duration = period_duration(options.period);
+    if (duration == 0) {
+        fmt::print(stderr, "unknown period: {}\n", options.period);
+        return 1;
+    }
+    auto      cfg = effective_config(options);
+    ArchiveDb db(cfg.db);
+    if (open_initialized(db) != 0) {
+        return 1;
+    }
+    auto state = db.series_state(options.symbol, duration);
+    if (!state) {
+        fmt::print(stderr, "coverage failed: {}\n", state.error());
+        return 1;
+    }
+    fmt::print("{}\n",
+               json{{"symbol", state->symbol},
+                    {"period", options.period},
+                    {"duration_ns", state->duration_ns},
+                    {"earliest_ns", state->earliest_ns},
+                    {"latest_ns", state->latest_ns},
+                    {"complete_before_ns", state->complete_before_ns},
+                    {"history_complete", state->history_complete},
+                    {"last_probe_ns", state->last_probe_ns},
+                    {"status", state->status},
+                    {"last_error", state->last_error},
+                    {"last_run_ns", state->last_run_ns}}
+                   .dump(2));
+    return 0;
 }
 
 int command_query_ticks(const Options& options) {
@@ -1031,6 +1431,10 @@ int main(int argc, char** argv) {
     auto* ticks_cmd =
         app.add_subcommand("collect-ticks", "Collect realtime TQ quotes into Parquet");
     auto* query_ticks_cmd = app.add_subcommand("query-ticks", "Query archived tick Parquet shards");
+    auto* fetch_many_cmd = app.add_subcommand("fetch-many", "Probe multi-symbol set_chart support");
+    auto* update_cmd =
+        app.add_subcommand("update", "Incrementally update latest bars in multi-symbol batches");
+    auto* coverage_cmd = app.add_subcommand("coverage", "Show coverage for one archived series");
 
     (void)init_cmd;
     plan_cmd->add_flag("--all-symbols", options.list_symbols, "Include full symbol list");
@@ -1089,6 +1493,23 @@ int main(int argc, char** argv) {
         ->default_val(200);
     query_ticks_cmd->add_option("--symbol", options.symbol, "Instrument id")->required();
     query_ticks_cmd->add_option("--limit", options.limit, "Maximum ticks")->default_val(100);
+    fetch_many_cmd->add_option("--symbol", options.collect_symbols, "Instrument id (repeatable)")
+        ->required();
+    fetch_many_cmd->add_option("--period", options.period, "Native period")->required();
+    fetch_many_cmd->add_option("--limit", options.limit, "Page size")->default_val(2000);
+    update_cmd->add_option("--symbol", options.collect_symbols, "Instrument id (repeatable)");
+    update_cmd->add_flag("--all", options.all, "Update all archive universe symbols");
+    update_cmd->add_flag(
+        "--priority", options.priority, "Only FUTURE_CONT/FUTURE_INDEX with --all");
+    update_cmd->add_option("--period", options.period, "Only one native period");
+    update_cmd->add_option("--max-symbols", options.max_symbols, "Limit symbols");
+    update_cmd->add_option("--batch-symbols", options.batch_symbols, "Symbols per set_chart batch")
+        ->default_val(20);
+    update_cmd->add_option("--retries", options.retries, "Batch retries")->default_val(3);
+    update_cmd->add_option("--retry-delay-ms", options.retry_delay_ms, "Initial retry delay")
+        ->default_val(5000);
+    coverage_cmd->add_option("--symbol", options.symbol, "Instrument id")->required();
+    coverage_cmd->add_option("--period", options.period, "Period")->required();
 
     CLI11_PARSE(app, argc, argv);
 
@@ -1122,6 +1543,15 @@ int main(int argc, char** argv) {
         }
         if (app.got_subcommand("query-ticks")) {
             return command_query_ticks(options);
+        }
+        if (app.got_subcommand("fetch-many")) {
+            return command_fetch_many(options);
+        }
+        if (app.got_subcommand("update")) {
+            return command_update(options);
+        }
+        if (app.got_subcommand("coverage")) {
+            return command_coverage(options);
         }
     } catch (const std::exception& e) {
         fmt::print(stderr, "{}\n", e.what());

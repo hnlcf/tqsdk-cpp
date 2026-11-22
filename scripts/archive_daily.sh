@@ -42,9 +42,10 @@ fi
 echo "[archive] init"
 "$BIN" -c "$CONFIG" init
 
-echo "[archive] update latest native K-lines"
+echo "[archive] update latest native K-lines (multi-symbol batches)"
 # 某个 series 失败时仍继续 derive/status；状态已写入 series_state，下次续跑。
-if ! "$BIN" -c "$CONFIG" backfill --all --refresh --max-pages 1; then
+# update 会先读本地最新窗口，只写入新增/修订的 bar。
+if ! "$BIN" -c "$CONFIG" update --all; then
     echo "[archive] WARN: some series failed; state saved for next run" >&2
 fi
 

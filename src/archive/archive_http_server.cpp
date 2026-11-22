@@ -289,6 +289,8 @@ std::pair<unsigned, std::string> ArchiveHttpServer::handle_request(std::string_v
                               {"earliest_ns", state->earliest_ns},
                               {"latest_ns", state->latest_ns},
                               {"complete_before_ns", state->complete_before_ns},
+                              {"history_complete", state->history_complete},
+                              {"last_probe_ns", state->last_probe_ns},
                               {"status", state->status},
                               {"last_error", state->last_error},
                               {"last_run_ns", state->last_run_ns}});

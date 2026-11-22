@@ -146,10 +146,13 @@ token = ""
 ./build/tqsdk-archive -c config/archive.toml plan
 ./build/tqsdk-archive -c config/archive.toml status
 
-# 原生周期回填：单序列 / 全部活跃合约
+# 原生周期深度回填：单序列 / 全部活跃合约
 ./build/tqsdk-archive -c config/archive.toml backfill \
   --symbol KQ.m@SHFE.rb --period 1d
-./build/tqsdk-archive -c config/archive.toml backfill --all --workers 6
+./build/tqsdk-archive -c config/archive.toml backfill --all --workers 1
+
+# 每日最新窗口：多合约 ins_list 批量 + 本地 diff
+./build/tqsdk-archive -c config/archive.toml update --all
 
 # 只优先回填主连 + 指数（FUTURE_CONT / FUTURE_INDEX），复用已有 DB
 ./build/tqsdk-archive -c config/archive.toml backfill --all --priority
@@ -195,8 +198,11 @@ token = ""
 - 为绕过 TQ 对 `view_width=1001` 提前返回 `more_data=false` 的行为，archive
   固定请求 `view_width=2000`（服务端上限），因此翻页不会被截断；CLI 的
   `--limit` 只是提示，归档实际按 2000 根窗口入库。
-- 每日增量只拉最近窗口（`backfill --all --refresh --max-pages 1`）；首次完整
-  回填使用 `archive_backfill_all.sh`。
+- 每日增量使用 `update --all`：按周期/交易所分组，一次 `set_chart` 的
+  `ins_list` 请求同组多个合约；落库前对比本地最新窗口，只写新增或修订 bar。
+  首次完整回填使用 `archive_backfill_all.sh`。
+- `series_state.history_complete=true` 表示已经用空页/短页确认本地历史到底；
+  深度 backfill 会直接跳过这类 series，避免重复请求。
 - 需要先覆盖主连/指数时使用 `archive_priority_backfill.sh` 或
   `backfill --all --priority`；该模式不会删除已有 archive 数据，只追加/更新
   目标合约。
@@ -211,7 +217,9 @@ token = ""
 已实现并通过真实 TQ 验证：
 
 - 持久化 TQ 历史连接（每 200 次请求主动重连），可续跑 backfill；
-- DuckDB schema、append-only 版本化 upsert、page-before/range/all 去重查询；
+- DuckDB C API 的 RAII 包装（Result/Statement/Connection），append-only 版本化 upsert；
+- `history_complete`/`last_probe_ns` coverage 字段与本地预判；
+- 多合约 `set_chart(ins_list=...)` 的每日批量更新，按交易所分组避免 session 对齐错误；
 - 1048 个活跃合约/主连/指数与 15 个周期规划；
 - `10m/1M/3M/12M` 派生及测试；
 - tick 实时采集、Parquet 分片写入、`read_parquet` 查询；

@@ -134,6 +134,7 @@ set(TQSDK_ARCHIVE_SOURCES
     src/archive/symbol_universe.cpp
     src/archive/archive_config.cpp
     src/archive/archive_db.cpp
+    src/archive/duckdb_raii.cpp
     src/archive/archive_http_server.cpp
     src/archive/tq_history_client.cpp
 )

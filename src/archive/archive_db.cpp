@@ -2,6 +2,8 @@
 
 #include <duckdb.h>
 
+#include "duckdb_raii.h"
+
 #include <chrono>
 
 namespace tqsdk::archive {
@@ -28,148 +30,68 @@ std::string quote_sql_string(std::string value) {
     return out;
 }
 
-std::string take_error(duckdb_result& result) {
-    const char* error = duckdb_result_error(&result);
-    return error == nullptr ? std::string("duckdb query failed") : std::string(error);
+using DbConnection = duckdb::Connection;
+using DbResult     = duckdb::Result;
+using DbStatement  = duckdb::Statement;
+
+bool exec(DbConnection& con, const std::string& sql, std::string& error) {
+    return con.query(sql, error);
 }
 
-struct ResultGuard {
-    duckdb_result result{};
-    ~ResultGuard() { duckdb_destroy_result(&result); }
-    ResultGuard()                              = default;
-    ResultGuard(const ResultGuard&)            = delete;
-    ResultGuard& operator=(const ResultGuard&) = delete;
-};
-
-struct StmtGuard {
-    duckdb_prepared_statement statement = nullptr;
-    ~StmtGuard() {
-        if (statement != nullptr) {
-            duckdb_destroy_prepare(&statement);
-        }
-    }
-    StmtGuard()                            = default;
-    StmtGuard(const StmtGuard&)            = delete;
-    StmtGuard& operator=(const StmtGuard&) = delete;
-};
-
-bool exec(duckdb_connection con, const std::string& sql, std::string& error) {
-    ResultGuard result;
-    if (duckdb_query(con, sql.c_str(), &result.result) != DuckDBSuccess) {
-        error = take_error(result.result);
-        return false;
-    }
-    return true;
-}
-
-void rollback(duckdb_connection con) noexcept {
+void rollback(DbConnection& con) noexcept {
     std::string ignored;
-    (void)exec(con, "ROLLBACK", ignored);
+    (void)con.query("ROLLBACK", ignored);
 }
 
-bool prepare(duckdb_connection  con,
+bool prepare(DbConnection&      con,
              const std::string& sql,
-             StmtGuard&         statement,
+             DbStatement&       statement,
              std::string&       error) {
-    if (duckdb_prepare(con, sql.c_str(), &statement.statement) != DuckDBSuccess) {
-        const char* prepare_error = duckdb_prepare_error(statement.statement);
-        error                     = prepare_error == nullptr ? std::string("duckdb prepare failed")
-                                                             : std::string(prepare_error);
-        return false;
-    }
-    return true;
+    return con.prepare(sql, statement, error);
 }
 
-bool execute(duckdb_prepared_statement statement, std::string& error) {
-    ResultGuard result;
-    if (duckdb_execute_prepared(statement, &result.result) != DuckDBSuccess) {
-        error = take_error(result.result);
-        return false;
-    }
-    return true;
+bool execute(DbStatement& statement, std::string& error) {
+    DbResult result;
+    return statement.execute(result, error);
 }
 
-bool bind_int64(duckdb_prepared_statement statement,
-                idx_t                     index,
-                int64_t                   value,
-                std::string&              error) {
-    if (duckdb_bind_int64(statement, index, value) != DuckDBSuccess) {
-        error = "duckdb bind int64 failed";
-        return false;
-    }
-    return true;
+bool bind_int64(DbStatement& statement, idx_t index, int64_t value, std::string& error) {
+    return statement.bind_i64(index, value, error);
 }
 
-bool bind_uint64(duckdb_prepared_statement statement,
-                 idx_t                     index,
-                 uint64_t                  value,
-                 std::string&              error) {
-    if (duckdb_bind_uint64(statement, index, value) != DuckDBSuccess) {
-        error = "duckdb bind uint64 failed";
-        return false;
-    }
-    return true;
+bool bind_uint64(DbStatement& statement, idx_t index, uint64_t value, std::string& error) {
+    return statement.bind_u64(index, value, error);
 }
 
-bool bind_double(duckdb_prepared_statement statement,
-                 idx_t                     index,
-                 double                    value,
-                 std::string&              error) {
-    if (duckdb_bind_double(statement, index, value) != DuckDBSuccess) {
-        error = "duckdb bind double failed";
-        return false;
-    }
-    return true;
+bool bind_double(DbStatement& statement, idx_t index, double value, std::string& error) {
+    return statement.bind_f64(index, value, error);
 }
 
-bool bind_text(duckdb_prepared_statement statement,
-               idx_t                     index,
-               const std::string&        value,
-               std::string&              error) {
-    if (duckdb_bind_varchar(statement, index, value.c_str()) != DuckDBSuccess) {
-        error = "duckdb bind varchar failed";
-        return false;
-    }
-    return true;
+bool bind_text(DbStatement& statement, idx_t index, const std::string& value, std::string& error) {
+    return statement.bind_text(index, value, error);
 }
 
-std::string value_text(duckdb_result& result, idx_t column, idx_t row) {
-    char* text = duckdb_value_varchar(&result, column, row);
-    if (text == nullptr) {
-        return {};
-    }
-    std::string out(text);
-    duckdb_free(text);
-    return out;
+std::string value_text(DbResult& result, idx_t column, idx_t row) {
+    return result.text(column, row);
 }
 
-KlineBar read_bar(duckdb_result& result, idx_t row) {
+KlineBar read_bar(DbResult& result, idx_t row) {
     KlineBar bar;
-    bar.datetime = duckdb_value_int64(&result, 0, row);
-    bar.open     = duckdb_value_double(&result, 1, row);
-    bar.high     = duckdb_value_double(&result, 2, row);
-    bar.low      = duckdb_value_double(&result, 3, row);
-    bar.close    = duckdb_value_double(&result, 4, row);
-    bar.volume   = duckdb_value_uint64(&result, 5, row);
-    bar.open_oi  = duckdb_value_uint64(&result, 6, row);
-    bar.close_oi = duckdb_value_uint64(&result, 7, row);
+    bar.datetime = result.i64(0, row);
+    bar.open     = result.f64(1, row);
+    bar.high     = result.f64(2, row);
+    bar.low      = result.f64(3, row);
+    bar.close    = result.f64(4, row);
+    bar.volume   = result.u64(5, row);
+    bar.open_oi  = result.u64(6, row);
+    bar.close_oi = result.u64(7, row);
     return bar;
 }
 
 } // namespace
 
 struct ArchiveDb::Impl {
-    duckdb_database   database   = nullptr;
-    duckdb_connection connection = nullptr;
-
-    ~Impl() {
-        if (connection != nullptr) {
-            duckdb_disconnect(&connection);
-        }
-        if (database != nullptr) {
-            duckdb_close(&database);
-        }
-    }
+    DbConnection connection;
 };
 
 ArchiveDb::ArchiveDb(const std::filesystem::path& path)
@@ -182,13 +104,7 @@ bool ArchiveDb::open(std::string& error) {
     try {
         std::filesystem::create_directories(path_.parent_path());
         impl_ = std::make_unique<Impl>();
-        if (duckdb_open(path_.string().c_str(), &impl_->database) != DuckDBSuccess) {
-            error = "duckdb_open failed for " + path_.string();
-            impl_.reset();
-            return false;
-        }
-        if (duckdb_connect(impl_->database, &impl_->connection) != DuckDBSuccess) {
-            error = "duckdb_connect failed for " + path_.string();
+        if (!impl_->connection.open(path_, error)) {
             impl_.reset();
             return false;
         }
@@ -231,6 +147,8 @@ bool ArchiveDb::initialize(std::string& error) {
             earliest_ns BIGINT NOT NULL,
             latest_ns BIGINT NOT NULL,
             complete_before_ns BIGINT NOT NULL,
+            history_complete BOOLEAN NOT NULL DEFAULT FALSE,
+            last_probe_ns BIGINT NOT NULL DEFAULT 0,
             status VARCHAR NOT NULL,
             last_error VARCHAR NOT NULL,
             last_run_ns BIGINT NOT NULL
@@ -238,6 +156,8 @@ bool ArchiveDb::initialize(std::string& error) {
         DROP INDEX IF EXISTS series_state_unique;
         CREATE INDEX IF NOT EXISTS series_state_lookup
             ON series_state(symbol, duration_ns, last_run_ns);
+        ALTER TABLE series_state ADD COLUMN IF NOT EXISTS history_complete BOOLEAN DEFAULT FALSE;
+        ALTER TABLE series_state ADD COLUMN IF NOT EXISTS last_probe_ns BIGINT DEFAULT 0;
         CREATE TABLE IF NOT EXISTS sync_runs (
             run_id VARCHAR NOT NULL,
             started_ns BIGINT NOT NULL,
@@ -281,7 +201,7 @@ bool ArchiveDb::upsert_bars(const std::string&           symbol,
         return false;
     }
 
-    StmtGuard insert;
+    DbStatement insert;
     if (!prepare(con,
                  "INSERT INTO _kline_import VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                  insert,
@@ -292,19 +212,15 @@ bool ArchiveDb::upsert_bars(const std::string&           symbol,
     const int64_t     updated = now_ns();
     const std::string source_text(source);
     for (const auto& bar : bars) {
-        if (!bind_text(insert.statement, 1, symbol, error) ||
-            !bind_int64(insert.statement, 2, duration_ns, error) ||
-            !bind_int64(insert.statement, 3, bar.datetime, error) ||
-            !bind_double(insert.statement, 4, bar.open, error) ||
-            !bind_double(insert.statement, 5, bar.high, error) ||
-            !bind_double(insert.statement, 6, bar.low, error) ||
-            !bind_double(insert.statement, 7, bar.close, error) ||
-            !bind_uint64(insert.statement, 8, bar.volume, error) ||
-            !bind_uint64(insert.statement, 9, bar.open_oi, error) ||
-            !bind_uint64(insert.statement, 10, bar.close_oi, error) ||
-            !bind_text(insert.statement, 11, source_text, error) ||
-            !bind_int64(insert.statement, 12, updated, error) ||
-            !execute(insert.statement, error)) {
+        if (!bind_text(insert, 1, symbol, error) || !bind_int64(insert, 2, duration_ns, error) ||
+            !bind_int64(insert, 3, bar.datetime, error) ||
+            !bind_double(insert, 4, bar.open, error) || !bind_double(insert, 5, bar.high, error) ||
+            !bind_double(insert, 6, bar.low, error) || !bind_double(insert, 7, bar.close, error) ||
+            !bind_uint64(insert, 8, bar.volume, error) ||
+            !bind_uint64(insert, 9, bar.open_oi, error) ||
+            !bind_uint64(insert, 10, bar.close_oi, error) ||
+            !bind_text(insert, 11, source_text, error) || !bind_int64(insert, 12, updated, error) ||
+            !execute(insert, error)) {
             rollback(con);
             return false;
         }
@@ -332,7 +248,7 @@ std::expected<ArchiveBarPage, std::string> ArchiveDb::page_before(const std::str
         return std::unexpected("limit must be positive");
     }
     try {
-        StmtGuard   statement;
+        DbStatement statement;
         std::string error;
         if (!prepare(impl_->connection,
                      "SELECT datetime_ns, open, high, low, close, volume, open_oi, close_oi "
@@ -343,23 +259,23 @@ std::expected<ArchiveBarPage, std::string> ArchiveDb::page_before(const std::str
                      "WHERE rn=1 ORDER BY datetime_ns DESC LIMIT ?",
                      statement,
                      error) ||
-            !bind_text(statement.statement, 1, symbol, error) ||
-            !bind_int64(statement.statement, 2, duration_ns, error) ||
-            !bind_int64(statement.statement, 3, before_ns, error) ||
-            !bind_int64(statement.statement, 4, static_cast<int64_t>(limit + 1), error)) {
+            !bind_text(statement, 1, symbol, error) ||
+            !bind_int64(statement, 2, duration_ns, error) ||
+            !bind_int64(statement, 3, before_ns, error) ||
+            !bind_int64(statement, 4, static_cast<int64_t>(limit + 1), error)) {
             return std::unexpected(error);
         }
-        ResultGuard result;
-        if (duckdb_execute_prepared(statement.statement, &result.result) != DuckDBSuccess) {
-            return std::unexpected(take_error(result.result));
+        DbResult result;
+        if (!statement.execute(result, error)) {
+            return std::unexpected(error);
         }
-        const auto     rows = duckdb_row_count(&result.result);
+        const auto     rows = result.row_count();
         const auto     take = std::min<idx_t>(rows, static_cast<idx_t>(limit));
         ArchiveBarPage page;
         page.has_more = rows > static_cast<idx_t>(limit);
         page.bars.reserve(take);
         for (idx_t i = 0; i < take; ++i) {
-            page.bars.push_back(read_bar(result.result, take - 1 - i));
+            page.bars.push_back(read_bar(result, take - 1 - i));
         }
         return page;
     } catch (const std::exception& e) {
@@ -378,7 +294,7 @@ std::expected<std::vector<KlineBar>, std::string> ArchiveDb::page_range(
     }
     try {
         const int64_t end = end_ns > 0 ? end_ns : std::numeric_limits<int64_t>::max();
-        StmtGuard     statement;
+        DbStatement   statement;
         std::string   error;
         if (!prepare(impl_->connection,
                      "SELECT datetime_ns, open, high, low, close, volume, open_oi, close_oi "
@@ -389,21 +305,20 @@ std::expected<std::vector<KlineBar>, std::string> ArchiveDb::page_range(
                      "WHERE rn=1 ORDER BY datetime_ns ASC LIMIT ?",
                      statement,
                      error) ||
-            !bind_text(statement.statement, 1, symbol, error) ||
-            !bind_int64(statement.statement, 2, duration_ns, error) ||
-            !bind_int64(statement.statement, 3, start_ns, error) ||
-            !bind_int64(statement.statement, 4, end, error) ||
-            !bind_int64(statement.statement, 5, static_cast<int64_t>(limit), error)) {
+            !bind_text(statement, 1, symbol, error) ||
+            !bind_int64(statement, 2, duration_ns, error) ||
+            !bind_int64(statement, 3, start_ns, error) || !bind_int64(statement, 4, end, error) ||
+            !bind_int64(statement, 5, static_cast<int64_t>(limit), error)) {
             return std::unexpected(error);
         }
-        ResultGuard result;
-        if (duckdb_execute_prepared(statement.statement, &result.result) != DuckDBSuccess) {
-            return std::unexpected(take_error(result.result));
+        DbResult result;
+        if (!statement.execute(result, error)) {
+            return std::unexpected(error);
         }
         std::vector<KlineBar> out;
-        out.reserve(static_cast<std::size_t>(duckdb_row_count(&result.result)));
-        for (idx_t i = 0; i < duckdb_row_count(&result.result); ++i) {
-            out.push_back(read_bar(result.result, i));
+        out.reserve(static_cast<std::size_t>(result.row_count()));
+        for (idx_t i = 0; i < result.row_count(); ++i) {
+            out.push_back(read_bar(result, i));
         }
         return out;
     } catch (const std::exception& e) {
@@ -418,7 +333,7 @@ std::expected<std::vector<KlineBar>, std::string> ArchiveDb::all_bars(const std:
         return std::unexpected("archive database is not open");
     }
     try {
-        StmtGuard   statement;
+        DbStatement statement;
         std::string error;
         if (!prepare(impl_->connection,
                      "SELECT datetime_ns, open, high, low, close, volume, open_oi, close_oi "
@@ -428,18 +343,18 @@ std::expected<std::vector<KlineBar>, std::string> ArchiveDb::all_bars(const std:
                      "WHERE symbol=? AND duration_ns=?) WHERE rn=1 ORDER BY datetime_ns ASC",
                      statement,
                      error) ||
-            !bind_text(statement.statement, 1, symbol, error) ||
-            !bind_int64(statement.statement, 2, duration_ns, error)) {
+            !bind_text(statement, 1, symbol, error) ||
+            !bind_int64(statement, 2, duration_ns, error)) {
             return std::unexpected(error);
         }
-        ResultGuard result;
-        if (duckdb_execute_prepared(statement.statement, &result.result) != DuckDBSuccess) {
-            return std::unexpected(take_error(result.result));
+        DbResult result;
+        if (!statement.execute(result, error)) {
+            return std::unexpected(error);
         }
         std::vector<KlineBar> out;
-        out.reserve(static_cast<std::size_t>(duckdb_row_count(&result.result)));
-        for (idx_t i = 0; i < duckdb_row_count(&result.result); ++i) {
-            out.push_back(read_bar(result.result, i));
+        out.reserve(static_cast<std::size_t>(result.row_count()));
+        for (idx_t i = 0; i < result.row_count(); ++i) {
+            out.push_back(read_bar(result, i));
         }
         return out;
     } catch (const std::exception& e) {
@@ -456,19 +371,26 @@ bool ArchiveDb::upsert_state(const ArchiveSeriesState& state, std::string& error
     auto& con = impl_->connection;
     try {
         // series_state 也按 append-only 保存，读取时取 last_run_ns 最新记录。
-        StmtGuard ins;
-        if (!prepare(con, "INSERT INTO series_state VALUES (?, ?, ?, ?, ?, ?, ?, ?)", ins, error) ||
-            !bind_text(ins.statement, 1, state.symbol, error) ||
-            !bind_int64(ins.statement, 2, state.duration_ns, error) ||
-            !bind_int64(ins.statement, 3, state.earliest_ns, error) ||
-            !bind_int64(ins.statement, 4, state.latest_ns, error) ||
-            !bind_int64(ins.statement, 5, state.complete_before_ns, error) ||
-            !bind_text(ins.statement, 6, state.status, error) ||
-            !bind_text(ins.statement, 7, state.last_error, error) ||
-            !bind_int64(ins.statement, 8, state.last_run_ns, error)) {
+        DbStatement ins;
+        if (!prepare(con,
+                     "INSERT INTO series_state(symbol, duration_ns, earliest_ns, latest_ns, "
+                     "complete_before_ns, history_complete, last_probe_ns, status, last_error, "
+                     "last_run_ns) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     ins,
+                     error) ||
+            !bind_text(ins, 1, state.symbol, error) ||
+            !bind_int64(ins, 2, state.duration_ns, error) ||
+            !bind_int64(ins, 3, state.earliest_ns, error) ||
+            !bind_int64(ins, 4, state.latest_ns, error) ||
+            !bind_int64(ins, 5, state.complete_before_ns, error) ||
+            !bind_int64(ins, 6, state.history_complete ? 1 : 0, error) ||
+            !bind_int64(ins, 7, state.last_probe_ns, error) ||
+            !bind_text(ins, 8, state.status, error) ||
+            !bind_text(ins, 9, state.last_error, error) ||
+            !bind_int64(ins, 10, state.last_run_ns, error)) {
             return false;
         }
-        return execute(ins.statement, error);
+        return execute(ins, error);
     } catch (const std::exception& e) {
         error = e.what();
         return false;
@@ -482,35 +404,41 @@ std::expected<ArchiveSeriesState, std::string> ArchiveDb::series_state(const std
         return std::unexpected("archive database is not open");
     }
     try {
-        StmtGuard   statement;
+        DbStatement statement;
         std::string error;
-        if (!prepare(
-                impl_->connection,
-                "SELECT symbol, duration_ns, earliest_ns, latest_ns, complete_before_ns, "
-                "status, last_error, last_run_ns FROM series_state "
-                "WHERE symbol=? AND duration_ns=? ORDER BY last_run_ns DESC, rowid DESC LIMIT 1",
-                statement,
-                error) ||
-            !bind_text(statement.statement, 1, symbol, error) ||
-            !bind_int64(statement.statement, 2, duration_ns, error)) {
+        if (!prepare(impl_->connection,
+                     "SELECT symbol, duration_ns, earliest_ns, latest_ns, complete_before_ns, "
+                     "history_complete, last_probe_ns, status, last_error, last_run_ns "
+                     "FROM series_state WHERE symbol=? AND duration_ns=? "
+                     "ORDER BY last_run_ns DESC, rowid DESC LIMIT 1",
+                     statement,
+                     error) ||
+            !bind_text(statement, 1, symbol, error) ||
+            !bind_int64(statement, 2, duration_ns, error)) {
             return std::unexpected(error);
         }
-        ResultGuard result;
-        if (duckdb_execute_prepared(statement.statement, &result.result) != DuckDBSuccess) {
-            return std::unexpected(take_error(result.result));
+        DbResult result;
+        if (!statement.execute(result, error)) {
+            return std::unexpected(error);
         }
-        if (duckdb_row_count(&result.result) == 0) {
-            return ArchiveSeriesState{symbol, duration_ns, 0, 0, 0, "missing", "", 0};
+        if (result.row_count() == 0) {
+            ArchiveSeriesState missing;
+            missing.symbol      = symbol;
+            missing.duration_ns = duration_ns;
+            missing.status      = "missing";
+            return missing;
         }
         ArchiveSeriesState state;
-        state.symbol             = value_text(result.result, 0, 0);
-        state.duration_ns        = duckdb_value_int64(&result.result, 1, 0);
-        state.earliest_ns        = duckdb_value_int64(&result.result, 2, 0);
-        state.latest_ns          = duckdb_value_int64(&result.result, 3, 0);
-        state.complete_before_ns = duckdb_value_int64(&result.result, 4, 0);
-        state.status             = value_text(result.result, 5, 0);
-        state.last_error         = value_text(result.result, 6, 0);
-        state.last_run_ns        = duckdb_value_int64(&result.result, 7, 0);
+        state.symbol             = value_text(result, 0, 0);
+        state.duration_ns        = result.i64(1, 0);
+        state.earliest_ns        = result.i64(2, 0);
+        state.latest_ns          = result.i64(3, 0);
+        state.complete_before_ns = result.i64(4, 0);
+        state.history_complete   = result.i64(5, 0) != 0;
+        state.last_probe_ns      = result.i64(6, 0);
+        state.status             = value_text(result, 7, 0);
+        state.last_error         = value_text(result, 8, 0);
+        state.last_run_ns        = result.i64(9, 0);
         return state;
     } catch (const std::exception& e) {
         return std::unexpected(e.what());
@@ -524,12 +452,12 @@ nlohmann::json ArchiveDb::status_json() const {
     }
     try {
         auto count = [&](const std::string& sql) -> int64_t {
-            ResultGuard result;
-            if (duckdb_query(impl_->connection, sql.c_str(), &result.result) != DuckDBSuccess ||
-                duckdb_row_count(&result.result) == 0) {
+            DbResult    result;
+            std::string query_error;
+            if (!impl_->connection.query(sql, result, query_error) || result.row_count() == 0) {
                 return 0;
             }
-            return duckdb_value_int64(&result.result, 0, 0);
+            return result.i64(0, 0);
         };
         return nlohmann::json{
             {"ok", true},
@@ -557,7 +485,7 @@ std::expected<std::vector<Tick>, std::string> ArchiveDb::read_ticks(
     }
     try {
         const std::string glob = (ticks_dir / "**" / "*.parquet").string();
-        StmtGuard         statement;
+        DbStatement       statement;
         std::string       error;
         if (!prepare(impl_->connection,
                      "SELECT datetime, symbol, last_price, highest, lowest, open, close, "
@@ -569,41 +497,40 @@ std::expected<std::vector<Tick>, std::string> ArchiveDb::read_ticks(
                      "FROM read_parquet(?) WHERE symbol=? ORDER BY datetime DESC LIMIT ?",
                      statement,
                      error) ||
-            !bind_text(statement.statement, 1, glob, error) ||
-            !bind_text(statement.statement, 2, symbol, error) ||
-            !bind_int64(statement.statement, 3, static_cast<int64_t>(limit), error)) {
+            !bind_text(statement, 1, glob, error) || !bind_text(statement, 2, symbol, error) ||
+            !bind_int64(statement, 3, static_cast<int64_t>(limit), error)) {
             return std::unexpected(error);
         }
-        ResultGuard result;
-        if (duckdb_execute_prepared(statement.statement, &result.result) != DuckDBSuccess) {
-            const auto message = take_error(result.result);
-            if (message.find("No files found") != std::string::npos) {
+        DbResult    result;
+        std::string execute_error;
+        if (!statement.execute(result, execute_error)) {
+            if (execute_error.find("No files found") != std::string::npos) {
                 return std::vector<Tick>{};
             }
-            return std::unexpected(message);
+            return std::unexpected(execute_error);
         }
         std::vector<Tick> out;
-        out.reserve(static_cast<std::size_t>(duckdb_row_count(&result.result)));
-        for (idx_t row = 0; row < duckdb_row_count(&result.result); ++row) {
+        out.reserve(static_cast<std::size_t>(result.row_count()));
+        for (idx_t row = 0; row < result.row_count(); ++row) {
             Tick tick;
-            tick.datetime       = value_text(result.result, 0, row);
-            tick.instrument_id  = value_text(result.result, 1, row);
-            tick.last_price     = duckdb_value_double(&result.result, 2, row);
-            tick.highest        = duckdb_value_double(&result.result, 3, row);
-            tick.lowest         = duckdb_value_double(&result.result, 4, row);
-            tick.open           = duckdb_value_double(&result.result, 5, row);
-            tick.close          = duckdb_value_double(&result.result, 6, row);
-            tick.pre_close      = duckdb_value_double(&result.result, 7, row);
-            tick.pre_settlement = duckdb_value_double(&result.result, 8, row);
-            tick.average        = duckdb_value_double(&result.result, 9, row);
-            tick.turnover       = duckdb_value_double(&result.result, 10, row);
-            tick.open_interest  = duckdb_value_double(&result.result, 11, row);
-            tick.volume         = duckdb_value_uint64(&result.result, 12, row);
+            tick.datetime       = value_text(result, 0, row);
+            tick.instrument_id  = value_text(result, 1, row);
+            tick.last_price     = result.f64(2, row);
+            tick.highest        = result.f64(3, row);
+            tick.lowest         = result.f64(4, row);
+            tick.open           = result.f64(5, row);
+            tick.close          = result.f64(6, row);
+            tick.pre_close      = result.f64(7, row);
+            tick.pre_settlement = result.f64(8, row);
+            tick.average        = result.f64(9, row);
+            tick.turnover       = result.f64(10, row);
+            tick.open_interest  = result.f64(11, row);
+            tick.volume         = result.u64(12, row);
             for (int i = 0; i < 5; ++i) {
-                tick.bid_price[i]  = duckdb_value_double(&result.result, 13 + i, row);
-                tick.ask_price[i]  = duckdb_value_double(&result.result, 18 + i, row);
-                tick.bid_volume[i] = duckdb_value_uint64(&result.result, 23 + i, row);
-                tick.ask_volume[i] = duckdb_value_uint64(&result.result, 28 + i, row);
+                tick.bid_price[i]  = result.f64(13 + i, row);
+                tick.ask_price[i]  = result.f64(18 + i, row);
+                tick.bid_volume[i] = result.u64(23 + i, row);
+                tick.ask_volume[i] = result.u64(28 + i, row);
             }
             out.push_back(std::move(tick));
         }
@@ -645,7 +572,7 @@ bool ArchiveDb::write_ticks_parquet(const std::vector<Tick>&     ticks,
                   error)) {
             return false;
         }
-        StmtGuard insert;
+        DbStatement insert;
         if (!prepare(con,
                      "INSERT INTO _tick_import VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
                      "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -654,40 +581,38 @@ bool ArchiveDb::write_ticks_parquet(const std::vector<Tick>&     ticks,
             return false;
         }
         for (const auto& t : ticks) {
-            if (!bind_text(insert.statement, 1, t.datetime, error) ||
-                !bind_text(insert.statement, 2, t.instrument_id, error) ||
-                !bind_double(insert.statement, 3, t.last_price, error) ||
-                !bind_double(insert.statement, 4, t.highest, error) ||
-                !bind_double(insert.statement, 5, t.lowest, error) ||
-                !bind_double(insert.statement, 6, t.open, error) ||
-                !bind_double(insert.statement, 7, t.close, error) ||
-                !bind_double(insert.statement, 8, t.pre_close, error) ||
-                !bind_double(insert.statement, 9, t.pre_settlement, error) ||
-                !bind_double(insert.statement, 10, t.average, error) ||
-                !bind_double(insert.statement, 11, t.turnover, error) ||
-                !bind_double(insert.statement, 12, t.open_interest, error) ||
-                !bind_uint64(insert.statement, 13, t.volume, error) ||
-                !bind_double(insert.statement, 14, t.bid_price[0], error) ||
-                !bind_double(insert.statement, 15, t.bid_price[1], error) ||
-                !bind_double(insert.statement, 16, t.bid_price[2], error) ||
-                !bind_double(insert.statement, 17, t.bid_price[3], error) ||
-                !bind_double(insert.statement, 18, t.bid_price[4], error) ||
-                !bind_double(insert.statement, 19, t.ask_price[0], error) ||
-                !bind_double(insert.statement, 20, t.ask_price[1], error) ||
-                !bind_double(insert.statement, 21, t.ask_price[2], error) ||
-                !bind_double(insert.statement, 22, t.ask_price[3], error) ||
-                !bind_double(insert.statement, 23, t.ask_price[4], error) ||
-                !bind_uint64(insert.statement, 24, t.bid_volume[0], error) ||
-                !bind_uint64(insert.statement, 25, t.bid_volume[1], error) ||
-                !bind_uint64(insert.statement, 26, t.bid_volume[2], error) ||
-                !bind_uint64(insert.statement, 27, t.bid_volume[3], error) ||
-                !bind_uint64(insert.statement, 28, t.bid_volume[4], error) ||
-                !bind_uint64(insert.statement, 29, t.ask_volume[0], error) ||
-                !bind_uint64(insert.statement, 30, t.ask_volume[1], error) ||
-                !bind_uint64(insert.statement, 31, t.ask_volume[2], error) ||
-                !bind_uint64(insert.statement, 32, t.ask_volume[3], error) ||
-                !bind_uint64(insert.statement, 33, t.ask_volume[4], error) ||
-                !execute(insert.statement, error)) {
+            if (!bind_text(insert, 1, t.datetime, error) ||
+                !bind_text(insert, 2, t.instrument_id, error) ||
+                !bind_double(insert, 3, t.last_price, error) ||
+                !bind_double(insert, 4, t.highest, error) ||
+                !bind_double(insert, 5, t.lowest, error) ||
+                !bind_double(insert, 6, t.open, error) || !bind_double(insert, 7, t.close, error) ||
+                !bind_double(insert, 8, t.pre_close, error) ||
+                !bind_double(insert, 9, t.pre_settlement, error) ||
+                !bind_double(insert, 10, t.average, error) ||
+                !bind_double(insert, 11, t.turnover, error) ||
+                !bind_double(insert, 12, t.open_interest, error) ||
+                !bind_uint64(insert, 13, t.volume, error) ||
+                !bind_double(insert, 14, t.bid_price[0], error) ||
+                !bind_double(insert, 15, t.bid_price[1], error) ||
+                !bind_double(insert, 16, t.bid_price[2], error) ||
+                !bind_double(insert, 17, t.bid_price[3], error) ||
+                !bind_double(insert, 18, t.bid_price[4], error) ||
+                !bind_double(insert, 19, t.ask_price[0], error) ||
+                !bind_double(insert, 20, t.ask_price[1], error) ||
+                !bind_double(insert, 21, t.ask_price[2], error) ||
+                !bind_double(insert, 22, t.ask_price[3], error) ||
+                !bind_double(insert, 23, t.ask_price[4], error) ||
+                !bind_uint64(insert, 24, t.bid_volume[0], error) ||
+                !bind_uint64(insert, 25, t.bid_volume[1], error) ||
+                !bind_uint64(insert, 26, t.bid_volume[2], error) ||
+                !bind_uint64(insert, 27, t.bid_volume[3], error) ||
+                !bind_uint64(insert, 28, t.bid_volume[4], error) ||
+                !bind_uint64(insert, 29, t.ask_volume[0], error) ||
+                !bind_uint64(insert, 30, t.ask_volume[1], error) ||
+                !bind_uint64(insert, 31, t.ask_volume[2], error) ||
+                !bind_uint64(insert, 32, t.ask_volume[3], error) ||
+                !bind_uint64(insert, 33, t.ask_volume[4], error) || !execute(insert, error)) {
                 return false;
             }
         }

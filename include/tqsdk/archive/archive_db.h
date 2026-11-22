@@ -15,6 +15,8 @@ struct ArchiveSeriesState {
     int64_t     earliest_ns        = 0;
     int64_t     latest_ns          = 0;
     int64_t     complete_before_ns = 0;
+    bool        history_complete   = false;
+    int64_t     last_probe_ns      = 0;
     std::string status;
     std::string last_error;
     int64_t     last_run_ns = 0;
