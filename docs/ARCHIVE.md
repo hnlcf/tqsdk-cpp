@@ -221,6 +221,10 @@ token = ""
 - K 线批量写入使用 `duckdb_appender` 直写目标表，绕开长时间回填中触发过的
   `duckdb_execute_prepared`/`VectorCache` 崩溃路径；
 - `history_complete`/`last_probe_ns` coverage 字段与本地预判；
+- `archive_wait_tq_then_backfill.sh` 等待 TQ 历史 MD 连续两次探测成功后
+  自动启动优先 backfill；
+- backfill 的深度翻页统一走单 symbol 的批量 `set_chart` 分支，历史边界
+  空页会快速收口，避免单合约 `fetch` 在 TQ 侧长时间挂起；
 - 多合约 `set_chart(ins_list=...)` 的每日批量更新，按交易所分组避免 session 对齐错误；
 - 1048 个活跃合约/主连/指数与 15 个周期规划；
 - `10m/1M/3M/12M` 派生及测试；

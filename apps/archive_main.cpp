@@ -370,7 +370,21 @@ asio::awaitable<BackfillReport> backfill_series(ArchiveDb&       db,
     bool      history_complete    = existing->history_complete;
     int       failed_attempts     = 0;
     while (report.pages < static_cast<std::size_t>(effective_max_pages)) {
-        auto page = co_await client.fetch(report.symbol, duration_ns, before, limit);
+        // 统一走批量接口的单 symbol 分支：TQ 在历史边界对单合约 fetch 可能
+        // 先长时间挂起再超时，而对同样的 set_chart 走 BatchPage 会立即返回空页。
+        // 这样既避免每个 series 在底部多等一个读超时，也复用已验证的多合约解析。
+        std::expected<TqHistoryClient::Page, std::string> page =
+            std::unexpected("empty batch response");
+        auto batch = co_await client.fetch_many(
+            std::vector<std::string>{report.symbol}, duration_ns, before, limit);
+        if (batch) {
+            auto found = batch->pages.find(report.symbol);
+            if (found != batch->pages.end()) {
+                page.emplace(std::move(found->second));
+            }
+        } else {
+            page = std::unexpected(batch.error());
+        }
         if (!page) {
             if (failed_attempts < retries) {
                 const auto wait_ms =
@@ -1220,6 +1234,59 @@ int command_collect_ticks(const Options& options) {
     }
 }
 
+int command_fetch_one(const Options& options) {
+    if (options.symbol.empty() || options.period.empty()) {
+        fmt::print(stderr, "fetch-one requires --symbol and --period\n");
+        return 1;
+    }
+    const auto duration = period_duration(options.period);
+    if (duration == 0) {
+        fmt::print(stderr, "unknown period: {}\n", options.period);
+        return 1;
+    }
+    auto                     cfg = effective_config(options);
+    TqHistoryClient::Options tq_options;
+    tq_options.host                 = cfg.tq_host;
+    tq_options.port                 = cfg.tq_port;
+    tq_options.path                 = cfg.tq_path;
+    tq_options.ca_file              = cfg.tq_ca_file;
+    tq_options.fallback_hosts       = cfg.tq_fallback_hosts;
+    tq_options.request_interval_ms  = cfg.request_interval_ms;
+    tq_options.reconnect_after      = cfg.tq_reconnect_after;
+    tq_options.read_timeout_seconds = cfg.tq_read_timeout_seconds;
+
+    asio::io_context  io;
+    TqHistoryClient   client(io.get_executor(), tq_options);
+    const std::string symbol = options.symbol;
+    const int64_t     before = options.before_ns > 0 ? options.before_ns : wall_now_ns() + duration;
+    auto              future = asio::co_spawn(
+        io,
+        [&]() -> asio::awaitable<nlohmann::json> {
+            auto page = co_await client.fetch(symbol, duration, before, 2000);
+            if (!page) {
+                co_return json{{"ok", false}, {"error", page.error()}};
+            }
+            co_await client.close();
+            co_return json{{"ok", true},
+                           {"symbol", symbol},
+                           {"bars", page->bars.size()},
+                           {"has_more", page->has_more},
+                           {"first", page->bars.empty() ? 0 : page->bars.front().datetime},
+                           {"last", page->bars.empty() ? 0 : page->bars.back().datetime},
+                           {"stats", client.stats()}};
+        },
+        asio::use_future);
+    io.run();
+    try {
+        const auto output = future.get();
+        fmt::print("{}\n", output.dump(2));
+        return output.value("ok", false) ? 0 : 1;
+    } catch (const std::exception& e) {
+        fmt::print(stderr, "fetch-one failed: {}\n", e.what());
+        return 1;
+    }
+}
+
 int command_fetch_many(const Options& options) {
     if (options.collect_symbols.empty() || options.period.empty()) {
         fmt::print(stderr, "fetch-many requires repeated --symbol and --period\n");
@@ -1245,7 +1312,7 @@ int command_fetch_many(const Options& options) {
     asio::io_context io;
     TqHistoryClient  client(io.get_executor(), tq_options);
     const auto       symbols = options.collect_symbols;
-    const int64_t    before  = wall_now_ns() + duration;
+    const int64_t    before  = options.before_ns > 0 ? options.before_ns : wall_now_ns() + duration;
     auto             future  = asio::co_spawn(
         io,
         [&]() -> asio::awaitable<nlohmann::json> {
@@ -1435,6 +1502,7 @@ int main(int argc, char** argv) {
         app.add_subcommand("collect-ticks", "Collect realtime TQ quotes into Parquet");
     auto* query_ticks_cmd = app.add_subcommand("query-ticks", "Query archived tick Parquet shards");
     auto* fetch_many_cmd = app.add_subcommand("fetch-many", "Probe multi-symbol set_chart support");
+    auto* fetch_one_cmd  = app.add_subcommand("fetch-one", "Probe one-symbol history page");
     auto* update_cmd =
         app.add_subcommand("update", "Incrementally update latest bars in multi-symbol batches");
     auto* coverage_cmd = app.add_subcommand("coverage", "Show coverage for one archived series");
@@ -1500,6 +1568,10 @@ int main(int argc, char** argv) {
         ->required();
     fetch_many_cmd->add_option("--period", options.period, "Native period")->required();
     fetch_many_cmd->add_option("--limit", options.limit, "Page size")->default_val(2000);
+    fetch_many_cmd->add_option("--before-ns", options.before_ns, "Exclusive history cursor");
+    fetch_one_cmd->add_option("--symbol", options.symbol, "Instrument id")->required();
+    fetch_one_cmd->add_option("--period", options.period, "Native period")->required();
+    fetch_one_cmd->add_option("--before-ns", options.before_ns, "Exclusive history cursor");
     update_cmd->add_option("--symbol", options.collect_symbols, "Instrument id (repeatable)");
     update_cmd->add_flag("--all", options.all, "Update all archive universe symbols");
     update_cmd->add_flag(
@@ -1549,6 +1621,9 @@ int main(int argc, char** argv) {
         }
         if (app.got_subcommand("fetch-many")) {
             return command_fetch_many(options);
+        }
+        if (app.got_subcommand("fetch-one")) {
+            return command_fetch_one(options);
         }
         if (app.got_subcommand("update")) {
             return command_update(options);

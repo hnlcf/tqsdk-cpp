@@ -266,6 +266,10 @@ TqHistoryClient::fetch(std::string symbol, int64_t duration_ns, int64_t before_n
             error = frame.error();
             break;
         }
+        SPDLOG_DEBUG("[TqHist] fetch {} attempt {} aid={}",
+                     symbol,
+                     attempt,
+                     frame->value("aid", std::string{}));
         if (frame->value("aid", std::string{}) != "rtn_data" || !frame->contains("data") ||
             !(*frame)["data"].is_array()) {
             --attempt;
@@ -323,6 +327,12 @@ TqHistoryClient::fetch(std::string symbol, int64_t duration_ns, int64_t before_n
         if (!more_data && !collected.empty()) {
             break;
         }
+        SPDLOG_DEBUG("[TqHist] fetch {} attempt {} bars={} ready={} more={}",
+                     symbol,
+                     attempt,
+                     collected.size(),
+                     chart_ready,
+                     more_data);
         if (chart_ready) {
             ++ready_frames;
             if (!collected.empty() || ready_frames >= 2) {
@@ -492,7 +502,9 @@ asio::awaitable<std::expected<TqHistoryClient::BatchPage, std::string>> TqHistor
         }
         if (chart_ready) {
             ++ready_frames;
-            if (all_have_data || ready_frames >= 2) {
+            // chart_ready 可能先于 klines data 到达；多等几帧，避免把
+            // 正常历史页误判成空页。
+            if (all_have_data || ready_frames >= 10) {
                 break;
             }
         }
