@@ -160,6 +160,26 @@ TEST(ArchiveDb, PersistsBarsAndReportsCoverage) {
     EXPECT_EQ(status["kline_rows"].get<int64_t>(), 4);
 }
 
+TEST(ArchiveDb, UpsertsLargePageTwice) {
+    TempDir                   temp;
+    tqsdk::archive::ArchiveDb db(temp.path() / "archive.duckdb");
+    std::string               error;
+    ASSERT_TRUE(db.open(error)) << error;
+    ASSERT_TRUE(db.initialize(error)) << error;
+
+    const int64_t                duration = tqsdk::archive::period_duration("1m");
+    std::vector<tqsdk::KlineBar> bars;
+    bars.reserve(3000);
+    for (int i = 1; i <= 3000; ++i) {
+        bars.push_back(bar(i, 100.0 + i, 101.0 + i, 1));
+    }
+    ASSERT_TRUE(db.upsert_bars("SHFE.rb2701", duration, bars, "test", error)) << error;
+    ASSERT_TRUE(db.upsert_bars("SHFE.rb2701", duration, bars, "test", error)) << error;
+    auto all = db.all_bars("SHFE.rb2701", duration);
+    ASSERT_TRUE(all.has_value()) << all.error();
+    EXPECT_EQ(all->size(), 3000u);
+}
+
 TEST(ArchiveDb, WritesTickParquetShard) {
     TempDir                   temp;
     tqsdk::archive::ArchiveDb db(temp.path() / "archive.duckdb");

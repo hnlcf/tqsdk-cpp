@@ -62,6 +62,11 @@ bool exec(duckdb_connection con, const std::string& sql, std::string& error) {
     return true;
 }
 
+void rollback(duckdb_connection con) noexcept {
+    std::string ignored;
+    (void)exec(con, "ROLLBACK", ignored);
+}
+
 bool prepare(duckdb_connection  con,
              const std::string& sql,
              StmtGuard&         statement,
@@ -270,7 +275,7 @@ bool ArchiveDb::upsert_bars(const std::string&           symbol,
               "volume UBIGINT, open_oi UBIGINT, close_oi UBIGINT, "
               "source VARCHAR, updated_ns BIGINT)",
               error)) {
-        exec(con, "ROLLBACK", error);
+        rollback(con);
         return false;
     }
 
@@ -279,7 +284,7 @@ bool ArchiveDb::upsert_bars(const std::string&           symbol,
                  "INSERT INTO _kline_import VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                  insert,
                  error)) {
-        exec(con, "ROLLBACK", error);
+        rollback(con);
         return false;
     }
     const int64_t     updated = now_ns();
@@ -298,34 +303,28 @@ bool ArchiveDb::upsert_bars(const std::string&           symbol,
             !bind_text(insert.statement, 11, source_text, error) ||
             !bind_int64(insert.statement, 12, updated, error) ||
             !execute(insert.statement, error)) {
-            exec(con, "ROLLBACK", error);
+            rollback(con);
             return false;
         }
     }
-    // 不能用 INSERT OR REPLACE：DuckDB 在带多个 UNIQUE INDEX 的表上会报
-    // "Failed to delete all rows from index"，并使连接进入 invalidated 状态。
-    // 先 UPDATE 命中行，再 INSERT 不存在的键，语义明确且不会触发索引冲突。
-    if (!exec(con,
-              "UPDATE kline_bars AS target SET "
-              "open=incoming.open, high=incoming.high, low=incoming.low, "
-              "close=incoming.close, volume=incoming.volume, "
-              "open_oi=incoming.open_oi, close_oi=incoming.close_oi, "
-              "source=incoming.source, updated_ns=incoming.updated_ns "
-              "FROM _kline_import AS incoming "
-              "WHERE target.symbol=incoming.symbol "
-              "AND target.duration_ns=incoming.duration_ns "
-              "AND target.datetime_ns=incoming.datetime_ns",
-              error) ||
-        !exec(con,
-              "INSERT INTO kline_bars "
-              "SELECT DISTINCT incoming.* FROM _kline_import AS incoming "
-              "WHERE NOT EXISTS (SELECT 1 FROM kline_bars AS target "
-              "WHERE target.symbol=incoming.symbol "
-              "AND target.duration_ns=incoming.duration_ns "
-              "AND target.datetime_ns=incoming.datetime_ns)",
-              error) ||
-        !exec(con, "DROP TABLE _kline_import", error) || !exec(con, "COMMIT", error)) {
-        exec(con, "ROLLBACK", error);
+    // 使用 INSERT ... ON CONFLICT 更新，避免对 UNIQUE INDEX 做 DELETE/REPLACE。
+    const std::string upsert_sql = R"SQL(
+        INSERT INTO kline_bars
+        SELECT DISTINCT * FROM _kline_import
+        ON CONFLICT (symbol, duration_ns, datetime_ns) DO UPDATE SET
+            open = excluded.open,
+            high = excluded.high,
+            low = excluded.low,
+            close = excluded.close,
+            volume = excluded.volume,
+            open_oi = excluded.open_oi,
+            close_oi = excluded.close_oi,
+            source = excluded.source,
+            updated_ns = excluded.updated_ns
+    )SQL";
+    if (!exec(con, upsert_sql, error) || !exec(con, "DROP TABLE _kline_import", error) ||
+        !exec(con, "COMMIT", error)) {
+        rollback(con);
         return false;
     }
     return true;
