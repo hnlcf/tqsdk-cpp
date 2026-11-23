@@ -124,7 +124,7 @@ python3 scripts/simnow_dual_acceptance.py --orders --yes --symbol DCE.v2701
 | `archive_ticks_service.sh` | 启动 `tqsdk-archived` daemon：HTTP + tick + 最新 K 线 update |
 | `archive_cli_lib.sh` | 归档脚本共用的 `tqsdk-archive-cli` 提交/等待任务函数 |
 
-配合 `config/archive.toml` 和 `deploy/systemd/tqsdk-archive-*.service` 使用。
+配合 `config/archive.toml` 和 `deploy/systemd/tqsdk-archived.service / tqsdk-archive-daily.service` 使用。
 
 ## 约定
 

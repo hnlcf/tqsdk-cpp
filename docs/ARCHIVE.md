@@ -349,7 +349,8 @@ tqsdk-archive-cli -c config/archive.toml job get job-1
 - 每日 systemd timer / 脚本模板：
   `scripts/archive_daily.sh`、`scripts/archive_backfill_all.sh`、
   `scripts/archive_priority_backfill.sh`、`scripts/archive_ticks_service.sh`、
-  `deploy/systemd/tqsdk-archive-{ticks,daily}.service`、
+  `deploy/systemd/tqsdk-archived.service`、
+  `deploy/systemd/tqsdk-archive-daily.service`、
   `deploy/systemd/tqsdk-archive-daily.timer`。
 
 实测数据限制（上游免费 MD 决定，不是归档 bug）：

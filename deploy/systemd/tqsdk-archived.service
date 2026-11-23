@@ -19,7 +19,7 @@ RestartSec=5
 TimeoutStopSec=30
 KillSignal=SIGTERM
 
-RuntimeDirectory=tqsdk-archive
+RuntimeDirectory=tqsdk-archived
 StateDirectory=tqsdk
 LogsDirectory=tqsdk
 LimitNOFILE=65536

@@ -64,7 +64,7 @@ echo "tqsdk: binaries=/opt/tqsdk-cpp/bin web=/opt/tqsdk-board/web"
 /usr/lib/systemd/system/tqsdk-gw.service
 /usr/lib/systemd/system/tqsdk-node.service
 /usr/lib/systemd/system/tqsdk.target
-/usr/lib/systemd/system/tqsdk-archive-ticks.service
+/usr/lib/systemd/system/tqsdk-archived.service
 /usr/lib/systemd/system/tqsdk-archive-daily.service
 /usr/lib/systemd/system/tqsdk-archive-daily.timer
 %attr(0640,root,tqsdk) /etc/tqsdk/*.example

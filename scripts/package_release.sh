@@ -110,7 +110,7 @@ cp -a "$ROOT/board/apps/web/dist/." "$STAGE/opt/tqsdk-board/web/"
 # Package-specific systemd units.
 mkdir -p "$STAGE/usr/lib/systemd/system"
 for unit in tqsdk-gw.service tqsdk-node.service tqsdk.target \
-            tqsdk-archive-ticks.service tqsdk-archive-daily.service tqsdk-archive-daily.timer; do
+            tqsdk-archived.service tqsdk-archive-daily.service tqsdk-archive-daily.timer; do
     install -m 0644 "$ROOT/deploy/systemd/$unit" "$STAGE/usr/lib/systemd/system/$unit"
 done
 
