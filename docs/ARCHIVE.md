@@ -1,4 +1,4 @@
-# 全量历史归档（tqsdk-archive）
+# 全量历史归档（tqsdk-archived / tqsdk-archive-cli）
 
 本文描述独立于 live node 的历史归档系统。目标是把当前活跃期货合约
 （FUTURE、FUTURE_CONT、FUTURE_INDEX）的历史行情长期保存，并作为只读数据源
@@ -81,7 +81,7 @@ bid_volume1..5, ask_volume1..5
 DuckDB 一个文件同一时间只允许一个进程读写；多进程只读模式也不能与写进程
 共用。因此：
 
-- `tqsdk-archive` 是唯一打开 `archive.duckdb` 的进程；
+- `tqsdk-archived` 是唯一打开 `archive.duckdb` 的进程；`tqsdk-archive-cli` 只通过 HTTP 控制；
 - K 线写入、tick Parquet 写入和 HTTP 查询都在 archive 内完成；
 - gw 的 `ArchiveMdGateway` 只调用 archive HTTP API，不打开 archive 文件；
 - 如果 archive 服务不可用，archive gateway 返回明确错误，不静默回退。
@@ -156,55 +156,55 @@ path = "/t/md/front/mobile"
 - `subscribe()` 不提供实时 quote；
 - 适用于回测、离线研究和历史查询。
 
-## 6. CLI
+## 6. tqsdk-archived / tqsdk-archive-cli
+
+`tqsdk-archived` 是唯一打开 `archive.duckdb` 的进程，启动时自动建表/检查 schema。
+`tqsdk-archive-cli` 只通过 HTTP 控制 daemon 和查询数据，不直接打开 DuckDB。
 
 ```bash
-./build/tqsdk-archive -c config/archive.toml init
-./build/tqsdk-archive -c config/archive.toml plan
-./build/tqsdk-archive -c config/archive.toml status
+# 启动长期 daemon（HTTP + 可选 tick + 定时 update）
+./build/tqsdk-archive-cli -c config/archive.toml start --collect-ticks --all
+./build/tqsdk-archive-cli -c config/archive.toml status
 
 # 原生周期深度回填：单序列 / 全部活跃合约
-./build/tqsdk-archive -c config/archive.toml backfill \
+./build/tqsdk-archive-cli -c config/archive.toml backfill \
   --symbol KQ.m@SHFE.rb --period 1d
-./build/tqsdk-archive -c config/archive.toml backfill --all --workers 1
+./build/tqsdk-archive-cli -c config/archive.toml backfill --all --workers 1
 
 # 临时跳过某个原生周期（例如先不抓 1m，先完成其它周期）
-./build/tqsdk-archive -c config/archive.toml backfill --all --skip-period 1m
+./build/tqsdk-archive-cli -c config/archive.toml backfill --all --skip-period 1m
 TQSDK_ARCHIVE_SKIP_PERIODS=1m ./scripts/archive_priority_backfill.sh
 
 # 每日最新窗口：多合约 ins_list 批量 + 本地 diff
-./build/tqsdk-archive -c config/archive.toml update --all
+./build/tqsdk-archive-cli -c config/archive.toml update --all
 
 # 只优先回填主连 + 指数（FUTURE_CONT / FUTURE_INDEX），复用已有 DB
-./build/tqsdk-archive -c config/archive.toml backfill --all --priority
-./build/tqsdk-archive -c config/archive.toml derive --all --priority
+./build/tqsdk-archive-cli -c config/archive.toml backfill --all --priority
+./build/tqsdk-archive-cli -c config/archive.toml derive --all --priority
 
 # 由本地数据生成 1M/10m/3M/12M
-./build/tqsdk-archive -c config/archive.toml derive --all
-
-# 单独实时采集（不带 HTTP）
-./build/tqsdk-archive -c config/archive.toml collect-ticks --all
+./build/tqsdk-archive-cli -c config/archive.toml derive --all
 
 # 查询已写入的 tick Parquet
-./build/tqsdk-archive -c config/archive.toml query-ticks \
+./build/tqsdk-archive-cli -c config/archive.toml ticks \
   --symbol SHFE.rb2701 --limit 100
 
-# HTTP + 实时 tick 采集（同一进程独占 DuckDB）
-./build/tqsdk-archive -c config/archive.toml serve --collect-ticks --all
-
-# 只启动 HTTP 查询
-./build/tqsdk-archive -c config/archive.toml serve
-```
-
-测试/导入：
-
-```bash
-./build/tqsdk-archive --db /tmp/a.duckdb init
-./build/tqsdk-archive --db /tmp/a.duckdb import \
+# 通过 daemon job 导入 JSON bars
+./build/tqsdk-archive-cli -c config/archive.toml import \
   --symbol SHFE.rb2701 --period 1m --file bars.json
-./build/tqsdk-archive --db /tmp/a.duckdb query \
-  --symbol SHFE.rb2701 --period 1m --before-ns 4000000000 --limit 100
+
+# 只读查询 / 规划（不打开 DuckDB）
+./build/tqsdk-archive-cli -c config/archive.toml query \
+  --symbol SHFE.rb2701 --period 1m --limit 100
+./build/tqsdk-archive-cli -c config/archive.toml plan --list-symbols
+
+# 直接运行 daemon（不经过 CLI，适合 systemd）
+./build/tqsdk-archived -c config/archive.toml --collect-ticks --all
+./build/tqsdk-archived -c config/archive.toml
 ```
+
+`tqsdk-archived` 启动时会自动检查并初始化 schema；推荐使用
+`tqsdk-archive-cli` 入口，避免出现第二个 DuckDB writer。
 
 ## 7. 更新策略
 
@@ -285,32 +285,45 @@ done
 验证完成后再把 `enabled` 改为 `true`，并用：
 
 ```bash
-tqsdk-archive ... backfill --all --priority --workers 4
+tqsdk-archive-cli -c config/archive.toml backfill --all --priority --workers 4
 ```
 
 注意：代理池只解决“每个 worker 一个出口”的网络层并发；TQ 是否仍按账号/
 设备做全局限流，必须通过小范围 canary 验证，不能假设 4 个 IP 必然等于
 4 倍吞吐。
 
-## 9. 长期 daemon
+## 9. tqsdk-archived / tqsdk-archive-cli
 
-`daemon` 子命令是 archive 的长期在线形态：
+archive 的长期在线形态拆成两个入口：
 
-```bash
-tqsdk-archive -c config/archive.toml daemon \
-  --all --collect-ticks --update-interval-seconds 1800
+```text
+tqsdk-archived    单进程 DuckDB owner + HTTP + tick + update + job worker
+tqsdk-archive-cli 通过 HTTP 控制 daemon，不打开 DuckDB
 ```
 
-同一个进程内：
+启动：
 
-- 持有唯一 `ArchiveDb`；
-- HTTP 查询线程；
-- tick 采集（`--collect-ticks`）；
-- 最新 K 线周期 update（默认 1800 秒，0 表示只在启动时更新一次）；
-- HTTP 与写入共享 `ArchiveDb` 互斥锁，不需要停服务做日常更新。
+```bash
+tqsdk-archive-cli -c config/archive.toml start \
+  --all --collect-ticks --update-interval-seconds 1800
+tqsdk-archive-cli -c config/archive.toml status
+```
 
-深历史 backfill/derive 仍可能作为维护型独立任务执行；此时必须暂时停止
-daemon，完成后重启。真正把 backfill job queue 也纳入 daemon 是下一阶段。
+提交任务：
+
+```bash
+tqsdk-archive-cli -c config/archive.toml job submit update
+tqsdk-archive-cli -c config/archive.toml job submit backfill
+tqsdk-archive-cli -c config/archive.toml job submit derive
+tqsdk-archive-cli -c config/archive.toml job list
+tqsdk-archive-cli -c config/archive.toml job get job-1
+```
+
+控制接口是 archive HTTP 服务上的 `/v1/jobs`，受 `[archive.http].token`
+保护；`tqsdk-archive-cli` 还可以用相同 endpoint 做 `query` / `coverage` / `ticks`。
+`tqsdk-archived` 内部队列串行执行 job，HTTP 查询和 tick 采集与任务共享同一个
+`ArchiveDb` 互斥锁。深历史 backfill 因此不再要求停止 daemon；backfill job
+支持 `--workers`，通过代理池为每个 worker 选择出口。
 
 ## 10. 当前实现状态
 
@@ -331,7 +344,8 @@ daemon，完成后重启。真正把 backfill job queue 也纳入 daemon 是下�
 - tick 实时采集、Parquet 分片写入、`read_parquet` 查询；
 - archive HTTP 查询服务与 `/v1/ticks`；
 - `ArchiveMdGateway`（archive 只读行情适配器）及 HTTP 集成测试；
-- `serve --collect-ticks` 同进程查询 + 采集；
+- `tqsdk-archived --collect-ticks` 同进程查询 + tick 采集 + update；
+- `tqsdk-archive-cli` daemon job queue（update/backfill/derive、状态查询、取消 queued）；
 - 每日 systemd timer / 脚本模板：
   `scripts/archive_daily.sh`、`scripts/archive_backfill_all.sh`、
   `scripts/archive_priority_backfill.sh`、`scripts/archive_ticks_service.sh`、

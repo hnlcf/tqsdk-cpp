@@ -29,7 +29,7 @@ struct ArchiveBarPage {
 
 /// archive 的唯一 DuckDB 所有者。所有写操作/查询都经由本对象串行化。
 ///
-/// tqsdk-archive 进程独占该对象；gw 不直接打开 DuckDB，只通过 archive HTTP
+/// tqsdk-archived 进程独占该对象；gw 不直接打开 DuckDB，只通过 archive HTTP
 /// 服务访问。DuckDB 的跨进程模型不支持“一个进程读写、另一个进程只读”。
 class ArchiveDb {
 public:

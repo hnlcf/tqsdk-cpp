@@ -15,11 +15,15 @@ namespace asio = boost::asio;
 /// 不直接打开 archive.duckdb。
 class ArchiveHttpServer {
 public:
+    using ControlHandler = std::function<std::pair<unsigned, std::string>(
+        std::string_view method, std::string_view target, std::string_view body)>;
+
     ArchiveHttpServer(ArchiveDb&            db,
                       std::string           bind_address,
                       int                   port,
                       std::string           token     = {},
-                      std::filesystem::path ticks_dir = {});
+                      std::filesystem::path ticks_dir = {},
+                      ControlHandler        control   = {});
     ~ArchiveHttpServer();
 
     ArchiveHttpServer(const ArchiveHttpServer&)            = delete;
@@ -35,13 +39,16 @@ public:
     std::uint16_t port() const;
 
 private:
-    std::pair<unsigned, std::string>         handle_request(std::string_view target,
-                                                            std::string_view authorization);
+    std::pair<unsigned, std::string>         handle_request(std::string_view method,
+                                                            std::string_view target,
+                                                            std::string_view authorization,
+                                                            std::string_view body);
     ArchiveDb&                               db_;
     std::string                              bind_;
     int                                      requested_port_;
     std::string                              token_;
     std::filesystem::path                    ticks_dir_;
+    ControlHandler                           control_;
     asio::io_context                         io_;
     std::unique_ptr<asio::ip::tcp::acceptor> acceptor_;
     std::atomic_bool                         running_{false};

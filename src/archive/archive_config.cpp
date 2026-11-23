@@ -145,6 +145,15 @@ std::expected<ArchiveConfig, std::string> load_archive_config(const std::filesys
         }
     }
 
+    if (auto* control = (*archive)["control"].as_table(); control != nullptr) {
+        if (auto value = (*control)["pid_file"].value<std::string>(); value.has_value()) {
+            cfg.control_pid_file = *value;
+        }
+        if (auto value = (*control)["socket"].value<std::string>(); value.has_value()) {
+            cfg.control_socket = *value;
+        }
+    }
+
     if (auto* http = (*archive)["http"].as_table(); http != nullptr) {
         if (auto value = (*http)["bind"].value<std::string>(); value.has_value()) {
             cfg.bind = *value;

@@ -1,40 +1,29 @@
 #!/usr/bin/env bash
 #
 # 等待 TQ 历史 MD 可用，然后自动开始主连/指数优先 backfill。
-#
-# 该脚本只探测远端，不打开 archive.duckdb；真正可用后才启动
-# archive_priority_backfill.sh，因此等待期间不会占用数据库。
+# 该脚本只探测远端，不打开 archive.duckdb；真正可用后由
+# archive_priority_backfill.sh 通过 daemon job 执行回填。
 #
 # 环境变量：
 #   TQSDK_ARCHIVE_CONFIG        archive 配置，默认 config/archive.toml
-#   TQSDK_ARCHIVE_BIN            archive 二进制
-#   TQSDK_WAIT_POLL_SECONDS      探测间隔，默认 60
-#   TQSDK_WAIT_PROBE_SYMBOL      探测合约，默认 KQ.i@CFFEX.IF
-#   TQSDK_WAIT_PROBE_PERIODS     探测周期，默认 "1d 1m"
-#   TQSDK_WAIT_PROBE_BEFORE_NS   探测历史游标，默认 2017-01-01 CST（应有数据）
-#   TQSDK_WAIT_REQUIRED_PASSES   连续成功轮数，默认 2
-#   TQSDK_ARCHIVE_TARGET         priority 或 all，默认 priority
+#   TQSDK_ARCHIVE_CLI_BIN       tqsdk-archive-cli 二进制
+#   TQSDK_WAIT_POLL_SECONDS     探测间隔，默认 60
+#   TQSDK_WAIT_PROBE_SYMBOL     探测合约，默认 KQ.i@CFFEX.IF
+#   TQSDK_WAIT_PROBE_PERIODS    探测周期，默认 "1d 1m"
+#   TQSDK_WAIT_PROBE_BEFORE_NS  探测历史游标，默认 2017-01-01 CST
+#   TQSDK_WAIT_REQUIRED_PASSES  连续成功轮数，默认 2
+#   TQSDK_ARCHIVE_TARGET        priority 或 all，默认 priority
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG="${TQSDK_ARCHIVE_CONFIG:-$ROOT/config/archive.toml}"
+source "$ROOT/scripts/archive_cli_lib.sh"
+
 if [[ ! -f "$CONFIG" ]]; then
     echo "缺少 archive 配置: $CONFIG" >&2
     exit 1
 fi
-
-if [[ -n "${TQSDK_ARCHIVE_BIN:-}" ]]; then
-    BIN="$TQSDK_ARCHIVE_BIN"
-elif [[ -x "$ROOT/build-archive-release/tqsdk-archive" ]]; then
-    BIN="$ROOT/build-archive-release/tqsdk-archive"
-elif [[ -x "$ROOT/build/tqsdk-archive" ]]; then
-    BIN="$ROOT/build/tqsdk-archive"
-elif command -v tqsdk-archive >/dev/null 2>&1; then
-    BIN="$(command -v tqsdk-archive)"
-else
-    echo "找不到 tqsdk-archive 二进制" >&2
-    exit 1
-fi
+CLI="$(archive_cli_find "$ROOT")"
 
 WAIT_LOCK="${TQSDK_WAIT_LOCK:-$ROOT/run/archive_wait_tq.lock}"
 mkdir -p "$(dirname "$WAIT_LOCK")"
@@ -61,7 +50,7 @@ case "$TARGET" in
 esac
 
 echo "[wait-tq] watcher started pid=$$ target=$TARGET probe=$PROBE_SYMBOL periods=$PROBE_PERIODS before=$PROBE_BEFORE_NS passes=$REQUIRED_PASSES"
-echo "[wait-tq] config=$CONFIG bin=$BIN"
+echo "[wait-tq] config=$CONFIG cli=$CLI"
 echo "[wait-tq] waiting for TQ history availability; polling every ${POLL_SECONDS}s"
 
 probe_out="$(mktemp)"
@@ -76,7 +65,7 @@ while true; do
     probe_rc=0
     for period in $PROBE_PERIODS; do
         set +e
-        timeout 60 "$BIN" -c "$CONFIG" fetch-one \
+        timeout 60 "$CLI" -c "$CONFIG" probe \
             --symbol "$PROBE_SYMBOL" --period "$period" \
             --before-ns "$PROBE_BEFORE_NS" \
             >"$probe_out" 2>"$probe_err"
@@ -97,7 +86,7 @@ while true; do
             echo "[wait-tq] $(date '+%F %T') TQ history ready; starting $TARGET backfill"
             set +e
             TQSDK_ARCHIVE_CONFIG="$CONFIG" \
-            TQSDK_ARCHIVE_BIN="$BIN" \
+            TQSDK_ARCHIVE_CLI_BIN="$CLI" \
             TQSDK_ARCHIVE_WORKERS="${TQSDK_ARCHIVE_WORKERS:-1}" \
                 bash "$BACKFILL_SCRIPT"
             backfill_rc=$?

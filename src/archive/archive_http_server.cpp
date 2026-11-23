@@ -85,12 +85,14 @@ ArchiveHttpServer::ArchiveHttpServer(ArchiveDb&            db,
                                      std::string           bind_address,
                                      int                   port,
                                      std::string           token,
-                                     std::filesystem::path ticks_dir)
+                                     std::filesystem::path ticks_dir,
+                                     ControlHandler        control)
     : db_(db),
       bind_(std::move(bind_address)),
       requested_port_(port),
       token_(std::move(token)),
-      ticks_dir_(std::move(ticks_dir)) {}
+      ticks_dir_(std::move(ticks_dir)),
+      control_(std::move(control)) {}
 
 ArchiveHttpServer::~ArchiveHttpServer() {
     stop();
@@ -144,10 +146,13 @@ void ArchiveHttpServer::run_one() {
     if (ec) {
         return;
     }
-    auto [status, body] = handle_request(request.target(), request[http::field::authorization]);
+    auto [status, body] = handle_request(request.method_string(),
+                                         request.target(),
+                                         request[http::field::authorization],
+                                         request.body());
     http::response<http::string_body> response{static_cast<http::status>(status),
                                                request.version()};
-    response.set(http::field::server, "tqsdk-archive");
+    response.set(http::field::server, "tqsdk-archived");
     response.set(http::field::content_type, "application/json; charset=utf-8");
     response.keep_alive(false);
     response.body() = std::move(body);
@@ -174,8 +179,10 @@ void ArchiveHttpServer::run() {
     }
 }
 
-std::pair<unsigned, std::string> ArchiveHttpServer::handle_request(std::string_view target,
-                                                                   std::string_view authorization) {
+std::pair<unsigned, std::string> ArchiveHttpServer::handle_request(std::string_view method,
+                                                                   std::string_view target,
+                                                                   std::string_view authorization,
+                                                                   std::string_view body) {
     const auto path_end = target.find('?');
     const auto path     = std::string(target.substr(0, path_end));
 
@@ -187,7 +194,10 @@ std::pair<unsigned, std::string> ArchiveHttpServer::handle_request(std::string_v
     }
 
     if (path == "/healthz") {
-        return json_response(200, {{"ok", true}, {"service", "tqsdk-archive"}});
+        return json_response(200, {{"ok", true}, {"service", "tqsdk-archived"}});
+    }
+    if (control_ && (path.rfind("/v1/jobs", 0) == 0 || path == "/v1/shutdown")) {
+        return control_(method, target, body);
     }
     if (path == "/v1/status") {
         return json_response(200, db_.status_json());

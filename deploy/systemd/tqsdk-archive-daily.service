@@ -14,10 +14,9 @@ Environment=LD_LIBRARY_PATH=/opt/tqsdk-cpp/lib
 Environment=PATH=/opt/tqsdk-cpp/bin:/usr/local/bin:/usr/bin:/bin
 Environment=TQSDK_ARCHIVE_CONFIG=/etc/tqsdk/archive.toml
 Environment=TZ=Asia/Shanghai
-# tick 服务长期持有 DuckDB；每日任务期间暂停，结束后恢复。
-ExecStartPre=+/bin/systemctl stop tqsdk-archive-ticks.service
+# daemon 长期持有 DuckDB；daily 通过 tqsdk-archive-cli 提交 update/derive job，
+# 不需要停止 daemon。
 ExecStart=/opt/tqsdk-cpp/share/tqsdk/scripts/archive_daily.sh
-ExecStartPost=+/bin/systemctl start tqsdk-archive-ticks.service
 TimeoutStartSec=6h
 Nice=10
 

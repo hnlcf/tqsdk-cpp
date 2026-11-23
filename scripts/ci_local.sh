@@ -38,7 +38,7 @@ echo "== format =="
 python3 "$ROOT/scripts/format.py" -c
 
 echo "== build =="
-cmake --build "$BUILD_DIR" --target tqsdk_tests tqsdk-gw tqsdk-node tqsdk_backtest -j $(nproc)
+cmake --build "$BUILD_DIR" --target tqsdk_tests tqsdk-gw tqsdk-node tqsdk-archived tqsdk-archive-cli tqsdk_backtest -j $(nproc)
 
 echo "== C++ tests =="
 ctest --test-dir "$BUILD_DIR" --output-on-failure -j $(nproc)

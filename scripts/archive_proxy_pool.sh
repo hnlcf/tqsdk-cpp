@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Manage the dedicated local sing-box proxy pool used by tqsdk-archive.
+# Manage the dedicated local sing-box proxy pool used by tqsdk-archived.
 # The archive-side proxy switch remains opt-in via [archive.proxy].enabled.
 set -Eeuo pipefail
 

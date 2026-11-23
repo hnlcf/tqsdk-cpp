@@ -106,16 +106,18 @@ tests/                   GTest / E2E / fuzz
 
 ### 历史归档
 
-`tqsdk-archive` 独立维护 DuckDB K 线 + Parquet tick，并通过 HTTP 暴露给
-gw/node；不要让 gw 直接打开 `archive.duckdb`。
+`tqsdk-archived` 是唯一持有 DuckDB 的长期 daemon，维护 K 线 + Parquet tick，
+并通过 HTTP 暴露给 gw/node；不要让 gw 直接打开 `archive.duckdb`。
+`tqsdk-archive-cli` 负责启动/停止 daemon、提交任务和查询。
 
 ```bash
 cp config/archive.toml.example config/archive.toml
-./build/tqsdk-archive -c config/archive.toml init
-./build/tqsdk-archive -c config/archive.toml backfill --all
-./build/tqsdk-archive -c config/archive.toml update --all
-./build/tqsdk-archive -c config/archive.toml derive --all
-./build/tqsdk-archive -c config/archive.toml daemon --collect-ticks --all
+./build/tqsdk-archive-cli -c config/archive.toml start --collect-ticks --all
+./build/tqsdk-archive-cli -c config/archive.toml status
+./build/tqsdk-archive-cli -c config/archive.toml backfill --all
+./build/tqsdk-archive-cli -c config/archive.toml update --all
+./build/tqsdk-archive-cli -c config/archive.toml derive --all
+./build/tqsdk-archive-cli -c config/archive.toml stop
 ```
 
 完整说明和 systemd 定时器见 [docs/ARCHIVE.md](docs/ARCHIVE.md)。
@@ -128,7 +130,8 @@ C++ 运行时和 Board 分开安装：
 /opt/tqsdk-cpp/
   bin/tqsdk-gw
   bin/tqsdk-node
-  bin/tqsdk-archive
+  bin/tqsdk-archived
+  bin/tqsdk-archive-cli
   share/tqsdk/scripts/        archive 定时/守护脚本
   lib/*.so
   include/tqsdk/

@@ -1,4 +1,4 @@
-# tqsdk-archive: 全量历史归档配置
+# tqsdk-archived: 全量历史归档 daemon 配置
 #
 # K 线写入 DuckDB；tick 分片写 Parquet。
 # archive 进程独占 DuckDB；gw 只通过 archive HTTP 服务查询，不直接打开 DB。
@@ -35,6 +35,11 @@ port = 10809
 # type = "http"
 # host = "127.0.0.1"
 # port = 11001
+
+[archive.control]
+pid_file = "run/archived.pid"
+# 预留：当前 tqsdk-archive-cli 通过 [archive.http] 的 /v1/jobs 控制 daemon。
+socket = "run/archived.sock"
 
 [archive.http]
 bind = "127.0.0.1"

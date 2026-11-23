@@ -137,6 +137,8 @@ set(TQSDK_ARCHIVE_SOURCES
     src/archive/archive_db.cpp
     src/archive/duckdb_raii.cpp
     src/archive/archive_http_server.cpp
+    src/archive/archive_jobs.cpp
+    src/archive/archive_daemon.cpp
     src/archive/tq_history_client.cpp
 )
 
@@ -193,7 +195,7 @@ target_link_libraries(tqsdk_config PUBLIC tqsdk_base tqsdk_ipc)
 # 全量历史归档：独占 DuckDB，tick 以 Parquet 分片保存。
 add_library(tqsdk_archive SHARED ${TQSDK_ARCHIVE_SOURCES})
 tqsdk_component(tqsdk_archive)
-target_link_libraries(tqsdk_archive PUBLIC tqsdk_base ${TQSDK_DUCKDB_TARGET})
+target_link_libraries(tqsdk_archive PUBLIC tqsdk_base tqsdk_adapters ${TQSDK_DUCKDB_TARGET})
 
 # 兼容目标：保留旧调用方/单测使用的 tqsdk_core 名称，但不再吞掉所有源文件。
 add_library(tqsdk_core SHARED src/base/core_anchor.cpp)
@@ -336,8 +338,8 @@ if(TQSDK_ENABLE_CTP)
     )
 endif()
 
-# ---------- 两进程：tqsdk-gw / tqsdk-node ----------
-option(TQSDK_BUILD_APPS "Build tqsdk-gw and tqsdk-node executables" ON)
+# ---------- 可执行文件：tqsdk-gw / tqsdk-node / tqsdk-archived / tqsdk-archive-cli ----------
+option(TQSDK_BUILD_APPS "Build gw/node/archive executables" ON)
 
 if(TQSDK_BUILD_APPS)
     add_executable(tqsdk-gw apps/gw_main.cpp)
@@ -351,8 +353,10 @@ if(TQSDK_BUILD_APPS)
     add_executable(tqsdk-node apps/node_main.cpp)
     target_link_libraries(tqsdk-node PRIVATE tqsdk_node tqsdk_config)
 
-    add_executable(tqsdk-archive apps/archive_main.cpp)
-    target_link_libraries(tqsdk-archive PRIVATE tqsdk_archive tqsdk_adapters)
+    add_executable(tqsdk-archived apps/tqsdk_archived_main.cpp)
+    target_link_libraries(tqsdk-archived PRIVATE tqsdk_archive tqsdk_config)
+    add_executable(tqsdk-archive-cli apps/tqsdk_archive_cli_main.cpp)
+    target_link_libraries(tqsdk-archive-cli PRIVATE tqsdk_archive tqsdk_config)
 
     if(UNIX AND TQSDK_BUILD_TESTS)
         add_test(NAME ComponentBoundary
@@ -477,7 +481,8 @@ if(TQSDK_BUILD_TESTS)
     if(TQSDK_BUILD_APPS)
         add_test(NAME CliHelpNode COMMAND $<TARGET_FILE:tqsdk-node> --help)
         add_test(NAME CliHelpGateway COMMAND $<TARGET_FILE:tqsdk-gw> --help)
-        add_test(NAME CliHelpArchive COMMAND $<TARGET_FILE:tqsdk-archive> --help)
+        add_test(NAME CliHelpArchived COMMAND $<TARGET_FILE:tqsdk-archived> --help)
+        add_test(NAME CliHelpArchiveCli COMMAND $<TARGET_FILE:tqsdk-archive-cli> --help)
     endif()
 
     # ctypes binding test: the C++ target is built by the normal build, then
@@ -534,14 +539,16 @@ if(UNIX)
         set_target_properties(tqsdk_ctp PROPERTIES INSTALL_RPATH "$ORIGIN")
     endif()
     if(TQSDK_BUILD_APPS)
-        set_target_properties(tqsdk-gw tqsdk-node tqsdk-archive PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
+        set_target_properties(tqsdk-gw tqsdk-node tqsdk-archived tqsdk-archive-cli
+                              PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
     endif()
 endif()
 
 if(TQSDK_BUILD_APPS)
-    install(TARGETS tqsdk-gw tqsdk-node tqsdk-archive
+    install(TARGETS tqsdk-gw tqsdk-node tqsdk-archived tqsdk-archive-cli
             RUNTIME DESTINATION bin)
     install(PROGRAMS
+            scripts/archive_cli_lib.sh
             scripts/archive_backfill_all.sh
             scripts/archive_priority_backfill.sh
             scripts/archive_daily.sh
