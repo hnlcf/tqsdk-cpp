@@ -244,8 +244,9 @@ port = 11001
 
 ```bash
 python3 scripts/setup_archive_proxy_pool.py --count 4
-"$HOME/.local/share/v2rayN/bin/sing_box/sing-box" \
-  run -c "$HOME/.config/tqsdk/archive_proxy_pool.json" --disable-color
+./scripts/archive_proxy_pool.sh start
+./scripts/archive_proxy_pool.sh status
+./scripts/archive_proxy_pool.sh check
 ```
 
 可以用下面的命令确认四个入口确实对应不同出口：

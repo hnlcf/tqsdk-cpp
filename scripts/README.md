@@ -119,6 +119,7 @@ python3 scripts/simnow_dual_acceptance.py --orders --yes --symbol DCE.v2701
 | `archive_priority_backfill.sh` | 优先回填主连与指数合约，复用已有 DB |
 | `archive_wait_tq_then_backfill.sh` | 等待 TQ 历史 MD 可用后自动启动优先 backfill |
 | `setup_archive_proxy_pool.py` | 从 v2rayN profile 生成多端口本地代理池配置（凭据写 0600 文件，不提交） |
+| `archive_proxy_pool.sh` | 启动/停止/检查 archive 专用 sing-box 代理池 |
 | `archive_daily.sh` | 夜盘后更新最新 K 线并派生 1M/10m/3M/12M |
 | `archive_ticks_service.sh` | 同进程 archive HTTP + 实时 tick 采集守护进程 |
 
