@@ -14,6 +14,13 @@ namespace beast = boost::beast;
 namespace ssl   = boost::asio::ssl;
 using boost::asio::use_awaitable;
 
+TqMdGateway::TqMdGateway(asio::any_io_executor ex, adapters::tq::TqEndpoint endpoint)
+    : TqMdGateway(ex,
+                  std::move(endpoint.host),
+                  std::move(endpoint.port),
+                  std::move(endpoint.path),
+                  std::move(endpoint.ca_file)) {}
+
 TqMdGateway::TqMdGateway(asio::any_io_executor ex,
                          std::string           host,
                          std::string           port,

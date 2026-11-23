@@ -27,6 +27,9 @@ std::expected<ArchiveConfig, std::string> load_archive_config(const std::filesys
     if (auto value = (*archive)["ticks_dir"].value<std::string>(); value.has_value()) {
         cfg.ticks_dir = *value;
     }
+    if (auto value = (*archive)["jobs_db"].value<std::string>(); value.has_value()) {
+        cfg.jobs_db = *value;
+    }
     if (auto value = (*archive)["page_limit"].value<int64_t>(); value.has_value()) {
         cfg.page_limit = static_cast<int>(std::clamp<int64_t>(*value, 1, 5000));
     }
@@ -178,6 +181,16 @@ std::expected<ArchiveConfig, std::string> load_archive_config(const std::filesys
         if (auto value = (*tick)["subscribe_chunk"].value<int64_t>(); value.has_value()) {
             cfg.tick.subscribe_chunk = static_cast<int>(std::max<int64_t>(1, *value));
         }
+        if (auto value = (*tick)["rotation_bytes"].value<int64_t>(); value.has_value()) {
+            cfg.tick.rotation_bytes = std::max<int64_t>(0, *value);
+        }
+        if (auto value = (*tick)["writer_flush_ms"].value<int64_t>(); value.has_value()) {
+            cfg.tick.writer_flush_ms = static_cast<int>(std::clamp<int64_t>(*value, 10, 60000));
+        }
+        if (auto value = (*tick)["compact_retain_hours"].value<int64_t>(); value.has_value()) {
+            cfg.tick.compact_retain_hours =
+                static_cast<int>(std::clamp<int64_t>(*value, 1, 24 * 3650));
+        }
     }
 
     if (auto* daemon = (*archive)["daemon"].as_table(); daemon != nullptr) {
@@ -190,8 +203,13 @@ std::expected<ArchiveConfig, std::string> load_archive_config(const std::filesys
             cfg.daemon.default_workers = static_cast<int>(std::clamp<int64_t>(*value, 1, 32));
         }
         if (auto value = (*daemon)["max_queued_jobs"].value<int64_t>(); value.has_value()) {
-            cfg.daemon.max_queued_jobs =
-                static_cast<int>(std::clamp<int64_t>(*value, 1, 10000));
+            cfg.daemon.max_queued_jobs = static_cast<int>(std::clamp<int64_t>(*value, 1, 10000));
+        }
+        if (auto value = (*daemon)["job_retention_days"].value<int64_t>(); value.has_value()) {
+            cfg.daemon.job_retention_days = static_cast<int>(std::clamp<int64_t>(*value, 0, 3650));
+        }
+        if (auto value = (*daemon)["jobs_db"].value<std::string>(); value.has_value()) {
+            cfg.jobs_db = *value;
         }
     }
 
@@ -213,6 +231,24 @@ std::expected<ArchiveConfig, std::string> load_archive_config(const std::filesys
         }
         if (auto value = (*http)["token"].value<std::string>(); value.has_value()) {
             cfg.token = *value;
+        }
+        if (auto value = (*http)["ingest_enabled"].value<bool>(); value.has_value()) {
+            cfg.ingest_enabled = *value;
+        }
+        if (auto value = (*http)["ingest_bind"].value<std::string>(); value.has_value()) {
+            cfg.ingest_bind = *value;
+        }
+        if (auto value = (*http)["ingest_port"].value<int64_t>(); value.has_value()) {
+            cfg.ingest_port = static_cast<int>(std::clamp<int64_t>(*value, 1, 65535));
+        }
+        if (auto value = (*http)["ingest_token"].value<std::string>(); value.has_value()) {
+            cfg.ingest_token = *value;
+        }
+        if (auto value = (*http)["tick_socket"].value<std::string>(); value.has_value()) {
+            cfg.tick_socket = *value;
+        }
+        if (auto value = (*http)["tick_socket_enabled"].value<bool>(); value.has_value()) {
+            cfg.tick_socket_enabled = *value;
         }
     }
 

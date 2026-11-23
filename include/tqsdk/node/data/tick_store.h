@@ -3,11 +3,8 @@
 #include "tqsdk/base/pch.h"
 
 #include "tqsdk/base/constants.h"
+#include "tqsdk/base/db/sqlite.h"
 #include "tqsdk/base/domain/tick.h"
-
-namespace SQLite {
-class Database;
-} // namespace SQLite
 
 namespace tqsdk {
 
@@ -96,8 +93,8 @@ private:
     std::atomic<bool> stopped_{false};
     std::atomic<bool> writer_failed_{false};
 
-    std::unique_ptr<SQLite::Database> reader_;
-    mutable std::mutex                reader_mutex_;
+    std::unique_ptr<db::Sqlite> reader_;
+    mutable std::mutex          reader_mutex_;
 
     std::jthread                writer_;
     mutable std::mutex          queue_mutex_;

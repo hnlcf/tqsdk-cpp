@@ -196,7 +196,7 @@ tq_fallback = true
 # 可选：把 node 实时 tick 批量转发给 archive。
 [tick_sink]
 enabled = false
-endpoint = "http://127.0.0.1:18093"
+endpoint = "http://127.0.0.1:18094"
 # token = ""
 batch_size = 500
 flush_interval_ms = 1000
@@ -348,3 +348,12 @@ ctest --test-dir build-ui -R 'TqApiConfigTest|TqApiFactoryTest|ConfigPublishRegr
 
 覆盖 IPC 组文件/内联组、嵌套 md/td、node serve/cache、include 优先级/循环、
 TQ broker_name 和 Remote 引擎构造。
+
+## 12. archive 关键配置
+
+- `[archive.http] bind/port/token`：query 监听；
+- `ingest_enabled/ingest_bind/ingest_port/ingest_token`：tick ingest 独立监听和 token；
+- `tick_socket/tick_socket_enabled`：本地 UDS JSON ingest；
+- `[archive.daemon] jobs_db/job_retention_days/max_queued_jobs`：job SQLite journal 和保留；
+- `[archive.tick] writer_flush_ms/rotation_bytes`：TickWriter 落盘和轮转；
+- `compact` 是 job，不是 daemon 启动参数：`tqsdk-archive-cli -c ... compact`。

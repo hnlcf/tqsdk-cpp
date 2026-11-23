@@ -87,28 +87,56 @@ DuckDB 一个文件同一时间只允许一个进程读写；多进程只读模�
 - gw 只连接实时上游，不构造 archive gateway；
 - archive 不可用时历史路由按配置显式回退，不静默伪装成功。
 
-## 4. 查询服务
+## 4. 查询与 ingest 服务
 
-默认监听 `127.0.0.1:18093`：
+默认 query 监听 `127.0.0.1:18093`，tick ingest 默认独立监听
+`127.0.0.1:18094`：
 
 ```text
+# query listener
 GET /healthz
 GET /v1/status
 GET /v1/klines?symbol=&duration_ns=&before_ns=&limit=
 GET /v1/klines?symbol=&duration_ns=&start_ns=&end_ns=&limit=
 GET /v1/coverage?symbol=&duration_ns=
 GET /v1/ticks?symbol=&limit=
+GET /v1/jobs
+GET /v1/services
+
+# ingest listener
 POST /v1/ticks/ingest
+GET  /healthz
+GET  /v1/status
 ```
+
+主 query listener 对 `POST /v1/ticks/ingest` 返回 404，避免查询 token
+同时拥有 tick 写权限。ingest listener 使用 `[archive.http].ingest_token`，
+只允许 ingest/health/status 路径。
 
 `POST /v1/ticks/ingest` 接收 node `ArchiveTickSink` 的批量 tick：
 
 ```json
-{"ticks": [{"instrument_id": "SHFE.rb2701", "datetime": "2026-11-23 14:00:00.000000", "...": "Tick 全字段"}]}
+{"idempotency_key": "node-...", "ticks": [{"instrument_id": "SHFE.rb2701", "datetime": "2026-11-23 14:00:00.000000", "...": "Tick 全字段"}]}
 ```
 
-archive 按交易所/年/月分片写 Parquet。它与 archive 自己的 TQ tick service
-互斥使用；生产上二选一，避免同一 tick 重复落盘。
+ingest 先进入有界 `ArchiveTickWriter` 队列，由后台线程按
+`writer_flush_ms` 落盘；队列满返回 503。文件按交易所/年/月分区并按
+`rotation_bytes` 轮转，`compact` job 负责合并小文件。
+
+同一进程还提供 Unix Socket JSON 入口：
+
+```text
+unix://<archive.http.tick_socket>
+```
+
+请求/响应均为一行 JSON，字段与 HTTP ingest 相同。node 可直接配置：
+
+```toml
+[tick_sink]
+endpoint = "unix:///run/tqsdk/archive-tick.sock"
+```
+
+archive 自己的 TQ tick service 与 node TickSink 二选一，避免重复落盘。
 
 `/v1/klines?before_ns=` 返回严格早于游标的页，响应：
 
@@ -332,12 +360,28 @@ update_interval_seconds = 1800
 initial_update = true
 default_workers = 1
 max_queued_jobs = 64
+jobs_db = "archive/jobs.sqlite3"
+job_retention_days = 7
 
 [archive.tick]
 enabled = true
 batch_size = 2000
 flush_interval_ms = 5000
 subscribe_chunk = 200
+writer_flush_ms = 1000
+rotation_bytes = 268435456
+compact_retain_hours = 720
+
+[archive.http]
+bind = "127.0.0.1"
+port = 18093
+token = "query-token"
+ingest_enabled = true
+ingest_bind = "127.0.0.1"
+ingest_port = 18094
+ingest_token = "ingest-token"
+tick_socket = "run/archive-tick.sock"
+tick_socket_enabled = true
 ```
 
 提交任务时 job params 自包含：
@@ -346,27 +390,50 @@ subscribe_chunk = 200
 tqsdk-archive-cli -c config/archive.toml backfill --all --workers 8
 tqsdk-archive-cli -c config/archive.toml update --all
 tqsdk-archive-cli -c config/archive.toml derive --all
+tqsdk-archive-cli -c config/archive.toml compact
 tqsdk-archive-cli -c config/archive.toml job list
 tqsdk-archive-cli -c config/archive.toml job get job-1
 ```
 
+`compact` 是对 tick 小文件做合并的 job，不是 daemon 启动动作。
+
 控制接口是 archive HTTP 服务上的 `/v1/jobs` 和 `/v1/services`，受
-`[archive.http].token` 保护。job 按 priority 选择，支持进度和运行中取消；
-tick 是独立 service，不是一次性 job。daemon 内部仍只有一个 job worker，
-但 tick、HTTP 查询和 job 共享同一个 `ArchiveDb` 互斥锁。
+`[archive.http].token` 保护。`/v1/services` 现在返回统一 service registry：
+`tick`、`tick_ingest`、`jobs`、`update_scheduler`、`job_runner`、`query`。
+job 按 priority 选择，支持进度和运行中取消；job 状态同步写入
+`jobs_db`，重启后 queued/running 任务会恢复入队。tick 是独立 service，不是
+一次性 job。daemon 内部仍只有一个 job worker，但 tick、HTTP 查询和 job 共享
+同一个 `ArchiveDb`。
+
+读路径使用独立的 DuckDB reader connection 与 `read_mutex_`；写路径仍由
+`ArchiveDb::mutex_` 串行化，因此“单 writer”边界不变。
+
+tick ingest 与 query 分离：
+
+```text
+query:  [archive.http] bind/port/token         -> /v1/klines /v1/coverage ...
+ingest: [archive.http].ingest_port/ingest_token -> /v1/ticks/ingest
+UDS:    [archive.http].tick_socket              -> newline JSON
+```
+
+主 query 监听器默认拒绝 ingest（404）；node TickSink 应指向 ingest 端口或 UDS。
+UDS 协议是一行 JSON 请求/响应，支持 `idempotency_key`。
 
 内部模块：
 
-- `src/archive/archive_job_store.h`：有界 job 队列、priority、progress、cancel；
-- `src/archive/archive_job_runner.h`：一次性 update/backfill/derive/import 执行器；
+- `src/archive/archive_job_store.h`：有界 job 队列 + SQLite journal；
+- `src/archive/archive_job_runner.h`：一次性 update/backfill/derive/import/compact 执行器；
 - `src/archive/archive_update_scheduler.h`：周期性 update job 生成器；
 - `src/archive/archive_tick_service.h`：TQ tick service、采集协程和生命周期；
+- `src/archive/archive_tick_writer.h`：tick 有界队列、批量落盘、UDS/HTTP 共用写入；
+- `src/archive/archive_tick_socket.h`：本地 tick UDS JSON 服务；
+- `src/archive/archive_service_registry.h`：`/v1/services` 统一注册表；
 - `src/archive/archive_daemon.cpp`：bootstrap、HTTP 控制面和服务编排；
 - `src/archive/archive_jobs.cpp`：backfill/update/derive 实际执行逻辑。
 
 ## 10. 当前实现状态
 
-已实现并通过真实 TQ 验证：
+已实现；历史抓取/写入路径已通过真实 TQ 验证，服务/运维路径通过 /tmp 隔离集成测试：
 
 - 持久化 TQ 历史连接（每 200 次请求主动重连），可续跑 backfill；
 - DuckDB C API 的 RAII 包装（Result/Statement/Connection/Appender），append-only 版本化 upsert；
@@ -385,6 +452,11 @@ tick 是独立 service，不是一次性 job。daemon 内部仍只有一个 job 
 - `ArchiveMdGateway`（archive 历史 adapter）、`HistoryRouter` 及 HTTP 集成测试；
 - `tqsdk-archived` 配置驱动：HTTP 查询 + tick service + update scheduler；
 - `tqsdk-archive-cli` daemon job queue（priority/progress/cancel、状态查询）；
+- job SQLite journal、重启恢复、历史保留清理；
+- tick ingest 独立端口/token、Unix Socket JSON、idempotency key；
+- TickWriter 后台落盘/轮转、compact job 合并小文件；
+- DuckDB query reader connection 与 write connection 分离；
+- `/v1/services` 统一 service registry；
 - 每日 systemd timer / 脚本模板：
   `scripts/archive_daily.sh`、`scripts/archive_backfill_all.sh`、
   `scripts/archive_priority_backfill.sh`、`scripts/archive_ticks_service.sh`、
@@ -404,8 +476,10 @@ tick 是独立 service，不是一次性 job。daemon 内部仍只有一个 job 
   就绪；单连接实测约 2 分钟/合约，全量预计数十小时，且 TQ 会周期性限流）。
   后台运行日志建议写到 `artifacts/archive_backfill.log`，中断后重跑
   `archive_backfill_all.sh` 即从 `series_state` 续跑；
-- Parquet compact、tick 按时间范围下推查询；
-- 历史 tick 回填（需要付费/其他数据源）。
+- tick 按时间范围下推查询（当前仍是最新 N 条）；
+- 历史 tick 回填（需要付费/其他数据源）；
+- 物理拆分 query/ingest 进程：保持单 DuckDB writer，只做了单进程逻辑多 service，
+  不为了“拆进程”引入多 writer 一致性问题。
 
 `tqsdk-archived` 是唯一 DuckDB writer；tick 由 `/v1/services/tick` 管理，
 K 线由 job 队列管理，不再需要为日更停止 tick 服务。systemd 单元通过

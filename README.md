@@ -164,7 +164,8 @@ C++ 运行时和 Board 分开安装：
 - CTP 报单映射、FAK/FOK、TargetPosTask、RiskManager、验收/soak 工具；
 - Python `tqsdk_py`、C++ BacktestEngine C ABI、日线/多账户回测；
 - 独立历史归档：1048 个活跃/主连/指数序列、15 个周期、DuckDB K 线 + Parquet tick；
-- node live tick 可通过 `[tick_sink]` 批量转发到 archive，archive 也支持独立 TQ tick service；
+- archive job 状态存 SQLite、tick writer 支持轮转/compact，query 与 ingest 独立端口/token；
+- node live tick 可通过 `[tick_sink]` 批量 HTTP/UDS 转发到 archive，archive 也支持独立 TQ tick service；
 - systemd/Caddy/nginx/容器/DEB/RPM/TGZ 部署模板。
 
 ## 状态与测试

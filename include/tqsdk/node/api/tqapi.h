@@ -11,6 +11,7 @@
 #include "tqsdk/node/data/diff_merge_engine.h"
 #include "tqsdk/node/data/history_router.h"
 #include "tqsdk/node/data/kline_store.h"
+#include "tqsdk/node/data/tick_fanout.h"
 #include "tqsdk/node/trading/risk_manager.h"
 #include "tqsdk/node/trading/trading_operations.h"
 
@@ -197,7 +198,7 @@ private:
     std::set<std::string> history_exhausted_;
 
     std::vector<std::function<void()>> close_hooks_;
-    std::vector<TickSink>              tick_sinks_;
+    TickFanout                         tick_fanout_;
     std::function<nlohmann::json()>    gateway_metrics_provider_;
 
     std::uint64_t                                               next_update_hook_id_ = 0;

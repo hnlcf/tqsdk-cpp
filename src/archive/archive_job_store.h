@@ -1,5 +1,6 @@
 #pragma once
 
+#include "tqsdk/base/db/sqlite.h"
 #include "tqsdk/base/pch.h"
 
 #include <fmt/format.h>
@@ -28,11 +29,45 @@ struct DaemonJob {
     int64_t           finished_ns = 0;
 };
 
-/// daemon 内部有界 job 队列。控制线程提交，job worker 串行取最高优先级任务。
+/// daemon job 队列 + SQLite journal。
+///
+/// 队列本身在内存中；状态变化同步写 jobs.sqlite3。重启时 queued/running 的
+/// 未完成任务会重新入队；running 任务按幂等 upsert 语义重放。
 class JobStore {
 public:
-    explicit JobStore(int max_queued = 64)
-        : max_queued_(max_queued) {}
+    explicit JobStore(int max_queued = 64, std::filesystem::path journal = {})
+        : max_queued_(max_queued),
+          journal_path_(std::move(journal)) {
+        if (!journal_path_.empty()) {
+            try {
+                db_ = std::make_unique<db::Sqlite>(journal_path_);
+                db_->configure_writer();
+                db_->exec(R"SQL(
+CREATE TABLE IF NOT EXISTS jobs (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    params TEXT NOT NULL,
+    state TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    priority INTEGER NOT NULL DEFAULT 0,
+    progress INTEGER NOT NULL DEFAULT 0,
+    cancel INTEGER NOT NULL DEFAULT 0,
+    result TEXT NOT NULL DEFAULT '{}',
+    error TEXT NOT NULL DEFAULT '',
+    created_ns INTEGER NOT NULL,
+    started_ns INTEGER NOT NULL DEFAULT 0,
+    finished_ns INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_jobs_state ON jobs(state);
+)SQL");
+                load();
+            } catch (const std::exception& e) {
+                SPDLOG_ERROR(
+                    "[archive] job journal open failed {}: {}", journal_path_.string(), e.what());
+                db_.reset();
+            }
+        }
+    }
 
     std::string submit(std::string kind, nlohmann::json params, int priority = 0) {
         std::lock_guard lock(mutex_);
@@ -47,6 +82,9 @@ public:
         job->params     = std::move(params);
         job->priority   = priority;
         job->created_ns = job_now_ns();
+        if (db_) {
+            persist(*job);
+        }
         jobs_.push_back(job);
         return job->id;
     }
@@ -67,6 +105,9 @@ public:
             best->state      = "running";
             best->stage      = "running";
             best->started_ns = job_now_ns();
+            if (db_) {
+                persist(*best);
+            }
         }
         return best;
     }
@@ -83,6 +124,9 @@ public:
                     job->progress = 100;
                 }
                 job->finished_ns = job_now_ns();
+                if (db_) {
+                    persist(*job);
+                }
                 return;
             }
         }
@@ -92,7 +136,14 @@ public:
         std::lock_guard lock(mutex_);
         for (auto& job : jobs_) {
             if (job->id == id) {
-                job->progress = std::clamp(progress, 0, 100);
+                const int next = std::clamp(progress, 0, 100);
+                if (next == job->progress) {
+                    return;
+                }
+                job->progress = next;
+                if (db_) {
+                    persist(*job);
+                }
                 return;
             }
         }
@@ -108,6 +159,9 @@ public:
                     job->stage       = "cancelled";
                     job->finished_ns = job_now_ns();
                 }
+                if (db_) {
+                    persist(*job);
+                }
                 return true;
             }
         }
@@ -119,6 +173,9 @@ public:
         for (auto& job : jobs_) {
             if (job->state == "running" || job->state == "queued") {
                 job->cancel = true;
+                if (db_) {
+                    persist(*job);
+                }
             }
         }
     }
@@ -142,7 +199,133 @@ public:
         return std::nullopt;
     }
 
+    nlohmann::json summary() const {
+        std::lock_guard lock(mutex_);
+        nlohmann::json  out;
+        for (const auto& job : jobs_) {
+            out[job->state] = out.value(job->state, 0) + 1;
+        }
+        out["journal"] = journal_path_.empty() ? "" : journal_path_.string();
+        return out;
+    }
+
+    /// 删除超过保留期的已结束 job，控制内存和 SQLite 历史大小。
+    std::size_t prune_finished(int64_t older_than_ns) {
+        std::lock_guard lock(mutex_);
+        const auto      cutoff  = job_now_ns() - older_than_ns;
+        std::size_t     removed = 0;
+        for (auto it = jobs_.begin(); it != jobs_.end();) {
+            const auto& job  = *it;
+            const bool  done = job->state == "succeeded" || job->state == "failed" ||
+                               job->state == "cancelled" || job->state == "interrupted";
+            if (done && job->finished_ns > 0 && job->finished_ns < cutoff) {
+                if (db_) {
+                    try {
+                        SQLite::Statement stmt(db_->raw(), "DELETE FROM jobs WHERE id = ?");
+                        stmt.bind(1, job->id);
+                        stmt.exec();
+                    } catch (const std::exception& e) {
+                        SPDLOG_WARN("[archive] prune job {} failed: {}", job->id, e.what());
+                    }
+                }
+                it = jobs_.erase(it);
+                ++removed;
+            } else {
+                ++it;
+            }
+        }
+        return removed;
+    }
+
 private:
+    static std::string dump_json(const nlohmann::json& value) {
+        return value.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    }
+
+    static nlohmann::json parse_json(const std::string& value) {
+        if (value.empty()) {
+            return nlohmann::json::object();
+        }
+        auto parsed = nlohmann::json::parse(value, nullptr, false);
+        return parsed.is_discarded() ? nlohmann::json::object() : parsed;
+    }
+
+    void persist(const DaemonJob& job) {
+        if (!db_) {
+            return;
+        }
+        try {
+            SQLite::Statement stmt(
+                db_->raw(),
+                "INSERT OR REPLACE INTO jobs"
+                "(id,kind,params,state,stage,priority,progress,cancel,result,error,"
+                "created_ns,started_ns,finished_ns) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)");
+            stmt.bind(1, job.id);
+            stmt.bind(2, job.kind);
+            stmt.bind(3, dump_json(job.params));
+            stmt.bind(4, job.state);
+            stmt.bind(5, job.stage);
+            stmt.bind(6, job.priority);
+            stmt.bind(7, job.progress);
+            stmt.bind(8, job.cancel.load() ? 1 : 0);
+            stmt.bind(9, dump_json(job.result));
+            stmt.bind(10, job.error);
+            stmt.bind(11, job.created_ns);
+            stmt.bind(12, job.started_ns);
+            stmt.bind(13, job.finished_ns);
+            stmt.exec();
+        } catch (const std::exception& e) {
+            SPDLOG_ERROR("[archive] persist job {} failed: {}", job.id, e.what());
+        }
+    }
+
+    void load() {
+        SQLite::Statement stmt(db_->raw(),
+                               "SELECT id,kind,params,state,stage,priority,progress,cancel,"
+                               "result,error,created_ns,started_ns,finished_ns "
+                               "FROM jobs ORDER BY created_ns ASC, rowid ASC");
+        while (stmt.executeStep()) {
+            auto job         = std::make_shared<DaemonJob>();
+            job->id          = stmt.getColumn(0).getString();
+            job->kind        = stmt.getColumn(1).getString();
+            job->params      = parse_json(stmt.getColumn(2).getString());
+            job->state       = stmt.getColumn(3).getString();
+            job->stage       = stmt.getColumn(4).getString();
+            job->priority    = stmt.getColumn(5).getInt();
+            job->progress    = stmt.getColumn(6).getInt();
+            job->cancel      = stmt.getColumn(7).getInt() != 0;
+            job->result      = parse_json(stmt.getColumn(8).getString());
+            job->error       = stmt.getColumn(9).getString();
+            job->created_ns  = stmt.getColumn(10).getInt64();
+            job->started_ns  = stmt.getColumn(11).getInt64();
+            job->finished_ns = stmt.getColumn(12).getInt64();
+            if (job->state == "queued" || job->state == "running") {
+                if (job->cancel.load()) {
+                    job->state       = "cancelled";
+                    job->stage       = "cancelled";
+                    job->finished_ns = job_now_ns();
+                } else {
+                    job->state = "queued";
+                    job->stage = "recovered";
+                }
+                persist(*job);
+            }
+            if (job->id.starts_with("job-")) {
+                try {
+                    next_id_ = std::max<uint64_t>(
+                        next_id_, static_cast<uint64_t>(std::stoull(job->id.substr(4))));
+                } catch (...) {
+                    // ignore malformed legacy ids
+                }
+            }
+            jobs_.push_back(std::move(job));
+        }
+        if (!jobs_.empty()) {
+            SPDLOG_INFO(
+                "[archive] recovered {} jobs from {}", jobs_.size(), journal_path_.string());
+        }
+    }
+
     static nlohmann::json to_json(const DaemonJob& job) {
         return nlohmann::json{{"id", job.id},
                               {"kind", job.kind},
@@ -163,6 +346,8 @@ private:
     std::vector<std::shared_ptr<DaemonJob>> jobs_;
     uint64_t                                next_id_    = 0;
     int                                     max_queued_ = 64;
+    std::filesystem::path                   journal_path_;
+    std::unique_ptr<db::Sqlite>             db_;
 };
 
 } // namespace tqsdk::archive::detail

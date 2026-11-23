@@ -23,6 +23,8 @@ update_interval_seconds = 1800
 initial_update = true
 default_workers = 1
 max_queued_jobs = 64
+jobs_db = "archive/jobs.sqlite3"
+job_retention_days = 7
 
 [archive.tick]
 # 两种 tick 源二选一：archive 自己连 TQ，或 node [tick_sink] 转发到
@@ -31,6 +33,10 @@ enabled = true
 batch_size = 2000
 flush_interval_ms = 5000
 subscribe_chunk = 200
+# TickWriter 后台落盘/文件轮转；compact job 负责合并小文件
+writer_flush_ms = 1000
+rotation_bytes = 268435456
+compact_retain_hours = 720
 
 [archive.tq]
 host = "free-openmd.shinnytech.com"
@@ -65,3 +71,10 @@ socket = "run/archived.sock"
 bind = "127.0.0.1"
 port = 18093
 # token = "change-me"
+# tick ingest 独立监听/独立 token；主 HTTP 监听器拒绝 POST ingest
+ingest_enabled = true
+ingest_bind = "127.0.0.1"
+ingest_port = 18094
+# ingest_token = "change-me-ingest"
+tick_socket = "run/archive-tick.sock"
+tick_socket_enabled = true

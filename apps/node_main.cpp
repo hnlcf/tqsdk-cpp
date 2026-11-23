@@ -272,6 +272,10 @@ int main(int argc, char** argv) {
             }
             auto extra = std::shared_ptr<TqApi>(std::move(*extra_result));
             rt->accounts->add_account(account.id, extra);
+            if (rt->archive_tick_sink) {
+                auto sink = rt->archive_tick_sink;
+                extra->add_tick_sink([sink](const Tick& tick) { sink->on_tick(tick); });
+            }
             for (const auto& sym : cfg.serve.symbols) {
                 extra->get_quote(sym);
             }

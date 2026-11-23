@@ -193,6 +193,7 @@ nlohmann::json TqApi::metrics_json() const {
     if (td_) {
         j["td"]["metrics"] = td_->metrics();
     }
+    j["tick_fanout"] = tick_fanout_.metrics();
     j["kline_store"] = kline_cache_status();
     j["process"]     = metrics::snapshot();
     if (gateway_metrics_provider_) {
@@ -381,16 +382,11 @@ asio::awaitable<void> TqApi::td_loop() {
 
 // ---------- Tick 序列 ----------
 void TqApi::set_tick_sink(TickSink sink) {
-    tick_sinks_.clear();
-    if (sink) {
-        tick_sinks_.push_back(std::move(sink));
-    }
+    tick_fanout_.set(std::move(sink));
 }
 
 void TqApi::add_tick_sink(TickSink sink) {
-    if (sink) {
-        tick_sinks_.push_back(std::move(sink));
-    }
+    tick_fanout_.add(std::move(sink));
 }
 
 TickSeries* TqApi::get_tick_serial(std::string_view symbol, int view_width) {
@@ -410,11 +406,7 @@ void TqApi::append_ticks_from_quotes() {
         const auto* quote = data_.quotes.find(symbol);
         if (quote != nullptr && series.append_quote(*quote)) {
             if (const Tick* tick = series.data.back()) {
-                for (auto& sink : tick_sinks_) {
-                    if (sink) {
-                        sink(*tick);
-                    }
-                }
+                tick_fanout_.emit(*tick);
             }
         }
     }

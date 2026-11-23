@@ -1,4 +1,5 @@
 #include "tqsdk/archive/archive_config.h"
+#include "tqsdk/archive/archive_http_client.h"
 #include "tqsdk/archive/archive_jobs.h"
 #include "tqsdk/archive/period.h"
 #include "tqsdk/archive/symbol_universe.h"
@@ -60,36 +61,13 @@ std::pair<int, std::string> http_call(const tqsdk::archive::ArchiveConfig& cfg,
                                       http::verb                           method,
                                       const std::string&                   target,
                                       const std::string&                   body = {}) {
-    try {
-        asio::io_context  io;
-        tcp::resolver     resolver(io);
-        const auto        results = resolver.resolve(http_host(cfg), std::to_string(cfg.port));
-        beast::tcp_stream stream(io);
-        stream.expires_after(std::chrono::seconds(10));
-        stream.connect(results);
-
-        http::request<http::string_body> request{method, target, 11};
-        request.set(http::field::host, http_host(cfg));
-        request.set(http::field::accept, "application/json");
-        if (!cfg.token.empty()) {
-            request.set(http::field::authorization, "Bearer " + cfg.token);
-        }
-        if (!body.empty()) {
-            request.set(http::field::content_type, "application/json");
-            request.body() = body;
-            request.prepare_payload();
-        }
-        http::write(stream, request);
-
-        beast::flat_buffer                buffer;
-        http::response<http::string_body> response;
-        http::read(stream, buffer, response);
-        boost::system::error_code ec;
-        stream.socket().shutdown(tcp::socket::shutdown_both, ec);
-        return {response.result_int(), response.body()};
-    } catch (const std::exception& e) {
-        return {0, e.what()};
+    tqsdk::archive::ArchiveHttpClient client(
+        "http://" + http_host(cfg) + ":" + std::to_string(cfg.port), cfg.token);
+    const auto response = client.request(method, target, body);
+    if (response.status == 0) {
+        return {0, response.error};
     }
+    return {response.status, response.body};
 }
 
 int print_http(const tqsdk::archive::ArchiveConfig& cfg,
@@ -250,7 +228,8 @@ int main(int argc, char** argv) {
     job->require_subcommand(1);
     auto*       job_submit = job->add_subcommand("submit", "Submit a job");
     std::string job_kind;
-    job_submit->add_option("kind", job_kind, "update|backfill|derive")->required();
+    job_submit->add_option("kind", job_kind, "update|backfill|derive|import|compact_ticks")
+        ->required();
     auto*       job_list = job->add_subcommand("list", "List jobs");
     auto*       job_get  = job->add_subcommand("get", "Get one job");
     std::string job_id;
@@ -331,6 +310,9 @@ int main(int argc, char** argv) {
                     d_refresh,
                     d_max_pages);
 
+    auto* compact_cmd =
+        app.add_subcommand("compact", "Merge small tick Parquet files through daemon job");
+
     auto*       import_cmd = app.add_subcommand("import", "Import bars through daemon job");
     std::string import_symbol;
     std::string import_period;
@@ -398,6 +380,14 @@ int main(int argc, char** argv) {
         }
         return params;
     };
+
+    if (*compact_cmd) {
+        print_http(cfg,
+                   http::verb::post,
+                   "/v1/jobs",
+                   json{{"kind", "compact_ticks"}, {"priority", 0}}.dump());
+        return 0;
+    }
 
     if (*import_cmd) {
         return submit_job(cfg,

@@ -73,6 +73,8 @@ public:
     Connection& operator=(Connection&& other) noexcept;
 
     bool open(const std::filesystem::path& path, std::string& error);
+    /// 共享主 Connection 的 duckdb_database，只创建独立 duckdb_connection。
+    bool attach(duckdb_database database, std::string& error);
     void close() noexcept;
 
     bool query(const std::string& sql, Result& result, std::string& error);
@@ -80,10 +82,12 @@ public:
     bool prepare(const std::string& sql, Statement& statement, std::string& error);
 
     duckdb_connection raw() const noexcept { return connection_; }
+    duckdb_database   raw_database() const noexcept { return database_; }
 
 private:
-    duckdb_database   database_   = nullptr;
-    duckdb_connection connection_ = nullptr;
+    duckdb_database   database_      = nullptr;
+    duckdb_connection connection_    = nullptr;
+    bool              owns_database_ = true;
 };
 
 /// RAII owner for DuckDB's bulk appender. Unlike repeated prepared INSERTs,

@@ -81,13 +81,21 @@ archive DuckDB -> archive HTTP -> node HistoryRouter
 - `HistoryRouter` 位于 node，负责 archive-first 和显式 fallback；
 - gw 不认识 archive 文件或 archive endpoint；
 - node 的 SQLite KlineStore 是短期缓存，不是长期权威历史；
+- 合约目录的 authoritative writer 是 node `InstrumentCatalog`；archive 的
+  `archive.symbols_file` 只读同一份 `symbol.json`，避免维护两套 universe；
+  archive 的 universe 配置只决定“本次任务选哪些合约”，不复制目录数据；
 - archive 的唯一 DuckDB writer 是 `tqsdk-archived`，所有维护动作通过
   `/v1/jobs`，tick 通过 `/v1/services/tick` 管理；
+- archive 逻辑上分为 query、tick、tick_ingest、job_runner、
+  update_scheduler 等服务对象，但保持单进程、单 DuckDB writer；
+- job 状态持久化在独立 SQLite `jobs_db`，node/archive 共用
+  `tqsdk/base/db/sqlite.h` RAII 入口；
+- archive 的 K 线查询走独立 reader connection，写路径仍串行；
 - tick 有两种明确数据源：
   - archive 独立 TQ MD service（`[archive.tick].enabled`）；
-  - node live `ArchiveTickSink` 批量 `POST /v1/ticks/ingest`；
+  - node live `ArchiveTickSink` 批量 HTTP 或 Unix Socket JSON；
   生产二选一，避免重复落盘。TickSink 走有界内存队列 + 独立发送线程，
-  archive 侧按交易所/年/月写 Parquet。
+  archive 侧使用 `ArchiveTickWriter` 批量落盘并支持 compact job。
 
 ## 3. 分层与依赖方向
 

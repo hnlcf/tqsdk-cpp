@@ -1,5 +1,6 @@
 #pragma once
 
+#include "tqsdk/adapters/tq/tq_endpoint.h"
 #include "tqsdk/base/constants.h"
 #include "tqsdk/base/pch.h"
 
@@ -39,6 +40,7 @@ public:
                          std::string           port    = std::string(constants::kTqMdDefaultPort),
                          std::string           path    = std::string(constants::kTqMdDefaultPath),
                          std::string           ca_file = {});
+    TqMdGateway(asio::any_io_executor ex, adapters::tq::TqEndpoint endpoint);
 
     ~TqMdGateway() override;
 

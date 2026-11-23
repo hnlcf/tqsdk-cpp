@@ -196,7 +196,7 @@ target_link_libraries(tqsdk_config PUBLIC tqsdk_base tqsdk_ipc)
 # 全量历史归档：独占 DuckDB，tick 以 Parquet 分片保存。
 add_library(tqsdk_archive SHARED ${TQSDK_ARCHIVE_SOURCES})
 tqsdk_component(tqsdk_archive)
-target_link_libraries(tqsdk_archive PUBLIC tqsdk_base tqsdk_adapters ${TQSDK_DUCKDB_TARGET})
+target_link_libraries(tqsdk_archive PUBLIC tqsdk_base tqsdk_adapters ${TQSDK_DUCKDB_TARGET} PRIVATE SQLiteCpp)
 
 # 兼容目标：保留旧调用方/单测使用的 tqsdk_core 名称，但不再吞掉所有源文件。
 add_library(tqsdk_core SHARED src/base/core_anchor.cpp)

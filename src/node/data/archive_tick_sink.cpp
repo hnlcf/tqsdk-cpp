@@ -1,93 +1,48 @@
 #include "tqsdk/node/data/archive_tick_sink.h"
 
+#include "tqsdk/archive/archive_http_client.h"
 #include "tqsdk/base/pch.h"
 
 #include <boost/asio/io_context.hpp>
-#include <boost/asio/ip/tcp.hpp>
-#include <boost/beast/core.hpp>
-#include <boost/beast/http.hpp>
+#include <boost/asio/local/stream_protocol.hpp>
 
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <set>
 #include <thread>
 
-namespace beast = boost::beast;
-namespace http  = beast::http;
-namespace asio  = boost::asio;
-using tcp       = asio::ip::tcp;
-
 namespace tqsdk {
+namespace asio = boost::asio;
 namespace {
 
-struct Endpoint {
-    std::string host = "127.0.0.1";
-    std::string port = "80";
-    std::string path = "/";
-};
-
-Endpoint parse_endpoint(const std::string& endpoint) {
-    Endpoint                   out;
-    std::string_view           view   = endpoint;
-    constexpr std::string_view prefix = "http://";
-    if (view.starts_with(prefix)) {
-        view.remove_prefix(prefix.size());
-    }
-    const auto slash     = view.find('/');
-    const auto authority = view.substr(0, slash);
-    if (slash != std::string_view::npos) {
-        out.path = std::string(view.substr(slash));
-    }
-    const auto colon = authority.rfind(':');
-    if (colon != std::string_view::npos) {
-        out.host = std::string(authority.substr(0, colon));
-        out.port = std::string(authority.substr(colon + 1));
-    } else if (!authority.empty()) {
-        out.host = std::string(authority);
-    }
-    return out;
+std::string make_idempotency_key(uint64_t sequence) {
+    static const auto started_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                       std::chrono::system_clock::now().time_since_epoch())
+                                       .count();
+    return fmt::format("node-{}-{}", started_ns, sequence);
 }
 
-bool post_ticks(const Endpoint&          endpoint,
-                const std::string&       token,
-                const std::vector<Tick>& ticks,
-                std::string&             error) {
+bool post_unix(const std::string& path, const std::string& body, std::string& error) {
     try {
-        nlohmann::json    body{{"ticks", ticks}};
-        asio::io_context  io;
-        tcp::resolver     resolver(io);
-        const auto        results = resolver.resolve(endpoint.host, endpoint.port);
-        beast::tcp_stream stream(io);
-        stream.expires_after(std::chrono::seconds(10));
-        stream.connect(results);
-
-        std::string target = endpoint.path;
-        if (target == "/") {
-            target.clear();
-        }
-        while (!target.empty() && target.back() == '/') {
-            target.pop_back();
-        }
-        target += "/v1/ticks/ingest";
-        http::request<http::string_body> request{http::verb::post, target, 11};
-        request.set(http::field::host, endpoint.host);
-        request.set(http::field::content_type, "application/json");
-        request.set(http::field::accept, "application/json");
-        if (!token.empty()) {
-            request.set(http::field::authorization, "Bearer " + token);
-        }
-        request.body() = body.dump();
-        request.prepare_payload();
-        http::write(stream, request);
-
-        beast::flat_buffer                buffer;
-        http::response<http::string_body> response;
-        http::read(stream, buffer, response);
+        asio::io_context                     io;
+        asio::local::stream_protocol::socket socket(io);
+        socket.connect(asio::local::stream_protocol::endpoint(path));
+        const auto payload = body + "\n";
+        asio::write(socket, asio::buffer(payload));
+        boost::asio::streambuf    buffer;
         boost::system::error_code ec;
-        stream.socket().shutdown(tcp::socket::shutdown_both, ec);
-        if (response.result_int() < 200 || response.result_int() >= 300) {
-            error = fmt::format(
-                "archive tick ingest HTTP {}: {}", response.result_int(), response.body());
+        asio::read_until(socket, buffer, '\n', ec);
+        if (ec) {
+            error = ec.message();
+            return false;
+        }
+        std::istream input(&buffer);
+        std::string  line;
+        std::getline(input, line);
+        auto response = nlohmann::json::parse(line, nullptr, false);
+        if (response.is_discarded() || !response.value("ok", false)) {
+            error = response.is_discarded() ? "invalid UDS response" : line;
             return false;
         }
         return true;
@@ -100,21 +55,34 @@ bool post_ticks(const Endpoint&          endpoint,
 } // namespace
 
 struct ArchiveTickSink::Impl {
-    Options                 options;
-    Endpoint                endpoint;
-    mutable std::mutex      mutex;
-    std::condition_variable cv;
-    std::deque<Tick>        queue;
-    std::atomic<bool>       stopping{false};
-    std::atomic<uint64_t>   sent{0};
-    std::atomic<uint64_t>   dropped{0};
-    std::atomic<uint64_t>   errors{0};
-    std::atomic<uint64_t>   batches{0};
-    std::thread             worker;
+    Options                                     options;
+    bool                                        unix_socket = false;
+    std::string                                 socket_path;
+    std::unique_ptr<archive::ArchiveHttpClient> http;
+    mutable std::mutex                          mutex;
+    std::condition_variable                     cv;
+    std::deque<Tick>                            queue;
+    std::atomic<bool>                           stopping{false};
+    std::atomic<uint64_t>                       sent{0};
+    std::atomic<uint64_t>                       dropped{0};
+    std::atomic<uint64_t>                       errors{0};
+    std::atomic<uint64_t>                       batches{0};
+    uint64_t                                    sequence = 0;
+    std::set<std::string>                       recent_keys;
+    std::deque<std::string>                     recent_order;
+    std::atomic<uint64_t>                       duplicates{0};
+    std::thread                                 worker;
 
     explicit Impl(Options value)
-        : options(std::move(value)),
-          endpoint(parse_endpoint(options.endpoint)) {
+        : options(std::move(value)) {
+        constexpr std::string_view unix_prefix = "unix://";
+        if (options.endpoint.starts_with(unix_prefix)) {
+            unix_socket = true;
+            socket_path = options.endpoint.substr(unix_prefix.size());
+        } else {
+            http =
+                std::make_unique<archive::ArchiveHttpClient>(options.endpoint, options.token, 10);
+        }
         worker = std::thread([this] { run(); });
     }
 
@@ -124,6 +92,17 @@ struct ArchiveTickSink::Impl {
         std::lock_guard lock(mutex);
         if (stopping.load()) {
             return;
+        }
+        const auto key = tick.instrument_id + "|" + tick.datetime;
+        if (recent_keys.contains(key)) {
+            ++duplicates;
+            return;
+        }
+        recent_keys.insert(key);
+        recent_order.push_back(key);
+        while (recent_order.size() > 200000) {
+            recent_keys.erase(recent_order.front());
+            recent_order.pop_front();
         }
         if (options.max_queue > 0 && queue.size() >= options.max_queue) {
             queue.pop_front();
@@ -151,6 +130,25 @@ struct ArchiveTickSink::Impl {
         return batch;
     }
 
+    bool post_batch(const std::vector<Tick>& batch, std::string& error) {
+        const auto     key = make_idempotency_key(++sequence);
+        nlohmann::json body{{"idempotency_key", key}, {"ticks", batch}};
+        if (unix_socket) {
+            return post_unix(socket_path, body.dump(), error);
+        }
+        const auto response =
+            http->post("/v1/ticks/ingest", body.dump(), {{"Idempotency-Key", key}});
+        if (response.status == 0) {
+            error = response.error;
+            return false;
+        }
+        if (!response.ok()) {
+            error = fmt::format("archive tick ingest HTTP {}: {}", response.status, response.body);
+            return false;
+        }
+        return true;
+    }
+
     void run() {
         while (true) {
             std::unique_lock lock(mutex);
@@ -167,9 +165,9 @@ struct ArchiveTickSink::Impl {
             }
             ++batches;
             std::string error;
-            if (post_ticks(endpoint, options.token, batch, error)) {
+            if (post_batch(batch, error)) {
                 sent += batch.size();
-                SPDLOG_DEBUG("[tick-sink] sent {} ticks to archive", batch.size());
+                SPDLOG_DEBUG("[tick-sink] sent {} ticks", batch.size());
             } else {
                 ++errors;
                 SPDLOG_WARN("[tick-sink] archive ingest failed: {}", error);
@@ -207,9 +205,12 @@ void ArchiveTickSink::stop() {
 nlohmann::json ArchiveTickSink::metrics() const {
     std::lock_guard lock(impl_->mutex);
     return nlohmann::json{{"kind", "archive_tick_sink"},
+                          {"transport", impl_->unix_socket ? "unix" : "http"},
+                          {"endpoint", impl_->options.endpoint},
                           {"sent", impl_->sent.load()},
                           {"dropped", impl_->dropped.load()},
                           {"errors", impl_->errors.load()},
+                          {"duplicates", impl_->duplicates.load()},
                           {"batches", impl_->batches.load()},
                           {"queued", impl_->queue.size()}};
 }

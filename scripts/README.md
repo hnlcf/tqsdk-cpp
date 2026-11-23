@@ -121,7 +121,7 @@ python3 scripts/simnow_dual_acceptance.py --orders --yes --symbol DCE.v2701
 | `setup_archive_proxy_pool.py` | 从 v2rayN profile 生成多端口本地代理池配置（凭据写 0600 文件，不提交） |
 | `archive_proxy_pool.sh` | 启动/停止/检查 archive 专用 sing-box 代理池 |
 | `archive_daily.sh` | 夜盘后更新最新 K 线并派生 1M/10m/3M/12M |
-| `archive_ticks_service.sh` | 启动 `tqsdk-archived` daemon：HTTP + tick + 最新 K 线 update |
+| `archive_ticks_service.sh` | 仅用 `-c config` 启动 `tqsdk-archived`；tick/update 由 TOML 和 service/job 控制 |
 | `archive_cli_lib.sh` | 归档脚本共用的 `tqsdk-archive-cli` 提交/等待任务函数 |
 
 配合 `config/archive.toml` 和 `deploy/systemd/tqsdk-archived.service / tqsdk-archive-daily.service` 使用。

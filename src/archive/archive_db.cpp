@@ -92,6 +92,7 @@ KlineBar read_bar(DbResult& result, idx_t row) {
 
 struct ArchiveDb::Impl {
     DbConnection connection;
+    DbConnection reader;
 };
 
 ArchiveDb::ArchiveDb(const std::filesystem::path& path)
@@ -105,6 +106,10 @@ bool ArchiveDb::open(std::string& error) {
         std::filesystem::create_directories(path_.parent_path());
         impl_ = std::make_unique<Impl>();
         if (!impl_->connection.open(path_, error)) {
+            impl_.reset();
+            return false;
+        }
+        if (!impl_->reader.attach(impl_->connection.raw_database(), error)) {
             impl_.reset();
             return false;
         }
@@ -235,7 +240,7 @@ std::expected<ArchiveBarPage, std::string> ArchiveDb::page_before(const std::str
                                                                   int64_t            duration_ns,
                                                                   int64_t            before_ns,
                                                                   int                limit) {
-    std::lock_guard lock(mutex_);
+    std::lock_guard lock(read_mutex_);
     if (!impl_) {
         return std::unexpected("archive database is not open");
     }
@@ -245,7 +250,7 @@ std::expected<ArchiveBarPage, std::string> ArchiveDb::page_before(const std::str
     try {
         DbStatement statement;
         std::string error;
-        if (!prepare(impl_->connection,
+        if (!prepare(impl_->reader,
                      "SELECT datetime_ns, open, high, low, close, volume, open_oi, close_oi "
                      "FROM (SELECT datetime_ns, open, high, low, close, volume, open_oi, "
                      "close_oi, row_number() OVER (PARTITION BY symbol, duration_ns, datetime_ns "
@@ -280,7 +285,7 @@ std::expected<ArchiveBarPage, std::string> ArchiveDb::page_before(const std::str
 
 std::expected<std::vector<KlineBar>, std::string> ArchiveDb::page_range(
     const std::string& symbol, int64_t duration_ns, int64_t start_ns, int64_t end_ns, int limit) {
-    std::lock_guard lock(mutex_);
+    std::lock_guard lock(read_mutex_);
     if (!impl_) {
         return std::unexpected("archive database is not open");
     }
@@ -291,7 +296,7 @@ std::expected<std::vector<KlineBar>, std::string> ArchiveDb::page_range(
         const int64_t end = end_ns > 0 ? end_ns : std::numeric_limits<int64_t>::max();
         DbStatement   statement;
         std::string   error;
-        if (!prepare(impl_->connection,
+        if (!prepare(impl_->reader,
                      "SELECT datetime_ns, open, high, low, close, volume, open_oi, close_oi "
                      "FROM (SELECT datetime_ns, open, high, low, close, volume, open_oi, "
                      "close_oi, row_number() OVER (PARTITION BY symbol, duration_ns, datetime_ns "
@@ -323,14 +328,14 @@ std::expected<std::vector<KlineBar>, std::string> ArchiveDb::page_range(
 
 std::expected<std::vector<KlineBar>, std::string> ArchiveDb::all_bars(const std::string& symbol,
                                                                       int64_t duration_ns) {
-    std::lock_guard lock(mutex_);
+    std::lock_guard lock(read_mutex_);
     if (!impl_) {
         return std::unexpected("archive database is not open");
     }
     try {
         DbStatement statement;
         std::string error;
-        if (!prepare(impl_->connection,
+        if (!prepare(impl_->reader,
                      "SELECT datetime_ns, open, high, low, close, volume, open_oi, close_oi "
                      "FROM (SELECT datetime_ns, open, high, low, close, volume, open_oi, "
                      "close_oi, row_number() OVER (PARTITION BY symbol, duration_ns, datetime_ns "
@@ -394,14 +399,14 @@ bool ArchiveDb::upsert_state(const ArchiveSeriesState& state, std::string& error
 
 std::expected<ArchiveSeriesState, std::string> ArchiveDb::series_state(const std::string& symbol,
                                                                        int64_t duration_ns) {
-    std::lock_guard lock(mutex_);
+    std::lock_guard lock(read_mutex_);
     if (!impl_) {
         return std::unexpected("archive database is not open");
     }
     try {
         DbStatement statement;
         std::string error;
-        if (!prepare(impl_->connection,
+        if (!prepare(impl_->reader,
                      "SELECT symbol, duration_ns, earliest_ns, latest_ns, complete_before_ns, "
                      "history_complete, last_probe_ns, status, last_error, last_run_ns "
                      "FROM series_state WHERE symbol=? AND duration_ns=? "
@@ -441,7 +446,7 @@ std::expected<ArchiveSeriesState, std::string> ArchiveDb::series_state(const std
 }
 
 nlohmann::json ArchiveDb::status_json() const {
-    std::lock_guard lock(mutex_);
+    std::lock_guard lock(read_mutex_);
     if (!impl_) {
         return nlohmann::json{{"ok", false}, {"error", "archive database is not open"}};
     }
@@ -449,7 +454,7 @@ nlohmann::json ArchiveDb::status_json() const {
         auto count = [&](const std::string& sql) -> int64_t {
             DbResult    result;
             std::string query_error;
-            if (!impl_->connection.query(sql, result, query_error) || result.row_count() == 0) {
+            if (!impl_->reader.query(sql, result, query_error) || result.row_count() == 0) {
                 return 0;
             }
             return result.i64(0, 0);
@@ -471,7 +476,7 @@ nlohmann::json ArchiveDb::status_json() const {
 
 std::expected<std::vector<Tick>, std::string> ArchiveDb::read_ticks(
     const std::filesystem::path& ticks_dir, const std::string& symbol, int limit) {
-    std::lock_guard lock(mutex_);
+    std::lock_guard lock(read_mutex_);
     if (!impl_) {
         return std::unexpected("archive database is not open");
     }
@@ -482,7 +487,7 @@ std::expected<std::vector<Tick>, std::string> ArchiveDb::read_ticks(
         const std::string glob = (ticks_dir / "**" / "*.parquet").string();
         DbStatement       statement;
         std::string       error;
-        if (!prepare(impl_->connection,
+        if (!prepare(impl_->reader,
                      "SELECT datetime, symbol, last_price, highest, lowest, open, close, "
                      "pre_close, pre_settlement, average, turnover, open_interest, volume, "
                      "bid_price1, bid_price2, bid_price3, bid_price4, bid_price5, "
@@ -619,6 +624,40 @@ bool ArchiveDb::write_ticks_parquet(const std::vector<Tick>&     ticks,
             return false;
         }
         return exec(con, "DROP TABLE _tick_import", error);
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
+}
+
+bool ArchiveDb::merge_tick_parquet(const std::vector<std::filesystem::path>& inputs,
+                                   const std::filesystem::path&              output,
+                                   std::string&                              error) {
+    std::lock_guard lock(mutex_);
+    if (!impl_) {
+        error = "archive database is not open";
+        return false;
+    }
+    if (inputs.empty()) {
+        error = "no input files";
+        return false;
+    }
+    try {
+        std::string list = "[";
+        for (std::size_t i = 0; i < inputs.size(); ++i) {
+            if (i > 0) {
+                list += ",";
+            }
+            list += quote_sql_string(inputs[i].string());
+        }
+        list += "]";
+        std::filesystem::create_directories(output.parent_path());
+        const std::string target = quote_sql_string(output.string());
+        return exec(impl_->connection,
+                    "COPY (SELECT DISTINCT * FROM read_parquet(" + list +
+                        ") ORDER BY datetime, symbol) TO " + target +
+                        " (FORMAT PARQUET, COMPRESSION ZSTD)",
+                    error);
     } catch (const std::exception& e) {
         error = e.what();
         return false;

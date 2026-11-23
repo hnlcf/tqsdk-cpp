@@ -22,8 +22,8 @@ tq_fallback = true
 # 可选：把 node 实时 tick 批量转发给 archive（archive 需 /v1/ticks/ingest）。
 [tick_sink]
 enabled = false
-endpoint = "http://127.0.0.1:18093"
-# token = ""
+endpoint = "http://127.0.0.1:18094"
+# token = "ingest-token"
 batch_size = 500
 flush_interval_ms = 1000
 max_queue = 200000

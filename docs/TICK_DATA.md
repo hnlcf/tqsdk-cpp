@@ -74,13 +74,29 @@ store.flush();
 ```toml
 [tick_sink]
 enabled = true
-endpoint = "http://127.0.0.1:18093"
+endpoint = "http://127.0.0.1:18094"
 batch_size = 500
 flush_interval_ms = 1000
 ```
 
-`ArchiveTickSink` 在独立线程批量 POST 到 archive `/v1/ticks/ingest`，
+`ArchiveTickSink` 在独立线程批量 POST 到 archive ingest listener，
 有界队列满时丢弃最旧 tick 并记录 drop 计数；不与行情 core strand 同步 I/O。
+node 对所有账户共用一个 sink，按 `(instrument_id, datetime)` 去重，避免多账户
+重复行情重复落盘。
+
+本地部署可直接走 Unix Socket JSON：
+
+```toml
+[tick_sink]
+enabled = true
+endpoint = "unix:///run/tqsdk/archive-tick.sock"
+batch_size = 500
+flush_interval_ms = 1000
+```
+
+每个批次带 `idempotency_key`；archive 进程内 LRU 去重，HTTP header
+`Idempotency-Key` 同样支持。archive 的 `ArchiveTickWriter` 负责缓冲/轮转，
+`compact` job 负责合并小 Parquet 文件。
 
 ## 3. DataDownloader
 

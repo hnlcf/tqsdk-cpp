@@ -297,3 +297,36 @@ board/apps/web/src/**/*.test.ts  指标/session 单测
 - 有界内存队列 + 独立发送线程，不阻塞 core strand；
 - `POST /v1/ticks/ingest` 写入 archive Parquet；
 - 提供 sent/dropped/errors/batches/queued 指标。
+
+### 公共基础设施（本轮新增）
+
+- `include/tqsdk/base/db/sqlite.h`：node KlineStore/TickStore 与 archive JobStore 共用的 SQLite RAII 入口；
+- `include/tqsdk/archive/archive_http_client.h`：CLI/TickSink 共用 HTTP JSON 客户端；
+- `include/tqsdk/adapters/tq/tq_endpoint.h`：archive 长历史与 gw 实时连接共享 TQ endpoint 配置；
+- `include/tqsdk/node/data/tick_fanout.h`：TqApi 多 tick sink fanout 服务。
+
+### archive tick writer
+
+- `src/archive/archive_tick_writer.h`：有界队列、后台 flush、文件轮转、idempotency LRU、compact；
+- `src/archive/archive_tick_socket.h`：本地 UDS JSON tick ingest；
+- `src/archive/archive_service_registry.h`：`/v1/services` 统一注册表。
+
+### HistoryRouter 容错（本轮新增）
+
+- archive 连续失败达到阈值后短时熔断，冷却后自动半开；
+- 最近页 TTL 缓存，命中不重复请求；
+- 指标：archive_failures/circuit_opens/circuit_skips/cache_hits；
+- 回退仍显式经 remote gw history，不把实时流当历史。
+
+### TqApi 拆分进度
+
+- 行情/合并/生命周期仍在 TqApi；
+- history 已拆为 HistoryRouter；交易已拆为 TqTradingService；
+- tick sink 已拆为 TickFanout，TqApi 仅调用 emit；
+- 后续可继续拆 MarketDataSession，但不再把 tick fanout 塞回 TqApi。
+
+### Archive HTTP client 复用边界
+
+- CLI 和 node TickSink 使用同步 `ArchiveHttpClient`；
+- HistoryProvider 的 archive adapter 保留异步 Beast 客户端，避免阻塞 node io_context；
+- 三处共享 endpoint/Token 语义和错误 JSON 约定，但不强行把异步 IO 改成同步实现。

@@ -77,6 +77,11 @@ public:
     std::expected<std::vector<Tick>, std::string>
     read_ticks(const std::filesystem::path& ticks_dir, const std::string& symbol, int limit);
 
+    /// 将多个 tick Parquet 分片合并为一个文件；调用方负责删除旧文件。
+    bool merge_tick_parquet(const std::vector<std::filesystem::path>& inputs,
+                            const std::filesystem::path&              output,
+                            std::string&                              error);
+
     const std::filesystem::path& path() const { return path_; }
 
 private:
@@ -85,6 +90,7 @@ private:
     std::filesystem::path path_;
     std::unique_ptr<Impl> impl_;
     mutable std::mutex    mutex_;
+    mutable std::mutex    read_mutex_;
 };
 
 } // namespace tqsdk::archive

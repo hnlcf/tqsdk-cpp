@@ -27,6 +27,10 @@ struct ArchiveTickConfig {
     int  batch_size        = 2000;
     int  flush_interval_ms = 5000;
     int  subscribe_chunk   = 200;
+    // 文件轮转：优先按大小；0 表示不按大小，仅按小时分区。
+    int64_t rotation_bytes       = 256LL * 1024 * 1024;
+    int     writer_flush_ms      = 1000;
+    int     compact_retain_hours = 24 * 30;
 };
 
 struct ArchiveRuntimeConfig {
@@ -34,6 +38,7 @@ struct ArchiveRuntimeConfig {
     bool initial_update          = true;
     int  default_workers         = 1;
     int  max_queued_jobs         = 64;
+    int  job_retention_days      = 7;
 };
 
 struct ArchiveConfig {
@@ -48,6 +53,13 @@ struct ArchiveConfig {
     std::string                     kline_run_at        = "03:30";
     std::filesystem::path           control_pid_file    = "run/archived.pid";
     std::filesystem::path           control_socket      = "run/archived.sock";
+    std::filesystem::path           jobs_db             = "archive/jobs.sqlite3";
+    bool                            ingest_enabled      = true;
+    std::string                     ingest_bind         = "127.0.0.1";
+    int                             ingest_port         = 18094;
+    std::string                     ingest_token;
+    std::filesystem::path           tick_socket         = "run/archive-tick.sock";
+    bool                            tick_socket_enabled = true;
     ArchiveUniverseConfig           universe;
     ArchiveTickConfig               tick;
     ArchiveRuntimeConfig            daemon;

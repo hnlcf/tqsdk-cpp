@@ -39,15 +39,14 @@ CREATE TABLE IF NOT EXISTS kline_series (
 ) WITHOUT ROWID;
 )SQL";
 
-void open_db(std::unique_ptr<SQLite::Database>& db, const std::string& file) {
+void open_db(std::unique_ptr<db::Sqlite>& db, const std::string& file) {
     if (file != ":memory:") {
         const auto parent = std::filesystem::path(file).parent_path();
         if (!parent.empty()) {
             std::filesystem::create_directories(parent);
         }
     }
-    db = std::make_unique<SQLite::Database>(
-        file, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE | SQLite::OPEN_FULLMUTEX);
+    db = std::make_unique<db::Sqlite>(file);
     db->exec(kSchema);
 }
 
@@ -114,7 +113,7 @@ KlineStore::load_recent(const std::string& symbol, int64_t duration_ns, int limi
     std::lock_guard lock(reader_mutex_);
     try {
         SQLite::Statement bars(
-            *reader_,
+            reader_->raw(),
             "SELECT datetime_ns, open, high, low, close, volume, open_oi, close_oi "
             "FROM kline_bars WHERE symbol = ? AND duration_ns = ? "
             "ORDER BY datetime_ns DESC LIMIT ?");
@@ -135,7 +134,7 @@ KlineStore::load_recent(const std::string& symbol, int64_t duration_ns, int limi
         }
         std::reverse(result.bars.begin(), result.bars.end());
 
-        SQLite::Statement meta(*reader_,
+        SQLite::Statement meta(reader_->raw(),
                                "SELECT last_bar_ns, last_write_ns, bar_count FROM kline_series "
                                "WHERE symbol = ? AND duration_ns = ?");
         meta.bind(1, symbol);
@@ -171,7 +170,7 @@ KlineStore::LoadResult KlineStore::load_before(const std::string& symbol,
     std::lock_guard lock(reader_mutex_);
     try {
         SQLite::Statement bars(
-            *reader_,
+            reader_->raw(),
             "SELECT datetime_ns, open, high, low, close, volume, open_oi, close_oi "
             "FROM kline_bars WHERE symbol = ? AND duration_ns = ? AND datetime_ns < ? "
             "ORDER BY datetime_ns DESC LIMIT ?");
@@ -198,7 +197,7 @@ KlineStore::LoadResult KlineStore::load_before(const std::string& symbol,
             result.bars.erase(result.bars.begin());
         }
 
-        SQLite::Statement meta(*reader_,
+        SQLite::Statement meta(reader_->raw(),
                                "SELECT last_bar_ns, last_write_ns, bar_count FROM kline_series "
                                "WHERE symbol = ? AND duration_ns = ?");
         meta.bind(1, symbol);
@@ -269,7 +268,7 @@ void KlineStore::stop() {
 }
 
 void KlineStore::writer_loop(std::stop_token stop) {
-    std::unique_ptr<SQLite::Database> db;
+    std::unique_ptr<db::Sqlite> db;
     try {
         open_db(db, cfg_.file);
     } catch (const std::exception& e) {
@@ -299,7 +298,7 @@ void KlineStore::writer_loop(std::stop_token stop) {
         }
 
         try {
-            write_batch(*db, batch);
+            write_batch(db->raw(), batch);
             written_.fetch_add(batch.size(), std::memory_order_relaxed);
             flushes_.fetch_add(1, std::memory_order_relaxed);
         } catch (const std::exception& e) {
@@ -327,7 +326,7 @@ void KlineStore::writer_loop(std::stop_token stop) {
     }
     if (!tail.empty()) {
         try {
-            write_batch(*db, tail);
+            write_batch(db->raw(), tail);
             written_.fetch_add(tail.size(), std::memory_order_relaxed);
         } catch (const std::exception& e) {
             writer_failed_.store(true, std::memory_order_relaxed);

@@ -8,7 +8,11 @@
 #include "tqsdk/archive/symbol_universe.h"
 #include "tqsdk/archive/tq_history_client.h"
 #include "tqsdk/node/data/archive_tick_sink.h"
+
 #include "tqsdk/node/data/history_router.h"
+#include "../../src/archive/archive_job_store.h"
+#include "../../src/archive/archive_tick_socket.h"
+#include "../../src/archive/archive_tick_writer.h"
 
 #include <fstream>
 
@@ -371,7 +375,49 @@ public:
     }
 };
 
+class FailingArchiveProvider final : public tqsdk::HistoryProvider {
+public:
+    int calls = 0;
+    asio::awaitable<tqsdk::KlineHistoryResult>
+    fetch_kline_history(const std::string&, int64_t, int64_t, int) override {
+        ++calls;
+        co_return std::unexpected(std::string("archive down"));
+    }
+    asio::awaitable<std::expected<tqsdk::HistoryCoverage, std::string>>
+    history_coverage(const std::string&, int64_t) override {
+        co_return std::unexpected(std::string("archive down"));
+    }
+};
+
 } // namespace
+
+TEST(JobStore, PersistsAndRecoversQueuedJobs) {
+    TempDir    dir;
+    const auto path = dir.path() / "jobs.sqlite3";
+    {
+        tqsdk::archive::detail::JobStore store(8, path);
+        const auto id = store.submit("derive", nlohmann::json{{"symbol", "SHFE.rb2701"}}, 7);
+        EXPECT_EQ(id, "job-1");
+    }
+    {
+        tqsdk::archive::detail::JobStore store(8, path);
+        auto                             job = store.get("job-1");
+        ASSERT_TRUE(job.has_value());
+        EXPECT_EQ((*job)["state"], "queued");
+        EXPECT_EQ((*job)["priority"], 7);
+        EXPECT_EQ((*job)["stage"], "recovered");
+        auto running = store.take_queued();
+        ASSERT_TRUE(running != nullptr);
+        store.finish(running->id, "succeeded", nlohmann::json{{"ok", true}}, "");
+    }
+    {
+        tqsdk::archive::detail::JobStore store(8, path);
+        auto                             job = store.get("job-1");
+        ASSERT_TRUE(job.has_value());
+        EXPECT_EQ((*job)["state"], "succeeded");
+        EXPECT_EQ((*job)["progress"], 100);
+    }
+}
 
 TEST(ArchiveTickSink, PostsBatchToIngestEndpoint) {
     using namespace tqsdk::archive;
@@ -381,8 +427,11 @@ TEST(ArchiveTickSink, PostsBatchToIngestEndpoint) {
     ASSERT_TRUE(db.open(error)) << error;
     ASSERT_TRUE(db.initialize(error)) << error;
 
-    const auto        ticks_dir = dir.path() / "ticks";
+    const auto                ticks_dir = dir.path() / "ticks";
+    detail::ArchiveTickWriter writer(db, ticks_dir, 20, 1024 * 1024);
+    writer.start();
     ArchiveHttpServer server(db, "127.0.0.1", 0, {}, ticks_dir);
+    server.set_tick_writer(&writer);
     ASSERT_TRUE(server.listen(error)) << error;
     std::thread server_thread([&] { server.run(); });
     const auto  endpoint = fmt::format("http://127.0.0.1:{}", server.port());
@@ -401,14 +450,108 @@ TEST(ArchiveTickSink, PostsBatchToIngestEndpoint) {
     sink.on_tick(tick);
     sink.on_tick(tick);
     sink.stop();
+    writer.stop();
 
     auto loaded = db.read_ticks(ticks_dir, "SHFE.rb2701", 10);
     ASSERT_TRUE(loaded.has_value()) << loaded.error();
-    EXPECT_EQ(loaded->size(), 2u);
+    EXPECT_EQ(loaded->size(), 1u);
     EXPECT_EQ(loaded->front().last_price, 3000);
 
     server.stop();
     server_thread.join();
+}
+
+TEST(ArchiveTickSink, PostsOverUnixSocket) {
+    using namespace tqsdk::archive;
+    TempDir     dir;
+    ArchiveDb   db(dir.path() / "archive.duckdb");
+    std::string error;
+    ASSERT_TRUE(db.open(error)) << error;
+    ASSERT_TRUE(db.initialize(error)) << error;
+
+    const auto                ticks_dir = dir.path() / "ticks";
+    detail::ArchiveTickWriter writer(db, ticks_dir, 20, 1024 * 1024);
+    writer.start();
+    detail::ArchiveTickSocketServer socket_server(dir.path() / "tick.sock", writer);
+    ASSERT_TRUE(socket_server.listen(error)) << error;
+    std::thread socket_thread([&] { socket_server.run(); });
+
+    tqsdk::ArchiveTickSink::Options options;
+    options.endpoint          = "unix://" + socket_server.path().string();
+    options.batch_size        = 1;
+    options.flush_interval_ms = 20;
+    tqsdk::ArchiveTickSink sink(options);
+
+    tqsdk::Tick tick;
+    tick.instrument_id = "SHFE.rb2701";
+    tick.datetime      = "2026-11-23 14:01:00.000000";
+    tick.last_price    = 3001;
+    sink.on_tick(tick);
+    sink.stop();
+    writer.stop();
+    socket_server.stop();
+    socket_thread.join();
+
+    auto loaded = db.read_ticks(ticks_dir, "SHFE.rb2701", 10);
+    ASSERT_TRUE(loaded.has_value()) << loaded.error();
+    ASSERT_EQ(loaded->size(), 1u);
+    EXPECT_EQ(loaded->front().last_price, 3001);
+}
+
+TEST(ArchiveTickWriter, CompactsSmallParquetFiles) {
+    using namespace tqsdk::archive;
+    TempDir     dir;
+    ArchiveDb   db(dir.path() / "archive.duckdb");
+    std::string error;
+    ASSERT_TRUE(db.open(error)) << error;
+    ASSERT_TRUE(db.initialize(error)) << error;
+
+    const auto ticks_dir = dir.path() / "ticks";
+    const auto partition = ticks_dir / "exchange=SHFE" / "year=2026" / "month=11";
+    std::filesystem::create_directories(partition);
+    tqsdk::Tick tick;
+    tick.instrument_id = "SHFE.rb2701";
+    tick.datetime      = "2026-11-23 14:02:00.000000";
+    tick.last_price    = 3002;
+    ASSERT_TRUE(db.write_ticks_parquet({tick}, partition / "part-a.parquet", error)) << error;
+    ASSERT_TRUE(db.write_ticks_parquet({tick}, partition / "part-b.parquet", error)) << error;
+
+    detail::ArchiveTickWriter writer(db, ticks_dir, 20, 1024 * 1024);
+    const auto                merged = writer.compact(error);
+    EXPECT_EQ(merged, 1u);
+    EXPECT_TRUE(error.empty()) << error;
+    EXPECT_EQ(static_cast<int>(std::distance(std::filesystem::directory_iterator(partition),
+                                             std::filesystem::directory_iterator{})),
+              1);
+    auto loaded = db.read_ticks(ticks_dir, "SHFE.rb2701", 10);
+    ASSERT_TRUE(loaded.has_value()) << loaded.error();
+    // compact 使用 SELECT DISTINCT，两个完全相同的小文件合并后只保留一行。
+    EXPECT_EQ(loaded->size(), 1u);
+}
+
+TEST(HistoryRouter, OpensCircuitAfterArchiveFailures) {
+    asio::io_context        io;
+    FallbackHistoryProvider fallback;
+    auto                    archive     = std::make_unique<FailingArchiveProvider>();
+    auto*                   archive_ptr = archive.get();
+    tqsdk::HistoryRouter    router(std::move(archive), &fallback, true, true, 1, 60, 0);
+    const std::string       symbol = "SHFE.rb2701";
+
+    auto first = asio::co_spawn(
+        io, router.fetch_kline_history(symbol, 60'000'000'000LL, 2, 1), asio::use_future);
+    io.run();
+    EXPECT_TRUE(first.get().has_value());
+    EXPECT_EQ(archive_ptr->calls, 1);
+
+    io.restart();
+    auto second = asio::co_spawn(
+        io, router.fetch_kline_history(symbol, 60'000'000'000LL, 2, 1), asio::use_future);
+    io.run();
+    EXPECT_TRUE(second.get().has_value());
+    EXPECT_EQ(archive_ptr->calls, 1);
+    const auto metrics = router.metrics();
+    EXPECT_EQ(metrics["circuit_opens"], 1);
+    EXPECT_EQ(metrics["circuit_skips"], 1);
 }
 
 TEST(HistoryRouter, FallsBackWhenArchiveCoverageIsIncomplete) {
@@ -445,11 +588,23 @@ TEST(ArchiveConfig, ParsesRuntimeUniverseAndTickSections) {
                "initial_update = false\n"
                "default_workers = 4\n"
                "max_queued_jobs = 12\n"
+               "jobs_db = \"runtime-jobs.sqlite3\"\n"
+               "job_retention_days = 3\n"
                "[archive.tick]\n"
                "enabled = true\n"
                "batch_size = 50\n"
                "flush_interval_ms = 750\n"
-               "subscribe_chunk = 10\n";
+               "subscribe_chunk = 10\n"
+               "rotation_bytes = 1048576\n"
+               "writer_flush_ms = 100\n"
+               "compact_retain_hours = 48\n"
+               "[archive.http]\n"
+               "ingest_enabled = true\n"
+               "ingest_bind = \"127.0.0.1\"\n"
+               "ingest_port = 19094\n"
+               "ingest_token = \"ingest\"\n"
+               "tick_socket = \"run/tick.sock\"\n"
+               "tick_socket_enabled = false\n";
     }
     auto cfg = load_archive_config(file);
     ASSERT_TRUE(cfg.has_value()) << cfg.error();
@@ -462,10 +617,20 @@ TEST(ArchiveConfig, ParsesRuntimeUniverseAndTickSections) {
     EXPECT_FALSE(cfg->daemon.initial_update);
     EXPECT_EQ(cfg->daemon.default_workers, 4);
     EXPECT_EQ(cfg->daemon.max_queued_jobs, 12);
+    EXPECT_EQ(cfg->jobs_db, "runtime-jobs.sqlite3");
+    EXPECT_EQ(cfg->daemon.job_retention_days, 3);
     EXPECT_TRUE(cfg->tick.enabled);
     EXPECT_EQ(cfg->tick.batch_size, 50);
     EXPECT_EQ(cfg->tick.flush_interval_ms, 750);
     EXPECT_EQ(cfg->tick.subscribe_chunk, 10);
+    EXPECT_EQ(cfg->tick.rotation_bytes, 1048576);
+    EXPECT_EQ(cfg->tick.writer_flush_ms, 100);
+    EXPECT_EQ(cfg->tick.compact_retain_hours, 48);
+    EXPECT_TRUE(cfg->ingest_enabled);
+    EXPECT_EQ(cfg->ingest_port, 19094);
+    EXPECT_EQ(cfg->ingest_token, "ingest");
+    EXPECT_EQ(cfg->tick_socket, "run/tick.sock");
+    EXPECT_FALSE(cfg->tick_socket_enabled);
 }
 
 TEST(HistoryRouter, PrefersArchiveForHistory) {

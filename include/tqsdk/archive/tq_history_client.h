@@ -1,5 +1,6 @@
 #pragma once
 
+#include "tqsdk/adapters/tq/tq_endpoint.h"
 #include "tqsdk/base/domain/kline.h"
 #include "tqsdk/base/pch.h"
 
@@ -29,17 +30,12 @@ public:
         std::string password;
     };
 
-    struct Options {
-        std::string              host = "free-openmd.shinnytech.com";
-        std::string              port = "443";
-        std::string              path = "/t/md/front/mobile";
-        std::string              ca_file;
-        std::vector<std::string> fallback_hosts;
-        int                      request_interval_ms  = 500;
-        int                      reconnect_after      = 200;
-        int                      read_timeout_seconds = 10;
-        std::vector<Proxy>       proxies;
-        std::size_t              proxy_index = 0;
+    struct Options : adapters::tq::TqEndpoint {
+        int                request_interval_ms  = 500;
+        int                reconnect_after      = 200;
+        int                read_timeout_seconds = 10;
+        std::vector<Proxy> proxies;
+        std::size_t        proxy_index = 0;
     };
 
     TqHistoryClient(asio::any_io_executor ex, Options options);

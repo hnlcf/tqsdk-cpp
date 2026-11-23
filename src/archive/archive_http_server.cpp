@@ -3,6 +3,8 @@
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
 
+#include "archive_tick_writer.h"
+
 #include <thread>
 
 namespace tqsdk::archive {
@@ -104,18 +106,22 @@ std::pair<unsigned, std::string> json_response(unsigned status, nlohmann::json b
 
 } // namespace
 
-ArchiveHttpServer::ArchiveHttpServer(ArchiveDb&            db,
-                                     std::string           bind_address,
-                                     int                   port,
-                                     std::string           token,
-                                     std::filesystem::path ticks_dir,
-                                     ControlHandler        control)
+ArchiveHttpServer::ArchiveHttpServer(ArchiveDb&               db,
+                                     std::string              bind_address,
+                                     int                      port,
+                                     std::string              token,
+                                     std::filesystem::path    ticks_dir,
+                                     ControlHandler           control,
+                                     std::vector<std::string> allowed_prefixes,
+                                     bool                     allow_ingest)
     : db_(db),
       bind_(std::move(bind_address)),
       requested_port_(port),
       token_(std::move(token)),
       ticks_dir_(std::move(ticks_dir)),
-      control_(std::move(control)) {}
+      control_(std::move(control)),
+      allowed_prefixes_(std::move(allowed_prefixes)),
+      allow_ingest_(allow_ingest) {}
 
 ArchiveHttpServer::~ArchiveHttpServer() {
     stop();
@@ -214,6 +220,12 @@ std::pair<unsigned, std::string> ArchiveHttpServer::handle_request(std::string_v
         if (authorization != expected && authorization != token_) {
             return json_response(401, {{"error", "unauthorized"}});
         }
+    }
+    if (!allowed_prefixes_.empty() &&
+        std::none_of(allowed_prefixes_.begin(), allowed_prefixes_.end(), [&](const auto& prefix) {
+            return path.rfind(prefix, 0) == 0;
+        })) {
+        return json_response(404, {{"error", "not found"}});
     }
 
     if (path == "/healthz") {
@@ -331,6 +343,9 @@ std::pair<unsigned, std::string> ArchiveHttpServer::handle_request(std::string_v
     }
 
     if (path == "/v1/ticks/ingest" && method == "POST") {
+        if (!allow_ingest_) {
+            return json_response(404, {{"error", "tick ingest is disabled on this listener"}});
+        }
         if (ticks_dir_.empty()) {
             return json_response(501, {{"error", "ticks_dir is not configured"}});
         }
@@ -338,6 +353,19 @@ std::pair<unsigned, std::string> ArchiveHttpServer::handle_request(std::string_v
             auto request = nlohmann::json::parse(std::string(body));
             if (!request.contains("ticks") || !request["ticks"].is_array()) {
                 return json_response(400, {{"error", "ticks array is required"}});
+            }
+            if (tick_writer_ != nullptr) {
+                std::string error;
+                const auto  result = tick_writer_->ingest_json(request, error);
+                if (!error.empty()) {
+                    return json_response(503, {{"error", error}});
+                }
+                return json_response(200,
+                                     {{"ok", true},
+                                      {"accepted", result.accepted},
+                                      {"duplicate", result.duplicate},
+                                      {"invalid", result.invalid},
+                                      {"duplicated", result.duplicated}});
             }
             std::map<std::filesystem::path, std::vector<Tick>> groups;
             for (const auto& item : request["ticks"]) {

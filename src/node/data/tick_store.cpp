@@ -42,15 +42,14 @@ CREATE TABLE IF NOT EXISTS tick_series (
 ) WITHOUT ROWID;
 )SQL";
 
-void open_db(std::unique_ptr<SQLite::Database>& db, const std::string& file) {
+void open_db(std::unique_ptr<db::Sqlite>& db, const std::string& file) {
     if (file != ":memory:") {
         const auto parent = std::filesystem::path(file).parent_path();
         if (!parent.empty()) {
             std::filesystem::create_directories(parent);
         }
     }
-    db = std::make_unique<SQLite::Database>(
-        file, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE | SQLite::OPEN_FULLMUTEX);
+    db = std::make_unique<db::Sqlite>(file);
     db->exec(kSchema);
 }
 
@@ -129,7 +128,7 @@ std::vector<Tick> TickStore::load_recent(const std::string& symbol, std::size_t 
     std::lock_guard lock(reader_mutex_);
     try {
         SQLite::Statement query(
-            *reader_,
+            reader_->raw(),
             "SELECT payload FROM ticks WHERE symbol = ? ORDER BY datetime DESC, id DESC LIMIT ?");
         query.bind(1, symbol);
         query.bind(2, static_cast<int64_t>(limit));
@@ -159,7 +158,7 @@ std::vector<Tick> TickStore::load_range(const std::string& symbol,
     std::lock_guard lock(reader_mutex_);
     try {
         SQLite::Statement query(
-            *reader_,
+            reader_->raw(),
             "SELECT payload FROM ticks WHERE symbol = ? AND datetime >= ? AND datetime <= ? "
             "ORDER BY datetime ASC, id ASC LIMIT ?");
         query.bind(1, symbol);
@@ -188,7 +187,7 @@ TickStore::SeriesMeta TickStore::meta(const std::string& symbol) {
     std::lock_guard lock(reader_mutex_);
     try {
         SQLite::Statement query(
-            *reader_,
+            reader_->raw(),
             "SELECT last_datetime, last_write_ns, tick_count FROM tick_series WHERE symbol = ?");
         query.bind(1, symbol);
         if (query.executeStep()) {
@@ -226,7 +225,7 @@ void TickStore::stop() {
 }
 
 void TickStore::writer_loop(std::stop_token stop) {
-    std::unique_ptr<SQLite::Database> db;
+    std::unique_ptr<db::Sqlite> db;
     try {
         open_db(db, cfg_.file);
     } catch (const std::exception& e) {
@@ -256,7 +255,7 @@ void TickStore::writer_loop(std::stop_token stop) {
         }
 
         try {
-            write_batch(*db, batch);
+            write_batch(db->raw(), batch);
             written_.fetch_add(batch.size(), std::memory_order_relaxed);
         } catch (const std::exception& e) {
             writer_failed_.store(true, std::memory_order_relaxed);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "archive_job_store.h"
+#include "archive_tick_writer.h"
 
 #include "tqsdk/archive/archive_config.h"
 #include "tqsdk/archive/archive_db.h"
@@ -23,11 +24,13 @@ public:
     JobRunner(asio::io_context&         io,
               ArchiveDb&                db,
               const ArchiveConfig&      cfg,
-              std::shared_ptr<JobStore> jobs)
+              std::shared_ptr<JobStore> jobs,
+              ArchiveTickWriter*        tick_writer = nullptr)
         : io_(io),
           db_(db),
           cfg_(cfg),
           jobs_(std::move(jobs)),
+          tick_writer_(tick_writer),
           timer_(std::make_shared<asio::steady_timer>(io)) {}
 
     asio::awaitable<void> run(std::atomic<bool>& stopping) {
@@ -156,11 +159,22 @@ public:
 
     asio::awaitable<nlohmann::json> execute(DaemonJob& job) {
         nlohmann::json result;
-        const auto     all         = job.params.value("all", cfg_.universe.all);
-        const auto     pri         = job.params.value("priority", cfg_.universe.priority);
-        const auto     max_symbols = job.params.value("max_symbols", 0);
-        auto           job_symbols = load_symbols(cfg_, all, pri, max_symbols, job.params);
-        auto           periods     = load_periods(cfg_, job.params, true);
+        if (job.kind == "compact_ticks") {
+            if (tick_writer_ == nullptr) {
+                throw std::runtime_error("compact_ticks is unavailable");
+            }
+            std::string error;
+            const auto  merged = tick_writer_->compact(error);
+            if (!error.empty()) {
+                throw std::runtime_error(error);
+            }
+            co_return nlohmann::json{{"ok", true}, {"merged_partitions", merged}};
+        }
+        const auto all         = job.params.value("all", cfg_.universe.all);
+        const auto pri         = job.params.value("priority", cfg_.universe.priority);
+        const auto max_symbols = job.params.value("max_symbols", 0);
+        auto       job_symbols = load_symbols(cfg_, all, pri, max_symbols, job.params);
+        auto       periods     = load_periods(cfg_, job.params, true);
 
         if (job.kind == "update") {
             TqHistoryClient client(io_.get_executor(), tq_options_from_config(cfg_));
@@ -251,6 +265,7 @@ public:
     ArchiveDb&                          db_;
     const ArchiveConfig&                cfg_;
     std::shared_ptr<JobStore>           jobs_;
+    ArchiveTickWriter*                  tick_writer_ = nullptr;
     std::shared_ptr<asio::steady_timer> timer_;
 };
 

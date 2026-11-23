@@ -137,24 +137,29 @@ Connection::~Connection() {
 
 Connection::Connection(Connection&& other) noexcept
     : database_(other.database_),
-      connection_(other.connection_) {
-    other.database_   = nullptr;
-    other.connection_ = nullptr;
+      connection_(other.connection_),
+      owns_database_(other.owns_database_) {
+    other.database_      = nullptr;
+    other.connection_    = nullptr;
+    other.owns_database_ = false;
 }
 
 Connection& Connection::operator=(Connection&& other) noexcept {
     if (this != &other) {
         close();
-        database_         = other.database_;
-        connection_       = other.connection_;
-        other.database_   = nullptr;
-        other.connection_ = nullptr;
+        database_            = other.database_;
+        connection_          = other.connection_;
+        owns_database_       = other.owns_database_;
+        other.database_      = nullptr;
+        other.connection_    = nullptr;
+        other.owns_database_ = false;
     }
     return *this;
 }
 
 bool Connection::open(const std::filesystem::path& path, std::string& error) {
     close();
+    owns_database_ = true;
     if (duckdb_open(path.string().c_str(), &database_) != DuckDBSuccess) {
         error = "duckdb_open failed for " + path.string();
         return false;
@@ -167,13 +172,32 @@ bool Connection::open(const std::filesystem::path& path, std::string& error) {
     return true;
 }
 
+bool Connection::attach(duckdb_database database, std::string& error) {
+    close();
+    if (database == nullptr) {
+        error = "duckdb attach requires an open database";
+        return false;
+    }
+    database_      = database;
+    owns_database_ = false;
+    if (duckdb_connect(database_, &connection_) != DuckDBSuccess) {
+        error     = "duckdb_connect failed for shared database";
+        database_ = nullptr;
+        return false;
+    }
+    return true;
+}
+
 void Connection::close() noexcept {
     if (connection_ != nullptr) {
         duckdb_disconnect(&connection_);
     }
-    if (database_ != nullptr) {
+    if (owns_database_ && database_ != nullptr) {
         duckdb_close(&database_);
     }
+    database_      = nullptr;
+    connection_    = nullptr;
+    owns_database_ = true;
 }
 
 bool Connection::query(const std::string& sql, Result& result, std::string& error) {
