@@ -32,10 +32,18 @@ fi
 
 "$BIN" -c "$CONFIG" init
 
+skip_args=()
+if [[ -n "${TQSDK_ARCHIVE_SKIP_PERIODS:-}" ]]; then
+    read -r -a _skip_periods <<<"${TQSDK_ARCHIVE_SKIP_PERIODS}"
+    for _period in "${_skip_periods[@]}"; do
+        [[ -n "$_period" ]] && skip_args+=(--skip-period "$_period")
+    done
+fi
+
 for pass in 1 2 3; do
     echo "[archive] priority backfill pass $pass" >&2
     if "$BIN" -c "$CONFIG" backfill --all --priority --max-pages 0 \
-        --workers "${TQSDK_ARCHIVE_WORKERS:-1}"; then
+        --workers "${TQSDK_ARCHIVE_WORKERS:-1}" "${skip_args[@]}"; then
         break
     fi
     echo "[archive] WARN: priority pass $pass had failures; retrying" >&2

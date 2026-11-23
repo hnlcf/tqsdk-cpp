@@ -151,6 +151,10 @@ token = ""
   --symbol KQ.m@SHFE.rb --period 1d
 ./build/tqsdk-archive -c config/archive.toml backfill --all --workers 1
 
+# 临时跳过某个原生周期（例如先不抓 1m，先完成其它周期）
+./build/tqsdk-archive -c config/archive.toml backfill --all --skip-period 1m
+TQSDK_ARCHIVE_SKIP_PERIODS=1m ./scripts/archive_priority_backfill.sh
+
 # 每日最新窗口：多合约 ins_list 批量 + 本地 diff
 ./build/tqsdk-archive -c config/archive.toml update --all
 
@@ -203,6 +207,9 @@ token = ""
   首次完整回填使用 `archive_backfill_all.sh`。
 - `series_state.history_complete=true` 表示已经用空页/短页确认本地历史到底；
   深度 backfill 会直接跳过这类 series，避免重复请求。
+- `--skip-period` / `TQSDK_ARCHIVE_SKIP_PERIODS` 只影响本次 backfill/update
+  的周期选择，不修改已有数据；10m 派生自 5m，跳过 1m 不会影响 10m。
+  之后仍可单独执行 `backfill --symbol ... --period 1m` 补齐 1m。
 - 需要先覆盖主连/指数时使用 `archive_priority_backfill.sh` 或
   `backfill --all --priority`；该模式不会删除已有 archive 数据，只追加/更新
   目标合约。

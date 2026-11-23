@@ -47,6 +47,7 @@ struct Options {
     int                      retry_delay_ms = 5000;
     int                      workers        = 1;
     std::vector<std::string> collect_symbols;
+    std::vector<std::string> skip_periods;
     int                      batch_size        = 2000;
     int                      flush_interval_ms = 5000;
     int                      max_ticks         = 0;
@@ -105,6 +106,22 @@ TqHistoryClient::Options make_tq_options(const ArchiveConfig& cfg, std::size_t p
         }
     }
     return options;
+}
+
+bool period_is_skipped(const Options& options, std::string_view id) {
+    return std::any_of(options.skip_periods.begin(),
+                       options.skip_periods.end(),
+                       [&](const auto& skip) { return skip == id; });
+}
+
+int validate_skip_periods(const Options& options) {
+    for (const auto& id : options.skip_periods) {
+        if (find_period(id) == nullptr) {
+            fmt::print(stderr, "unknown --skip-period: {}\n", id);
+            return 1;
+        }
+    }
+    return 0;
 }
 
 int open_initialized(ArchiveDb& db) {
@@ -511,6 +528,9 @@ asio::awaitable<BackfillReport> backfill_series(ArchiveDb&       db,
 
 int command_backfill(const Options& options) {
     auto cfg = effective_config(options);
+    if (validate_skip_periods(options) != 0) {
+        return 1;
+    }
     if (!options.all && (options.symbol.empty() || options.period.empty())) {
         fmt::print(stderr, "backfill requires --symbol and --period, or --all\n");
         return 1;
@@ -526,6 +546,10 @@ int command_backfill(const Options& options) {
             fmt::print(
                 stderr, "period {} is derived; backfill its source period first\n", options.period);
             return 1;
+        }
+        if (period_is_skipped(options, period->id)) {
+            fmt::print(stderr, "period {} is skipped by --skip-period\n", period->id);
+            return 0;
         }
     }
 
@@ -557,7 +581,7 @@ int command_backfill(const Options& options) {
             }
             ++count;
             for (const auto& period : kArchivePeriods) {
-                if (period.native) {
+                if (period.native && !period_is_skipped(options, period.id)) {
                     jobs.push_back(
                         Job{contract.symbol, std::string(period.id), period.duration_ns});
                 }
@@ -958,6 +982,9 @@ asio::awaitable<nlohmann::json> collect_ticks_coro(TqMdGateway&             md,
 
 int command_update(const Options& options) {
     auto cfg = effective_config(options);
+    if (validate_skip_periods(options) != 0) {
+        return 1;
+    }
 
     std::vector<std::string> symbols = options.collect_symbols;
     if (options.all) {
@@ -995,10 +1022,14 @@ int command_update(const Options& options) {
             fmt::print(stderr, "update requires a native period, got {}\n", options.period);
             return 1;
         }
+        if (period_is_skipped(options, period->id)) {
+            fmt::print(stderr, "period {} is skipped by --skip-period\n", period->id);
+            return 0;
+        }
         periods.push_back({std::string(period->id), duration});
     } else {
         for (const auto& period : kArchivePeriods) {
-            if (period.native) {
+            if (period.native && !period_is_skipped(options, period.id)) {
                 periods.push_back({std::string(period.id), period.duration_ns});
             }
         }
@@ -1552,7 +1583,10 @@ int main(int argc, char** argv) {
     backfill_cmd->add_option("--retry-delay-ms", options.retry_delay_ms, "Initial retry delay")
         ->default_val(5000);
     backfill_cmd->add_option("--workers", options.workers, "Parallel TQ history connections")
-        ->default_val(1);
+        ->default_val(1)
+        ->check(CLI::Range(1, 32));
+    backfill_cmd->add_option(
+        "--skip-period", options.skip_periods, "Native period to skip (repeatable, e.g. 1m)");
     derive_cmd->add_option("--symbol", options.symbol, "Instrument id");
     derive_cmd->add_flag("--all", options.all, "Derive all active contracts");
     derive_cmd->add_flag(
@@ -1585,6 +1619,8 @@ int main(int argc, char** argv) {
     update_cmd->add_option("--max-symbols", options.max_symbols, "Limit symbols");
     update_cmd->add_option("--batch-symbols", options.batch_symbols, "Symbols per set_chart batch")
         ->default_val(20);
+    update_cmd->add_option(
+        "--skip-period", options.skip_periods, "Native period to skip (repeatable, e.g. 1m)");
     update_cmd->add_option("--retries", options.retries, "Batch retries")->default_val(3);
     update_cmd->add_option("--retry-delay-ms", options.retry_delay_ms, "Initial retry delay")
         ->default_val(5000);

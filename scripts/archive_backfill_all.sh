@@ -34,10 +34,19 @@ fi
 
 "$BIN" -c "$CONFIG" init
 
+skip_args=()
+if [[ -n "${TQSDK_ARCHIVE_SKIP_PERIODS:-}" ]]; then
+    read -r -a _skip_periods <<<"${TQSDK_ARCHIVE_SKIP_PERIODS}"
+    for _period in "${_skip_periods[@]}"; do
+        [[ -n "$_period" ]] && skip_args+=(--skip-period "$_period")
+    done
+fi
+
 # 上游偶发超时不应中止整批；series_state 会保留断点，下一轮继续。
 for pass in 1 2 3; do
     echo "[archive] full backfill pass $pass" >&2
-    if "$BIN" -c "$CONFIG" backfill --all --max-pages 0 --workers "${TQSDK_ARCHIVE_WORKERS:-1}"; then
+    if "$BIN" -c "$CONFIG" backfill --all --max-pages 0 \
+        --workers "${TQSDK_ARCHIVE_WORKERS:-1}" "${skip_args[@]}"; then
         break
     fi
     echo "[archive] WARN: pass $pass had failures; retrying" >&2

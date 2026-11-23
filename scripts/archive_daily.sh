@@ -42,10 +42,18 @@ fi
 echo "[archive] init"
 "$BIN" -c "$CONFIG" init
 
+skip_args=()
+if [[ -n "${TQSDK_ARCHIVE_SKIP_PERIODS:-}" ]]; then
+    read -r -a _skip_periods <<<"${TQSDK_ARCHIVE_SKIP_PERIODS}"
+    for _period in "${_skip_periods[@]}"; do
+        [[ -n "$_period" ]] && skip_args+=(--skip-period "$_period")
+    done
+fi
+
 echo "[archive] update latest native K-lines (multi-symbol batches)"
 # 某个 series 失败时仍继续 derive/status；状态已写入 series_state，下次续跑。
 # update 会先读本地最新窗口，只写入新增/修订的 bar。
-if ! "$BIN" -c "$CONFIG" update --all; then
+if ! "$BIN" -c "$CONFIG" update --all "${skip_args[@]}"; then
     echo "[archive] WARN: some series failed; state saved for next run" >&2
 fi
 
