@@ -20,6 +20,15 @@ namespace asio = boost::asio;
 /// 重连，避免服务端保留过多 chart 状态。
 class TqHistoryClient {
 public:
+    struct Proxy {
+        std::string name;
+        std::string type = "http";
+        std::string host = "127.0.0.1";
+        uint16_t    port = 10809;
+        std::string username;
+        std::string password;
+    };
+
     struct Options {
         std::string              host = "free-openmd.shinnytech.com";
         std::string              port = "443";
@@ -29,6 +38,8 @@ public:
         int                      request_interval_ms  = 500;
         int                      reconnect_after      = 200;
         int                      read_timeout_seconds = 10;
+        std::vector<Proxy>       proxies;
+        std::size_t              proxy_index = 0;
     };
 
     TqHistoryClient(asio::any_io_executor ex, Options options);
@@ -52,8 +63,8 @@ public:
 
     /// 以一个 set_chart(ins_list="s1,s2,...") 请求同周期多个合约。
     /// TQ 会按第一个合约的交易时间轴对齐其余合约，只应在相同时段分组调用。
-    asio::awaitable<std::expected<BatchPage, std::string>> fetch_many(
-        std::vector<std::string> symbols, int64_t duration_ns, int64_t before_ns, int limit);
+    asio::awaitable<std::expected<BatchPage, std::string>>
+    fetch_many(std::vector<std::string> symbols, int64_t duration_ns, int64_t before_ns, int limit);
 
     asio::awaitable<void> close();
 
@@ -74,8 +85,10 @@ private:
     asio::any_io_executor      ex_;
     Options                    options_;
     std::vector<std::string>   hosts_;
-    std::size_t                host_index_ = 0;
+    std::size_t                host_index_  = 0;
+    std::size_t                proxy_index_ = 0;
     std::string                active_host_;
+    std::string                active_proxy_;
     asio::ssl::context         ssl_ctx_;
     std::unique_ptr<ws_stream> ws_;
     boost::beast::flat_buffer  buffer_;

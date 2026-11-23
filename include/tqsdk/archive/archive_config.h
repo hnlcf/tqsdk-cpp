@@ -4,6 +4,17 @@
 
 namespace tqsdk::archive {
 
+/// 一个本地 HTTP CONNECT 代理入口。archive 只通过它建立到 TQ 的 TCP
+/// 隧道，不会在这里终止 TLS。
+struct ArchiveProxyConfig {
+    std::string name;
+    std::string type = "http";
+    std::string host = "127.0.0.1";
+    int         port = 10809;
+    std::string username;
+    std::string password;
+};
+
 struct ArchiveConfig {
     std::filesystem::path    db           = "archive/archive.duckdb";
     std::filesystem::path    symbols_file = "symbol.json";
@@ -21,6 +32,8 @@ struct ArchiveConfig {
     std::vector<std::string> tq_fallback_hosts;
     int                      tq_reconnect_after      = 200;
     int                      tq_read_timeout_seconds = 30;
+    bool                     tq_proxy_enabled        = false;
+    std::vector<ArchiveProxyConfig> tq_proxies;
 };
 
 std::expected<ArchiveConfig, std::string> load_archive_config(const std::filesystem::path& file);

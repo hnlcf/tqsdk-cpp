@@ -1,6 +1,7 @@
 #include "tqsdk/base/pch.h"
 
 #include "tqsdk/adapters/archive/archive_md_gateway.h"
+#include "tqsdk/archive/archive_config.h"
 #include "tqsdk/archive/archive_db.h"
 #include "tqsdk/archive/archive_http_server.h"
 #include "tqsdk/archive/period.h"
@@ -296,4 +297,52 @@ TEST(ArchivePeriod, DerivesMonthlyFromDaily) {
     EXPECT_EQ(monthly->at(1).open, 3);
     EXPECT_EQ(monthly->at(1).close, 5);
     (void)day;
+}
+
+TEST(ArchiveConfig, ProxyDisabledByDefaultAndPoolParses) {
+    using namespace tqsdk::archive;
+    TempDir dir;
+
+    const auto disabled_file = dir.path() / "disabled.toml";
+    {
+        std::ofstream out(disabled_file);
+        out << "[archive]\n"
+               "db = \"archive.duckdb\"\n"
+               "ticks_dir = \"ticks\"\n"
+               "[archive.proxy]\n"
+               "enabled = false\n"
+               "host = \"127.0.0.1\"\n"
+               "port = 10809\n";
+    }
+    auto disabled = load_archive_config(disabled_file);
+    ASSERT_TRUE(disabled.has_value()) << disabled.error();
+    EXPECT_FALSE(disabled->tq_proxy_enabled);
+    EXPECT_TRUE(disabled->tq_proxies.empty());
+
+    const auto pool_file = dir.path() / "pool.toml";
+    {
+        std::ofstream out(pool_file);
+        out << "[archive]\n"
+               "db = \"archive.duckdb\"\n"
+               "ticks_dir = \"ticks\"\n"
+               "[archive.proxy]\n"
+               "enabled = true\n"
+               "type = \"http\"\n"
+               "host = \"127.0.0.1\"\n"
+               "port = 10809\n"
+               "[[archive.proxy.pool]]\n"
+               "name = \"p1\"\n"
+               "port = 11001\n"
+               "[[archive.proxy.pool]]\n"
+               "name = \"p2\"\n"
+               "port = 11002\n";
+    }
+    auto pool = load_archive_config(pool_file);
+    ASSERT_TRUE(pool.has_value()) << pool.error();
+    EXPECT_TRUE(pool->tq_proxy_enabled);
+    ASSERT_EQ(pool->tq_proxies.size(), 2u);
+    EXPECT_EQ(pool->tq_proxies[0].name, "p1");
+    EXPECT_EQ(pool->tq_proxies[0].port, 11001);
+    EXPECT_EQ(pool->tq_proxies[1].name, "p2");
+    EXPECT_EQ(pool->tq_proxies[1].host, "127.0.0.1");
 }

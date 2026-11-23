@@ -81,6 +81,32 @@ ArchiveConfig effective_config(const Options& options) {
     return cfg;
 }
 
+TqHistoryClient::Options make_tq_options(const ArchiveConfig& cfg, std::size_t proxy_index = 0) {
+    TqHistoryClient::Options options;
+    options.host                 = cfg.tq_host;
+    options.port                 = cfg.tq_port;
+    options.path                 = cfg.tq_path;
+    options.ca_file              = cfg.tq_ca_file;
+    options.fallback_hosts       = cfg.tq_fallback_hosts;
+    options.request_interval_ms  = cfg.request_interval_ms;
+    options.reconnect_after      = cfg.tq_reconnect_after;
+    options.read_timeout_seconds = cfg.tq_read_timeout_seconds;
+    if (cfg.tq_proxy_enabled) {
+        for (const auto& proxy : cfg.tq_proxies) {
+            options.proxies.push_back(TqHistoryClient::Proxy{proxy.name,
+                                                             proxy.type,
+                                                             proxy.host,
+                                                             static_cast<uint16_t>(proxy.port),
+                                                             proxy.username,
+                                                             proxy.password});
+        }
+        if (!options.proxies.empty()) {
+            options.proxy_index = proxy_index % options.proxies.size();
+        }
+    }
+    return options;
+}
+
 int open_initialized(ArchiveDb& db) {
     std::string error;
     if (!db.open(error)) {
@@ -541,21 +567,19 @@ int command_backfill(const Options& options) {
         jobs.push_back(Job{options.symbol, options.period, period_duration(options.period)});
     }
 
-    TqHistoryClient::Options tq_options;
-    tq_options.host                 = cfg.tq_host;
-    tq_options.port                 = cfg.tq_port;
-    tq_options.path                 = cfg.tq_path;
-    tq_options.ca_file              = cfg.tq_ca_file;
-    tq_options.fallback_hosts       = cfg.tq_fallback_hosts;
-    tq_options.request_interval_ms  = cfg.request_interval_ms;
-    tq_options.reconnect_after      = cfg.tq_reconnect_after;
-    tq_options.read_timeout_seconds = cfg.tq_read_timeout_seconds;
+    auto tq_options = make_tq_options(cfg);
 
-    asio::io_context            io;
-    const int                   limit        = std::max(1, options.limit);
-    const int                   max_pages    = options.max_pages;
-    const bool                  refresh      = options.refresh;
-    const int                   worker_count = std::clamp(options.workers, 1, 32);
+    asio::io_context io;
+    const int        limit        = std::max(1, options.limit);
+    const int        max_pages    = options.max_pages;
+    const bool       refresh      = options.refresh;
+    int              worker_count = std::clamp(options.workers, 1, 32);
+    if (!tq_options.proxies.empty() && worker_count > static_cast<int>(tq_options.proxies.size())) {
+        SPDLOG_WARN("[archive] cap workers {} -> {} to keep one proxy per worker",
+                    worker_count,
+                    tq_options.proxies.size());
+        worker_count = static_cast<int>(tq_options.proxies.size());
+    }
     std::vector<nlohmann::json> results(jobs.size());
     std::atomic<std::size_t>    next_job{0};
     std::atomic<int>            failed{0};
@@ -566,8 +590,13 @@ int command_backfill(const Options& options) {
     for (int worker = 0; worker < worker_count; ++worker) {
         workers.push_back(asio::co_spawn(
             io,
-            [&]() -> asio::awaitable<void> {
-                TqHistoryClient client(io.get_executor(), tq_options);
+            [&, worker]() -> asio::awaitable<void> {
+                auto worker_options = tq_options;
+                if (!worker_options.proxies.empty()) {
+                    worker_options.proxy_index =
+                        static_cast<std::size_t>(worker) % worker_options.proxies.size();
+                }
+                TqHistoryClient client(io.get_executor(), std::move(worker_options));
                 while (true) {
                     const auto index = next_job.fetch_add(1);
                     if (index >= jobs.size()) {
@@ -1008,15 +1037,7 @@ int command_update(const Options& options) {
         return 1;
     }
 
-    TqHistoryClient::Options tq_options;
-    tq_options.host                 = cfg.tq_host;
-    tq_options.port                 = cfg.tq_port;
-    tq_options.path                 = cfg.tq_path;
-    tq_options.ca_file              = cfg.tq_ca_file;
-    tq_options.fallback_hosts       = cfg.tq_fallback_hosts;
-    tq_options.request_interval_ms  = cfg.request_interval_ms;
-    tq_options.reconnect_after      = cfg.tq_reconnect_after;
-    tq_options.read_timeout_seconds = cfg.tq_read_timeout_seconds;
+    auto tq_options = make_tq_options(cfg);
 
     asio::io_context io;
     TqHistoryClient  client(io.get_executor(), tq_options);
@@ -1244,16 +1265,8 @@ int command_fetch_one(const Options& options) {
         fmt::print(stderr, "unknown period: {}\n", options.period);
         return 1;
     }
-    auto                     cfg = effective_config(options);
-    TqHistoryClient::Options tq_options;
-    tq_options.host                 = cfg.tq_host;
-    tq_options.port                 = cfg.tq_port;
-    tq_options.path                 = cfg.tq_path;
-    tq_options.ca_file              = cfg.tq_ca_file;
-    tq_options.fallback_hosts       = cfg.tq_fallback_hosts;
-    tq_options.request_interval_ms  = cfg.request_interval_ms;
-    tq_options.reconnect_after      = cfg.tq_reconnect_after;
-    tq_options.read_timeout_seconds = cfg.tq_read_timeout_seconds;
+    auto cfg        = effective_config(options);
+    auto tq_options = make_tq_options(cfg);
 
     asio::io_context  io;
     TqHistoryClient   client(io.get_executor(), tq_options);
@@ -1299,15 +1312,7 @@ int command_fetch_many(const Options& options) {
     }
     auto cfg = effective_config(options);
 
-    TqHistoryClient::Options tq_options;
-    tq_options.host                 = cfg.tq_host;
-    tq_options.port                 = cfg.tq_port;
-    tq_options.path                 = cfg.tq_path;
-    tq_options.ca_file              = cfg.tq_ca_file;
-    tq_options.fallback_hosts       = cfg.tq_fallback_hosts;
-    tq_options.request_interval_ms  = cfg.request_interval_ms;
-    tq_options.reconnect_after      = cfg.tq_reconnect_after;
-    tq_options.read_timeout_seconds = cfg.tq_read_timeout_seconds;
+    auto tq_options = make_tq_options(cfg);
 
     asio::io_context io;
     TqHistoryClient  client(io.get_executor(), tq_options);

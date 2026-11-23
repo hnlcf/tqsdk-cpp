@@ -20,6 +20,22 @@ fallback_hosts = ["openmd.shinnytech.com"]
 read_timeout_seconds = 30
 reconnect_after = 200
 
+# 可选：通过本地 HTTP CONNECT 代理访问 TQ。默认关闭。
+# 开启后 archive 只通过 proxy/pool 建立隧道，不再直接连接 TQ。
+[archive.proxy]
+enabled = false
+type = "http"
+host = "127.0.0.1"
+port = 10809
+# username = ""
+# password = ""
+#
+# [[archive.proxy.pool]]
+# name = "p1"
+# type = "http"
+# host = "127.0.0.1"
+# port = 11001
+
 [archive.http]
 bind = "127.0.0.1"
 port = 18093

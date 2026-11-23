@@ -64,6 +64,87 @@ std::expected<ArchiveConfig, std::string> load_archive_config(const std::filesys
         }
     }
 
+    if (auto* proxy = (*archive)["proxy"].as_table(); proxy != nullptr) {
+        bool enabled = false;
+        if (auto value = (*proxy)["enabled"].value<bool>(); value.has_value()) {
+            enabled = *value;
+        }
+        ArchiveProxyConfig base;
+        if (auto value = (*proxy)["name"].value<std::string>(); value.has_value()) {
+            base.name = *value;
+        }
+        if (auto value = (*proxy)["type"].value<std::string>(); value.has_value()) {
+            base.type = *value;
+        }
+        if (auto value = (*proxy)["host"].value<std::string>(); value.has_value()) {
+            base.host = *value;
+        }
+        if (auto value = (*proxy)["port"].value<int64_t>(); value.has_value()) {
+            base.port = static_cast<int>(*value);
+        }
+        if (auto value = (*proxy)["username"].value<std::string>(); value.has_value()) {
+            base.username = *value;
+        }
+        if (auto value = (*proxy)["password"].value<std::string>(); value.has_value()) {
+            base.password = *value;
+        }
+
+        auto parse_entry = [](const toml::table& table, ArchiveProxyConfig entry) {
+            if (auto value = table["name"].value<std::string>(); value.has_value()) {
+                entry.name = *value;
+            }
+            if (auto value = table["type"].value<std::string>(); value.has_value()) {
+                entry.type = *value;
+            }
+            if (auto value = table["host"].value<std::string>(); value.has_value()) {
+                entry.host = *value;
+            }
+            if (auto value = table["port"].value<int64_t>(); value.has_value()) {
+                entry.port = static_cast<int>(*value);
+            }
+            if (auto value = table["username"].value<std::string>(); value.has_value()) {
+                entry.username = *value;
+            }
+            if (auto value = table["password"].value<std::string>(); value.has_value()) {
+                entry.password = *value;
+            }
+            return entry;
+        };
+
+        if (auto* pool = (*proxy)["pool"].as_array(); pool != nullptr) {
+            int index = 0;
+            for (const auto& item : *pool) {
+                if (auto* table = item.as_table(); table != nullptr) {
+                    auto entry = parse_entry(*table, base);
+                    if (entry.name.empty()) {
+                        entry.name = fmt::format("proxy-{}", ++index);
+                    }
+                    cfg.tq_proxies.push_back(std::move(entry));
+                }
+            }
+        } else if (enabled) {
+            if (base.name.empty()) {
+                base.name = "proxy";
+            }
+            cfg.tq_proxies.push_back(std::move(base));
+        }
+
+        if (enabled) {
+            if (cfg.tq_proxies.empty()) {
+                return std::unexpected("archive.proxy.enabled requires proxy host/port or a pool");
+            }
+            for (const auto& entry : cfg.tq_proxies) {
+                if (entry.host.empty() || entry.port <= 0 || entry.port > 65535) {
+                    return std::unexpected("archive.proxy has invalid host/port");
+                }
+                if (entry.type.empty()) {
+                    return std::unexpected("archive.proxy.type must not be empty");
+                }
+            }
+            cfg.tq_proxy_enabled = true;
+        }
+    }
+
     if (auto* http = (*archive)["http"].as_table(); http != nullptr) {
         if (auto value = (*http)["bind"].value<std::string>(); value.has_value()) {
             cfg.bind = *value;

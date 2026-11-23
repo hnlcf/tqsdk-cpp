@@ -3,6 +3,7 @@
 #include "tqsdk/adapters/tq/tq_protocol.h"
 
 #include <boost/beast/core.hpp>
+#include <boost/beast/http.hpp>
 
 namespace tqsdk::archive {
 
@@ -40,6 +41,41 @@ int64_t now_ns() {
         .count();
 }
 
+std::string base64_encode(std::string_view input) {
+    static constexpr char alphabet[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((input.size() + 2) / 3 * 4);
+    for (std::size_t i = 0; i < input.size(); i += 3) {
+        const uint32_t a = static_cast<unsigned char>(input[i]);
+        const uint32_t b = i + 1 < input.size() ? static_cast<unsigned char>(input[i + 1]) : 0;
+        const uint32_t c = i + 2 < input.size() ? static_cast<unsigned char>(input[i + 2]) : 0;
+        const uint32_t n = (a << 16) | (b << 8) | c;
+        out.push_back(alphabet[(n >> 18) & 0x3f]);
+        out.push_back(alphabet[(n >> 12) & 0x3f]);
+        out.push_back(i + 1 < input.size() ? alphabet[(n >> 6) & 0x3f] : '=');
+        out.push_back(i + 2 < input.size() ? alphabet[n & 0x3f] : '=');
+    }
+    return out;
+}
+
+std::string proxy_connect_request(const std::string&            target_host,
+                                  const std::string&            target_port,
+                                  const TqHistoryClient::Proxy& proxy) {
+    std::string request =
+        fmt::format("CONNECT {}:{} HTTP/1.1\r\nHost: {}:{}\r\nProxy-Connection: Keep-Alive\r\n",
+                    target_host,
+                    target_port,
+                    target_host,
+                    target_port);
+    if (!proxy.username.empty()) {
+        const auto credentials = proxy.username + ":" + proxy.password;
+        request += "Proxy-Authorization: Basic " + base64_encode(credentials) + "\r\n";
+    }
+    request += "\r\n";
+    return request;
+}
+
 } // namespace
 
 TqHistoryClient::TqHistoryClient(asio::any_io_executor ex, Options options)
@@ -59,6 +95,9 @@ TqHistoryClient::TqHistoryClient(asio::any_io_executor ex, Options options)
         ssl_ctx_.load_verify_file(options_.ca_file);
     }
     ssl_ctx_.set_verify_mode(ssl::verify_peer);
+    if (!options_.proxies.empty()) {
+        proxy_index_ = options_.proxy_index % options_.proxies.size();
+    }
 }
 
 TqHistoryClient::~TqHistoryClient() {
@@ -80,84 +119,141 @@ asio::awaitable<std::expected<void, std::string>> TqHistoryClient::connect() {
         co_return std::unexpected("history client is closed");
     }
     std::string last_error = "no TQ history host configured";
-    for (std::size_t attempt = 0; attempt < hosts_.size(); ++attempt) {
-        const auto  index = (host_index_ + attempt) % hosts_.size();
-        const auto& host  = hosts_[index];
-        try {
-            const uint64_t generation = ++connect_generation_;
-            auto           timed_out  = std::make_shared<std::atomic<bool>>(false);
-            auto           active     = std::make_shared<std::atomic<bool>>(true);
-            tcp::resolver  resolver(ex_);
-            const auto     results =
-                co_await resolver.async_resolve(host, options_.port, use_awaitable);
-            if (results.empty()) {
-                last_error = fmt::format("resolve {}:{} returned empty", host, options_.port);
-                continue;
-            }
-            ws_ = std::make_unique<ws_stream>(ex_, ssl_ctx_);
-            boost::system::error_code connect_ec;
-            asio::steady_timer        connect_timer(ex_);
-            connect_timer.expires_after(std::chrono::seconds(4));
-            connect_timer.async_wait(
-                [this, generation, timed_out, active](const boost::system::error_code& timer_ec) {
+
+    // 没有代理时走一条直连路径；配置了代理池时按 proxy_index 轮换。
+    const std::size_t proxy_attempts = options_.proxies.empty() ? 1 : options_.proxies.size();
+    for (std::size_t proxy_attempt = 0; proxy_attempt < proxy_attempts; ++proxy_attempt) {
+        const TqHistoryClient::Proxy* proxy      = nullptr;
+        std::size_t                   proxy_slot = 0;
+        if (!options_.proxies.empty()) {
+            proxy_slot = (options_.proxy_index + proxy_attempt) % options_.proxies.size();
+            proxy      = &options_.proxies[proxy_slot];
+        }
+        const std::string via =
+            proxy == nullptr
+                ? std::string{}
+                : fmt::format(" via {}",
+                              proxy->name.empty() ? fmt::format("{}:{}", proxy->host, proxy->port)
+                                                  : proxy->name);
+        for (std::size_t host_attempt = 0; host_attempt < hosts_.size(); ++host_attempt) {
+            const auto  index = (host_index_ + host_attempt) % hosts_.size();
+            const auto& host  = hosts_[index];
+            try {
+                const uint64_t generation = ++connect_generation_;
+                auto           timed_out  = std::make_shared<std::atomic<bool>>(false);
+                auto           active     = std::make_shared<std::atomic<bool>>(true);
+                tcp::resolver  resolver(ex_);
+                const auto     connect_host = proxy == nullptr ? host : proxy->host;
+                const auto     connect_port =
+                    proxy == nullptr ? options_.port : std::to_string(proxy->port);
+                const auto results =
+                    co_await resolver.async_resolve(connect_host, connect_port, use_awaitable);
+                if (results.empty()) {
+                    last_error = fmt::format(
+                        "resolve {}:{} returned empty{}", connect_host, connect_port, via);
+                    continue;
+                }
+                ws_ = std::make_unique<ws_stream>(ex_, ssl_ctx_);
+                boost::system::error_code connect_ec;
+                asio::steady_timer        connect_timer(ex_);
+                connect_timer.expires_after(std::chrono::seconds(4));
+                connect_timer.async_wait([this, generation, timed_out, active](
+                                             const boost::system::error_code& timer_ec) {
                     if (!timer_ec && active->load()) {
                         timed_out->store(true);
-                        // 只在仍属于当前连接尝试时关闭 socket，避免旧 timer
-                        // 回调误伤后续新的 ws_。
                         if (generation == connect_generation_ && ws_) {
                             boost::system::error_code ignored;
                             beast::get_lowest_layer(*ws_).close(ignored);
                         }
                     }
                 });
-            co_await asio::async_connect(beast::get_lowest_layer(*ws_),
-                                         results,
-                                         asio::redirect_error(asio::use_awaitable, connect_ec));
-            active->store(false);
-            connect_timer.cancel();
-            if (connect_ec || timed_out->load()) {
-                last_error = fmt::format("history connect {}:{} timed out/failed: {}",
-                                         host,
-                                         options_.port,
-                                         connect_ec.message());
-                disconnect();
-                continue;
-            }
-            if (SSL_set_tlsext_host_name(ws_->next_layer().native_handle(), host.c_str()) == 0) {
-                last_error = "history TLS SNI setup failed";
-                disconnect();
-                continue;
-            }
-            ws_->next_layer().set_verify_callback(ssl::host_name_verification(host));
-            co_await ws_->next_layer().async_handshake(ssl::stream_base::client, use_awaitable);
+                co_await asio::async_connect(beast::get_lowest_layer(*ws_),
+                                             results,
+                                             asio::redirect_error(asio::use_awaitable, connect_ec));
+                active->store(false);
+                connect_timer.cancel();
+                if (connect_ec || timed_out->load()) {
+                    last_error = fmt::format("history connect {}:{} timed out/failed{}: {}",
+                                             connect_host,
+                                             connect_port,
+                                             via,
+                                             connect_ec.message());
+                    disconnect();
+                    continue;
+                }
 
-            beast::websocket::stream_base::timeout timeout{};
-            timeout.handshake_timeout = std::chrono::seconds(8);
-            timeout.idle_timeout =
-                std::chrono::seconds(std::max(10, options_.read_timeout_seconds));
-            timeout.keep_alive_pings = false;
-            ws_->set_option(timeout);
+                if (proxy != nullptr) {
+                    if (proxy->type != "http" && proxy->type != "mixed") {
+                        last_error = fmt::format(
+                            "unsupported proxy type '{}' for {}{}", proxy->type, proxy->host, via);
+                        disconnect();
+                        break;
+                    }
+                    const auto request = proxy_connect_request(host, options_.port, *proxy);
+                    co_await asio::async_write(
+                        beast::get_lowest_layer(*ws_), asio::buffer(request), use_awaitable);
+                    beast::flat_buffer                                    proxy_buffer;
+                    beast::http::response_parser<beast::http::empty_body> response;
+                    response.header_limit(64 * 1024);
+                    co_await beast::http::async_read_header(
+                        beast::get_lowest_layer(*ws_), proxy_buffer, response, use_awaitable);
+                    if (response.get().result_int() != 200) {
+                        last_error = fmt::format("proxy CONNECT {}:{} returned {}{}",
+                                                 proxy->host,
+                                                 proxy->port,
+                                                 response.get().result_int(),
+                                                 via);
+                        disconnect();
+                        continue;
+                    }
+                }
 
-            beast::websocket::permessage_deflate pmd;
-            pmd.client_enable          = true;
-            pmd.server_enable          = true;
-            pmd.client_max_window_bits = 15;
-            ws_->set_option(pmd);
-            ws_->set_option(beast::websocket::stream_base::decorator(
-                [host](beast::websocket::request_type& req) {
-                    req.set(beast::http::field::host, host);
-                }));
-            co_await ws_->async_handshake(host, options_.path, use_awaitable);
-            host_index_          = index;
-            active_host_         = host;
-            connection_requests_ = 0;
-            ++reconnects_;
-            co_return std::expected<void, std::string>{};
-        } catch (const std::exception& e) {
-            last_error =
-                fmt::format("history connect {}:{} failed: {}", host, options_.port, e.what());
-            disconnect();
+                if (SSL_set_tlsext_host_name(ws_->next_layer().native_handle(), host.c_str()) ==
+                    0) {
+                    last_error = "history TLS SNI setup failed" + via;
+                    disconnect();
+                    continue;
+                }
+                ws_->next_layer().set_verify_callback(ssl::host_name_verification(host));
+                co_await ws_->next_layer().async_handshake(ssl::stream_base::client, use_awaitable);
+
+                beast::websocket::stream_base::timeout timeout{};
+                timeout.handshake_timeout = std::chrono::seconds(8);
+                timeout.idle_timeout =
+                    std::chrono::seconds(std::max(10, options_.read_timeout_seconds));
+                timeout.keep_alive_pings = false;
+                ws_->set_option(timeout);
+
+                beast::websocket::permessage_deflate pmd;
+                pmd.client_enable          = true;
+                pmd.server_enable          = true;
+                pmd.client_max_window_bits = 15;
+                ws_->set_option(pmd);
+                ws_->set_option(beast::websocket::stream_base::decorator(
+                    [host](beast::websocket::request_type& req) {
+                        req.set(beast::http::field::host, host);
+                    }));
+                co_await ws_->async_handshake(host, options_.path, use_awaitable);
+                host_index_          = index;
+                proxy_index_         = proxy_slot;
+                active_host_         = host;
+                active_proxy_        = proxy == nullptr ? std::string{} : proxy->name;
+                connection_requests_ = 0;
+                ++reconnects_;
+                co_return std::expected<void, std::string>{};
+            } catch (const std::exception& e) {
+                last_error =
+                    fmt::format("history connect {}:{} failed{}: {}",
+                                proxy == nullptr ? host : proxy->host,
+                                proxy == nullptr ? options_.port : std::to_string(proxy->port),
+                                via,
+                                e.what());
+                disconnect();
+            }
         }
+    }
+    if (options_.proxies.size() > 1) {
+        proxy_index_ = (proxy_index_ + 1) % options_.proxies.size();
     }
     co_return std::unexpected(last_error);
 }
@@ -172,6 +268,9 @@ TqHistoryClient::send_json(const nlohmann::json& command) {
         co_await ws_->async_write(asio::buffer(payload), use_awaitable);
         co_return std::expected<void, std::string>{};
     } catch (const std::exception& e) {
+        if (options_.proxies.size() > 1) {
+            proxy_index_ = (proxy_index_ + 1) % options_.proxies.size();
+        }
         disconnect();
         co_return std::unexpected(fmt::format("history write failed: {}", e.what()));
     }
@@ -187,6 +286,9 @@ asio::awaitable<std::expected<nlohmann::json, std::string>> TqHistoryClient::rea
         const auto text = beast::buffers_to_string(buffer_.data());
         co_return nlohmann::json::parse(text);
     } catch (const std::exception& e) {
+        if (options_.proxies.size() > 1) {
+            proxy_index_ = (proxy_index_ + 1) % options_.proxies.size();
+        }
         disconnect();
         co_return std::unexpected(fmt::format("history read failed: {}", e.what()));
     }
@@ -544,6 +646,7 @@ nlohmann::json TqHistoryClient::stats() const {
         {"reconnects", reconnects_},
         {"connection_requests", connection_requests_},
         {"host", active_host_},
+        {"proxy", active_proxy_.empty() ? "direct" : active_proxy_},
     };
 }
 

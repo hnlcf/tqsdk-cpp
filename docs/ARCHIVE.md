@@ -212,7 +212,62 @@ token = ""
 - tick 采集和 K 线更新不能同时由不同进程打开 DuckDB；使用
   `serve --collect-ticks` 或按 systemd 单元的顺序先停 tick 服务再跑日更。
 
-## 8. 当前实现状态
+## 8. TQ 代理池（默认关闭）
+
+`[archive.proxy]` 默认关闭，不配置时 archive 直连 TQ。开启后 archive 通过
+本地 HTTP CONNECT 代理连接 TQ，TLS/SNI 仍然指向 TQ，代理只转发 TCP 隧道，
+不做 TLS 中间人。
+
+```toml
+[archive.proxy]
+enabled = false
+type = "http"
+host = "127.0.0.1"
+port = 11001
+
+[[archive.proxy.pool]]
+name = "p1"
+type = "http"
+host = "127.0.0.1"
+port = 11001
+```
+
+- `enabled=false` 时忽略 `pool`，行为与直连完全一致；
+- 开启后 `pool` 中每个入口分配给一个 worker；worker 数超过代理数会
+  自动截断，避免多个 worker 共用同一出口 IP；
+- 连接/TLS 读写失败后会切到下一个代理，series cursor 由 `series_state`
+  续跑；
+- 当前只实现 `http`/`mixed`（HTTP CONNECT）；SOCKS5 尚未接入。
+
+本机已经准备好 4 个独立出口的本地入口 `127.0.0.1:11001..11004`，
+由单独的 sing-box 进程提供，不在 archive 仓库存放凭据：
+
+```bash
+python3 scripts/setup_archive_proxy_pool.py --count 4
+"$HOME/.local/share/v2rayN/bin/sing_box/sing-box" \
+  run -c "$HOME/.config/tqsdk/archive_proxy_pool.json" --disable-color
+```
+
+可以用下面的命令确认四个入口确实对应不同出口：
+
+```bash
+for p in 11001 11002 11003 11004; do
+  curl -sS --max-time 10 -x "http://127.0.0.1:$p" https://api.ipify.org
+  echo
+done
+```
+
+验证完成后再把 `enabled` 改为 `true`，并用：
+
+```bash
+tqsdk-archive ... backfill --all --priority --workers 4
+```
+
+注意：代理池只解决“每个 worker 一个出口”的网络层并发；TQ 是否仍按账号/
+设备做全局限流，必须通过小范围 canary 验证，不能假设 4 个 IP 必然等于
+4 倍吞吐。
+
+## 9. 当前实现状态
 
 已实现并通过真实 TQ 验证：
 
