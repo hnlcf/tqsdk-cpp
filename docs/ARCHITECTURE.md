@@ -83,9 +83,11 @@ archive DuckDB -> archive HTTP -> node HistoryRouter
 - node 的 SQLite KlineStore 是短期缓存，不是长期权威历史；
 - archive 的唯一 DuckDB writer 是 `tqsdk-archived`，所有维护动作通过
   `/v1/jobs`，tick 通过 `/v1/services/tick` 管理；
-- 短期 tick 源由 archive 独立 TQ MD 连接采集，使用自己的认证/限流预算；
-  长期若需要避免重复连接，可改由 gw/node live ingress 的 TickSink tee 到
-  archive，但接口边界保持不变。
+- tick 有两种明确数据源：
+  - archive 独立 TQ MD service（`[archive.tick].enabled`）；
+  - node live `ArchiveTickSink` 批量 `POST /v1/ticks/ingest`；
+  生产二选一，避免重复落盘。TickSink 走有界内存队列 + 独立发送线程，
+  archive 侧按交易所/年/月写 Parquet。
 
 ## 3. 分层与依赖方向
 

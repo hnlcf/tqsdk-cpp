@@ -827,6 +827,19 @@ NodeConfig build_node_config(toml::table                              root,
         cfg.history.tq_fallback   = get_bool(table, "tq_fallback", cfg.history.tq_fallback);
     }
 
+    if (const auto* sink = root.get("tick_sink"); sink != nullptr && sink->is_table()) {
+        const auto& table               = *sink->as_table();
+        cfg.tick_sink.enabled           = get_bool(table, "enabled", cfg.tick_sink.enabled);
+        cfg.tick_sink.endpoint          = get_str(table, "endpoint", cfg.tick_sink.endpoint);
+        cfg.tick_sink.token             = get_str(table, "token", cfg.tick_sink.token);
+        cfg.tick_sink.batch_size        = static_cast<std::size_t>(std::max<int64_t>(
+            1, get_int(table, "batch_size", static_cast<int64_t>(cfg.tick_sink.batch_size))));
+        cfg.tick_sink.flush_interval_ms = static_cast<int>(std::max<int64_t>(
+            10, get_int(table, "flush_interval_ms", cfg.tick_sink.flush_interval_ms)));
+        cfg.tick_sink.max_queue         = static_cast<std::size_t>(std::max<int64_t>(
+            1, get_int(table, "max_queue", static_cast<int64_t>(cfg.tick_sink.max_queue))));
+    }
+
     cfg.serve   = parse_serve(root);
     cfg.cache   = parse_cache(root);
     cfg.audit   = parse_audit(root);

@@ -103,6 +103,7 @@ public:
     /// 每条新 tick 固化后调用；用于 node 侧 TickStore 持久化。
     using TickSink = std::function<void(const Tick&)>;
     void set_tick_sink(TickSink sink);
+    void add_tick_sink(TickSink sink);
     // K 线流；不存在返回 nullptr（需先由数据更新创建）。
     KlineStream* get_kline(std::string_view symbol, int64_t duration_ns);
 
@@ -196,7 +197,7 @@ private:
     std::set<std::string> history_exhausted_;
 
     std::vector<std::function<void()>> close_hooks_;
-    TickSink                           tick_sink_;
+    std::vector<TickSink>              tick_sinks_;
     std::function<nlohmann::json()>    gateway_metrics_provider_;
 
     std::uint64_t                                               next_update_hook_id_ = 0;

@@ -288,3 +288,12 @@ board/apps/web/src/**/*.test.ts  指标/session 单测
 - archive-first，未覆盖时显式回退 remote gw/TQ；
 - 通过 `HistoryProvider` 抽象 archive 和 live history；
 - 指标包含 archive hits/misses/fallbacks。
+
+### ArchiveTickSink
+
+`include/tqsdk/node/data/archive_tick_sink.h`、`src/node/data/archive_tick_sink.cpp`
+
+- TqApi tick sink 的批量 HTTP 实现；
+- 有界内存队列 + 独立发送线程，不阻塞 core strand；
+- `POST /v1/ticks/ingest` 写入 archive Parquet；
+- 提供 sent/dropped/errors/batches/queued 指标。

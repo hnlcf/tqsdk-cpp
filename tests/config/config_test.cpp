@@ -220,6 +220,33 @@ TEST(TqApiConfigTest, ParsesNodeArchiveHistoryRouterConfig) {
     EXPECT_FALSE(cfg->history.tq_fallback);
 }
 
+TEST(TqApiConfigTest, ParsesNodeTickSinkConfig) {
+    const auto cfg = parse_node_config(R"(
+        primary_account = "default"
+        [[accounts]]
+        id = "default"
+        ipc = "gw-a"
+        [ipc.gw-a]
+        transport = "tcp"
+        tcp_host = "127.0.0.1"
+        tcp_port = 19001
+        [tick_sink]
+        enabled = true
+        endpoint = "http://127.0.0.1:18093"
+        token = "secret"
+        batch_size = 64
+        flush_interval_ms = 250
+        max_queue = 4096
+    )");
+    ASSERT_TRUE(cfg.has_value()) << cfg.error().detail;
+    EXPECT_TRUE(cfg->tick_sink.enabled);
+    EXPECT_EQ(cfg->tick_sink.endpoint, "http://127.0.0.1:18093");
+    EXPECT_EQ(cfg->tick_sink.token, "secret");
+    EXPECT_EQ(cfg->tick_sink.batch_size, 64u);
+    EXPECT_EQ(cfg->tick_sink.flush_interval_ms, 250);
+    EXPECT_EQ(cfg->tick_sink.max_queue, 4096u);
+}
+
 TEST(TqApiConfigTest, MissingNodeAccountsIsRejected) {
     const auto cfg = parse_node_config("[serve]\nport = 8080\n");
     ASSERT_FALSE(cfg);

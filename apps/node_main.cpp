@@ -6,6 +6,7 @@
 #include "tqsdk/config/parse.h"
 #include "tqsdk/node/api/tqapi.h"
 #include "tqsdk/node/config/node_engine_factory.h"
+#include "tqsdk/node/data/archive_tick_sink.h"
 #include "tqsdk/node/data/tick_store.h"
 #include "tqsdk/node/instrument/instrument_catalog.h"
 #include "tqsdk/node/multiaccount/multi_account_manager.h"
@@ -45,6 +46,7 @@ struct NodeRuntime {
     std::shared_ptr<InstrumentCatalog>         catalog;
     std::shared_ptr<KlineStore>                kline_store;
     std::shared_ptr<TickStore>                 tick_store;
+    std::shared_ptr<ArchiveTickSink>           archive_tick_sink;
     std::shared_ptr<audit::Log>                audit;
     std::shared_ptr<ContinuousTable>           continuous;
     std::shared_ptr<TqApi>                     api;
@@ -222,6 +224,22 @@ int main(int argc, char** argv) {
         if (rt->tick_store) {
             auto store = rt->tick_store;
             primary->set_tick_sink([store](const Tick& tick) { store->append(tick); });
+        }
+        if (cfg.tick_sink.enabled && !cfg.tick_sink.endpoint.empty()) {
+            ArchiveTickSink::Options sink_options;
+            sink_options.endpoint          = cfg.tick_sink.endpoint;
+            sink_options.token             = cfg.tick_sink.token;
+            sink_options.batch_size        = cfg.tick_sink.batch_size;
+            sink_options.flush_interval_ms = cfg.tick_sink.flush_interval_ms;
+            sink_options.max_queue         = cfg.tick_sink.max_queue;
+            rt->archive_tick_sink          = std::make_shared<ArchiveTickSink>(sink_options);
+            auto sink                      = rt->archive_tick_sink;
+            primary->add_tick_sink([sink](const Tick& tick) { sink->on_tick(tick); });
+            primary->add_close_hook([sink] { sink->stop(); });
+            SPDLOG_INFO("[node] archive tick sink enabled -> {} batch={} flush={}ms",
+                        cfg.tick_sink.endpoint,
+                        cfg.tick_sink.batch_size,
+                        cfg.tick_sink.flush_interval_ms);
         }
 
         // 预订阅：让服务启动后即持续有数据，便于 curl 直接读到。

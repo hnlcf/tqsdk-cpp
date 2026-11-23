@@ -8,7 +8,15 @@
 
 #include <fmt/format.h>
 
+#include <boost/asio/co_spawn.hpp>
+#include <boost/asio/redirect_error.hpp>
+#include <boost/asio/steady_timer.hpp>
+#include <boost/asio/use_awaitable.hpp>
+#include <boost/asio/use_future.hpp>
+
 namespace tqsdk::archive::detail {
+
+namespace asio = boost::asio;
 
 using json = nlohmann::json;
 
@@ -205,6 +213,114 @@ struct TickRuntime {
                     {"started_ns", started_ns},
                     {"last_error", last_error}};
     }
+};
+
+inline int64_t tick_now_ns() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+
+/// tick 长期服务。控制面只切换 desired；本类负责启动/停止/回收 TQ MD 协程。
+class ArchiveTickService {
+public:
+    ArchiveTickService(asio::io_context&            io,
+                       const ArchiveConfig&         cfg,
+                       std::vector<std::string>     symbols,
+                       std::shared_ptr<TickRuntime> state)
+        : io_(io),
+          cfg_(cfg),
+          symbols_(std::move(symbols)),
+          state_(std::move(state)),
+          timer_(std::make_shared<asio::steady_timer>(io)) {}
+
+    void request_stop() {
+        if (state_) {
+            state_->desired = false;
+            state_->cancel  = true;
+        }
+        timer_->cancel();
+    }
+
+    nlohmann::json status() const { return state_ ? state_->status() : nlohmann::json::object(); }
+
+    asio::awaitable<void> run(ArchiveDb& db, std::atomic<bool>& stopping) {
+        TickSettings settings;
+        settings.batch_size        = cfg_.tick.batch_size;
+        settings.flush_interval_ms = cfg_.tick.flush_interval_ms;
+        settings.subscribe_chunk   = cfg_.tick.subscribe_chunk;
+        auto state                 = state_;
+        while (!stopping.load()) {
+            if (state->desired.load() && !state->running.load()) {
+                state->cancel  = false;
+                state->running = true;
+                state->md      = std::make_unique<TqMdGateway>(
+                    io_.get_executor(), cfg_.tq_host, cfg_.tq_port, cfg_.tq_path, cfg_.tq_ca_file);
+                {
+                    std::lock_guard lock(state->mutex);
+                    state->started_ns = tick_now_ns();
+                    state->last_error.clear();
+                }
+                state->future = asio::co_spawn(
+                    io_,
+                    [state, settings, db = &db, cfg = &cfg_, symbols = symbols_]()
+                        -> asio::awaitable<json> {
+                        co_return co_await collect_ticks_coro(
+                            *state->md, *db, *cfg, symbols, settings, state->cancel);
+                    },
+                    asio::use_future);
+            }
+            if (!state->desired.load() && state->running.load() && state->md) {
+                state->cancel = true;
+                co_await state->md->stop();
+            }
+            if (state->future.valid() &&
+                state->future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                try {
+                    state->future.get();
+                } catch (const std::exception& e) {
+                    {
+                        std::lock_guard lock(state->mutex);
+                        state->last_error = e.what();
+                    }
+                    state->desired = false;
+                }
+                state->running = false;
+                state->md.reset();
+            }
+            timer_->expires_after(std::chrono::milliseconds(200));
+            boost::system::error_code ec;
+            co_await timer_->async_wait(asio::redirect_error(asio::use_awaitable, ec));
+        }
+        state->desired = false;
+        state->cancel  = true;
+        if (state->md) {
+            co_await state->md->stop();
+        }
+        while (state->future.valid() &&
+               state->future.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            timer_->expires_after(std::chrono::milliseconds(50));
+            boost::system::error_code ec;
+            co_await timer_->async_wait(asio::redirect_error(asio::use_awaitable, ec));
+        }
+        if (state->future.valid()) {
+            try {
+                state->future.get();
+            } catch (const std::exception& e) {
+                std::lock_guard lock(state->mutex);
+                state->last_error = e.what();
+            }
+        }
+        state->running = false;
+        state->md.reset();
+    }
+
+private:
+    asio::io_context&                   io_;
+    const ArchiveConfig&                cfg_;
+    std::vector<std::string>            symbols_;
+    std::shared_ptr<TickRuntime>        state_;
+    std::shared_ptr<asio::steady_timer> timer_;
 };
 
 } // namespace tqsdk::archive::detail

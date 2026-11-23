@@ -98,7 +98,17 @@ GET /v1/klines?symbol=&duration_ns=&before_ns=&limit=
 GET /v1/klines?symbol=&duration_ns=&start_ns=&end_ns=&limit=
 GET /v1/coverage?symbol=&duration_ns=
 GET /v1/ticks?symbol=&limit=
+POST /v1/ticks/ingest
 ```
+
+`POST /v1/ticks/ingest` 接收 node `ArchiveTickSink` 的批量 tick：
+
+```json
+{"ticks": [{"instrument_id": "SHFE.rb2701", "datetime": "2026-11-23 14:00:00.000000", "...": "Tick 全字段"}]}
+```
+
+archive 按交易所/年/月分片写 Parquet。它与 archive 自己的 TQ tick service
+互斥使用；生产上二选一，避免同一 tick 重复落盘。
 
 `/v1/klines?before_ns=` 返回严格早于游标的页，响应：
 
@@ -348,8 +358,10 @@ tick 是独立 service，不是一次性 job。daemon 内部仍只有一个 job 
 内部模块：
 
 - `src/archive/archive_job_store.h`：有界 job 队列、priority、progress、cancel；
-- `src/archive/archive_tick_service.h`：tick service 状态、采集协程和生命周期；
-- `src/archive/archive_daemon.cpp`：HTTP/控制面编排、update scheduler、job worker；
+- `src/archive/archive_job_runner.h`：一次性 update/backfill/derive/import 执行器；
+- `src/archive/archive_update_scheduler.h`：周期性 update job 生成器；
+- `src/archive/archive_tick_service.h`：TQ tick service、采集协程和生命周期；
+- `src/archive/archive_daemon.cpp`：bootstrap、HTTP 控制面和服务编排；
 - `src/archive/archive_jobs.cpp`：backfill/update/derive 实际执行逻辑。
 
 ## 10. 当前实现状态
@@ -368,8 +380,8 @@ tick 是独立 service，不是一次性 job。daemon 内部仍只有一个 job 
 - 多合约 `set_chart(ins_list=...)` 的每日批量更新，按交易所分组避免 session 对齐错误；
 - 1048 个活跃合约/主连/指数与 15 个周期规划；
 - `10m/1M/3M/12M` 派生及测试；
-- tick 实时采集、Parquet 分片写入、`read_parquet` 查询；
-- archive HTTP 查询服务与 `/v1/ticks`；
+- tick TQ service、node `ArchiveTickSink`、Parquet 分片写入和查询；
+- archive HTTP 查询服务与 `/v1/ticks`、`/v1/ticks/ingest`；
 - `ArchiveMdGateway`（archive 历史 adapter）、`HistoryRouter` 及 HTTP 集成测试；
 - `tqsdk-archived` 配置驱动：HTTP 查询 + tick service + update scheduler；
 - `tqsdk-archive-cli` daemon job queue（priority/progress/cancel、状态查询）；

@@ -104,6 +104,7 @@ set(TQSDK_NODE_SOURCES
     src/node/data/diff_merge_klines.cpp
     src/node/data/kline_store.cpp
     src/node/data/history_router.cpp
+    src/node/data/archive_tick_sink.cpp
     src/node/data/tick_store.cpp
     src/node/data/continuous_table.cpp
     src/node/data/data_downloader.cpp

@@ -13,6 +13,29 @@ using tcp       = boost::asio::ip::tcp;
 
 namespace {
 
+std::string exchange_from_symbol(const std::string& symbol) {
+    const auto dot = symbol.find('.');
+    if (dot != std::string::npos && symbol.find('@') == std::string::npos) {
+        return symbol.substr(0, dot);
+    }
+    const auto at = symbol.rfind('@');
+    if (at != std::string::npos) {
+        const auto exchange_dot = symbol.find('.', at + 1);
+        if (exchange_dot != std::string::npos) {
+            return symbol.substr(at + 1, exchange_dot - at - 1);
+        }
+    }
+    return "UNKNOWN";
+}
+
+std::filesystem::path tick_partition_dir(const std::filesystem::path& ticks_dir, const Tick& tick) {
+    const auto& datetime = tick.datetime;
+    const auto  year     = datetime.size() >= 4 ? datetime.substr(0, 4) : "unknown";
+    const auto  month    = datetime.size() >= 7 ? datetime.substr(5, 2) : "unknown";
+    return ticks_dir / fmt::format("exchange={}", exchange_from_symbol(tick.instrument_id)) /
+           fmt::format("year={}", year) / fmt::format("month={}", month);
+}
+
 std::string url_decode(std::string_view input) {
     std::string out;
     out.reserve(input.size());
@@ -307,6 +330,43 @@ std::pair<unsigned, std::string> ArchiveHttpServer::handle_request(std::string_v
                               {"last_run_ns", state->last_run_ns}});
     }
 
+    if (path == "/v1/ticks/ingest" && method == "POST") {
+        if (ticks_dir_.empty()) {
+            return json_response(501, {{"error", "ticks_dir is not configured"}});
+        }
+        try {
+            auto request = nlohmann::json::parse(std::string(body));
+            if (!request.contains("ticks") || !request["ticks"].is_array()) {
+                return json_response(400, {{"error", "ticks array is required"}});
+            }
+            std::map<std::filesystem::path, std::vector<Tick>> groups;
+            for (const auto& item : request["ticks"]) {
+                auto tick = item.get<Tick>();
+                if (tick.instrument_id.empty() || tick.datetime.empty()) {
+                    continue;
+                }
+                groups[tick_partition_dir(ticks_dir_, tick)].push_back(std::move(tick));
+            }
+            static std::atomic<uint64_t> sequence{0};
+            const auto  stamp    = std::chrono::duration_cast<std::chrono::microseconds>(
+                                       std::chrono::system_clock::now().time_since_epoch())
+                                       .count();
+            std::size_t accepted = 0;
+            for (auto& [dir, ticks] : groups) {
+                std::string error;
+                const auto  file =
+                    dir / fmt::format("part-{}-{:06}.parquet", stamp, sequence.fetch_add(1));
+                if (!db_.write_ticks_parquet(ticks, file, error)) {
+                    return json_response(500, {{"error", error}});
+                }
+                accepted += ticks.size();
+            }
+            return json_response(200,
+                                 {{"ok", true}, {"accepted", accepted}, {"files", groups.size()}});
+        } catch (const std::exception& e) {
+            return json_response(400, {{"error", e.what()}});
+        }
+    }
     if (path == "/v1/ticks") {
         if (ticks_dir_.empty()) {
             return json_response(501, {{"error", "ticks_dir is not configured"}});

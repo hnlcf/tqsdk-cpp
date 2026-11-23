@@ -64,6 +64,16 @@ struct HistoryConfig {
     bool        tq_fallback   = true;
 };
 
+/// node live tick 转发到 archive 的批量 sink。
+struct TickSinkConfig {
+    bool        enabled           = false;
+    std::string endpoint          = {};
+    std::string token             = {};
+    std::size_t batch_size        = 500;
+    int         flush_interval_ms = 1000;
+    std::size_t max_queue         = 200000;
+};
+
 struct NodeConfig {
     struct AccountEndpoint {
         std::string id;
@@ -75,6 +85,7 @@ struct NodeConfig {
     ServeConfig    serve;
     CacheConfig    cache;
     HistoryConfig  history;
+    TickSinkConfig tick_sink;
     audit::Options audit;
     RuntimeConfig  runtime;
 };

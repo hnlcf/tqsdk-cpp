@@ -7,6 +7,7 @@
 #include "tqsdk/archive/period.h"
 #include "tqsdk/archive/symbol_universe.h"
 #include "tqsdk/archive/tq_history_client.h"
+#include "tqsdk/node/data/archive_tick_sink.h"
 #include "tqsdk/node/data/history_router.h"
 
 #include <fstream>
@@ -371,6 +372,44 @@ public:
 };
 
 } // namespace
+
+TEST(ArchiveTickSink, PostsBatchToIngestEndpoint) {
+    using namespace tqsdk::archive;
+    TempDir     dir;
+    ArchiveDb   db(dir.path() / "archive.duckdb");
+    std::string error;
+    ASSERT_TRUE(db.open(error)) << error;
+    ASSERT_TRUE(db.initialize(error)) << error;
+
+    const auto        ticks_dir = dir.path() / "ticks";
+    ArchiveHttpServer server(db, "127.0.0.1", 0, {}, ticks_dir);
+    ASSERT_TRUE(server.listen(error)) << error;
+    std::thread server_thread([&] { server.run(); });
+    const auto  endpoint = fmt::format("http://127.0.0.1:{}", server.port());
+
+    tqsdk::ArchiveTickSink::Options options;
+    options.endpoint          = endpoint;
+    options.batch_size        = 2;
+    options.flush_interval_ms = 20;
+    tqsdk::ArchiveTickSink sink(options);
+
+    tqsdk::Tick tick;
+    tick.instrument_id = "SHFE.rb2701";
+    tick.datetime      = "2026-11-23 14:00:00.000000";
+    tick.last_price    = 3000;
+    tick.volume        = 10;
+    sink.on_tick(tick);
+    sink.on_tick(tick);
+    sink.stop();
+
+    auto loaded = db.read_ticks(ticks_dir, "SHFE.rb2701", 10);
+    ASSERT_TRUE(loaded.has_value()) << loaded.error();
+    EXPECT_EQ(loaded->size(), 2u);
+    EXPECT_EQ(loaded->front().last_price, 3000);
+
+    server.stop();
+    server_thread.join();
+}
 
 TEST(HistoryRouter, FallsBackWhenArchiveCoverageIsIncomplete) {
     asio::io_context        io;

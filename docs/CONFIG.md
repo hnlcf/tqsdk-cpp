@@ -193,6 +193,15 @@ binary = false
 archive_first = true
 tq_fallback = true
 
+# 可选：把 node 实时 tick 批量转发给 archive。
+[tick_sink]
+enabled = false
+endpoint = "http://127.0.0.1:18093"
+# token = ""
+batch_size = 500
+flush_interval_ms = 1000
+max_queue = 200000
+
 [cache]
 file = "market_cache.sqlite3"
 
@@ -264,6 +273,7 @@ sudo systemctl restart tqsdk.target
 | IPC name/transport/endpoint/超时 | `ipc/<key>.toml` 或入口内联 `[ipc.<key>]` |
 | gw 监听、真实网关选择 | `gw.toml` + `[gateway].ipc` |
 | node 账户/IPC 选择 | `node.toml` + `[[accounts]]` |
+| node 实时 tick 转发 archive | `node.toml` + `[tick_sink]` |
 | node archive-first 历史 | `node.toml` + `[history]` |
 | TQ MD endpoint | `shared/tq_md.toml` | gw only |
 | TQ TD/TqAuth | `shared/tq.toml` | 仅 gw；node 通过 IPC auth service 取快照 |

@@ -4,6 +4,8 @@
 #   tqsdk-node -c /etc/tqsdk
 # node 不配置 md/td；每个账户只选择一个 IPC 组。
 # 本示例直接内联 [ipc.gw-a]，与 run/live 生成的配置形式一致。
+primary_account = "default"
+
 [include]
 files = [
     "shared/cache.toml",
@@ -17,7 +19,14 @@ files = [
 archive_first = true
 tq_fallback = true
 
-primary_account = "default"
+# 可选：把 node 实时 tick 批量转发给 archive（archive 需 /v1/ticks/ingest）。
+[tick_sink]
+enabled = false
+endpoint = "http://127.0.0.1:18093"
+# token = ""
+batch_size = 500
+flush_interval_ms = 1000
+max_queue = 200000
 
 [[accounts]]
 id = "default"

@@ -69,6 +69,19 @@ store.flush();
 - 读写连接分离，SQLite 打开失败自动降级；
 - `run_live.sh` 支持 `TICK_CACHE_ENABLED=1` 和 `TICK_CACHE_MAX_TICKS`。
 
+`TqApi` 可以挂多个 tick sink。node 可额外启用：
+
+```toml
+[tick_sink]
+enabled = true
+endpoint = "http://127.0.0.1:18093"
+batch_size = 500
+flush_interval_ms = 1000
+```
+
+`ArchiveTickSink` 在独立线程批量 POST 到 archive `/v1/ticks/ingest`，
+有界队列满时丢弃最旧 tick 并记录 drop 计数；不与行情 core strand 同步 I/O。
+
 ## 3. DataDownloader
 
 ```cpp

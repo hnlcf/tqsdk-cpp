@@ -25,7 +25,8 @@ default_workers = 1
 max_queued_jobs = 64
 
 [archive.tick]
-# tqsdk-archived.service 会启动 tick；不需要采集时改为 false
+# 两种 tick 源二选一：archive 自己连 TQ，或 node [tick_sink] 转发到
+# /v1/ticks/ingest。使用 node sink 时这里必须为 false。
 enabled = true
 batch_size = 2000
 flush_interval_ms = 5000

@@ -54,10 +54,11 @@ artifacts/ubsan/ubsan.log
   `TQSDK_VCPKG_INSTALLED_DIR`，自动构建 gateway/node/backtest，并在 PythonTests
   前自动 preload sanitizer runtime；PythonTests 在 ASan 下关闭 LeakSanitizer
   （CPython 自身进程级对象会误报），C++ 测试仍保留 leak 检查；
-- ASan / UBSan 本轮：C++ 431/431 + PythonTests 1/1；
-- **TSan 已知限制**：本轮 430/431；`GatewayProcessShutdown` 在 TSan 下因既有的
+- ASan / UBSan 本轮：C++ 427/427 + PythonTests 1/1；
+- **TSan 已知限制**：本轮 426/427；`GatewayProcessShutdown` 在 TSan 下因既有的
   OpenSSL TLS context 与 HolidayCalendar 后台刷新并发报告 `memcmp` 数据竞争，
-  node 以 TSan 退出码 66 结束（重跑偶发表现为 HTTP 端口未及时打开）。
+  node 以 TSan 退出码 66 结束（重跑偶发表现为 HTTP 端口未及时打开）；
+  该用例单独重跑通过。
   新增的 `DiffMerge.KlineChunkedOutOfOrderFramesMergeByDatetime`、`TqMdHistory`、
   `KlineHistoryService`、`KlineHttp`、`KlineStore.LoadBefore...` 用例在 TSan 下均通过；
   不能宣称 TSan 全绿；
