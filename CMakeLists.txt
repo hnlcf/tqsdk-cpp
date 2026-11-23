@@ -353,9 +353,9 @@ if(TQSDK_BUILD_APPS)
     add_executable(tqsdk-node apps/node_main.cpp)
     target_link_libraries(tqsdk-node PRIVATE tqsdk_node tqsdk_config)
 
-    add_executable(tqsdk-archived apps/tqsdk_archived_main.cpp)
+    add_executable(tqsdk-archived apps/archived_main.cpp)
     target_link_libraries(tqsdk-archived PRIVATE tqsdk_archive tqsdk_config)
-    add_executable(tqsdk-archive-cli apps/tqsdk_archive_cli_main.cpp)
+    add_executable(tqsdk-archive-cli apps/archive_cli_main.cpp)
     target_link_libraries(tqsdk-archive-cli PRIVATE tqsdk_archive tqsdk_config)
 
     if(UNIX AND TQSDK_BUILD_TESTS)
