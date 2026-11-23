@@ -28,7 +28,7 @@ if ! flock -n 9; then
     exit 0
 fi
 
-archive_cli_ensure_daemon "$CLI" "$CONFIG" all
+archive_cli_ensure_daemon "$CLI" "$CONFIG"
 skip_args=()
 archive_cli_skip_args skip_args
 

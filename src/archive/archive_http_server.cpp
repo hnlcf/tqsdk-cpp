@@ -196,7 +196,8 @@ std::pair<unsigned, std::string> ArchiveHttpServer::handle_request(std::string_v
     if (path == "/healthz") {
         return json_response(200, {{"ok", true}, {"service", "tqsdk-archived"}});
     }
-    if (control_ && (path.rfind("/v1/jobs", 0) == 0 || path == "/v1/shutdown")) {
+    if (control_ && (path.rfind("/v1/jobs", 0) == 0 || path.rfind("/v1/services", 0) == 0 ||
+                     path == "/v1/shutdown")) {
         return control_(method, target, body);
     }
     if (path == "/v1/status") {

@@ -56,6 +56,37 @@
 Web 前端永远不链接 `tqsdk_core`，只通过 node REST/WS 通信。CTP 也只进入
 `tqsdk-gw` 的可选 `libtqsdk_ctp.so`，node/backtest 不加载 CTP SDK。
 
+### archive 的边界
+
+```text
+tqsdk-gw       实时上游连接 + IPC；不接 archive/composite
+tqsdk-node     实时 DataManager + API/WS + 短期 cache + HistoryRouter
+tqsdk-archived DuckDB/Parquet owner + history/tick/job/query service
+tqsdk-archive-cli  只通过 archive HTTP 启停服务、提交 job、查询
+```
+
+数据流：
+
+```text
+实时：
+TQ/CTP/Sim -> gw -> IPC -> node DataManager -> REST/WS/UI
+
+历史：
+archive DuckDB -> archive HTTP -> node HistoryRouter
+  -> node 短期 KlineStore 缓存
+  -> 未覆盖时回退 remote gw 的 history IPC
+```
+
+- `HistoryProvider` 抽象历史查询，`MarketDataGateway` 只扩展实时语义；
+- `HistoryRouter` 位于 node，负责 archive-first 和显式 fallback；
+- gw 不认识 archive 文件或 archive endpoint；
+- node 的 SQLite KlineStore 是短期缓存，不是长期权威历史；
+- archive 的唯一 DuckDB writer 是 `tqsdk-archived`，所有维护动作通过
+  `/v1/jobs`，tick 通过 `/v1/services/tick` 管理；
+- 短期 tick 源由 archive 独立 TQ MD 连接采集，使用自己的认证/限流预算；
+  长期若需要避免重复连接，可改由 gw/node live ingress 的 TickSink tee 到
+  archive，但接口边界保持不变。
+
 ## 3. 分层与依赖方向
 
 ```text

@@ -118,14 +118,6 @@ pid_t read_pid(const std::filesystem::path& path) {
 
 int command_start(const tqsdk::archive::ArchiveConfig& cfg,
                   const std::filesystem::path&         config_file,
-                  bool                                 collect_ticks,
-                  bool                                 all,
-                  bool                                 priority,
-                  int                                  update_interval,
-                  int                                  workers,
-                  const std::vector<std::string>&      skip_periods,
-                  const std::vector<std::string>&      symbols,
-                  bool                                 skip_initial_update,
                   int                                  wait_seconds) {
     if (auto [health, _] = http_call(cfg, http::verb::get, "/healthz"); health == 200) {
         std::printf("tqsdk-archived already running\n");
@@ -142,34 +134,7 @@ int command_start(const tqsdk::archive::ArchiveConfig& cfg,
     const auto bin      = find_archived_binary();
 
     std::vector<std::string> args = {bin, "-c", config_file.string()};
-    if (collect_ticks) {
-        args.push_back("--collect-ticks");
-    }
-    if (all) {
-        args.push_back("--all");
-    }
-    if (priority) {
-        args.push_back("--priority");
-    }
-    for (const auto& item : symbols) {
-        args.push_back("--symbol");
-        args.push_back(item);
-    }
-    if (skip_initial_update) {
-        args.push_back("--skip-initial-update");
-    }
-    if (update_interval >= 0) {
-        args.push_back("--update-interval-seconds");
-        args.push_back(std::to_string(update_interval));
-    }
-    args.push_back("--workers");
-    args.push_back(std::to_string(workers));
-    for (const auto& period : skip_periods) {
-        args.push_back("--skip-period");
-        args.push_back(period);
-    }
-
-    const pid_t pid = fork();
+    const pid_t              pid  = fork();
     if (pid < 0) {
         std::fprintf(stderr, "tqsdk-archive-cli: fork failed: %s\n", std::strerror(errno));
         return 1;
@@ -254,25 +219,8 @@ int main(int argc, char** argv) {
     app.add_option("-c,--config", config_path, "Archive TOML config");
     app.require_subcommand(1);
 
-    auto*                    start           = app.add_subcommand("start", "Start tqsdk-archived");
-    bool                     collect_ticks   = false;
-    bool                     all             = false;
-    bool                     priority        = false;
-    int                      update_interval = 1800;
-    int                      workers         = 1;
-    int                      wait_seconds    = 15;
-    std::vector<std::string> skip_periods;
-    std::vector<std::string> start_symbols;
-    bool                     skip_initial_update = false;
-    start->add_flag("--collect-ticks", collect_ticks, "Collect realtime ticks");
-    start->add_flag("--all", all, "Use all archive symbols");
-    start->add_flag("--priority", priority, "Only cont/index symbols");
-    start->add_option("--symbol", start_symbols, "Use one symbol (repeatable)");
-    start->add_flag("--skip-initial-update", skip_initial_update, "Skip the first update");
-    start->add_option("--update-interval-seconds", update_interval, "Latest update interval")
-        ->default_val(1800);
-    start->add_option("--workers", workers, "Daemon backfill workers")->default_val(1);
-    start->add_option("--skip-period", skip_periods, "Period to skip");
+    auto* start        = app.add_subcommand("start", "Start tqsdk-archived");
+    int   wait_seconds = 15;
     start->add_option("--wait-seconds", wait_seconds, "Startup wait")->default_val(15);
 
     auto*       stop     = app.add_subcommand("stop", "Stop tqsdk-archived");
@@ -394,7 +342,8 @@ int main(int argc, char** argv) {
     import_cmd->add_option("--source", import_source, "Source label")->default_val("imported");
 
     auto* plan_cmd = app.add_subcommand("plan", "Show archive universe plan without opening DB");
-    plan_cmd->add_flag("--list-symbols", all, "Include symbol list");
+    bool  plan_list_symbols = false;
+    plan_cmd->add_flag("--list-symbols", plan_list_symbols, "Include symbol list");
 
     auto*       probe_cmd = app.add_subcommand("probe", "Probe TQ history without opening DB");
     std::string probe_symbol;
@@ -403,6 +352,12 @@ int main(int argc, char** argv) {
     probe_cmd->add_option("--symbol", probe_symbol, "Instrument")->required();
     probe_cmd->add_option("--period", probe_period, "Period")->required();
     probe_cmd->add_option("--before-ns", probe_before, "History cursor");
+
+    auto* tick_cmd = app.add_subcommand("tick", "Manage the tick service");
+    tick_cmd->require_subcommand(1);
+    auto* tick_start  = tick_cmd->add_subcommand("start", "Start tick collection");
+    auto* tick_stop   = tick_cmd->add_subcommand("stop", "Stop tick collection");
+    auto* tick_status = tick_cmd->add_subcommand("status", "Show tick service status");
 
     auto* shutdown_cmd = app.add_subcommand("shutdown", "Request daemon shutdown via SIGTERM");
 
@@ -416,17 +371,7 @@ int main(int argc, char** argv) {
     const auto& cfg = *loaded;
 
     if (*start) {
-        return command_start(cfg,
-                             config_path,
-                             collect_ticks,
-                             all,
-                             priority,
-                             update_interval,
-                             workers,
-                             skip_periods,
-                             start_symbols,
-                             skip_initial_update,
-                             wait_seconds);
+        return command_start(cfg, config_path, wait_seconds);
     }
     auto job_params = [](bool                            all,
                          bool                            priority,
@@ -470,7 +415,7 @@ int main(int argc, char** argv) {
         }
         json out{{"symbols", universe->size()},
                  {"periods", tqsdk::archive::kArchivePeriods.size()}};
-        if (all) {
+        if (plan_list_symbols) {
             json items = json::array();
             for (const auto& contract : *universe) {
                 items.push_back(json{{"symbol", contract.symbol},
@@ -564,6 +509,15 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (*tick_start) {
+        return print_http(cfg, http::verb::post, "/v1/services/tick/start");
+    }
+    if (*tick_stop) {
+        return print_http(cfg, http::verb::post, "/v1/services/tick/stop");
+    }
+    if (*tick_status) {
+        return print_http(cfg, http::verb::get, "/v1/services/tick");
+    }
     if (*stop || *shutdown_cmd) {
         return command_stop(cfg);
     }

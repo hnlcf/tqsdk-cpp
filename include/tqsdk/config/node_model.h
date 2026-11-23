@@ -57,6 +57,13 @@ struct CacheConfig {
     ContinuousTableConfig     continuous;
 };
 
+struct HistoryConfig {
+    std::string endpoint      = {};
+    std::string token         = {};
+    bool        archive_first = true;
+    bool        tq_fallback   = true;
+};
+
 struct NodeConfig {
     struct AccountEndpoint {
         std::string id;
@@ -67,6 +74,7 @@ struct NodeConfig {
 
     ServeConfig    serve;
     CacheConfig    cache;
+    HistoryConfig  history;
     audit::Options audit;
     RuntimeConfig  runtime;
 };

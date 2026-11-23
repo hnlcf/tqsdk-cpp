@@ -1,7 +1,6 @@
 #include "tqsdk/node/config/node_engine_factory.h"
 
 #include "tqsdk/adapters/archive/archive_md_gateway.h"
-#include "tqsdk/adapters/composite/composite_md_gateway.h"
 #include "tqsdk/adapters/sim/sim_td_gateway.h"
 #include "tqsdk/adapters/tq/tq_md_gateway.h"
 #include "tqsdk/base/util/spawn_logged.h"
@@ -13,6 +12,7 @@
 #include "tqsdk/ipc/tls_channel.h"
 #include "tqsdk/ipc/tls_options.h"
 #include "tqsdk/ipc/uds_channel.h"
+#include "tqsdk/node/data/history_router.h"
 
 namespace tqsdk {
 
@@ -110,6 +110,7 @@ make_engine_runtime_impl(asio::io_context&           ctx,
     }
 
     std::unique_ptr<MarketDataGateway> md;
+    std::unique_ptr<HistoryRouter>     history_router;
     switch (cfg.md.kind) {
     case MdKind::None:
     case MdKind::Mock:
@@ -126,16 +127,24 @@ make_engine_runtime_impl(asio::io_context&           ctx,
         md = std::make_unique<archive::ArchiveMdGateway>(
             ex, cfg.md.archive.endpoint, cfg.md.archive.token);
         break;
-    case MdKind::Composite:
-        md = std::make_unique<adapters::CompositeMdGateway>(ex,
-                                                            cfg.md.tq.host,
-                                                            cfg.md.tq.port,
-                                                            cfg.md.tq.path,
-                                                            cfg.md.archive.endpoint,
-                                                            cfg.md.archive.token,
-                                                            cfg.md.archive_first,
-                                                            cfg.md.tq_fallback);
+    case MdKind::Composite: {
+        auto live =
+            std::make_unique<TqMdGateway>(ex, cfg.md.tq.host, cfg.md.tq.port, cfg.md.tq.path);
+        auto archive_provider = std::make_unique<archive::ArchiveMdGateway>(
+            ex, cfg.md.archive.endpoint, cfg.md.archive.token);
+        history_router = std::make_unique<HistoryRouter>(
+            std::move(archive_provider), live.get(), cfg.md.archive_first, cfg.md.tq_fallback);
+        md = std::move(live);
         break;
+    }
+    }
+
+    if (!history_router && md && !cfg.md.archive.endpoint.empty() &&
+        cfg.md.kind != MdKind::Archive) {
+        auto archive_provider = std::make_unique<archive::ArchiveMdGateway>(
+            ex, cfg.md.archive.endpoint, cfg.md.archive.token);
+        history_router = std::make_unique<HistoryRouter>(
+            std::move(archive_provider), md.get(), cfg.md.archive_first, cfg.md.tq_fallback);
     }
 
     std::unique_ptr<TradingGateway> td;
@@ -174,7 +183,8 @@ make_engine_runtime_impl(asio::io_context&           ctx,
     }
 
     EngineRuntime runtime;
-    runtime.api = std::make_unique<TqApi>(ex, std::move(md), std::move(td), std::move(kline_store));
+    runtime.api = std::make_unique<TqApi>(
+        ex, std::move(md), std::move(td), std::move(kline_store), std::move(history_router));
     if (client) {
         auto c = client;
         runtime.api->add_close_hook([c]() { c->stop(); });

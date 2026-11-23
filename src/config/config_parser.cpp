@@ -819,6 +819,14 @@ NodeConfig build_node_config(toml::table                              root,
                    fmt::format("primary_account '{}' not found", cfg.primary_account));
     }
 
+    if (const auto* history = root.get("history"); history != nullptr && history->is_table()) {
+        const auto& table         = *history->as_table();
+        cfg.history.endpoint      = get_str(table, "archive_endpoint", cfg.history.endpoint);
+        cfg.history.token         = get_str(table, "archive_token", cfg.history.token);
+        cfg.history.archive_first = get_bool(table, "archive_first", cfg.history.archive_first);
+        cfg.history.tq_fallback   = get_bool(table, "tq_fallback", cfg.history.tq_fallback);
+    }
+
     cfg.serve   = parse_serve(root);
     cfg.cache   = parse_cache(root);
     cfg.audit   = parse_audit(root);

@@ -279,3 +279,12 @@ board/apps/web/src/**/*.test.ts  指标/session 单测
 - `TqTradingService` 从 `TqApi` 门面中抽出订单、预检、全撤/平仓/移仓/反手；
   `TqApi` 保留公开转发，避免路由层直接依赖交易实现；
 - `TqApi` 的行情消费/生命周期仍在 `TqApi`，后续可继续拆出 data/session 服务。
+
+### HistoryRouter
+
+`include/tqsdk/node/data/history_router.h`、`src/node/data/history_router.cpp`
+
+- 只处理历史 K 线，不参与实时订阅；
+- archive-first，未覆盖时显式回退 remote gw/TQ；
+- 通过 `HistoryProvider` 抽象 archive 和 live history；
+- 指标包含 archive hits/misses/fallbacks。

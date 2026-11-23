@@ -1,13 +1,13 @@
 #include "tqsdk/base/pch.h"
 
 #include "tqsdk/adapters/archive/archive_md_gateway.h"
-#include "tqsdk/adapters/composite/composite_md_gateway.h"
 #include "tqsdk/archive/archive_config.h"
 #include "tqsdk/archive/archive_db.h"
 #include "tqsdk/archive/archive_http_server.h"
 #include "tqsdk/archive/period.h"
 #include "tqsdk/archive/symbol_universe.h"
 #include "tqsdk/archive/tq_history_client.h"
+#include "tqsdk/node/data/history_router.h"
 
 #include <fstream>
 
@@ -348,7 +348,88 @@ TEST(ArchiveConfig, ProxyDisabledByDefaultAndPoolParses) {
     EXPECT_EQ(pool->tq_proxies[1].host, "127.0.0.1");
 }
 
-TEST(CompositeMdGateway, PrefersArchiveForHistory) {
+namespace {
+
+class EmptyArchiveProvider final : public tqsdk::HistoryProvider {
+public:
+    asio::awaitable<tqsdk::KlineHistoryResult>
+    fetch_kline_history(const std::string&, int64_t, int64_t, int) override {
+        co_return tqsdk::KlineHistoryPage{{}, false, "archive"};
+    }
+    asio::awaitable<std::expected<tqsdk::HistoryCoverage, std::string>>
+    history_coverage(const std::string&, int64_t) override {
+        co_return tqsdk::HistoryCoverage{true, false, 0, 0, "partial"};
+    }
+};
+
+class FallbackHistoryProvider final : public tqsdk::HistoryProvider {
+public:
+    asio::awaitable<tqsdk::KlineHistoryResult>
+    fetch_kline_history(const std::string&, int64_t, int64_t, int) override {
+        co_return tqsdk::KlineHistoryPage{{bar(1, 10, 11)}, false, "tq"};
+    }
+};
+
+} // namespace
+
+TEST(HistoryRouter, FallsBackWhenArchiveCoverageIsIncomplete) {
+    asio::io_context        io;
+    FallbackHistoryProvider fallback;
+    tqsdk::HistoryRouter    router(std::make_unique<EmptyArchiveProvider>(), &fallback, true, true);
+    const std::string       symbol = "SHFE.rb2701";
+    auto                    future = asio::co_spawn(
+        io, router.fetch_kline_history(symbol, 60'000'000'000LL, 2, 1), asio::use_future);
+    io.run();
+    auto page = future.get();
+    ASSERT_TRUE(page.has_value()) << page.error();
+    EXPECT_EQ(page->source, "tq");
+    ASSERT_EQ(page->bars.size(), 1u);
+    EXPECT_EQ(router.metrics()["fallbacks"], 1);
+}
+
+TEST(ArchiveConfig, ParsesRuntimeUniverseAndTickSections) {
+    using namespace tqsdk::archive;
+    TempDir    dir;
+    const auto file = dir.path() / "runtime.toml";
+    {
+        std::ofstream out(file);
+        out << "[archive]\n"
+               "db = \"archive.duckdb\"\n"
+               "ticks_dir = \"ticks\"\n"
+               "[archive.universe]\n"
+               "all = false\n"
+               "priority = true\n"
+               "symbols = [\"KQ.m@SHFE.rb\"]\n"
+               "skip_periods = [\"1m\", \"3d\"]\n"
+               "[archive.daemon]\n"
+               "update_interval_seconds = 0\n"
+               "initial_update = false\n"
+               "default_workers = 4\n"
+               "max_queued_jobs = 12\n"
+               "[archive.tick]\n"
+               "enabled = true\n"
+               "batch_size = 50\n"
+               "flush_interval_ms = 750\n"
+               "subscribe_chunk = 10\n";
+    }
+    auto cfg = load_archive_config(file);
+    ASSERT_TRUE(cfg.has_value()) << cfg.error();
+    EXPECT_FALSE(cfg->universe.all);
+    EXPECT_TRUE(cfg->universe.priority);
+    ASSERT_EQ(cfg->universe.symbols.size(), 1u);
+    EXPECT_EQ(cfg->universe.symbols[0], "KQ.m@SHFE.rb");
+    ASSERT_EQ(cfg->universe.skip_periods.size(), 2u);
+    EXPECT_EQ(cfg->daemon.update_interval_seconds, 0);
+    EXPECT_FALSE(cfg->daemon.initial_update);
+    EXPECT_EQ(cfg->daemon.default_workers, 4);
+    EXPECT_EQ(cfg->daemon.max_queued_jobs, 12);
+    EXPECT_TRUE(cfg->tick.enabled);
+    EXPECT_EQ(cfg->tick.batch_size, 50);
+    EXPECT_EQ(cfg->tick.flush_interval_ms, 750);
+    EXPECT_EQ(cfg->tick.subscribe_chunk, 10);
+}
+
+TEST(HistoryRouter, PrefersArchiveForHistory) {
     using namespace tqsdk::archive;
     TempDir     dir;
     ArchiveDb   db(dir.path() / "archive.duckdb");
@@ -365,17 +446,12 @@ TEST(CompositeMdGateway, PrefersArchiveForHistory) {
     std::thread server_thread([&] { server.run(); });
     const auto  endpoint = fmt::format("http://127.0.0.1:{}", server.port());
 
-    asio::io_context                    io;
-    tqsdk::adapters::CompositeMdGateway gateway(io.get_executor(),
-                                                "127.0.0.1",
-                                                "1", // deliberately unreachable live TQ
-                                                "/",
-                                                endpoint,
-                                                {},
-                                                true,
-                                                true);
-    const std::string                   symbol = "SHFE.rb2701";
-    auto                                future =
+    asio::io_context io;
+    auto             archive_provider = std::make_unique<tqsdk::archive::ArchiveMdGateway>(
+        io.get_executor(), endpoint, std::string{});
+    tqsdk::HistoryRouter gateway(std::move(archive_provider), nullptr, true, false);
+    const std::string    symbol = "SHFE.rb2701";
+    auto                 future =
         asio::co_spawn(io, gateway.fetch_kline_history(symbol, duration, 4, 2), asio::use_future);
     io.run();
     auto page = future.get();

@@ -197,6 +197,29 @@ TEST(TqApiConfigTest, MissingGatewayIpcIsRejected) {
     EXPECT_NE(cfg.error().detail.find("gateway"), std::string::npos);
 }
 
+TEST(TqApiConfigTest, ParsesNodeArchiveHistoryRouterConfig) {
+    const auto cfg = parse_node_config(R"(
+        primary_account = "default"
+        [[accounts]]
+        id = "default"
+        ipc = "gw-a"
+        [ipc.gw-a]
+        transport = "tcp"
+        tcp_host = "127.0.0.1"
+        tcp_port = 19001
+        [history]
+        archive_endpoint = "http://127.0.0.1:18093"
+        archive_token = "secret"
+        archive_first = true
+        tq_fallback = false
+    )");
+    ASSERT_TRUE(cfg.has_value()) << cfg.error().detail;
+    EXPECT_EQ(cfg->history.endpoint, "http://127.0.0.1:18093");
+    EXPECT_EQ(cfg->history.token, "secret");
+    EXPECT_TRUE(cfg->history.archive_first);
+    EXPECT_FALSE(cfg->history.tq_fallback);
+}
+
 TEST(TqApiConfigTest, MissingNodeAccountsIsRejected) {
     const auto cfg = parse_node_config("[serve]\nport = 8080\n");
     ASSERT_FALSE(cfg);

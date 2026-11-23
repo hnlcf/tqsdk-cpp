@@ -24,15 +24,4 @@ if [[ -z "$BIN" || ! -x "$BIN" ]]; then
     exit 1
 fi
 
-skip_args=()
-if [[ -n "${TQSDK_ARCHIVE_SKIP_PERIODS:-}" ]]; then
-    read -r -a _skip_periods <<<"${TQSDK_ARCHIVE_SKIP_PERIODS}"
-    for _period in "${_skip_periods[@]}"; do
-        [[ -n "$_period" ]] && skip_args+=(--skip-period "$_period")
-    done
-fi
-
-exec "$BIN" -c "$CONFIG" \
-    --collect-ticks --all \
-    --update-interval-seconds "${TQSDK_ARCHIVE_UPDATE_INTERVAL_SECONDS:-1800}" \
-    "${skip_args[@]}"
+exec "$BIN" -c "$CONFIG"

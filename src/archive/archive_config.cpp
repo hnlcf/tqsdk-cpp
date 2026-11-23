@@ -145,6 +145,56 @@ std::expected<ArchiveConfig, std::string> load_archive_config(const std::filesys
         }
     }
 
+    if (auto* universe = (*archive)["universe"].as_table(); universe != nullptr) {
+        cfg.universe.all = (*universe)["all"].value<bool>().value_or(cfg.universe.all);
+        cfg.universe.priority =
+            (*universe)["priority"].value<bool>().value_or(cfg.universe.priority);
+        if (auto* items = (*universe)["symbols"].as_array(); items != nullptr) {
+            cfg.universe.symbols.clear();
+            for (const auto& item : *items) {
+                if (auto value = item.value<std::string>(); value.has_value()) {
+                    cfg.universe.symbols.push_back(*value);
+                }
+            }
+        }
+        if (auto* items = (*universe)["skip_periods"].as_array(); items != nullptr) {
+            cfg.universe.skip_periods.clear();
+            for (const auto& item : *items) {
+                if (auto value = item.value<std::string>(); value.has_value()) {
+                    cfg.universe.skip_periods.push_back(*value);
+                }
+            }
+        }
+    }
+
+    if (auto* tick = (*archive)["tick"].as_table(); tick != nullptr) {
+        cfg.tick.enabled = (*tick)["enabled"].value<bool>().value_or(cfg.tick.enabled);
+        if (auto value = (*tick)["batch_size"].value<int64_t>(); value.has_value()) {
+            cfg.tick.batch_size = static_cast<int>(std::max<int64_t>(1, *value));
+        }
+        if (auto value = (*tick)["flush_interval_ms"].value<int64_t>(); value.has_value()) {
+            cfg.tick.flush_interval_ms = static_cast<int>(std::max<int64_t>(100, *value));
+        }
+        if (auto value = (*tick)["subscribe_chunk"].value<int64_t>(); value.has_value()) {
+            cfg.tick.subscribe_chunk = static_cast<int>(std::max<int64_t>(1, *value));
+        }
+    }
+
+    if (auto* daemon = (*archive)["daemon"].as_table(); daemon != nullptr) {
+        if (auto value = (*daemon)["update_interval_seconds"].value<int64_t>(); value.has_value()) {
+            cfg.daemon.update_interval_seconds = static_cast<int>(std::max<int64_t>(0, *value));
+        }
+        cfg.daemon.initial_update =
+            (*daemon)["initial_update"].value<bool>().value_or(cfg.daemon.initial_update);
+        if (auto value = (*daemon)["default_workers"].value<int64_t>(); value.has_value()) {
+            cfg.daemon.default_workers = static_cast<int>(std::clamp<int64_t>(*value, 1, 32));
+        }
+        if (auto value = (*daemon)["max_queued_jobs"].value<int64_t>(); value.has_value()) {
+            cfg.daemon.max_queued_jobs =
+                static_cast<int>(std::clamp<int64_t>(*value, 1, 10000));
+        }
+    }
+
     if (auto* control = (*archive)["control"].as_table(); control != nullptr) {
         if (auto value = (*control)["pid_file"].value<std::string>(); value.has_value()) {
             cfg.control_pid_file = *value;

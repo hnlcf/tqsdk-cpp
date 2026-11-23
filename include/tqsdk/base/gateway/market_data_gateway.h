@@ -4,6 +4,7 @@
 
 #include "tqsdk/base/channel/channel.h"
 #include "tqsdk/base/domain/kline.h"
+#include "tqsdk/base/gateway/history_provider.h"
 
 namespace tqsdk {
 
@@ -29,7 +30,7 @@ struct MarketDataEvent {
 ///     使 TqApi 的 md_loop 以 nullopt 正常退出。
 ///   - 网关只负责"把 diff 推入 output()"，不解析、不落库，合并统一在 TqApi 做。
 ///   - 阶段 0~3 是单线程 io_context，网关不得跨线程直接操作 Channel 内部状态。
-class MarketDataGateway {
+class MarketDataGateway : public HistoryProvider {
 public:
     virtual ~MarketDataGateway() = default;
 

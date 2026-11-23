@@ -47,16 +47,8 @@ files = [
     "shared/sim.toml",
 ]
 
-# TQ MD 默认地址来自 shared/tq_md.toml；这里只选择 kind。
-# 若要使用 archive-first + TQ fallback：
-# [md]
-# kind = "composite"
-# [md.composite]
-# archive_first = true
-# tq_fallback = true
-# [md.archive]
-# endpoint = "http://127.0.0.1:18093"
-# token = ""
+# TQ MD 默认地址来自 shared/tq_md.toml；这里只选择实时 kind。
+# archive / composite 属于 node 历史路由，不能放在 gw。
 [md]
 kind = "tq"
 

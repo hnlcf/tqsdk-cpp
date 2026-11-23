@@ -11,9 +11,11 @@ namespace tqsdk {
 TqApi::TqApi(asio::any_io_executor              ex,
              std::unique_ptr<MarketDataGateway> md,
              std::unique_ptr<TradingGateway>    td,
-             std::shared_ptr<KlineStore>        kline_store)
+             std::shared_ptr<KlineStore>        kline_store,
+             std::unique_ptr<HistoryRouter>     history_router)
     : ex_(std::move(ex)),
       md_(std::move(md)),
+      history_router_(std::move(history_router)),
       td_(std::move(td)),
       kline_store_(std::move(kline_store)),
       merger_(data_),
@@ -184,6 +186,9 @@ nlohmann::json TqApi::metrics_json() const {
     auto j = readiness_json();
     if (md_) {
         j["md"]["metrics"] = md_->metrics();
+    }
+    if (history_router_) {
+        j["history_router"] = history_router_->metrics();
     }
     if (td_) {
         j["td"]["metrics"] = td_->metrics();

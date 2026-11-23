@@ -1,7 +1,7 @@
 # tqsdk-archived: 全量历史归档 daemon 配置
 #
 # K 线写入 DuckDB；tick 分片写 Parquet。
-# archive 进程独占 DuckDB；gw 只通过 archive HTTP 服务查询，不直接打开 DB。
+# archive 进程独占 DuckDB；node 通过 archive HTTP 查询历史；gw 不接 archive，不直接打开 DB。
 
 [archive]
 db = "archive/archive.duckdb"
@@ -11,6 +11,25 @@ page_limit = 1000
 request_interval_ms = 500
 # 夜盘结束后的归档窗口；只做调度提示，实际由 systemd timer/手动命令触发
 kline_run_at = "03:30"
+
+[archive.universe]
+all = true
+priority = false
+# symbols = ["SHFE.rb2701"]
+skip_periods = []
+
+[archive.daemon]
+update_interval_seconds = 1800
+initial_update = true
+default_workers = 1
+max_queued_jobs = 64
+
+[archive.tick]
+# tqsdk-archived.service 会启动 tick；不需要采集时改为 false
+enabled = true
+batch_size = 2000
+flush_interval_ms = 5000
+subscribe_chunk = 200
 
 [archive.tq]
 host = "free-openmd.shinnytech.com"
@@ -38,7 +57,7 @@ port = 10809
 
 [archive.control]
 pid_file = "run/archived.pid"
-# 预留：当前 tqsdk-archive-cli 通过 [archive.http] 的 /v1/jobs 控制 daemon。
+# 预留：当前 tqsdk-archive-cli 通过 [archive.http] 的 /v1/jobs、/v1/services 控制 daemon。
 socket = "run/archived.sock"
 
 [archive.http]

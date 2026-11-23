@@ -162,6 +162,10 @@ int main(int argc, char** argv) {
         }
 
         auto primary_cfg = make_remote_engine_config(primary_it->ipc, primary_it->id);
+        primary_cfg.md.archive.endpoint = cfg.history.endpoint;
+        primary_cfg.md.archive.token    = cfg.history.token;
+        primary_cfg.md.archive_first    = cfg.history.archive_first;
+        primary_cfg.md.tq_fallback      = cfg.history.tq_fallback;
         auto runtime_result =
             co_await make_engine_runtime(io, primary_cfg, core_ex, rt->kline_store);
         if (!runtime_result) {
@@ -235,7 +239,11 @@ int main(int argc, char** argv) {
             if (account.id == primary_id || rt->accounts->find_account(account.id)) {
                 continue;
             }
-            auto account_cfg  = make_remote_engine_config(account.ipc, account.id);
+            auto account_cfg                = make_remote_engine_config(account.ipc, account.id);
+            account_cfg.md.archive.endpoint = cfg.history.endpoint;
+            account_cfg.md.archive.token    = cfg.history.token;
+            account_cfg.md.archive_first    = cfg.history.archive_first;
+            account_cfg.md.tq_fallback      = cfg.history.tq_fallback;
             auto extra_result = co_await try_make_tqapi(io, account_cfg, core_ex, nullptr);
             if (!extra_result) {
                 SPDLOG_ERROR("[node] account {} failed to connect: {} ({})",

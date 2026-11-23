@@ -186,6 +186,13 @@ coalesce_ms = 10
 # 默认 binary MessagePack；客户端可用 ?encoding=json 覆盖
 binary = false
 
+# 历史 K 线路由；配置 archive_endpoint 后 node 走 archive-first。
+[history]
+# archive_endpoint = "http://127.0.0.1:18093"
+# archive_token = ""
+archive_first = true
+tq_fallback = true
+
 [cache]
 file = "market_cache.sqlite3"
 
@@ -257,6 +264,7 @@ sudo systemctl restart tqsdk.target
 | IPC name/transport/endpoint/超时 | `ipc/<key>.toml` 或入口内联 `[ipc.<key>]` |
 | gw 监听、真实网关选择 | `gw.toml` + `[gateway].ipc` |
 | node 账户/IPC 选择 | `node.toml` + `[[accounts]]` |
+| node archive-first 历史 | `node.toml` + `[history]` |
 | TQ MD endpoint | `shared/tq_md.toml` | gw only |
 | TQ TD/TqAuth | `shared/tq.toml` | 仅 gw；node 通过 IPC auth service 取快照 |
 | CTP | `shared/ctp.toml` |

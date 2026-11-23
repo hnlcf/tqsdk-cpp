@@ -9,6 +9,7 @@
 #include "tqsdk/base/update_signal.h"
 #include "tqsdk/node/data/data_manager.h"
 #include "tqsdk/node/data/diff_merge_engine.h"
+#include "tqsdk/node/data/history_router.h"
 #include "tqsdk/node/data/kline_store.h"
 #include "tqsdk/node/trading/risk_manager.h"
 #include "tqsdk/node/trading/trading_operations.h"
@@ -38,7 +39,8 @@ public:
     TqApi(asio::any_io_executor              ex,
           std::unique_ptr<MarketDataGateway> md,
           std::unique_ptr<TradingGateway>    td,
-          std::shared_ptr<KlineStore>        kline_store = nullptr);
+          std::shared_ptr<KlineStore>        kline_store    = nullptr,
+          std::unique_ptr<HistoryRouter>     history_router = nullptr);
 
     ~TqApi();
 
@@ -171,6 +173,7 @@ private:
 
     asio::any_io_executor              ex_;
     std::unique_ptr<MarketDataGateway> md_;
+    std::unique_ptr<HistoryRouter>     history_router_;
     std::unique_ptr<TradingGateway>    td_;
 
     DataManager     data_;

@@ -78,8 +78,8 @@ struct MdConfig {
     MdKind          kind = MdKind::None;
     TqMdConfig      tq;
     ArchiveMdConfig archive;
-    // Composite: 历史 K 线先 archive，未覆盖/不可用时回退 live TQ；
-    // live quote/trade 始终走 TQ。
+    // Composite 只用于 node 的直接引擎：live quote/trade 走 TQ，
+    // 历史 K 线由 node HistoryRouter archive-first，gw 不接受 composite。
     bool archive_first = true;
     bool tq_fallback   = true;
 };

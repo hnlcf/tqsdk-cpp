@@ -223,6 +223,11 @@ ArchiveMdGateway::coverage(const std::string& symbol, int64_t duration_ns) {
     co_return out;
 }
 
+asio::awaitable<std::expected<HistoryCoverage, std::string>>
+ArchiveMdGateway::history_coverage(const std::string& symbol, int64_t duration_ns) {
+    co_return co_await coverage(symbol, duration_ns);
+}
+
 nlohmann::json ArchiveMdGateway::metrics() const {
     return nlohmann::json{
         {"kind", "archive"},

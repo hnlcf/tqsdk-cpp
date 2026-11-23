@@ -47,12 +47,14 @@ asio::awaitable<nlohmann::json> update_latest_batches(ArchiveDb&                
 
 /// 在 daemon 内执行深历史 backfill。当前使用一个历史 worker，避免阻塞
 /// daemon io_context；command-line backfill 仍可使用多 worker。
-asio::awaitable<nlohmann::json> run_backfill_jobs(asio::any_io_executor    ex,
-                                                  ArchiveDb&               db,
-                                                  const ArchiveConfig&     cfg,
-                                                  const BackfillOptions&   options,
-                                                  std::vector<BackfillJob> jobs,
-                                                  std::atomic<bool>&       stopping);
+asio::awaitable<nlohmann::json>
+run_backfill_jobs(asio::any_io_executor                         ex,
+                  ArchiveDb&                                    db,
+                  const ArchiveConfig&                          cfg,
+                  const BackfillOptions&                        options,
+                  std::vector<BackfillJob>                      jobs,
+                  std::atomic<bool>&                            stopping,
+                  std::function<void(std::size_t, std::size_t)> progress = {});
 
 /// 执行 10m/1M/3M/12M 派生。
 nlohmann::json derive_all_series(ArchiveDb& db, const std::vector<std::string>& symbols);

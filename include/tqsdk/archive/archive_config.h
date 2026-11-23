@@ -15,6 +15,27 @@ struct ArchiveProxyConfig {
     std::string password;
 };
 
+struct ArchiveUniverseConfig {
+    bool                     all      = true;
+    bool                     priority = false;
+    std::vector<std::string> symbols;
+    std::vector<std::string> skip_periods;
+};
+
+struct ArchiveTickConfig {
+    bool enabled           = false;
+    int  batch_size        = 2000;
+    int  flush_interval_ms = 5000;
+    int  subscribe_chunk   = 200;
+};
+
+struct ArchiveRuntimeConfig {
+    int  update_interval_seconds = 1800;
+    bool initial_update          = true;
+    int  default_workers         = 1;
+    int  max_queued_jobs         = 64;
+};
+
 struct ArchiveConfig {
     std::filesystem::path           db           = "archive/archive.duckdb";
     std::filesystem::path           symbols_file = "symbol.json";
@@ -27,9 +48,12 @@ struct ArchiveConfig {
     std::string                     kline_run_at        = "03:30";
     std::filesystem::path           control_pid_file    = "run/archived.pid";
     std::filesystem::path           control_socket      = "run/archived.sock";
-    std::string                     tq_host             = "free-openmd.shinnytech.com";
-    std::string                     tq_port             = "443";
-    std::string                     tq_path             = "/t/md/front/mobile";
+    ArchiveUniverseConfig           universe;
+    ArchiveTickConfig               tick;
+    ArchiveRuntimeConfig            daemon;
+    std::string                     tq_host = "free-openmd.shinnytech.com";
+    std::string                     tq_port = "443";
+    std::string                     tq_path = "/t/md/front/mobile";
     std::string                     tq_ca_file;
     std::vector<std::string>        tq_fallback_hosts;
     int                             tq_reconnect_after      = 200;

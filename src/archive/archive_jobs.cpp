@@ -382,12 +382,14 @@ asio::awaitable<nlohmann::json> update_latest_batches(ArchiveDb&                
                    {"results", std::move(results)}};
 }
 
-asio::awaitable<nlohmann::json> run_backfill_jobs(asio::any_io_executor    ex,
-                                                  ArchiveDb&               db,
-                                                  const ArchiveConfig&     cfg,
-                                                  const BackfillOptions&   options,
-                                                  std::vector<BackfillJob> jobs,
-                                                  std::atomic<bool>&       stopping) {
+asio::awaitable<nlohmann::json>
+run_backfill_jobs(asio::any_io_executor                         ex,
+                  ArchiveDb&                                    db,
+                  const ArchiveConfig&                          cfg,
+                  const BackfillOptions&                        options,
+                  std::vector<BackfillJob>                      jobs,
+                  std::atomic<bool>&                            stopping,
+                  std::function<void(std::size_t, std::size_t)> progress) {
     int  worker_count = std::clamp(options.workers, 1, 32);
     auto base_options = tq_options_from_config(cfg);
     if (!base_options.proxies.empty() &&
@@ -397,6 +399,7 @@ asio::awaitable<nlohmann::json> run_backfill_jobs(asio::any_io_executor    ex,
     std::atomic<std::size_t>    next_job{0};
     std::atomic<int>            failed{0};
     std::atomic<int>            remaining{worker_count};
+    std::atomic<std::size_t>    completed{0};
     std::vector<nlohmann::json> results(jobs.size());
 
     for (int worker = 0; worker < worker_count; ++worker) {
@@ -445,6 +448,10 @@ asio::awaitable<nlohmann::json> run_backfill_jobs(asio::any_io_executor    ex,
                                     report.pages,
                                     report.bars,
                                     report.status);
+                        const auto done = ++completed;
+                        if (progress) {
+                            progress(done, jobs.size());
+                        }
                     }
                     co_await client.close();
                 } catch (const std::exception& e) {

@@ -27,23 +27,11 @@ archive_cli_find() {
 archive_cli_ensure_daemon() {
     local cli="$1"
     local config="$2"
-    local mode="$3" # all|priority
-    shift 3 || true
     if "$cli" -c "$config" status >/dev/null 2>&1; then
         return 0
     fi
-    local args=(--all)
-    if [[ "$mode" == "priority" ]]; then
-        args+=(--priority)
-    fi
-    args+=(--skip-initial-update)
-    args+=(--update-interval-seconds "${TQSDK_ARCHIVE_UPDATE_INTERVAL_SECONDS:-0}")
-    args+=(--workers "${TQSDK_ARCHIVE_WORKERS:-1}")
-    for period in ${TQSDK_ARCHIVE_SKIP_PERIODS:-}; do
-        args+=(--skip-period "$period")
-    done
-    echo "[archive] daemon not running; starting with ${args[*]}" >&2
-    "$cli" -c "$config" start "${args[@]}"
+    echo "[archive] daemon not running; starting from $config" >&2
+    "$cli" -c "$config" start
 }
 
 archive_cli_submit_and_wait() {

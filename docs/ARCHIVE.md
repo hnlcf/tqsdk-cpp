@@ -83,8 +83,9 @@ DuckDB 一个文件同一时间只允许一个进程读写；多进程只读模�
 
 - `tqsdk-archived` 是唯一打开 `archive.duckdb` 的进程；`tqsdk-archive-cli` 只通过 HTTP 控制；
 - K 线写入、tick Parquet 写入和 HTTP 查询都在 archive 内完成；
-- gw 的 `ArchiveMdGateway` 只调用 archive HTTP API，不打开 archive 文件；
-- 如果 archive 服务不可用，archive gateway 返回明确错误，不静默回退。
+- node 的 `HistoryRouter` 只调用 archive HTTP API，不打开 archive 文件；
+- gw 只连接实时上游，不构造 archive gateway；
+- archive 不可用时历史路由按配置显式回退，不静默伪装成功。
 
 ## 4. 查询服务
 
@@ -119,42 +120,37 @@ GET /v1/ticks?symbol=&limit=
 Authorization: Bearer <token>
 ```
 
-## 5. Gateway 接口
+## 5. node 历史路由
 
-archive-first 推荐使用 composite：
+历史数据不再伪装成 gw 的实时 `MarketDataGateway`。gw 只负责实时上游；
+node 通过 `HistoryRouter` 做 archive-first 历史查询：
 
 ```toml
-[md]
-kind = "composite"
-
-[md.composite]
+# node.toml
+[history]
+archive_endpoint = "http://127.0.0.1:18093"
+archive_token = ""
 archive_first = true
 tq_fallback = true
-
-[md.archive]
-endpoint = "http://127.0.0.1:18093"
-token = ""
-
-[md.tq]
-host = "free-openmd.shinnytech.com"
-port = "443"
-path = "/t/md/front/mobile"
 ```
 
-`CompositeMdGateway`：
+```text
+node TqApi::kline_history
+  -> SQLite live cache（短期缓存）
+  -> HistoryRouter
+       -> ArchiveMdGateway / archive HTTP
+       -> 未覆盖 / 不可用 -> 回退 remote gw 的 history 接口
+```
 
-- 实时 quote/trade/K 线推送 → live TQ；
-- `fetch_kline_history()` → archive 优先；
-- archive 无数据、未覆盖或不可用 → TQ fallback；
-- archive 返回空页时必须由 `/v1/coverage` 证明已经到底，否则 fallback；
-- 单独 `kind = "archive"` 仍保留，只提供 archive 历史查询，不提供 quote。
+规则：
 
-`ArchiveMdGateway` 实现 `MarketDataGateway`：
-
-- `fetch_kline_history()` → archive `/v1/klines`；
-- `subscribe_kline()` → 取最近窗口并推送 kline diff；
-- `subscribe()` 不提供实时 quote；
-- 适用于回测、离线研究和历史查询。
+- archive 返回非空页 → 直接使用；
+- archive 返回空页 → 必须由 `/v1/coverage` 证明 `history_complete` 且请求游标
+  在 archive 窗口内，否则回退；
+- archive 不可用时按 `tq_fallback` 明确回退，不静默伪装成功；
+- `ArchiveMdGateway` 仍可作为纯历史/回测网关使用，但不再进入 gw 的实时
+  网关工厂；gw 配置 `md.kind=archive/composite` 会明确失败；
+- `HistoryRouter` 只处理历史，不参与实时 quote/trade 订阅。
 
 ## 6. tqsdk-archived / tqsdk-archive-cli
 
@@ -163,8 +159,11 @@ path = "/t/md/front/mobile"
 
 ```bash
 # 启动长期 daemon（HTTP + 可选 tick + 定时 update）
-./build/tqsdk-archive-cli -c config/archive.toml start --collect-ticks --all
+./build/tqsdk-archive-cli -c config/archive.toml start
 ./build/tqsdk-archive-cli -c config/archive.toml status
+./build/tqsdk-archive-cli -c config/archive.toml tick start
+./build/tqsdk-archive-cli -c config/archive.toml tick status
+./build/tqsdk-archive-cli -c config/archive.toml tick stop
 
 # 原生周期深度回填：单序列 / 全部活跃合约
 ./build/tqsdk-archive-cli -c config/archive.toml backfill \
@@ -199,7 +198,6 @@ TQSDK_ARCHIVE_SKIP_PERIODS=1m ./scripts/archive_priority_backfill.sh
 ./build/tqsdk-archive-cli -c config/archive.toml plan --list-symbols
 
 # 直接运行 daemon（不经过 CLI，适合 systemd）
-./build/tqsdk-archived -c config/archive.toml --collect-ticks --all
 ./build/tqsdk-archived -c config/archive.toml
 ```
 
@@ -230,11 +228,11 @@ TQSDK_ARCHIVE_SKIP_PERIODS=1m ./scripts/archive_priority_backfill.sh
 - 需要先覆盖主连/指数时使用 `archive_priority_backfill.sh` 或
   `backfill --all --priority`；该模式不会删除已有 archive 数据，只追加/更新
   目标合约。
-- 首次全市场回填会长时间独占 DuckDB，进而阻止 tick 采集。建议在周末/长假
-  运行；交易日前停止回填并启动 `serve --collect-ticks`，下个休市窗口再续跑。
-  两者不能同时运行。
-- tick 采集和 K 线更新不能同时由不同进程打开 DuckDB；使用
-  `serve --collect-ticks` 或按 systemd 单元的顺序先停 tick 服务再跑日更。
+- 首次全市场回填由 daemon job 执行，和 HTTP/tick 共享同一个 DuckDB writer
+  锁；长回填期间 tick 不会丢失，但查询/写入会出现锁竞争。建议在周末/长假
+  运行，并按需限制 `--max-symbols`。
+- daemon 是唯一 DuckDB writer；不要另起 `tqsdk-archived` 进程或第二个 daemon。
+  tick 通过 service 启停，K 线通过 job 排队，不再需要为了日更停 tick 服务。
 
 ## 8. TQ 代理池（默认关闭）
 
@@ -304,26 +302,55 @@ tqsdk-archive-cli 通过 HTTP 控制 daemon，不打开 DuckDB
 启动：
 
 ```bash
-tqsdk-archive-cli -c config/archive.toml start \
-  --all --collect-ticks --update-interval-seconds 1800
+tqsdk-archive-cli -c config/archive.toml start
 tqsdk-archive-cli -c config/archive.toml status
+tqsdk-archive-cli -c config/archive.toml tick start
+tqsdk-archive-cli -c config/archive.toml tick status
+tqsdk-archive-cli -c config/archive.toml tick stop
 ```
 
-提交任务：
+`start` 只做进程启动，所有业务参数来自配置或 job：
+
+```toml
+[archive.universe]
+all = true
+priority = false
+skip_periods = []
+
+[archive.daemon]
+update_interval_seconds = 1800
+initial_update = true
+default_workers = 1
+max_queued_jobs = 64
+
+[archive.tick]
+enabled = true
+batch_size = 2000
+flush_interval_ms = 5000
+subscribe_chunk = 200
+```
+
+提交任务时 job params 自包含：
 
 ```bash
-tqsdk-archive-cli -c config/archive.toml job submit update
-tqsdk-archive-cli -c config/archive.toml job submit backfill
-tqsdk-archive-cli -c config/archive.toml job submit derive
+tqsdk-archive-cli -c config/archive.toml backfill --all --workers 8
+tqsdk-archive-cli -c config/archive.toml update --all
+tqsdk-archive-cli -c config/archive.toml derive --all
 tqsdk-archive-cli -c config/archive.toml job list
 tqsdk-archive-cli -c config/archive.toml job get job-1
 ```
 
-控制接口是 archive HTTP 服务上的 `/v1/jobs`，受 `[archive.http].token`
-保护；`tqsdk-archive-cli` 还可以用相同 endpoint 做 `query` / `coverage` / `ticks`。
-`tqsdk-archived` 内部队列串行执行 job，HTTP 查询和 tick 采集与任务共享同一个
-`ArchiveDb` 互斥锁。深历史 backfill 因此不再要求停止 daemon；backfill job
-支持 `--workers`，通过代理池为每个 worker 选择出口。
+控制接口是 archive HTTP 服务上的 `/v1/jobs` 和 `/v1/services`，受
+`[archive.http].token` 保护。job 按 priority 选择，支持进度和运行中取消；
+tick 是独立 service，不是一次性 job。daemon 内部仍只有一个 job worker，
+但 tick、HTTP 查询和 job 共享同一个 `ArchiveDb` 互斥锁。
+
+内部模块：
+
+- `src/archive/archive_job_store.h`：有界 job 队列、priority、progress、cancel；
+- `src/archive/archive_tick_service.h`：tick service 状态、采集协程和生命周期；
+- `src/archive/archive_daemon.cpp`：HTTP/控制面编排、update scheduler、job worker；
+- `src/archive/archive_jobs.cpp`：backfill/update/derive 实际执行逻辑。
 
 ## 10. 当前实现状态
 
@@ -343,9 +370,9 @@ tqsdk-archive-cli -c config/archive.toml job get job-1
 - `10m/1M/3M/12M` 派生及测试；
 - tick 实时采集、Parquet 分片写入、`read_parquet` 查询；
 - archive HTTP 查询服务与 `/v1/ticks`；
-- `ArchiveMdGateway`（archive 只读行情适配器）及 HTTP 集成测试；
-- `tqsdk-archived --collect-ticks` 同进程查询 + tick 采集 + update；
-- `tqsdk-archive-cli` daemon job queue（update/backfill/derive、状态查询、取消 queued）；
+- `ArchiveMdGateway`（archive 历史 adapter）、`HistoryRouter` 及 HTTP 集成测试；
+- `tqsdk-archived` 配置驱动：HTTP 查询 + tick service + update scheduler；
+- `tqsdk-archive-cli` daemon job queue（priority/progress/cancel、状态查询）；
 - 每日 systemd timer / 脚本模板：
   `scripts/archive_daily.sh`、`scripts/archive_backfill_all.sh`、
   `scripts/archive_priority_backfill.sh`、`scripts/archive_ticks_service.sh`、
@@ -368,6 +395,6 @@ tqsdk-archive-cli -c config/archive.toml job get job-1
 - Parquet compact、tick 按时间范围下推查询；
 - 历史 tick 回填（需要付费/其他数据源）。
 
-`serve` 和 `collect-ticks` 各自都会独占 DuckDB；日常运行请用
-`serve --collect-ticks`，或在每日 K 线任务开始前停掉 tick 服务。systemd
-单元已按这个顺序编排。
+`tqsdk-archived` 是唯一 DuckDB writer；tick 由 `/v1/services/tick` 管理，
+K 线由 job 队列管理，不再需要为日更停止 tick 服务。systemd 单元通过
+`archive_ticks_service.sh` 只启动 `tqsdk-archived -c config`。

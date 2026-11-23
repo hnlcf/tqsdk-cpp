@@ -74,7 +74,6 @@ set(TQSDK_IPC_SOURCES
 )
 set(TQSDK_ADAPTER_SOURCES
     src/adapters/archive/archive_md_gateway.cpp
-    src/adapters/composite/composite_md_gateway.cpp
     src/adapters/sim/sim_td_gateway.cpp
     src/adapters/tq/tq_md_protocol.cpp
     src/adapters/tq/tq_md_gateway.cpp
@@ -104,6 +103,7 @@ set(TQSDK_NODE_SOURCES
     src/node/data/diff_merge_positions.cpp
     src/node/data/diff_merge_klines.cpp
     src/node/data/kline_store.cpp
+    src/node/data/history_router.cpp
     src/node/data/tick_store.cpp
     src/node/data/continuous_table.cpp
     src/node/data/data_downloader.cpp
