@@ -121,7 +121,6 @@ int command_start(const tqsdk::archive::ArchiveConfig& cfg,
                   bool                                 collect_ticks,
                   bool                                 all,
                   bool                                 priority,
-                  bool                                 backfill,
                   int                                  update_interval,
                   int                                  workers,
                   const std::vector<std::string>&      skip_periods,
@@ -158,9 +157,6 @@ int command_start(const tqsdk::archive::ArchiveConfig& cfg,
     }
     if (skip_initial_update) {
         args.push_back("--skip-initial-update");
-    }
-    if (backfill) {
-        args.push_back("--backfill");
     }
     if (update_interval >= 0) {
         args.push_back("--update-interval-seconds");
@@ -262,7 +258,6 @@ int main(int argc, char** argv) {
     bool                     collect_ticks   = false;
     bool                     all             = false;
     bool                     priority        = false;
-    bool                     backfill        = false;
     int                      update_interval = 1800;
     int                      workers         = 1;
     int                      wait_seconds    = 15;
@@ -274,7 +269,6 @@ int main(int argc, char** argv) {
     start->add_flag("--priority", priority, "Only cont/index symbols");
     start->add_option("--symbol", start_symbols, "Use one symbol (repeatable)");
     start->add_flag("--skip-initial-update", skip_initial_update, "Skip the first update");
-    start->add_flag("--backfill", backfill, "Run deep backfill in daemon");
     start->add_option("--update-interval-seconds", update_interval, "Latest update interval")
         ->default_val(1800);
     start->add_option("--workers", workers, "Daemon backfill workers")->default_val(1);
@@ -427,7 +421,6 @@ int main(int argc, char** argv) {
                              collect_ticks,
                              all,
                              priority,
-                             backfill,
                              update_interval,
                              workers,
                              skip_periods,
