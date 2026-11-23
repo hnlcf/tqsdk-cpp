@@ -14,6 +14,7 @@ enum class MdKind {
     Remote,
     Mock,
     Archive,
+    Composite,
 };
 
 enum class TdKind {
@@ -77,6 +78,10 @@ struct MdConfig {
     MdKind          kind = MdKind::None;
     TqMdConfig      tq;
     ArchiveMdConfig archive;
+    // Composite: 历史 K 线先 archive，未覆盖/不可用时回退 live TQ；
+    // live quote/trade 始终走 TQ。
+    bool archive_first = true;
+    bool tq_fallback   = true;
 };
 
 struct SimSpec {

@@ -1,26 +1,27 @@
 #include "tqsdk/base/pch.h"
 
-#include "tqsdk/gateway/auth/dynamic_endpoint.h"
-#include "tqsdk/gateway/auth/tq_auth.h"
-#include "tqsdk/config/parse.h"
-#include "tqsdk/ipc/tls_options.h"
-#include "tqsdk/gateway/gateway_host.h"
 #include "tqsdk/adapters/archive/archive_md_gateway.h"
+#include "tqsdk/adapters/composite/composite_md_gateway.h"
 #include "tqsdk/adapters/sim/sim_td_gateway.h"
 #include "tqsdk/adapters/tq/tq_md_gateway.h"
 #include "tqsdk/adapters/tq/tq_td_gateway.h"
+#include "tqsdk/config/parse.h"
+#include "tqsdk/gateway/auth/dynamic_endpoint.h"
+#include "tqsdk/gateway/auth/tq_auth.h"
+#include "tqsdk/gateway/gateway_host.h"
+#include "tqsdk/ipc/tls_options.h"
 
 #ifdef TQSDK_ENABLE_CTP
     #include "tqsdk/gateway/ctp/ctp_md_gateway.h"
     #include "tqsdk/gateway/ctp/ctp_td_gateway.h"
 #endif
+#include "tqsdk/base/util/log.h"
+#include "tqsdk/base/util/spawn_logged.h"
 #include "tqsdk/ipc/gateway_server.h"
 #include "tqsdk/ipc/ipc_session.h"
 #include "tqsdk/ipc/tcp_channel.h"
 #include "tqsdk/ipc/tls_channel.h"
 #include "tqsdk/ipc/uds_channel.h"
-#include "tqsdk/base/util/log.h"
-#include "tqsdk/base/util/spawn_logged.h"
 
 #include <boost/asio/signal_set.hpp>
 #include <unistd.h>
@@ -57,6 +58,15 @@ make_real_md(const MdConfig& md, const CtpConfig& ctp, asio::any_io_executor ex)
     case MdKind::Archive:
         return std::make_unique<archive::ArchiveMdGateway>(
             ex, md.archive.endpoint, md.archive.token);
+    case MdKind::Composite:
+        return std::make_unique<adapters::CompositeMdGateway>(ex,
+                                                              md.tq.host,
+                                                              md.tq.port,
+                                                              md.tq.path,
+                                                              md.archive.endpoint,
+                                                              md.archive.token,
+                                                              md.archive_first,
+                                                              md.tq_fallback);
     case MdKind::Ctp:
 #ifdef TQSDK_ENABLE_CTP
         return std::make_unique<CtpMdGateway>(ex, ctp);

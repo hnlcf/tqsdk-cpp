@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# 归档守护进程：同一个进程同时提供 HTTP 查询和 tick 采集。
-# K 线每日更新由 archive_daily.sh 在夜盘结束后单独运行；两者不能同时持有
-# DuckDB，所以在定时任务执行前需要先停掉本服务。
+# 归档 daemon：单进程持有 DuckDB，同时提供 HTTP 查询、tick 采集和
+# 最新 K 线定时 update。深历史 backfill 仍是独立的维护型任务；执行前需
+# 停掉本 daemon，结束后再启动。
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,4 +24,15 @@ if [[ -z "$BIN" || ! -x "$BIN" ]]; then
     exit 1
 fi
 
-exec "$BIN" -c "$CONFIG" serve --collect-ticks --all
+skip_args=()
+if [[ -n "${TQSDK_ARCHIVE_SKIP_PERIODS:-}" ]]; then
+    read -r -a _skip_periods <<<"${TQSDK_ARCHIVE_SKIP_PERIODS}"
+    for _period in "${_skip_periods[@]}"; do
+        [[ -n "$_period" ]] && skip_args+=(--skip-period "$_period")
+    done
+fi
+
+exec "$BIN" -c "$CONFIG" daemon \
+    --collect-ticks --all \
+    --update-interval-seconds "${TQSDK_ARCHIVE_UPDATE_INTERVAL_SECONDS:-1800}" \
+    "${skip_args[@]}"

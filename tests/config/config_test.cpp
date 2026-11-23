@@ -567,3 +567,40 @@ TEST(TqApiConfigTest, RejectsIncompleteMutualTlsConfig) {
     EXPECT_EQ(cfg.error().code, config::ConfigErrorCode::invalid_value);
     EXPECT_NE(cfg.error().detail.find("cert_file"), std::string::npos);
 }
+
+TEST(TqApiConfigTest, ParsesCompositeMdConfig) {
+    const auto cfg = parse_gw_config(R"(
+        [gateway]
+        ipc = "gw-a"
+
+        [ipc.gw-a]
+        name = "gw-a"
+        transport = "tcp"
+        tcp_host = "127.0.0.1"
+        tcp_port = 19001
+        encoding = "json"
+
+        [md]
+        kind = "composite"
+        [md.composite]
+        archive_first = true
+        tq_fallback = false
+        [md.tq]
+        host = "tq.example"
+        port = "443"
+        path = "/md"
+        [md.archive]
+        endpoint = "http://127.0.0.1:18093"
+        token = "secret"
+
+        [td]
+        kind = "none"
+    )");
+    ASSERT_TRUE(cfg);
+    EXPECT_EQ(cfg->engine.md.kind, MdKind::Composite);
+    EXPECT_TRUE(cfg->engine.md.archive_first);
+    EXPECT_FALSE(cfg->engine.md.tq_fallback);
+    EXPECT_EQ(cfg->engine.md.tq.host, "tq.example");
+    EXPECT_EQ(cfg->engine.md.archive.endpoint, "http://127.0.0.1:18093");
+    EXPECT_EQ(cfg->engine.md.archive.token, "secret");
+}

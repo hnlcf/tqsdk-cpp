@@ -115,7 +115,7 @@ cp config/archive.toml.example config/archive.toml
 ./build/tqsdk-archive -c config/archive.toml backfill --all
 ./build/tqsdk-archive -c config/archive.toml update --all
 ./build/tqsdk-archive -c config/archive.toml derive --all
-./build/tqsdk-archive -c config/archive.toml serve --collect-ticks --all
+./build/tqsdk-archive -c config/archive.toml daemon --collect-ticks --all
 ```
 
 完整说明和 systemd 定时器见 [docs/ARCHIVE.md](docs/ARCHIVE.md)。

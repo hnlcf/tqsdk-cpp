@@ -26,6 +26,18 @@ public:
                                                             int64_t            before_ns,
                                                             int                limit) override;
 
+    struct Coverage {
+        bool    found            = false;
+        bool    history_complete = false;
+        int64_t earliest_ns      = 0;
+        int64_t latest_ns        = 0;
+        std::string status;
+    };
+
+    /// 查询单序列覆盖范围；用于 composite gateway 判断是否需要回退 TQ。
+    asio::awaitable<std::expected<Coverage, std::string>>
+    coverage(const std::string& symbol, int64_t duration_ns);
+
     Channel<MarketDataEvent>& output() override { return channel_; }
     nlohmann::json            metrics() const override;
 

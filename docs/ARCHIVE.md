@@ -121,23 +121,40 @@ Authorization: Bearer <token>
 
 ## 5. Gateway 接口
 
-节点或 gateway 配置：
+archive-first 推荐使用 composite：
 
 ```toml
 [md]
-kind = "archive"
+kind = "composite"
+
+[md.composite]
+archive_first = true
+tq_fallback = true
 
 [md.archive]
 endpoint = "http://127.0.0.1:18093"
 token = ""
+
+[md.tq]
+host = "free-openmd.shinnytech.com"
+port = "443"
+path = "/t/md/front/mobile"
 ```
+
+`CompositeMdGateway`：
+
+- 实时 quote/trade/K 线推送 → live TQ；
+- `fetch_kline_history()` → archive 优先；
+- archive 无数据、未覆盖或不可用 → TQ fallback；
+- archive 返回空页时必须由 `/v1/coverage` 证明已经到底，否则 fallback；
+- 单独 `kind = "archive"` 仍保留，只提供 archive 历史查询，不提供 quote。
 
 `ArchiveMdGateway` 实现 `MarketDataGateway`：
 
 - `fetch_kline_history()` → archive `/v1/klines`；
 - `subscribe_kline()` → 取最近窗口并推送 kline diff；
 - `subscribe()` 不提供实时 quote；
-- 适用于回测、离线研究和历史查询，不替代 live TQ MD。
+- 适用于回测、离线研究和历史查询。
 
 ## 6. CLI
 
@@ -275,7 +292,27 @@ tqsdk-archive ... backfill --all --priority --workers 4
 设备做全局限流，必须通过小范围 canary 验证，不能假设 4 个 IP 必然等于
 4 倍吞吐。
 
-## 9. 当前实现状态
+## 9. 长期 daemon
+
+`daemon` 子命令是 archive 的长期在线形态：
+
+```bash
+tqsdk-archive -c config/archive.toml daemon \
+  --all --collect-ticks --update-interval-seconds 1800
+```
+
+同一个进程内：
+
+- 持有唯一 `ArchiveDb`；
+- HTTP 查询线程；
+- tick 采集（`--collect-ticks`）；
+- 最新 K 线周期 update（默认 1800 秒，0 表示只在启动时更新一次）；
+- HTTP 与写入共享 `ArchiveDb` 互斥锁，不需要停服务做日常更新。
+
+深历史 backfill/derive 仍可能作为维护型独立任务执行；此时必须暂时停止
+daemon，完成后重启。真正把 backfill job queue 也纳入 daemon 是下一阶段。
+
+## 10. 当前实现状态
 
 已实现并通过真实 TQ 验证：
 

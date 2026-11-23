@@ -48,11 +48,13 @@ struct Options {
     int                      workers        = 1;
     std::vector<std::string> collect_symbols;
     std::vector<std::string> skip_periods;
-    int                      batch_size        = 2000;
-    int                      flush_interval_ms = 5000;
-    int                      max_ticks         = 0;
-    int                      subscribe_chunk   = 200;
-    int                      batch_symbols     = 20;
+    int                      batch_size              = 2000;
+    int                      flush_interval_ms       = 5000;
+    int                      max_ticks               = 0;
+    int                      subscribe_chunk         = 200;
+    int                      batch_symbols           = 20;
+    int                      update_interval_seconds = 1800;
+    bool                     skip_initial_update     = false;
 };
 
 ArchiveConfig effective_config(const Options& options) {
@@ -980,6 +982,170 @@ asio::awaitable<nlohmann::json> collect_ticks_coro(TqMdGateway&             md,
                    {"ticks_dir", cfg.ticks_dir.string()}};
 }
 
+struct UpdatePeriodSpec {
+    std::string id;
+    int64_t     duration_ns = 0;
+};
+
+asio::awaitable<nlohmann::json> update_latest_batches(ArchiveDb&                    db,
+                                                      TqHistoryClient&              client,
+                                                      const Options&                options,
+                                                      std::vector<std::string>      symbols,
+                                                      std::vector<UpdatePeriodSpec> periods) {
+    struct BatchJob {
+        std::string              exchange;
+        int64_t                  duration_ns = 0;
+        std::string              period;
+        std::vector<std::string> symbols;
+    };
+    std::vector<BatchJob> batches;
+    for (const auto& period : periods) {
+        std::map<std::string, std::vector<std::string>> by_exchange;
+        for (const auto& symbol : symbols) {
+            by_exchange[exchange_from_symbol(symbol)].push_back(symbol);
+        }
+        const std::size_t chunk = static_cast<std::size_t>(std::max(1, options.batch_symbols));
+        for (auto& [exchange, group] : by_exchange) {
+            for (std::size_t begin = 0; begin < group.size(); begin += chunk) {
+                const auto end = std::min(group.size(), begin + chunk);
+                BatchJob   job;
+                job.exchange    = exchange;
+                job.duration_ns = period.duration_ns;
+                job.period      = period.id;
+                job.symbols.assign(group.begin() + static_cast<std::ptrdiff_t>(begin),
+                                   group.begin() + static_cast<std::ptrdiff_t>(end));
+                batches.push_back(std::move(job));
+            }
+        }
+    }
+
+    const int64_t  now           = wall_now_ns();
+    nlohmann::json results       = nlohmann::json::array();
+    int            failed        = 0;
+    int            changed_total = 0;
+    for (const auto& batch : batches) {
+        std::expected<TqHistoryClient::BatchPage, std::string> page =
+            std::unexpected("not fetched");
+        int attempts = 0;
+        while (attempts <= options.retries) {
+            page = co_await client.fetch_many(
+                batch.symbols, batch.duration_ns, now + batch.duration_ns, 2000);
+            if (page) {
+                break;
+            }
+            ++attempts;
+            if (attempts > options.retries) {
+                break;
+            }
+            asio::steady_timer timer(co_await asio::this_coro::executor);
+            timer.expires_after(std::chrono::milliseconds(
+                static_cast<int64_t>(options.retry_delay_ms) * (1LL << std::min(attempts - 1, 6))));
+            co_await timer.async_wait(asio::use_awaitable);
+        }
+        if (!page) {
+            ++failed;
+            for (const auto& symbol : batch.symbols) {
+                results.push_back(json{{"symbol", symbol},
+                                       {"period", batch.period},
+                                       {"ok", false},
+                                       {"error", page.error()}});
+            }
+            continue;
+        }
+
+        for (const auto& symbol : batch.symbols) {
+            auto found = page->pages.find(symbol);
+            if (found == page->pages.end()) {
+                ++failed;
+                results.push_back(json{{"symbol", symbol},
+                                       {"period", batch.period},
+                                       {"ok", false},
+                                       {"error", "missing symbol in batch response"}});
+                continue;
+            }
+            const auto& remote   = found->second;
+            auto        existing = db.series_state(symbol, batch.duration_ns);
+            if (!existing) {
+                ++failed;
+                results.push_back(json{{"symbol", symbol},
+                                       {"period", batch.period},
+                                       {"ok", false},
+                                       {"error", existing.error()}});
+                continue;
+            }
+            auto local_page =
+                db.page_before(symbol, batch.duration_ns, now + batch.duration_ns, 2000);
+            if (!local_page) {
+                ++failed;
+                results.push_back(json{{"symbol", symbol},
+                                       {"period", batch.period},
+                                       {"ok", false},
+                                       {"error", local_page.error()}});
+                continue;
+            }
+            std::map<int64_t, KlineBar> local;
+            for (const auto& bar : local_page->bars) {
+                local[bar.datetime] = bar;
+            }
+            std::vector<KlineBar> changed;
+            for (const auto& bar : remote.bars) {
+                auto it = local.find(bar.datetime);
+                if (it == local.end() || !same_bar(it->second, bar)) {
+                    changed.push_back(bar);
+                }
+            }
+
+            std::string error;
+            if (!changed.empty() &&
+                !db.upsert_bars(symbol, batch.duration_ns, changed, "tq", error)) {
+                ++failed;
+                results.push_back(json{
+                    {"symbol", symbol}, {"period", batch.period}, {"ok", false}, {"error", error}});
+                continue;
+            }
+
+            ArchiveSeriesState state;
+            state.symbol      = symbol;
+            state.duration_ns = batch.duration_ns;
+            state.earliest_ns = existing->earliest_ns;
+            state.latest_ns   = existing->latest_ns;
+            for (const auto& bar : remote.bars) {
+                if (state.earliest_ns == 0 || bar.datetime < state.earliest_ns) {
+                    state.earliest_ns = bar.datetime;
+                }
+                if (bar.datetime > state.latest_ns) {
+                    state.latest_ns = bar.datetime;
+                }
+            }
+            state.complete_before_ns = existing->complete_before_ns;
+            state.history_complete   = existing->history_complete;
+            state.last_probe_ns      = wall_now_ns();
+            state.status             = "ok";
+            state.last_error.clear();
+            state.last_run_ns = wall_now_ns();
+            if (!db.upsert_state(state, error)) {
+                ++failed;
+                results.push_back(json{
+                    {"symbol", symbol}, {"period", batch.period}, {"ok", false}, {"error", error}});
+                continue;
+            }
+            changed_total += static_cast<int>(changed.size());
+            results.push_back(json{{"symbol", symbol},
+                                   {"period", batch.period},
+                                   {"exchange", batch.exchange},
+                                   {"fetched", remote.bars.size()},
+                                   {"changed", changed.size()},
+                                   {"ok", true}});
+        }
+    }
+    co_return json{{"ok", failed == 0},
+                   {"batches", batches.size()},
+                   {"jobs", results.size()},
+                   {"failed", failed},
+                   {"changed", changed_total},
+                   {"results", std::move(results)}};
+}
+
 int command_update(const Options& options) {
     auto cfg = effective_config(options);
     if (validate_skip_periods(options) != 0) {
@@ -1515,6 +1681,152 @@ int command_serve(const Options& options) {
     }
 }
 
+int command_daemon(const Options& options) {
+    auto cfg = effective_config(options);
+    if (validate_skip_periods(options) != 0) {
+        return 1;
+    }
+
+    std::vector<std::string> symbols = options.collect_symbols;
+    if (options.all || symbols.empty()) {
+        auto universe = load_symbol_universe(cfg.symbols_file);
+        if (!universe) {
+            fmt::print(stderr, "{}\n", universe.error());
+            return 1;
+        }
+        for (const auto& contract : *universe) {
+            if (options.priority && contract.kind != "FUTURE_CONT" &&
+                contract.kind != "FUTURE_INDEX") {
+                continue;
+            }
+            symbols.push_back(contract.symbol);
+        }
+    }
+    if (symbols.empty()) {
+        fmt::print(stderr, "daemon requires --symbol or --all\n");
+        return 1;
+    }
+
+    std::vector<UpdatePeriodSpec> periods;
+    if (!options.period.empty()) {
+        const auto  duration = period_duration(options.period);
+        const auto* period   = find_period(options.period);
+        if (duration == 0 || period == nullptr || !period->native) {
+            fmt::print(stderr, "daemon requires a native --period, got {}\n", options.period);
+            return 1;
+        }
+        if (!period_is_skipped(options, period->id)) {
+            periods.push_back({std::string(period->id), duration});
+        }
+    } else {
+        for (const auto& period : kArchivePeriods) {
+            if (period.native && !period_is_skipped(options, period.id)) {
+                periods.push_back({std::string(period.id), period.duration_ns});
+            }
+        }
+    }
+
+    ArchiveDb db(cfg.db);
+    if (open_initialized(db) != 0) {
+        return 1;
+    }
+    ArchiveHttpServer server(db, cfg.bind, cfg.port, cfg.token, cfg.ticks_dir);
+    std::string       error;
+    if (!server.listen(error)) {
+        fmt::print(stderr, "archive daemon listen failed: {}\n", error);
+        return 1;
+    }
+    fmt::print("archive daemon listening on http://{}:{}\n", cfg.bind, server.port());
+
+    std::thread server_thread([&] { server.run(); });
+
+    asio::io_context  io;
+    TqHistoryClient   history_client(io.get_executor(), make_tq_options(cfg));
+    asio::signal_set  signals(io, SIGINT, SIGTERM);
+    auto              update_timer = std::make_shared<asio::steady_timer>(io);
+    std::atomic<bool> stopping{false};
+
+    auto stop_task = asio::co_spawn(
+        io,
+        [&]() -> asio::awaitable<void> {
+            co_await signals.async_wait(asio::use_awaitable);
+            stopping = true;
+            update_timer->cancel();
+            co_await history_client.close();
+        },
+        asio::use_future);
+
+    auto update_task = asio::co_spawn(
+        io,
+        [&]() -> asio::awaitable<void> {
+            bool first = true;
+            while (!stopping.load()) {
+                if (!periods.empty() && (!first || !options.skip_initial_update)) {
+                    auto report = co_await update_latest_batches(
+                        db, history_client, options, symbols, periods);
+                    SPDLOG_INFO("[archive] daemon update finished: {}", report.dump());
+                }
+                first = false;
+                if (options.update_interval_seconds <= 0) {
+                    break;
+                }
+                update_timer->expires_after(
+                    std::chrono::seconds(std::max(1, options.update_interval_seconds)));
+                boost::system::error_code timer_ec;
+                co_await update_timer->async_wait(
+                    asio::redirect_error(asio::use_awaitable, timer_ec));
+                if (timer_ec || stopping.load()) {
+                    break;
+                }
+            }
+        },
+        asio::use_future);
+
+    std::unique_ptr<TqMdGateway>      tick_md;
+    std::shared_ptr<asio::signal_set> tick_signals;
+    std::future<nlohmann::json>       tick_task;
+    if (options.serve_collect) {
+        tick_signals = std::make_shared<asio::signal_set>(io, SIGINT, SIGTERM);
+        tick_md      = std::make_unique<TqMdGateway>(
+            io.get_executor(), cfg.tq_host, cfg.tq_port, cfg.tq_path, cfg.tq_ca_file);
+        CollectSettings settings;
+        settings.batch_size        = options.batch_size;
+        settings.flush_interval_ms = options.flush_interval_ms;
+        settings.max_ticks         = options.max_ticks;
+        settings.subscribe_chunk   = options.subscribe_chunk;
+        tick_task                  = asio::co_spawn(
+            io,
+            [&]() -> asio::awaitable<nlohmann::json> {
+                co_return co_await collect_ticks_coro(
+                    *tick_md, db, cfg, symbols, settings, stopping, *tick_signals);
+            },
+            asio::use_future);
+    }
+
+    io.run();
+    stopping = true;
+    signals.cancel();
+    update_timer->cancel();
+    server.stop();
+    server_thread.join();
+
+    std::string failure;
+    try {
+        stop_task.wait();
+        update_task.wait();
+        if (tick_task.valid()) {
+            tick_task.wait();
+        }
+    } catch (const std::exception& e) {
+        failure = e.what();
+    }
+    if (!failure.empty()) {
+        fmt::print(stderr, "archive daemon failed: {}\n", failure);
+        return 1;
+    }
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1532,6 +1844,7 @@ int main(int argc, char** argv) {
     auto* query_cmd    = app.add_subcommand("query", "Query archived bars");
     auto* status_cmd   = app.add_subcommand("status", "Show archive status");
     auto* serve_cmd    = app.add_subcommand("serve", "Start archive HTTP query service");
+    auto* daemon_cmd   = app.add_subcommand("daemon", "Long-lived archive query + update service");
     auto* backfill_cmd = app.add_subcommand("backfill", "Fetch native K-lines from TQ");
     auto* derive_cmd   = app.add_subcommand("derive", "Build 10m/3M/12M from archived bars");
     auto* ticks_cmd =
@@ -1565,6 +1878,32 @@ int main(int argc, char** argv) {
         ->default_val(5000);
     serve_cmd->add_option("--max-ticks", options.max_ticks, "Stop after N ticks (0=unbounded)");
     serve_cmd->add_option("--subscribe-chunk", options.subscribe_chunk, "Subscribe chunk size")
+        ->default_val(200);
+    daemon_cmd->add_option("--bind", options.bind, "HTTP bind address");
+    daemon_cmd->add_option("--port", options.port, "HTTP port")->check(CLI::Range(1, 65535));
+    daemon_cmd->add_option("--token", options.token, "Bearer token");
+    daemon_cmd->add_flag("--collect-ticks", options.serve_collect, "Also collect realtime ticks");
+    daemon_cmd->add_option("--symbol", options.collect_symbols, "Symbol (repeatable)");
+    daemon_cmd->add_flag("--all", options.all, "Use all archive universe symbols");
+    daemon_cmd->add_flag("--priority", options.priority, "Only cont/index with --all");
+    daemon_cmd->add_option("--period", options.period, "Only one native period");
+    daemon_cmd->add_option("--skip-period", options.skip_periods, "Native period to skip");
+    daemon_cmd->add_option("--batch-symbols", options.batch_symbols, "Symbols per history batch")
+        ->default_val(20);
+    daemon_cmd
+        ->add_option("--update-interval-seconds",
+                     options.update_interval_seconds,
+                     "Latest K-line update interval; 0 = once/disabled")
+        ->default_val(1800);
+    daemon_cmd->add_flag("--skip-initial-update",
+                         options.skip_initial_update,
+                         "Wait one interval before first update");
+    daemon_cmd->add_option("--batch-size", options.batch_size, "Tick flush batch size")
+        ->default_val(2000);
+    daemon_cmd->add_option("--flush-interval-ms", options.flush_interval_ms, "Tick flush interval")
+        ->default_val(5000);
+    daemon_cmd->add_option("--max-ticks", options.max_ticks, "Stop after N ticks");
+    daemon_cmd->add_option("--subscribe-chunk", options.subscribe_chunk, "Tick subscribe chunk")
         ->default_val(200);
     backfill_cmd->add_option("--symbol", options.symbol, "Instrument id (single-series mode)");
     backfill_cmd->add_option("--period", options.period, "Native period, e.g. 1d");
@@ -1647,6 +1986,9 @@ int main(int argc, char** argv) {
         }
         if (app.got_subcommand("serve")) {
             return command_serve(options);
+        }
+        if (app.got_subcommand("daemon")) {
+            return command_daemon(options);
         }
         if (app.got_subcommand("backfill")) {
             return command_backfill(options);

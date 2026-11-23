@@ -1,5 +1,5 @@
 [Unit]
-Description=TQSDK archive query service + realtime tick collector
+Description=TQSDK archive daemon (HTTP query + ticks + latest K-line update)
 Documentation=file:/opt/tqsdk-cpp/share/doc/tqsdk/ARCHIVE.md
 After=network-online.target
 Wants=network-online.target

@@ -55,6 +55,9 @@ MdKind parse_md_kind(std::string_view s) {
     if (s == "archive") {
         return MdKind::Archive;
     }
+    if (s == "composite") {
+        return MdKind::Composite;
+    }
     fail_parse(config::ConfigErrorCode::invalid_value, fmt::format("unknown [md].kind = '{}'", s));
     return MdKind::None;
 }
@@ -266,6 +269,12 @@ MdConfig parse_md(const toml::table& root) {
             const auto& table    = *archive->as_table();
             cfg.archive.endpoint = get_str(table, "endpoint", cfg.archive.endpoint);
             cfg.archive.token    = get_str(table, "token", cfg.archive.token);
+        }
+        if (const auto* composite = t.get("composite"); composite != nullptr &&
+                                                          composite->is_table()) {
+            const auto& table  = *composite->as_table();
+            cfg.archive_first = get_bool(table, "archive_first", cfg.archive_first);
+            cfg.tq_fallback   = get_bool(table, "tq_fallback", cfg.tq_fallback);
         }
     }
     return cfg;

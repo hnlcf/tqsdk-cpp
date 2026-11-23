@@ -1,6 +1,7 @@
 #include "tqsdk/base/pch.h"
 
 #include "tqsdk/adapters/archive/archive_md_gateway.h"
+#include "tqsdk/adapters/composite/composite_md_gateway.h"
 #include "tqsdk/archive/archive_config.h"
 #include "tqsdk/archive/archive_db.h"
 #include "tqsdk/archive/archive_http_server.h"
@@ -345,4 +346,45 @@ TEST(ArchiveConfig, ProxyDisabledByDefaultAndPoolParses) {
     EXPECT_EQ(pool->tq_proxies[0].port, 11001);
     EXPECT_EQ(pool->tq_proxies[1].name, "p2");
     EXPECT_EQ(pool->tq_proxies[1].host, "127.0.0.1");
+}
+
+TEST(CompositeMdGateway, PrefersArchiveForHistory) {
+    using namespace tqsdk::archive;
+    TempDir     dir;
+    ArchiveDb   db(dir.path() / "archive.duckdb");
+    std::string error;
+    ASSERT_TRUE(db.open(error)) << error;
+    ASSERT_TRUE(db.initialize(error)) << error;
+    const int64_t duration = period_duration("1m");
+    ASSERT_TRUE(db.upsert_bars(
+        "SHFE.rb2701", duration, {bar(1, 10, 11), bar(2, 11, 12), bar(3, 12, 13)}, "test", error))
+        << error;
+
+    ArchiveHttpServer server(db, "127.0.0.1", 0);
+    ASSERT_TRUE(server.listen(error)) << error;
+    std::thread server_thread([&] { server.run(); });
+    const auto  endpoint = fmt::format("http://127.0.0.1:{}", server.port());
+
+    asio::io_context                    io;
+    tqsdk::adapters::CompositeMdGateway gateway(io.get_executor(),
+                                                "127.0.0.1",
+                                                "1", // deliberately unreachable live TQ
+                                                "/",
+                                                endpoint,
+                                                {},
+                                                true,
+                                                true);
+    const std::string                   symbol = "SHFE.rb2701";
+    auto                                future =
+        asio::co_spawn(io, gateway.fetch_kline_history(symbol, duration, 4, 2), asio::use_future);
+    io.run();
+    auto page = future.get();
+    ASSERT_TRUE(page.has_value()) << page.error();
+    ASSERT_EQ(page->bars.size(), 2u);
+    EXPECT_EQ(page->source, "archive");
+    EXPECT_EQ(page->bars.front().datetime, 2);
+    EXPECT_EQ(page->bars.back().datetime, 3);
+
+    server.stop();
+    server_thread.join();
 }

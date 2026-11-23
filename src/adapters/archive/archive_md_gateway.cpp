@@ -130,17 +130,18 @@ asio::awaitable<void> ArchiveMdGateway::subscribe(const std::vector<std::string>
 
 asio::awaitable<void>
 ArchiveMdGateway::subscribe_kline(const std::string& symbol, int64_t duration_ns, int view_width) {
-    const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                            std::chrono::system_clock::now().time_since_epoch())
-                            .count();
-    const auto target =
+    const std::string owned_symbol = symbol;
+    const auto        now_ns       = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                         std::chrono::system_clock::now().time_since_epoch())
+                                         .count();
+    const auto        target =
         base_target(fmt::format("/v1/klines?symbol={}&duration_ns={}&before_ns={}&limit={}",
-                                url_encode(symbol),
+                                url_encode(owned_symbol),
                                 duration_ns,
                                 now_ns + duration_ns,
                                 std::max(1, view_width)));
     SPDLOG_DEBUG("[ArchiveMd] subscribe_kline {} {} width={} target={}",
-                 symbol,
+                 owned_symbol,
                  duration_ns,
                  view_width,
                  target);
@@ -152,16 +153,16 @@ ArchiveMdGateway::subscribe_kline(const std::string& symbol, int64_t duration_ns
         co_return;
     }
     SPDLOG_DEBUG("[ArchiveMd] subscribe_kline {} got {} bars",
-                 symbol,
+                 owned_symbol,
                  page->contains("bars") && (*page)["bars"].is_array() ? (*page)["bars"].size() : 0);
     if (!page->contains("bars") || !(*page)["bars"].is_array()) {
         co_await channel_.async_send(MarketDataEvent{
             MarketDataEvent::Kind::Error, nlohmann::json{}, "archive page has no bars array"});
         co_return;
     }
-    nlohmann::json klines                       = nlohmann::json::object();
-    klines[symbol]                              = nlohmann::json::object();
-    klines[symbol][std::to_string(duration_ns)] = (*page)["bars"];
+    nlohmann::json klines                             = nlohmann::json::object();
+    klines[owned_symbol]                              = nlohmann::json::object();
+    klines[owned_symbol][std::to_string(duration_ns)] = (*page)["bars"];
     nlohmann::json diff{{"klines", std::move(klines)}};
     co_await channel_.async_send(MarketDataEvent{MarketDataEvent::Kind::Diff, std::move(diff), {}});
 }
@@ -170,12 +171,13 @@ asio::awaitable<KlineHistoryResult> ArchiveMdGateway::fetch_kline_history(const 
                                                                           int64_t duration_ns,
                                                                           int64_t before_ns,
                                                                           int     limit) {
-    if (symbol.empty() || duration_ns <= 0 || before_ns <= 0 || limit <= 0) {
+    const std::string owned_symbol = symbol;
+    if (owned_symbol.empty() || duration_ns <= 0 || before_ns <= 0 || limit <= 0) {
         co_return std::unexpected("invalid archive kline history request");
     }
     const auto target =
         base_target(fmt::format("/v1/klines?symbol={}&duration_ns={}&before_ns={}&limit={}",
-                                url_encode(symbol),
+                                url_encode(owned_symbol),
                                 duration_ns,
                                 before_ns,
                                 limit));
@@ -197,6 +199,28 @@ asio::awaitable<KlineHistoryResult> ArchiveMdGateway::fetch_kline_history(const 
         }
     }
     co_return result;
+}
+
+asio::awaitable<std::expected<ArchiveMdGateway::Coverage, std::string>>
+ArchiveMdGateway::coverage(const std::string& symbol, int64_t duration_ns) {
+    const std::string owned_symbol = symbol;
+    if (owned_symbol.empty() || duration_ns <= 0) {
+        co_return std::unexpected("invalid archive coverage request");
+    }
+    const auto target = base_target(fmt::format(
+        "/v1/coverage?symbol={}&duration_ns={}", url_encode(owned_symbol), duration_ns));
+    auto       body   = co_await get_json(target);
+    if (!body) {
+        co_return std::unexpected(body.error());
+    }
+    Coverage out;
+    out.found =
+        body->value("latest_ns", int64_t{0}) > 0 || body->value("earliest_ns", int64_t{0}) > 0;
+    out.history_complete = body->value("history_complete", false);
+    out.earliest_ns      = body->value("earliest_ns", int64_t{0});
+    out.latest_ns        = body->value("latest_ns", int64_t{0});
+    out.status           = body->value("status", std::string{});
+    co_return out;
 }
 
 nlohmann::json ArchiveMdGateway::metrics() const {

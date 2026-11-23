@@ -1,6 +1,7 @@
 #include "tqsdk/node/config/node_engine_factory.h"
 
 #include "tqsdk/adapters/archive/archive_md_gateway.h"
+#include "tqsdk/adapters/composite/composite_md_gateway.h"
 #include "tqsdk/adapters/sim/sim_td_gateway.h"
 #include "tqsdk/adapters/tq/tq_md_gateway.h"
 #include "tqsdk/base/util/spawn_logged.h"
@@ -124,6 +125,16 @@ make_engine_runtime_impl(asio::io_context&           ctx,
     case MdKind::Archive:
         md = std::make_unique<archive::ArchiveMdGateway>(
             ex, cfg.md.archive.endpoint, cfg.md.archive.token);
+        break;
+    case MdKind::Composite:
+        md = std::make_unique<adapters::CompositeMdGateway>(ex,
+                                                            cfg.md.tq.host,
+                                                            cfg.md.tq.port,
+                                                            cfg.md.tq.path,
+                                                            cfg.md.archive.endpoint,
+                                                            cfg.md.archive.token,
+                                                            cfg.md.archive_first,
+                                                            cfg.md.tq_fallback);
         break;
     }
 

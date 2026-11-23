@@ -74,6 +74,7 @@ set(TQSDK_IPC_SOURCES
 )
 set(TQSDK_ADAPTER_SOURCES
     src/adapters/archive/archive_md_gateway.cpp
+    src/adapters/composite/composite_md_gateway.cpp
     src/adapters/sim/sim_td_gateway.cpp
     src/adapters/tq/tq_md_protocol.cpp
     src/adapters/tq/tq_md_gateway.cpp
