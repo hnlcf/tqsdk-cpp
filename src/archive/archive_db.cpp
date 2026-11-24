@@ -629,47 +629,51 @@ bool ArchiveDb::write_ticks_parquet(const std::vector<Tick>&     ticks,
                   error)) {
             return false;
         }
-        DbStatement insert;
-        if (!prepare(con,
-                     "INSERT INTO _tick_import VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-                     "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                     insert,
-                     error)) {
-            return false;
-        }
-        for (const auto& t : ticks) {
-            if (!bind_text(insert, 1, t.datetime, error) ||
-                !bind_text(insert, 2, t.instrument_id, error) ||
-                !bind_double(insert, 3, t.last_price, error) ||
-                !bind_double(insert, 4, t.highest, error) ||
-                !bind_double(insert, 5, t.lowest, error) ||
-                !bind_double(insert, 6, t.open, error) || !bind_double(insert, 7, t.close, error) ||
-                !bind_double(insert, 8, t.pre_close, error) ||
-                !bind_double(insert, 9, t.pre_settlement, error) ||
-                !bind_double(insert, 10, t.average, error) ||
-                !bind_double(insert, 11, t.turnover, error) ||
-                !bind_double(insert, 12, t.open_interest, error) ||
-                !bind_uint64(insert, 13, t.volume, error) ||
-                !bind_double(insert, 14, t.bid_price[0], error) ||
-                !bind_double(insert, 15, t.bid_price[1], error) ||
-                !bind_double(insert, 16, t.bid_price[2], error) ||
-                !bind_double(insert, 17, t.bid_price[3], error) ||
-                !bind_double(insert, 18, t.bid_price[4], error) ||
-                !bind_double(insert, 19, t.ask_price[0], error) ||
-                !bind_double(insert, 20, t.ask_price[1], error) ||
-                !bind_double(insert, 21, t.ask_price[2], error) ||
-                !bind_double(insert, 22, t.ask_price[3], error) ||
-                !bind_double(insert, 23, t.ask_price[4], error) ||
-                !bind_uint64(insert, 24, t.bid_volume[0], error) ||
-                !bind_uint64(insert, 25, t.bid_volume[1], error) ||
-                !bind_uint64(insert, 26, t.bid_volume[2], error) ||
-                !bind_uint64(insert, 27, t.bid_volume[3], error) ||
-                !bind_uint64(insert, 28, t.bid_volume[4], error) ||
-                !bind_uint64(insert, 29, t.ask_volume[0], error) ||
-                !bind_uint64(insert, 30, t.ask_volume[1], error) ||
-                !bind_uint64(insert, 31, t.ask_volume[2], error) ||
-                !bind_uint64(insert, 32, t.ask_volume[3], error) ||
-                !bind_uint64(insert, 33, t.ask_volume[4], error) || !execute(insert, error)) {
+        // Appender 直接写入临时表。tick flush 每 5 秒重复一次，旧实现使用
+        // 33 参数 prepared INSERT，在 DuckDB 内部 VectorCache 分配处会崩溃
+        // （和 K 线长回填使用 Appender 的原因相同）。
+        {
+            duckdb::Appender appender;
+            if (!appender.open(con, "_tick_import", error)) {
+                return false;
+            }
+            for (const auto& t : ticks) {
+                if (!appender.append_text(t.datetime, error) ||
+                    !appender.append_text(t.instrument_id, error) ||
+                    !appender.append_f64(t.last_price, error) ||
+                    !appender.append_f64(t.highest, error) ||
+                    !appender.append_f64(t.lowest, error) || !appender.append_f64(t.open, error) ||
+                    !appender.append_f64(t.close, error) ||
+                    !appender.append_f64(t.pre_close, error) ||
+                    !appender.append_f64(t.pre_settlement, error) ||
+                    !appender.append_f64(t.average, error) ||
+                    !appender.append_f64(t.turnover, error) ||
+                    !appender.append_f64(t.open_interest, error) ||
+                    !appender.append_u64(t.volume, error) ||
+                    !appender.append_f64(t.bid_price[0], error) ||
+                    !appender.append_f64(t.bid_price[1], error) ||
+                    !appender.append_f64(t.bid_price[2], error) ||
+                    !appender.append_f64(t.bid_price[3], error) ||
+                    !appender.append_f64(t.bid_price[4], error) ||
+                    !appender.append_f64(t.ask_price[0], error) ||
+                    !appender.append_f64(t.ask_price[1], error) ||
+                    !appender.append_f64(t.ask_price[2], error) ||
+                    !appender.append_f64(t.ask_price[3], error) ||
+                    !appender.append_f64(t.ask_price[4], error) ||
+                    !appender.append_u64(t.bid_volume[0], error) ||
+                    !appender.append_u64(t.bid_volume[1], error) ||
+                    !appender.append_u64(t.bid_volume[2], error) ||
+                    !appender.append_u64(t.bid_volume[3], error) ||
+                    !appender.append_u64(t.bid_volume[4], error) ||
+                    !appender.append_u64(t.ask_volume[0], error) ||
+                    !appender.append_u64(t.ask_volume[1], error) ||
+                    !appender.append_u64(t.ask_volume[2], error) ||
+                    !appender.append_u64(t.ask_volume[3], error) ||
+                    !appender.append_u64(t.ask_volume[4], error) || !appender.end_row(error)) {
+                    return false;
+                }
+            }
+            if (!appender.close(error)) {
                 return false;
             }
         }

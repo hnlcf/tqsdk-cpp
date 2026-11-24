@@ -76,6 +76,13 @@ bid_volume1..5, ask_volume1..5
 后续查询通过 DuckDB 的 `read_parquet('archive/ticks/**/*.parquet')` 视图完成。
 按月压缩和合并由后续 `compact` 命令处理。
 
+tick flush 先写 `_tick_import` 临时表，再 `COPY ... TO ... (FORMAT PARQUET)`。
+临时表导入必须使用 `duckdb_appender`，不要改回 33 参数 prepared INSERT：
+每 5 秒重复 flush 会触发 DuckDB `duckdb_execute_prepared`/`VectorCache`
+分配崩溃（core 栈在 `std::vector<duckdb::Vector>::_M_realloc_append`）；
+`ArchiveDb.WritesManyTickParquetShardsWithoutExecCrash` 用 12×2000 ticks
+回归这条路径。
+
 ## 3. 进程与所有权
 
 DuckDB 一个文件同一时间只允许一个进程读写；多进程只读模式也不能与写进程
@@ -496,8 +503,8 @@ UDS 协议是一行 JSON 请求/响应，支持 `idempotency_key`。
 
 - 持久化 TQ 历史连接（每 200 次请求主动重连），可续跑 backfill；
 - DuckDB C API 的 RAII 包装（Result/Statement/Connection/Appender），append-only 版本化 upsert；
-- K 线批量写入使用 `duckdb_appender` 直写目标表，绕开长时间回填中触发过的
-  `duckdb_execute_prepared`/`VectorCache` 崩溃路径；
+- K 线批量写入和 tick Parquet 临时表导入都使用 `duckdb_appender`，绕开长时间
+  回填/周期 tick flush 中触发过的 `duckdb_execute_prepared`/`VectorCache` 崩溃路径；
 - `history_complete`/`last_probe_ns` coverage 字段与本地预判；
 - `archive_wait_tq_then_backfill.sh` 等待 TQ 历史 MD 连续两次探测成功后
   自动启动优先 backfill；

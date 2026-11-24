@@ -221,6 +221,49 @@ TEST(ArchiveDb, WritesTickParquetShard) {
     EXPECT_EQ(ticks->front().last_price, tick.last_price);
 }
 
+TEST(ArchiveDb, WritesManyTickParquetShardsWithoutExecCrash) {
+    TempDir                   temp;
+    tqsdk::archive::ArchiveDb db(temp.path() / "archive.duckdb");
+    std::string               error;
+    ASSERT_TRUE(db.open(error)) << error;
+    ASSERT_TRUE(db.initialize(error)) << error;
+
+    constexpr int shards    = 12;
+    constexpr int per_shard = 2000;
+    for (int shard = 0; shard < shards; ++shard) {
+        std::vector<tqsdk::Tick> ticks;
+        ticks.reserve(per_shard);
+        for (int i = 0; i < per_shard; ++i) {
+            tqsdk::Tick tick;
+            tick.instrument_id = "SHFE.rb2701";
+            tick.datetime      = fmt::format(
+                "2026-11-21 10:{:02d}:{:02d}.{:06d}", shard, i / 60 % 60, i % 1'000'000);
+            tick.last_price    = 3000.0 + i;
+            tick.highest       = 3010.0 + i;
+            tick.lowest        = 2990.0 + i;
+            tick.open          = 2995.0 + i;
+            tick.close         = 3001.0 + i;
+            tick.volume        = static_cast<uint64_t>(i);
+            tick.open_interest = 1000.0 + i;
+            tick.bid_price[0]  = tick.last_price - 1;
+            tick.ask_price[0]  = tick.last_price + 1;
+            tick.bid_volume[0] = 10;
+            tick.ask_volume[0] = 11;
+            ticks.push_back(std::move(tick));
+        }
+        const auto file = temp.path() / "ticks" / "SHFE" / "2026" / "11" /
+                          fmt::format("part-{:02d}.parquet", shard);
+        ASSERT_TRUE(db.write_ticks_parquet(ticks, file, error)) << error;
+        ASSERT_TRUE(std::filesystem::exists(file));
+    }
+
+    auto ticks = db.read_ticks(temp.path() / "ticks", "SHFE.rb2701", shards * per_shard);
+    ASSERT_TRUE(ticks.has_value()) << ticks.error();
+    ASSERT_EQ(ticks->size(), static_cast<std::size_t>(shards * per_shard));
+    EXPECT_EQ(ticks->front().datetime, "2026-11-21 10:11:33.001999");
+    EXPECT_EQ(ticks->back().datetime, "2026-11-21 10:00:00.000000");
+}
+
 TEST(ArchiveGateway, FetchesPageThroughHttpService) {
     TempDir                   temp;
     tqsdk::archive::ArchiveDb db(temp.path() / "archive.duckdb");
