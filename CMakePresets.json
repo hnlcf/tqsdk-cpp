@@ -14,6 +14,7 @@
                 "CMAKE_SHARED_LINKER_FLAGS": "-fuse-ld=mold",
                 "TQSDK_ENABLE_CTP": "ON",
                 "TQSDK_BUILD_EXAMPLES": "ON",
+                "TQSDK_BUILD_BENCH_TOOLS": "ON",
                 "TQSDK_BUILD_TESTS": "ON"
             }
         },

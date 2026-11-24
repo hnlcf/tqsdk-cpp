@@ -9,6 +9,8 @@
 
 namespace tqsdk::archive::detail {
 
+using namespace boost;
+
 /// 本地 tick UDS JSON 服务。协议为一行一个 JSON：
 /// {"idempotency_key":"...","ticks":[...]}\n
 /// 响应一行 {"accepted":..,"duplicate":..,...}\n

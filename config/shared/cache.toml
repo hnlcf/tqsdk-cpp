@@ -4,7 +4,7 @@ file = "market_cache.sqlite3"
 
 [cache.instruments]
 enabled = true
-file = "symbol.json"
+file = "run/symbol.json"
 url = "https://openmd.shinnytech.com/t/md/symbols/symbol.json"
 refresh_interval_sec = 21600
 initial_delay_sec = 60
@@ -25,6 +25,6 @@ max_pending_ticks = 50000
 [cache.continuous]
 enabled = true
 url = "https://files.shinnytech.com/continuous_table.json"
-file = "continuous_table.json"
+file = "run/continuous_table.json"
 refresh_interval_sec = 86400
 initial_delay_sec = 1

@@ -1,7 +1,7 @@
-# tqsdk-archive: 全量历史归档配置
+# tqsdk-archived: 全量历史归档 daemon 配置
 #
 # K 线写入 DuckDB；tick 分片写 Parquet。
-# archive 进程独占 DuckDB；gw 只通过 archive HTTP 服务查询，不直接打开 DB。
+# archive 进程独占 DuckDB；node 通过 archive HTTP 查询历史；gw 不接 archive，不直接打开 DB。
 
 [archive]
 db = "archive/archive.duckdb"
@@ -9,8 +9,29 @@ symbols_file = "symbol.json"
 ticks_dir = "archive/ticks"
 page_limit = 1000
 request_interval_ms = 500
+memory_limit = "4GB"
+temp_directory = "run/archived-tmp"
+max_temp_directory_size = "20GB"
 # 夜盘结束后的归档窗口；只做调度提示，实际由 systemd timer/手动命令触发
 kline_run_at = "03:30"
+
+[archive.universe]
+all = true
+priority = false
+# symbols = ["SHFE.rb2701"]
+skip_periods = []
+
+[archive.daemon]
+update_interval_seconds = 10800
+initial_update = false
+default_workers = 1
+max_queued_jobs = 64
+
+[archive.tick]
+enabled = true
+batch_size = 2000
+flush_interval_ms = 5000
+subscribe_chunk = 200
 
 [archive.tq]
 host = "free-openmd.shinnytech.com"
@@ -19,6 +40,15 @@ path = "/t/md/front/mobile"
 fallback_hosts = ["openmd.shinnytech.com"]
 read_timeout_seconds = 30
 reconnect_after = 200
+
+[archive.control]
+pid_file = "run/archived.pid"
+socket = "run/archived.sock"
+
+[archive.http]
+bind = "127.0.0.1"
+port = 18093
+# token = "change-me"
 
 # 可选：通过本地 HTTP CONNECT 代理访问 TQ。默认关闭。
 # 开启后 archive 只通过 proxy/pool 建立隧道，不再直接连接 TQ。
@@ -51,8 +81,143 @@ name = "p4"
 type = "http"
 host = "127.0.0.1"
 port = 11004
-
-[archive.http]
-bind = "127.0.0.1"
-port = 18093
-# token = "change-me"
+[[archive.proxy.pool]]
+name = "p5"
+type = "http"
+host = "127.0.0.1"
+port = 11005
+[[archive.proxy.pool]]
+name = "p6"
+type = "http"
+host = "127.0.0.1"
+port = 11006
+[[archive.proxy.pool]]
+name = "p7"
+type = "http"
+host = "127.0.0.1"
+port = 11007
+[[archive.proxy.pool]]
+name = "p8"
+type = "http"
+host = "127.0.0.1"
+port = 11008
+[[archive.proxy.pool]]
+name = "p9"
+type = "http"
+host = "127.0.0.1"
+port = 11009
+[[archive.proxy.pool]]
+name = "p10"
+type = "http"
+host = "127.0.0.1"
+port = 11010
+[[archive.proxy.pool]]
+name = "p11"
+type = "http"
+host = "127.0.0.1"
+port = 11011
+[[archive.proxy.pool]]
+name = "p12"
+type = "http"
+host = "127.0.0.1"
+port = 11012
+[[archive.proxy.pool]]
+name = "p13"
+type = "http"
+host = "127.0.0.1"
+port = 11013
+[[archive.proxy.pool]]
+name = "p14"
+type = "http"
+host = "127.0.0.1"
+port = 11014
+[[archive.proxy.pool]]
+name = "p15"
+type = "http"
+host = "127.0.0.1"
+port = 11015
+[[archive.proxy.pool]]
+name = "p16"
+type = "http"
+host = "127.0.0.1"
+port = 11016
+[[archive.proxy.pool]]
+name = "p17"
+type = "http"
+host = "127.0.0.1"
+port = 11017
+[[archive.proxy.pool]]
+name = "p18"
+type = "http"
+host = "127.0.0.1"
+port = 11018
+[[archive.proxy.pool]]
+name = "p19"
+type = "http"
+host = "127.0.0.1"
+port = 11019
+[[archive.proxy.pool]]
+name = "p20"
+type = "http"
+host = "127.0.0.1"
+port = 11020
+[[archive.proxy.pool]]
+name = "p21"
+type = "http"
+host = "127.0.0.1"
+port = 11021
+[[archive.proxy.pool]]
+name = "p22"
+type = "http"
+host = "127.0.0.1"
+port = 11022
+[[archive.proxy.pool]]
+name = "p23"
+type = "http"
+host = "127.0.0.1"
+port = 11023
+[[archive.proxy.pool]]
+name = "p24"
+type = "http"
+host = "127.0.0.1"
+port = 11024
+[[archive.proxy.pool]]
+name = "p25"
+type = "http"
+host = "127.0.0.1"
+port = 11025
+[[archive.proxy.pool]]
+name = "p26"
+type = "http"
+host = "127.0.0.1"
+port = 11026
+[[archive.proxy.pool]]
+name = "p27"
+type = "http"
+host = "127.0.0.1"
+port = 11027
+[[archive.proxy.pool]]
+name = "p28"
+type = "http"
+host = "127.0.0.1"
+port = 11028
+[[archive.proxy.pool]]
+name = "p29"
+type = "http"
+host = "127.0.0.1"
+port = 11029
+[[archive.proxy.pool]]
+name = "p30"
+type = "http"
+host = "127.0.0.1"
+port = 11030
+[[archive.proxy.pool]]
+name = "p31"
+type = "http"
+host = "127.0.0.1"
+port = 11031
+[[archive.proxy.pool]]
+name = "p32"
+type = "http"
+host = "127.0.0.1"
+port = 11032

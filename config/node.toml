@@ -7,15 +7,12 @@
 primary_account = "default"
 
 [include]
-files = [
-    "shared/cache.toml",
-]
+files = ["shared/cache.toml"]
 
 # 历史 K 线：node 自己走 archive-first，未覆盖时回退 gw/TQ。
-# 不配置 archive_endpoint 时保持原来的 gw 历史行为。
 [history]
-# archive_endpoint = "http://127.0.0.1:18093"
-# archive_token = ""
+archive_endpoint = "http://127.0.0.1:18093"
+archive_token = ""
 archive_first = true
 tq_fallback = true
 
