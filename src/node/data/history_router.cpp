@@ -1,16 +1,8 @@
 #include "tqsdk/node/data/history_router.h"
 
+#include "tqsdk/base/util/clock.h"
+
 namespace tqsdk {
-
-namespace {
-
-int64_t history_now_ns() {
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(
-               std::chrono::system_clock::now().time_since_epoch())
-        .count();
-}
-
-} // namespace
 
 HistoryRouter::HistoryRouter(std::unique_ptr<HistoryProvider> archive,
                              HistoryProvider*                 fallback,
@@ -32,7 +24,7 @@ bool HistoryRouter::circuit_open() const {
     if (open_until == 0) {
         return false;
     }
-    if (history_now_ns() >= open_until) {
+    if (wall_time_ns() >= open_until) {
         circuit_open_until_ns_ = 0;
         consecutive_failures_  = 0;
         return false;
@@ -44,7 +36,7 @@ void HistoryRouter::record_archive_failure() {
     ++archive_failures_;
     const int failures = ++consecutive_failures_;
     if (failures >= failure_threshold_) {
-        circuit_open_until_ns_ = history_now_ns() + int64_t(cooldown_seconds_) * 1000000000LL;
+        circuit_open_until_ns_ = wall_time_ns() + int64_t(cooldown_seconds_) * 1000000000LL;
         consecutive_failures_  = 0;
         ++circuit_opens_;
     }
@@ -64,7 +56,7 @@ std::optional<KlineHistoryResult> HistoryRouter::cache_get(const CacheKey& key) 
     if (it == cache_.end()) {
         return std::nullopt;
     }
-    if (history_now_ns() >= it->second.expires_ns) {
+    if (wall_time_ns() >= it->second.expires_ns) {
         cache_.erase(it);
         return std::nullopt;
     }
@@ -77,7 +69,7 @@ void HistoryRouter::cache_put(const CacheKey& key, const KlineHistoryResult& pag
         return;
     }
     std::lock_guard lock(cache_mutex_);
-    cache_[key] = CacheEntry{page, history_now_ns() + int64_t(cache_ttl_seconds_) * 1000000000LL};
+    cache_[key] = CacheEntry{page, wall_time_ns() + int64_t(cache_ttl_seconds_) * 1000000000LL};
     while (cache_.size() > 512) {
         cache_.erase(cache_.begin());
     }

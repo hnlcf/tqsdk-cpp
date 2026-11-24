@@ -11,7 +11,7 @@
 #include "tqsdk/node/data/diff_merge_engine.h"
 #include "tqsdk/node/data/history_router.h"
 #include "tqsdk/node/data/kline_store.h"
-#include "tqsdk/node/data/tick_fanout.h"
+#include "tqsdk/node/data/market_data_session.h"
 #include "tqsdk/node/trading/risk_manager.h"
 #include "tqsdk/node/trading/trading_operations.h"
 
@@ -161,44 +161,24 @@ public:
     std::string        next_order_id();
 
 private:
-    asio::awaitable<void> md_loop();
     asio::awaitable<void> td_loop();
+    void                  run_update_hooks();
 
-    void hydrate_kline_cache(std::string_view symbol,
-                             int64_t          duration_ns,
-                             int              view_width,
-                             KlineStream&     stream);
-    int  remote_kline_width(std::string_view symbol, int64_t duration_ns, int requested) const;
-    void persist_changed_klines();
-    void run_update_hooks();
-    void append_ticks_from_quotes();
+    asio::any_io_executor           ex_;
+    std::unique_ptr<TradingGateway> td_;
 
-    asio::any_io_executor              ex_;
-    std::unique_ptr<MarketDataGateway> md_;
-    std::unique_ptr<HistoryRouter>     history_router_;
-    std::unique_ptr<TradingGateway>    td_;
-
-    DataManager     data_;
-    DiffMergeEngine merger_;
-    UpdateSignal    update_signal_;
+    DataManager                        data_;
+    DiffMergeEngine                    merger_;
+    UpdateSignal                       update_signal_;
+    std::unique_ptr<MarketDataSession> md_session_;
 
     std::atomic<bool> started_{false};
     std::atomic<bool> closed_{false};
     bool              cleared_once_ = false; // 首轮 wait 前无需清位
-    std::atomic<bool> md_ready_{false};
     std::atomic<bool> td_ready_{false};
-    std::atomic<bool> md_connected_{false};
     std::atomic<bool> td_connected_{false};
 
-    std::shared_ptr<KlineStore>           kline_store_;
-    std::unordered_map<std::string, int>  cache_loaded_width_;
-    std::unordered_map<std::string, bool> cache_fresh_;
-    /// 上游已明确 more_data=false 的 (symbol|duration) 序列；避免反复建立
-    /// 历史连接去探测“是否还有更早数据”。
-    std::set<std::string> history_exhausted_;
-
     std::vector<std::function<void()>> close_hooks_;
-    TickFanout                         tick_fanout_;
     std::function<nlohmann::json()>    gateway_metrics_provider_;
 
     std::uint64_t                                               next_update_hook_id_ = 0;

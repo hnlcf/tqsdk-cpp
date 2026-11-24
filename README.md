@@ -58,7 +58,7 @@ Tq 行情 / CTP TD / Sim TD
             ▼
     tqsdk-node（数据与 API 进程）
      ├─ RemoteMd / RemoteTd / RemoteAuthService
-     ├─ TqApi + DataManager + DiffMerge
+     ├─ TqApi facade / MarketDataSession + DataManager + DiffMerge / TqTradingService
      ├─ InstrumentCatalog / KlineStore / option
      └─ HTTP REST + WebSocket /stream
             │  REST + WS
@@ -170,11 +170,11 @@ C++ 运行时和 Board 分开安装：
 
 ## 状态与测试
 
-- C++：436 项无失败（434 通过，2 项 TqMdNetwork 网络测试按环境跳过）；
+- C++：437 项无失败（435 通过，2 项 TqMdNetwork 网络测试按环境跳过）；
 - Board：Vitest 56/56，Playwright 15/15（含 1440×900、HiDPI、窄窗口、布局菜单、
   右栏/交易面板高度拖动、T 型报价逐行对齐、算法弹窗、期权联动、左拖历史分页）；
   typecheck/build 通过；
-- sanitizers：ASan/UBSan C++ 436/436 + PythonTests 1/1；TSan C++ 436/436 +
+- sanitizers：ASan/UBSan C++ 437/437 + PythonTests 1/1；TSan C++ 437/437 +
   PythonTests 1/1；`GatewayProcessShutdown` 仍属环境敏感情形，偶发端口 30 秒
   超时时单独重跑可通过；
 - Rust：扩展 host 单测 + clippy；Tauri 单测 + clippy；

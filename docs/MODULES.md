@@ -278,7 +278,17 @@ board/apps/web/src/**/*.test.ts  指标/session 单测
   `MultiAccountManager` 以 context 为生命周期单元；
 - `TqTradingService` 从 `TqApi` 门面中抽出订单、预检、全撤/平仓/移仓/反手；
   `TqApi` 保留公开转发，避免路由层直接依赖交易实现；
-- `TqApi` 的行情消费/生命周期仍在 `TqApi`，后续可继续拆出 data/session 服务。
+- `TqApi` 的行情消费/生命周期已拆到 `MarketDataSession`，门面只保留转发、交易和 wait_update 协调。
+
+### MarketDataSession
+
+`include/tqsdk/node/data/market_data_session.h`、`src/node/data/market_data_session.cpp`
+
+- 拥有 `MarketDataGateway`、行情消费协程、Quote/Kline/Tick 的订阅状态；
+- 负责 diff 合并、tick 固化、tick fanout、K 线 SQLite 缓存注入和远端补页；
+- `HistoryRouter` 由 session 持有，`TqApi::kline_history` 真正走
+  archive-first/fallback/熔断，而不是绕过 router 直接访问 md；
+- `TqApi` 只保留公开门面、交易编排、`wait_update` 协调和 readiness/metrics 汇总。
 
 ### HistoryRouter
 
@@ -300,7 +310,8 @@ board/apps/web/src/**/*.test.ts  指标/session 单测
 
 ### 公共基础设施（本轮新增）
 
-- `include/tqsdk/base/db/sqlite.h`：node KlineStore/TickStore 与 archive JobStore 共用的 SQLite RAII 入口；
+- `include/tqsdk/base/db/sqlite.h`：node KlineStore/TickStore 与 archive JobStore 共用的 SQLite RAII 入口，并提供 `open_with_schema()`；
+- `include/tqsdk/base/util/clock.h`：node 内 KlineStore/TickStore/HistoryRouter 共用的纳秒时钟；
 - `include/tqsdk/archive/archive_http_client.h`：CLI/TickSink 共用 HTTP JSON 客户端；
 - `include/tqsdk/adapters/tq/tq_endpoint.h`：archive 长历史与 gw 实时连接共享 TQ endpoint 配置；
 - `include/tqsdk/node/data/tick_fanout.h`：TqApi 多 tick sink fanout 服务。
@@ -320,10 +331,11 @@ board/apps/web/src/**/*.test.ts  指标/session 单测
 
 ### TqApi 拆分进度
 
-- 行情/合并/生命周期仍在 TqApi；
-- history 已拆为 HistoryRouter；交易已拆为 TqTradingService；
-- tick sink 已拆为 TickFanout，TqApi 仅调用 emit；
-- 后续可继续拆 MarketDataSession，但不再把 tick fanout 塞回 TqApi。
+- 行情消费、订阅、tick 固化、K 线缓存已拆到 `MarketDataSession`；
+- history 已拆为 `HistoryRouter`，并已接入 `TqApi::kline_history`；
+- 交易已拆为 `TqTradingService`；
+- tick sink 由 `TickFanout` 管理，`TqApi` 仅转发；
+- 后续不再把 market-data 状态塞回 `TqApi`，新增行情能力应先扩展 `MarketDataSession`。
 
 ### Archive HTTP client 复用边界
 

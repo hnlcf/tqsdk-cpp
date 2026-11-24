@@ -118,3 +118,12 @@ WebSocket 首帧 snapshot：15.09ms；静默行情下 2s 收 10 条消息（约 
 周期；当前不做 ABI v2 增量计算。已增加前端 generation guard，避免较慢的旧
 worker 结果覆盖新 bars/params。只有大周期、全插件开启且 profile 证明超过帧预算
 时，才引入增量 ABI。
+
+## 8. MarketDataSession 重构基线（2026-11-24）
+
+- `TqApi` 的行情消费、订阅、K 线缓存、tick fanout 已迁到 `MarketDataSession`；
+- 本轮不改变 HTTP/WS 序列化、io_context 线程模型、batching 或 SQLite 查询语句，
+  因此上表的 HTTP/WS 基线仍作为对照；
+- 生产 archive 正在运行期间不做带压测的节点重启；下一次稳定 node/gw 部署后重跑
+  `scripts/bench_http_ws.py`，以 p95 相对上表回退超过 20% 作为调查阈值；
+- 虚拟列表/共享内存仍按 profile 决定，不因本次结构调整而提前改协议。

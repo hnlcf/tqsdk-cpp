@@ -45,7 +45,7 @@ artifacts/ubsan/ubsan.log
 
 ## 3. 当前本地结果
 
-- CTest：436 项无失败（434 通过，2 项 TqMdNetwork 网络测试按环境跳过）；
+- CTest：437 项无失败（435 通过，2 项 TqMdNetwork 网络测试按环境跳过）；
 - 新增进程级 `GatewayProcessShutdown`、TLS/mTLS 矩阵、auth service RPC、MessagePack Gateway、TQ MD reconnect、配置集成/负向测试；K 线历史分页覆盖
   `md_history` service、TQ 独立历史窗口、HTTP `before/limit` 与 SQLite `load_before`；
   K 线 diff 合并新增乱序/分片帧回归（`KQ.m@DCE.m` 1d 空洞）；
@@ -54,13 +54,13 @@ artifacts/ubsan/ubsan.log
   `TQSDK_VCPKG_INSTALLED_DIR`，自动构建 gateway/node/backtest，并在 PythonTests
   前自动 preload sanitizer runtime；PythonTests 在 ASan 下关闭 LeakSanitizer
   （CPython 自身进程级对象会误报），C++ 测试仍保留 leak 检查；
-- ASan / UBSan 本轮：C++ 436/436 + PythonTests 1/1；
-- TSan 本轮最终全量：C++ 436/436 + PythonTests 1/1；`GatewayProcessShutdown`
-  属环境敏感的进程级用例，本轮中途出现过 gateway/node HTTP 端口 30 秒超时，
-  单独重跑和最终全量均通过；UDS tick server 的 acceptor 跨线程 close 竞争已修复；
-  新增的 `ArchiveTickSink`（HTTP/UDS）、`ArchiveTickWriter` compact、
+- ASan / UBSan 本轮：C++ 437/437 + PythonTests 1/1；
+- TSan 本轮最终全量：C++ 437/437 + PythonTests 1/1；`GatewayProcessShutdown` /
+  `CrossHostTls` 属环境敏感的进程级用例，全量首跑出现过 gateway/node HTTP 端口
+  30 秒超时，单独重跑和最终全量均通过；UDS tick server 的 acceptor 跨线程 close
+  竞争已修复；新增的 `ArchiveTickSink`（HTTP/UDS）、`ArchiveTickWriter` compact、
   `JobStore` SQLite 恢复/迁移/关机保留 queued job、archive 独立 signal 线程停止路径、
-  `HistoryRouter` 熔断用例均通过 TSan；
+  `HistoryRouter` 熔断、`MarketDataSession` 行情消费路径均通过 TSan；
 - Coverage：`./scripts/coverage.sh` 当前 line coverage 77.76%（默认门禁 70%）；
 - Format：本地按 clang-format 23 执行 `python3 scripts/format.py -c`；CI 的
   clang-format 21 与 23 存在格式差异，因此 CI 仅做 advisory 检查，不阻塞构建；

@@ -14,13 +14,21 @@ TqApi::TqApi(asio::any_io_executor              ex,
              std::shared_ptr<KlineStore>        kline_store,
              std::unique_ptr<HistoryRouter>     history_router)
     : ex_(std::move(ex)),
-      md_(std::move(md)),
-      history_router_(std::move(history_router)),
       td_(std::move(td)),
-      kline_store_(std::move(kline_store)),
       merger_(data_),
       update_signal_(ex_),
-      trading_(std::make_unique<TqTradingService>(td_.get(), data_, risk_)) {}
+      trading_(std::make_unique<TqTradingService>(td_.get(), data_, risk_)) {
+    md_session_ = std::make_unique<MarketDataSession>(ex_,
+                                                      std::move(md),
+                                                      std::move(history_router),
+                                                      std::move(kline_store),
+                                                      data_,
+                                                      merger_,
+                                                      [this] {
+                                                          run_update_hooks();
+                                                          update_signal_.notify();
+                                                      });
+}
 
 TqApi::~TqApi() {
     try {
@@ -38,17 +46,9 @@ void TqApi::start() {
     }
     started_ = true;
 
-    // 后台消费协程：各自独立 try/catch+日志，异常不会静默吞掉。
-    co_spawn_logged(ex_, md_loop(), "TqApi.md_loop");
+    // 行情消费/订阅/历史缓存由独立 session 负责；TqApi 保留门面与交易编排。
+    md_session_->start();
     co_spawn_logged(ex_, td_loop(), "TqApi.td_loop");
-
-    // 启动网关（网关自身的异步启动也 spawn 出去，不阻塞构造方）。
-    if (md_) {
-        co_spawn_logged(
-            ex_,
-            [](MarketDataGateway& md) -> asio::awaitable<void> { co_await md.start(); }(*md_),
-            "TqApi.md_start");
-    }
     if (td_) {
         co_spawn_logged(
             ex_,
@@ -62,13 +62,9 @@ void TqApi::close() {
         return;
     }
     closed_ = true;
-    SPDLOG_TRACE("[TqApi] close begin (md={} td={})", (void*)md_.get(), (void*)td_.get());
+    SPDLOG_TRACE("[TqApi] close begin (md={} td={})", md_session_->has_gateway(), td_ != nullptr);
 
-    // 关闭通道即可让 md_loop / td_loop 以 nullopt 退出。
-    if (md_) {
-        md_->output().close();
-        SPDLOG_TRACE("[TqApi] closed md output");
-    }
+    md_session_->close();
     if (td_) {
         td_->event_output().close();
         SPDLOG_TRACE("[TqApi] closed td output");
@@ -83,9 +79,7 @@ void TqApi::close() {
     }
     close_hooks_.clear();
     update_hooks_.clear();
-    if (kline_store_) {
-        kline_store_->flush();
-    }
+    md_session_->flush_kline_store();
 
     // 唤醒所有挂起的 wait_update：closed_ 置位后它们会返回 false。
     update_signal_.notify();
@@ -144,7 +138,7 @@ void TqApi::run_update_hooks() {
 }
 
 bool TqApi::md_ready() const {
-    return md_ ? md_ready_.load(std::memory_order_relaxed) : true;
+    return md_session_->md_ready();
 }
 
 bool TqApi::td_ready() const {
@@ -168,9 +162,9 @@ nlohmann::json TqApi::readiness_json() const {
         {"started", started_.load(std::memory_order_relaxed)},
         {"closed", closed_.load(std::memory_order_relaxed)},
         {"md",
-         {{"present", md_ != nullptr},
+         {{"present", md_session_->has_gateway()},
           {"ready", md_ready()},
-          {"connected", md_connected_.load(std::memory_order_relaxed)}}},
+          {"connected", md_session_->md_connected()}}},
         {"td",
          {{"present", td_ != nullptr},
           {"ready", td_ready()},
@@ -184,17 +178,17 @@ nlohmann::json TqApi::readiness_json() const {
 
 nlohmann::json TqApi::metrics_json() const {
     auto j = readiness_json();
-    if (md_) {
-        j["md"]["metrics"] = md_->metrics();
+    if (md_session_->has_gateway()) {
+        j["md"]["metrics"] = md_session_->md_metrics();
     }
-    if (history_router_) {
-        j["history_router"] = history_router_->metrics();
+    if (md_session_->has_history_router()) {
+        j["history_router"] = md_session_->history_router_metrics();
     }
     if (td_) {
         j["td"]["metrics"] = td_->metrics();
     }
-    j["tick_fanout"] = tick_fanout_.metrics();
-    j["kline_store"] = kline_cache_status();
+    j["tick_fanout"] = md_session_->tick_fanout_metrics();
+    j["kline_store"] = md_session_->kline_cache_status();
     j["process"]     = metrics::snapshot();
     if (gateway_metrics_provider_) {
         auto gateway = gateway_metrics_provider_();
@@ -210,129 +204,7 @@ void TqApi::set_gateway_metrics_provider(std::function<nlohmann::json()> provide
 }
 
 nlohmann::json TqApi::kline_cache_status() const {
-    if (!kline_store_) {
-        return nlohmann::json{{"enabled", false}};
-    }
-    return kline_store_->status_json();
-}
-
-void TqApi::hydrate_kline_cache(std::string_view symbol,
-                                int64_t          duration_ns,
-                                int              view_width,
-                                KlineStream&     stream) {
-    if (!kline_store_ || !kline_store_->ready() || view_width <= 0) {
-        return;
-    }
-
-    const std::string key       = KlineRegistry::make_key(symbol, duration_ns);
-    auto              loaded_it = cache_loaded_width_.find(key);
-    if (loaded_it != cache_loaded_width_.end() && stream.cached_history &&
-        loaded_it->second >= view_width) {
-        return;
-    }
-
-    auto loaded = kline_store_->load_recent(std::string(symbol), duration_ns, view_width);
-    cache_loaded_width_[key] = view_width;
-    // 只有“足够新且缓存深度覆盖本次 view_width”才只取远端 tail；
-    // 新合约/缓存不足时必须请求完整窗口。
-    cache_fresh_[key] =
-        kline_store_->is_fresh(loaded.meta) && static_cast<int>(loaded.bars.size()) >= view_width;
-    if (loaded.bars.empty()) {
-        return;
-    }
-
-    // 已有远端实时 bar 时也按 datetime 合并，避免重复。
-    for (auto& incoming : loaded.bars) {
-        auto pos =
-            std::lower_bound(stream.bars.begin(),
-                             stream.bars.end(),
-                             incoming.datetime,
-                             [](const KlineBar& item, TimeStamp dt) { return item.datetime < dt; });
-        if (pos != stream.bars.end() && pos->datetime == incoming.datetime) {
-            *pos = incoming;
-        } else {
-            stream.bars.insert(pos, incoming);
-        }
-    }
-    while (static_cast<int>(stream.bars.size()) > stream.capacity) {
-        stream.bars.pop_front();
-    }
-    stream.cached_history = true;
-    stream.changed_fields |= KlineChangeDetail::Reset;
-}
-
-int TqApi::remote_kline_width(std::string_view symbol, int64_t duration_ns, int requested) const {
-    const std::string key = KlineRegistry::make_key(symbol, duration_ns);
-    auto              fit = cache_fresh_.find(key);
-    if (fit == cache_fresh_.end() || !fit->second) {
-        return requested;
-    }
-    // 缓存仍新鲜：只让远端补最新一根/两根，历史由 SQLite 供给。
-    const int remote = std::min(requested, 2);
-    SPDLOG_DEBUG("[TqApi] kline cache {}|{}: remote view_width {} -> {}",
-                 symbol,
-                 duration_ns,
-                 requested,
-                 remote);
-    return remote;
-}
-
-void TqApi::persist_changed_klines() {
-    if (!kline_store_ || !kline_store_->ready()) {
-        return;
-    }
-    constexpr uint64_t kAnyChange =
-        KlineChangeDetail::Reset | KlineChangeDetail::LastUpdated | KlineChangeDetail::Appended;
-    for (auto& [_, stream] : data_.klines) {
-        if ((stream.changed_fields & kAnyChange) == 0) {
-            continue;
-        }
-        if (stream.changed_fields & KlineChangeDetail::Reset) {
-            kline_store_->put_bars(stream.instrumnet_id,
-                                   static_cast<int64_t>(stream.duration_ns),
-                                   std::vector<KlineBar>(stream.bars.begin(), stream.bars.end()));
-        } else if (!stream.bars.empty()) {
-            kline_store_->put_bars(stream.instrumnet_id,
-                                   static_cast<int64_t>(stream.duration_ns),
-                                   std::vector<KlineBar>{stream.bars.back()});
-        }
-    }
-}
-
-// ---------- 后台消费循环 ----------
-asio::awaitable<void> TqApi::md_loop() {
-    if (!md_) {
-        co_return;
-    }
-    auto& ch = md_->output();
-    while (true) {
-        auto ev = co_await ch.async_receive();
-        if (!ev) {
-            break; // 通道已关闭
-        }
-        switch (ev->kind) {
-        case MarketDataEvent::Kind::Diff:
-        case MarketDataEvent::Kind::Kline:
-            md_connected_.store(true, std::memory_order_relaxed);
-            md_ready_.store(true, std::memory_order_relaxed);
-            merger_.apply(ev->payload);
-            append_ticks_from_quotes();
-            persist_changed_klines();
-            run_update_hooks();
-            update_signal_.notify();
-            break;
-        case MarketDataEvent::Kind::Disconnected:
-            md_connected_.store(false, std::memory_order_relaxed);
-            md_ready_.store(false, std::memory_order_relaxed);
-            SPDLOG_WARN("[TqApi.md_loop] market data disconnected");
-            break;
-        case MarketDataEvent::Kind::Error:
-            SPDLOG_ERROR("[TqApi.md_loop] md error: {}", ev->error_msg);
-            break;
-        }
-    }
-    SPDLOG_DEBUG("[TqApi.md_loop] exited");
-    co_return;
+    return md_session_->kline_cache_status();
 }
 
 asio::awaitable<void> TqApi::td_loop() {
@@ -382,34 +254,15 @@ asio::awaitable<void> TqApi::td_loop() {
 
 // ---------- Tick 序列 ----------
 void TqApi::set_tick_sink(TickSink sink) {
-    tick_fanout_.set(std::move(sink));
+    md_session_->set_tick_sink(std::move(sink));
 }
 
 void TqApi::add_tick_sink(TickSink sink) {
-    tick_fanout_.add(std::move(sink));
+    md_session_->add_tick_sink(std::move(sink));
 }
 
 TickSeries* TqApi::get_tick_serial(std::string_view symbol, int view_width) {
-    if (view_width <= 0) {
-        view_width = constants::kDefaultTickCapacity;
-    }
-    auto& series = data_.ticks.get_or_create(symbol, view_width);
-    if (static_cast<int>(series.capacity) < view_width) {
-        series.reset(static_cast<std::size_t>(view_width));
-    }
-    (void)get_quote(symbol); // 复用 quote 订阅与本地占位
-    return &series;
-}
-
-void TqApi::append_ticks_from_quotes() {
-    for (auto& [symbol, series] : data_.ticks) {
-        const auto* quote = data_.quotes.find(symbol);
-        if (quote != nullptr && series.append_quote(*quote)) {
-            if (const Tick* tick = series.data.back()) {
-                tick_fanout_.emit(*tick);
-            }
-        }
-    }
+    return md_session_->get_tick_serial(symbol, view_width);
 }
 
 // ---------- wait_update ----------
@@ -442,22 +295,7 @@ asio::awaitable<bool> TqApi::wait_update() {
 
 // ---------- 本地读 ----------
 Quote& TqApi::get_quote(std::string_view symbol) {
-    bool  created = false;
-    auto& q       = data_.quotes.get_or_create(std::string(symbol), &created);
-    if (created) {
-        q.instrument_id = std::string(symbol);
-    }
-    // 仅在本地首次创建该 Quote 时发起订阅（幂等）：重复 get_quote 只读不重复订阅。
-    if (created && md_) {
-        std::vector<std::string> syms{std::string(symbol)};
-        co_spawn_logged(
-            ex_,
-            [](MarketDataGateway& md, std::vector<std::string> s) -> asio::awaitable<void> {
-                co_await md.subscribe(s);
-            }(*md_, std::move(syms)),
-            "TqApi.subscribe");
-    }
-    return q;
+    return md_session_->get_quote(symbol);
 }
 
 Order* TqApi::get_order(std::string_view order_id) {
@@ -473,133 +311,31 @@ const Account& TqApi::get_account() const {
 }
 
 KlineStream* TqApi::get_kline(std::string_view symbol, int64_t duration_ns) {
-    return data_.klines.find(symbol, duration_ns);
+    return md_session_->get_kline(symbol, duration_ns);
 }
 
 KlineStream* TqApi::get_kline_serial(std::string_view symbol, int64_t duration_ns, int view_width) {
-    if (view_width <= 0) {
-        view_width = 200;
-    }
-    // 按需创建本地空流（已存在则复用），capacity 取 view_width。
-    bool         created = false;
-    KlineStream& k =
-        data_.klines.get_or_create(std::string(symbol), duration_ns, view_width, &created);
-    if (static_cast<int>(k.capacity) < view_width) {
-        k.capacity = static_cast<uint64_t>(view_width);
-    }
-
-    // 先把本地历史注入，再决定远端请求宽度；HTTP 首次读也能立即拿到历史。
-    hydrate_kline_cache(symbol, duration_ns, view_width, k);
-
-    // 仅首次创建该序列时发起订阅（幂等）；重复调用只读不重复订阅。
-    if (created && md_) {
-        std::string sym          = std::string(symbol);
-        const int   remote_width = remote_kline_width(symbol, duration_ns, view_width);
-        co_spawn_logged(
-            ex_,
-            [](MarketDataGateway& md, std::string s, int64_t dur, int w) -> asio::awaitable<void> {
-                co_await md.subscribe_kline(s, dur, w);
-            }(*md_, std::move(sym), duration_ns, remote_width),
-            "TqApi.subscribe_kline");
-    }
-    return &k;
+    return md_session_->get_kline_serial(symbol, duration_ns, view_width);
 }
 
 asio::awaitable<KlineHistoryResult>
 TqApi::kline_history(std::string symbol, int64_t duration_ns, int64_t before_ns, int limit) {
-    if (symbol.empty() || duration_ns <= 0 || before_ns <= 0 || limit <= 0) {
-        co_return std::unexpected(std::string("invalid kline history request"));
-    }
-
-    KlineHistoryPage  cached_page;
-    bool              has_cached    = false;
-    const std::string exhausted_key = fmt::format("{}|{}", symbol, duration_ns);
-    const bool        exhausted     = history_exhausted_.contains(exhausted_key);
-    if (kline_store_ && kline_store_->ready()) {
-        auto cached = kline_store_->load_before(symbol, duration_ns, before_ns, limit);
-        if (!cached.bars.empty()) {
-            cached_page = KlineHistoryPage{std::move(cached.bars), cached.has_more, "cache"};
-            has_cached  = true;
-            // 缓存中明确还有更早行时可直接连续供给，无需访问上游。
-            if (cached_page.has_more) {
-                co_return cached_page;
-            }
-        }
-    }
-
-    if (exhausted) {
-        if (has_cached) {
-            co_return cached_page;
-        }
-        co_return KlineHistoryPage{{}, false, "exhausted"};
-    }
-
-    if (md_ == nullptr) {
-        if (has_cached) {
-            co_return cached_page;
-        }
-        co_return std::unexpected(std::string("market-data gateway is not configured"));
-    }
-
-    auto upstream = co_await md_->fetch_kline_history(symbol, duration_ns, before_ns, limit);
-    if (!upstream) {
-        if (has_cached) {
-            cached_page.has_more = false;
-            co_return cached_page;
-        }
-        co_return std::unexpected(upstream.error());
-    }
-
-    if (!upstream->has_more) {
-        history_exhausted_.insert(exhausted_key);
-    }
-    if (kline_store_ && kline_store_->ready() && !upstream->bars.empty()) {
-        kline_store_->put_bars(symbol, duration_ns, upstream->bars);
-        // 保证连续拖动时下一页能立刻从 SQLite 命中，而不是重复建立上游连接。
-        kline_store_->flush();
-    }
-    upstream->source = upstream->source.empty() ? "tq" : upstream->source;
-    co_return upstream;
+    co_return co_await md_session_->kline_history(std::move(symbol), duration_ns, before_ns, limit);
 }
 
 // ---------- 显式订阅管理（serve 层引用计数聚合）----------
 asio::awaitable<void> TqApi::subscribe_quotes(std::vector<std::string> symbols) {
-    // 先建占位，保证订阅结果/首帧 diff 有实体可落；已有实体不动。
-    for (const auto& sym : symbols) {
-        auto& q = data_.quotes.get_or_create(sym);
-        if (q.instrument_id.empty()) {
-            q.instrument_id = sym;
-        }
-    }
-    if (md_ && !symbols.empty()) {
-        co_await md_->subscribe(symbols);
-    }
-    co_return;
+    co_await md_session_->subscribe_quotes(std::move(symbols));
 }
 
 asio::awaitable<void>
 TqApi::subscribe_kline(std::string symbol, int64_t duration_ns, int view_width) {
-    if (view_width <= 0) {
-        view_width = 200;
-    }
-    auto& k = data_.klines.get_or_create(symbol, duration_ns, view_width);
-    if (static_cast<int>(k.capacity) < view_width) {
-        k.capacity = static_cast<uint64_t>(view_width);
-    }
-    hydrate_kline_cache(symbol, duration_ns, view_width, k);
-    if (md_) {
-        co_await md_->subscribe_kline(
-            symbol, duration_ns, remote_kline_width(symbol, duration_ns, view_width));
-    }
-    co_return;
+    co_await md_session_->subscribe_kline(std::move(symbol), duration_ns, view_width);
 }
 
 asio::awaitable<void> TqApi::release(std::vector<std::string>                     symbols,
                                      std::vector<std::pair<std::string, int64_t>> klines) {
-    if (md_ && (!symbols.empty() || !klines.empty())) {
-        co_await md_->release(symbols, klines);
-    }
-    co_return;
+    co_await md_session_->release(std::move(symbols), std::move(klines));
 }
 
 bool TqApi::is_changing(const Quote& q, uint64_t field_bits) const noexcept {

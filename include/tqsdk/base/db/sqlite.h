@@ -60,6 +60,14 @@ private:
     std::unique_ptr<SQLite::Database> db_;
 };
 
+/// 打开数据库并执行建表/索引 schema；调用方只需要负责后续读写。
+inline std::unique_ptr<Sqlite> open_with_schema(const std::filesystem::path& path,
+                                                std::string_view             schema) {
+    auto db = std::make_unique<Sqlite>(path);
+    db->exec(schema);
+    return db;
+}
+
 /// 简单事务守卫；析构默认回滚，commit 后失效。
 class SqliteTransaction {
 public:

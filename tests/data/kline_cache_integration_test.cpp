@@ -52,6 +52,23 @@ nlohmann::json remote_bar(int64_t datetime, double close) {
                           {"close_oi", 21}};
 }
 
+class StaticArchiveProvider final : public HistoryProvider {
+public:
+    explicit StaticArchiveProvider(std::vector<KlineBar> bars)
+        : bars_(std::move(bars)) {}
+
+    asio::awaitable<KlineHistoryResult>
+    fetch_kline_history(const std::string&, int64_t, int64_t, int) override {
+        ++calls;
+        co_return KlineHistoryPage{bars_, false, "archive"};
+    }
+
+    std::size_t calls = 0;
+
+private:
+    std::vector<KlineBar> bars_;
+};
+
 } // namespace
 
 TEST(KlineCache, HydratesBeforeRemoteTailAndMerges) {
@@ -179,4 +196,30 @@ TEST(KlineCache, StaleCacheRequestsFullWidth) {
     api->close();
     test::pump(ctx, 20);
     store->stop();
+}
+
+TEST(KlineCache, TqApiKlineHistoryUsesHistoryRouter) {
+    asio::io_context ctx;
+    auto             provider =
+        std::make_unique<StaticArchiveProvider>(std::vector<KlineBar>{cached_bar(42, 123.0)});
+    auto* provider_ptr = provider.get();
+    auto  router =
+        std::make_unique<HistoryRouter>(std::move(provider), nullptr, true, false, 3, 30, 0);
+
+    TqApi api(ctx.get_executor(), nullptr, nullptr, nullptr, std::move(router));
+    api.start();
+
+    auto future = asio::co_spawn(
+        ctx, api.kline_history("SHFE.rb2701", 60'000'000'000LL, 100, 1), asio::use_future);
+    ctx.run();
+    auto page = future.get();
+
+    ASSERT_TRUE(page.has_value()) << page.error();
+    ASSERT_EQ(page->bars.size(), 1u);
+    EXPECT_EQ(page->bars.front().datetime, 42);
+    EXPECT_EQ(page->source, "archive");
+    EXPECT_EQ(provider_ptr->calls, 1u);
+
+    api.close();
+    test::pump(ctx, 20);
 }

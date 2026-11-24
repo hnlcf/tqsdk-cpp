@@ -1,16 +1,12 @@
 #include "tqsdk/node/data/tick_store.h"
 
+#include "tqsdk/base/util/clock.h"
+
 #include <SQLiteCpp/SQLiteCpp.h>
 
 namespace tqsdk {
 
 namespace {
-
-int64_t wall_clock_ns() {
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(
-               std::chrono::system_clock::now().time_since_epoch())
-        .count();
-}
 
 double key_double(double value) {
     return std::isfinite(value) ? value : -std::numeric_limits<double>::max();
@@ -42,17 +38,6 @@ CREATE TABLE IF NOT EXISTS tick_series (
 ) WITHOUT ROWID;
 )SQL";
 
-void open_db(std::unique_ptr<db::Sqlite>& db, const std::string& file) {
-    if (file != ":memory:") {
-        const auto parent = std::filesystem::path(file).parent_path();
-        if (!parent.empty()) {
-            std::filesystem::create_directories(parent);
-        }
-    }
-    db = std::make_unique<db::Sqlite>(file);
-    db->exec(kSchema);
-}
-
 } // namespace
 
 static TickStore::Config normalize_config(TickStore::Config cfg) {
@@ -68,7 +53,7 @@ TickStore::TickStore(Config cfg)
         return;
     }
     try {
-        open_db(reader_, cfg_.file);
+        reader_ = db::open_with_schema(cfg_.file, kSchema);
         ready_.store(true, std::memory_order_relaxed);
         writer_ = std::jthread([this](std::stop_token stop) { writer_loop(std::move(stop)); });
         SPDLOG_INFO("[TickStore] opened {} (max/ticks={}, flush={}ms)",
@@ -227,7 +212,7 @@ void TickStore::stop() {
 void TickStore::writer_loop(std::stop_token stop) {
     std::unique_ptr<db::Sqlite> db;
     try {
-        open_db(db, cfg_.file);
+        db = db::open_with_schema(cfg_.file, kSchema);
     } catch (const std::exception& e) {
         writer_failed_.store(true, std::memory_order_relaxed);
         std::lock_guard lock(queue_mutex_);
@@ -335,7 +320,7 @@ void TickStore::update_series(SQLite::Database& db, const std::string& symbol) {
         "tick_count=excluded.tick_count");
     upsert.bind(1, symbol);
     upsert.bind(2, datetime);
-    upsert.bind(3, wall_clock_ns());
+    upsert.bind(3, wall_time_ns());
     upsert.bind(4, n);
     upsert.executeStep();
 }

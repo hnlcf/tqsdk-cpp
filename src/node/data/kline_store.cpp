@@ -1,16 +1,12 @@
 #include "tqsdk/node/data/kline_store.h"
 
+#include "tqsdk/base/util/clock.h"
+
 #include <SQLiteCpp/SQLiteCpp.h>
 
 namespace tqsdk {
 
 namespace {
-
-int64_t wall_clock_ns() {
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(
-               std::chrono::system_clock::now().time_since_epoch())
-        .count();
-}
 
 constexpr const char* kSchema = R"SQL(
 PRAGMA journal_mode=WAL;
@@ -39,17 +35,6 @@ CREATE TABLE IF NOT EXISTS kline_series (
 ) WITHOUT ROWID;
 )SQL";
 
-void open_db(std::unique_ptr<db::Sqlite>& db, const std::string& file) {
-    if (file != ":memory:") {
-        const auto parent = std::filesystem::path(file).parent_path();
-        if (!parent.empty()) {
-            std::filesystem::create_directories(parent);
-        }
-    }
-    db = std::make_unique<db::Sqlite>(file);
-    db->exec(kSchema);
-}
-
 } // namespace
 
 KlineStore::KlineStore(Config cfg)
@@ -63,7 +48,7 @@ KlineStore::KlineStore(Config cfg)
     cfg_.fresh_after_sec     = std::max<int64_t>(0, cfg_.fresh_after_sec);
 
     try {
-        open_db(reader_, cfg_.file);
+        reader_ = db::open_with_schema(cfg_.file, kSchema);
         ready_.store(true, std::memory_order_relaxed);
         writer_ = std::jthread([this](std::stop_token stop) { writer_loop(std::move(stop)); });
         SPDLOG_INFO("[KlineStore] opened {} (max_bars/series={}, flush={}ms)",
@@ -90,7 +75,7 @@ bool KlineStore::is_fresh(const SeriesMeta& meta, int64_t duration_ns) const noe
     if (meta.last_write_ns <= 0) {
         return false;
     }
-    const int64_t age = wall_clock_ns() - meta.last_write_ns;
+    const int64_t age = wall_time_ns() - meta.last_write_ns;
     if (age < 0) {
         return false;
     }
@@ -270,7 +255,7 @@ void KlineStore::stop() {
 void KlineStore::writer_loop(std::stop_token stop) {
     std::unique_ptr<db::Sqlite> db;
     try {
-        open_db(db, cfg_.file);
+        db = db::open_with_schema(cfg_.file, kSchema);
     } catch (const std::exception& e) {
         writer_failed_.store(true, std::memory_order_relaxed);
         std::lock_guard lock(queue_mutex_);
@@ -378,7 +363,7 @@ void KlineStore::write_batch(SQLite::Database& db, const std::map<PendingKey, Kl
 void KlineStore::update_series_meta(SQLite::Database&  db,
                                     const std::string& symbol,
                                     int64_t            duration_ns) {
-    const int64_t     now = wall_clock_ns();
+    const int64_t     now = wall_time_ns();
     SQLite::Statement stmt(
         db,
         "INSERT INTO kline_series(symbol, duration_ns, last_bar_ns, last_write_ns, bar_count) "

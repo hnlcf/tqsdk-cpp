@@ -78,7 +78,10 @@ archive DuckDB -> archive HTTP -> node HistoryRouter
 ```
 
 - `HistoryProvider` 抽象历史查询，`MarketDataGateway` 只扩展实时语义；
+- node `MarketDataSession` 持有行情网关、订阅状态、tick fanout 和 K 线缓存；
+  `TqApi` 只保留公开门面、交易编排与 `wait_update` 协调；
 - `HistoryRouter` 位于 node，负责 archive-first 和显式 fallback；
+  `TqApi::kline_history` 通过 session 调用它，不绕过 router 直连 md；
 - gw 不认识 archive 文件或 archive endpoint；
 - node 的 SQLite KlineStore 是短期缓存，不是长期权威历史；
 - 合约目录的 authoritative writer 是 node `InstrumentCatalog`；archive 的
