@@ -12,6 +12,7 @@ using HttpHeaders = std::map<std::string, std::string>;
 /// 同步 HTTP(S) GET，仅用于低频后台刷新（合约目录、节假日表）。
 ///
 /// - 支持 http:// 和 https://，TLS 使用系统 CA；
+/// - 发送 Accept-Encoding: gzip，并透明解压 Content-Encoding: gzip；
 /// - 不跟随重定向；非 200 返回 HttpErrorCode::http_status；
 /// - 所有异常在函数内部转换，不向调用方抛出；
 /// - 该函数会阻塞调用线程，必须放在后台刷新线程中。

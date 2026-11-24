@@ -127,3 +127,30 @@ worker 结果覆盖新 bars/params。只有大周期、全插件开启且 profil
 - 生产 archive 正在运行期间不做带压测的节点重启；下一次稳定 node/gw 部署后重跑
   `scripts/bench_http_ws.py`，以 p95 相对上表回退超过 20% 作为调查阈值；
 - 虚拟列表/共享内存仍按 profile 决定，不因本次结构调整而提前改协议。
+
+## 9. 合约目录 gzip 下载实测（2026-11-25）
+
+使用 `tqsdk-catalog-bench`，从本机真实登录后下载 `symbol.json`：
+
+```text
+login_ms=248
+gzip-decoded: bytes=34,693,468 (33.1 MiB) time_ms=242,000 json_ok=true entries=28,484
+```
+
+同机 `curl --compressed` 对照：
+
+```text
+wire_size=1,284,106 bytes
+time_total=283.96s
+wire_speed≈4.5 KB/s
+```
+
+结论：
+
+- gzip 把线上传输从约 33MB 降到约 1.28MB，压缩比约 **27 倍**；
+- 但当前到 `openmd.shinnytech.com` 的链路只有约 4.5KB/s，耗时主要受服务端/链路限速，
+  不是 JSON 解析或 zlib 解压；
+- 完整未压缩下载未重复执行；按同带宽估算会达到小时级，因此下载器必须默认发送
+  `Accept-Encoding: gzip` 并透明解压；
+- `latest.json` 解压后约 350MB，重复下载成本更高，生产应优先使用本地 last-good
+  文件，必要时走缓存/CDN 或离线分发，不能用短连接反复拉取。

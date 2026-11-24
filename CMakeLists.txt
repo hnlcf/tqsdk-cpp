@@ -26,6 +26,7 @@ endif()
 # ---------- vcpkg 依赖查找 ----------
 find_package(Boost CONFIG REQUIRED COMPONENTS asio beast)
 find_package(OpenSSL CONFIG REQUIRED)
+find_package(ZLIB REQUIRED)
 find_package(magic_enum CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(tomlplusplus CONFIG REQUIRED)
@@ -172,6 +173,7 @@ endfunction()
 
 add_library(tqsdk_base SHARED ${TQSDK_BASE_SOURCES})
 tqsdk_component(tqsdk_base)
+target_link_libraries(tqsdk_base PRIVATE ZLIB::ZLIB)
 
 add_library(tqsdk_ipc SHARED ${TQSDK_IPC_SOURCES})
 tqsdk_component(tqsdk_ipc)
@@ -374,6 +376,19 @@ option(TQSDK_BUILD_EXAMPLES "Build example executables" OFF)
 if (TQSDK_BUILD_EXAMPLES)
     add_executable(tqsdk_demo examples/demo.cpp)
     target_link_libraries(tqsdk_demo PRIVATE tqsdk_core)
+endif()
+
+# 手动网络诊断工具，不参与 CI；用真实账号测量目录下载耗时。
+option(TQSDK_BUILD_BENCH_TOOLS "Build manual network benchmark tools" OFF)
+if(TQSDK_BUILD_BENCH_TOOLS)
+    add_executable(tqsdk-catalog-bench tools/catalog_download_bench.cpp)
+    target_include_directories(tqsdk-catalog-bench PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_BINARY_DIR}/generated)
+    target_link_libraries(tqsdk-catalog-bench PRIVATE tqsdk_gateway tqsdk_base)
+    set_target_properties(tqsdk-catalog-bench PROPERTIES
+        BUILD_RPATH "$ORIGIN"
+        INSTALL_RPATH "$ORIGIN")
 endif()
 
 # ---------- 测试 ----------

@@ -6,6 +6,8 @@
 #include <boost/beast/http.hpp>
 #include <boost/beast/ssl.hpp>
 
+#include <zlib.h>
+
 namespace tqsdk::util {
 
 namespace asio  = boost::asio;
@@ -58,6 +60,79 @@ HttpResult<UrlParts> parse_url(std::string_view url) noexcept {
     return out;
 }
 
+constexpr std::size_t kMaxDecompressedBody = 512ull * 1024 * 1024;
+
+HttpResult<std::string> decompress_gzip(std::string_view compressed) noexcept {
+    if (compressed.empty()) {
+        return std::unexpected(HttpError{HttpErrorCode::read, 0, "gzip response body is empty"});
+    }
+    if (compressed.size() > std::numeric_limits<uInt>::max()) {
+        return std::unexpected(HttpError{
+            HttpErrorCode::response_too_large,
+            0,
+            fmt::format("gzip response body too large: {} bytes", compressed.size()),
+        });
+    }
+
+    z_stream  stream{};
+    const int init_result = inflateInit2(&stream, 16 + MAX_WBITS);
+    if (init_result != Z_OK) {
+        return std::unexpected(HttpError{
+            HttpErrorCode::read,
+            init_result,
+            fmt::format("inflateInit2 failed: {}", init_result),
+        });
+    }
+    struct InflateGuard {
+        z_stream* stream;
+        ~InflateGuard() { inflateEnd(stream); }
+    } guard{&stream};
+
+    stream.next_in  = reinterpret_cast<Bytef*>(const_cast<char*>(compressed.data()));
+    stream.avail_in = static_cast<uInt>(compressed.size());
+
+    std::string out;
+    out.reserve(std::min<std::size_t>(compressed.size() * 4, 64ull * 1024 * 1024));
+    std::array<char, 64 * 1024> chunk{};
+    while (true) {
+        stream.next_out           = reinterpret_cast<Bytef*>(chunk.data());
+        stream.avail_out          = static_cast<uInt>(chunk.size());
+        const int  inflate_result = inflate(&stream, Z_NO_FLUSH);
+        const auto produced       = static_cast<std::size_t>(chunk.size() - stream.avail_out);
+        if (out.size() + produced > kMaxDecompressedBody) {
+            return std::unexpected(HttpError{
+                HttpErrorCode::response_too_large,
+                0,
+                fmt::format("decompressed response exceeds {} bytes", kMaxDecompressedBody),
+            });
+        }
+        out.append(chunk.data(), produced);
+
+        if (inflate_result == Z_STREAM_END) {
+            break;
+        }
+        if (inflate_result != Z_OK) {
+            return std::unexpected(HttpError{
+                HttpErrorCode::read,
+                inflate_result,
+                fmt::format("inflate failed: {}", inflate_result),
+            });
+        }
+        if (produced == 0 && stream.avail_in == 0) {
+            return std::unexpected(
+                HttpError{HttpErrorCode::read, 0, "truncated gzip response body"});
+        }
+    }
+    return out;
+}
+
+std::string lower_ascii(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return value;
+}
+
 HttpResult<std::string> request_http(std::string_view          url,
                                      http::verb                method,
                                      std::string_view          user_agent,
@@ -79,6 +154,9 @@ HttpResult<std::string> request_http(std::string_view          url,
         req.set(http::field::host, parsed.host);
         req.set(http::field::user_agent, user_agent);
         req.set(http::field::accept, "application/json");
+        // symbol.json/latest.json 很大，服务端只有看到该 header 才返回 gzip；
+        // 下面的响应处理会透明解压，调用方拿到的仍是普通 JSON。
+        req.set(http::field::accept_encoding, "gzip");
         if (!body.empty()) {
             req.set(http::field::content_type, content_type);
             req.body() = std::string{body};
@@ -134,7 +212,24 @@ HttpResult<std::string> request_http(std::string_view          url,
                 fmt::format("URL returned HTTP {}", res.result_int()),
             });
         }
-        return std::move(res.body());
+
+        const auto content_encoding = res[http::field::content_encoding];
+        if (content_encoding.empty()) {
+            return std::move(res.body());
+        }
+        const auto encoding = lower_ascii(std::string(content_encoding));
+        if (encoding != "gzip" && encoding != "x-gzip") {
+            return std::unexpected(HttpError{
+                HttpErrorCode::read,
+                0,
+                fmt::format("unsupported Content-Encoding: {}", content_encoding),
+            });
+        }
+        auto decompressed = decompress_gzip(res.body());
+        if (!decompressed) {
+            return std::unexpected(decompressed.error());
+        }
+        return std::move(*decompressed);
     } catch (const boost::system::system_error& e) {
         return std::unexpected(HttpError{
             HttpErrorCode::read,

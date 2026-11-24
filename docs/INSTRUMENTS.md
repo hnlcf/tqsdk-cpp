@@ -14,6 +14,10 @@
 > 文件均不入库；由 node 在本地加载，空闲时下载更新。TqAuth 由 gw 持有，
 > node 通过 IPC auth service 取得只读快照；下载时携带 `Authorization: Bearer
 > <access_token>`。详见 [TQ_AUTH.md](TQ_AUTH.md)。
+>
+> HTTP 下载器会发送 `Accept-Encoding: gzip` 并透明解压
+> `Content-Encoding: gzip`；`latest.json` 的服务端响应通常是 gzip，
+> 传输体积远小于解压后的 JSON，本地落盘仍是完整明文 JSON。
 
 ## 1. 目录格式
 
@@ -98,11 +102,35 @@ initial_delay_sec = 60
 2. 后台线程在空闲窗口下载到临时文件，完整校验后原子替换文件；
 3. 下载失败/截断/JSON 校验失败按配置重试，并保留 last-good 文件；
 4. 解析成功后一次 swap 到读侧，HTTP 查询不阻塞行情/交易线程；
-5. 大文件下载使用 512MB body limit，避免 Beast 默认 limit 截断 JSON。
+5. 大文件下载使用 512MB body limit，并支持 gzip 透明解压；压缩前后都设上限，
+   避免 Beast 默认 limit 截断 JSON，也避免异常响应无限膨胀。
 
 `symbol.json` 下载失败或旧文件损坏时，不会在查询线程里解析半截文件；
 失败不会删除 last-good 文件，下一轮刷新会继续尝试。建议用 `/catalog/status` 确认
 `loaded=true`、`total` 后再做前端搜索验收。
+
+### 下载性能诊断
+
+手动工具只用于诊断，不进入 CI：
+
+```bash
+cmake -S . -B build -DTQSDK_BUILD_BENCH_TOOLS=ON
+cmake --build build --target tqsdk-catalog-bench -j"$(nproc)"
+
+set -a
+. config/live.local.env
+set +a
+
+# 默认测 symbol.json；--parse 会额外验证 JSON 和条目数
+./build/tqsdk-catalog-bench --parse
+
+# 对照 gzip 与 identity 的传输耗时；latest.json 不建议默认跑双份
+./build/tqsdk-catalog-bench --url=https://openmd.shinnytech.com/t/md/symbols/symbol.json \
+  --compare-plain
+```
+
+凭据只从 `TQ_AUTH_USER/TQ_AUTH_PASSWORD` 或 `TQ_USERNAME/TQ_PASSWORD` 读取，
+工具不会输出 token；`TQ_AUTH_URL` 可覆盖认证地址。
 
 ## 3. HTTP API
 
