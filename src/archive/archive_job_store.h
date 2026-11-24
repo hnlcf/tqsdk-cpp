@@ -228,6 +228,23 @@ CREATE INDEX IF NOT EXISTS idx_jobs_state ON jobs(state);
         return false;
     }
 
+    /// 关机时只取消正在执行的 job；queued job 必须保留，重启后继续执行。
+    int cancel_running() {
+        std::lock_guard lock(mutex_);
+        int             cancelled = 0;
+        for (auto& job : jobs_) {
+            if (job->state == "running") {
+                job->cancel = true;
+                if (db_) {
+                    persist(*job);
+                }
+                ++cancelled;
+            }
+        }
+        return cancelled;
+    }
+
+    /// 显式取消所有 queued/running job；仅用于用户主动清空，不用于关机。
     void cancel_all() {
         std::lock_guard lock(mutex_);
         for (auto& job : jobs_) {
@@ -382,7 +399,18 @@ private:
             job->created_ns  = stmt.getColumn(10).getInt64();
             job->started_ns  = stmt.getColumn(11).getInt64();
             job->finished_ns = stmt.getColumn(12).getInt64();
-            if (job->state == "queued" || job->state == "running") {
+            if (job->state == "queued") {
+                // queued job 的 cancel 标志只可能来自旧版关机的 cancel_all；
+                // 用户主动取消 queued job 时状态会立即变成 cancelled。
+                if (job->cancel.load()) {
+                    SPDLOG_INFO("[archive] preserved queued job {} across shutdown", job->id);
+                    job->cancel = false;
+                }
+                job->state       = "queued";
+                job->stage       = "recovered";
+                job->finished_ns = 0;
+                persist(*job);
+            } else if (job->state == "running") {
                 if (job->cancel.load()) {
                     job->state       = "cancelled";
                     job->stage       = "cancelled";

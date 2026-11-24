@@ -24,7 +24,7 @@ skip_periods = []
 
 [archive.daemon]
 update_interval_seconds = 1800
-initial_update = true
+initial_update = false
 default_workers = 1
 max_queued_jobs = 64
 jobs_db = "run/archived-jobs.sqlite3"

@@ -512,6 +512,47 @@ TEST(JobStore, NormalizesLegacyUpdatePrioritySoBackfillRunsNext) {
     EXPECT_EQ((*second)["priority"], 0);
 }
 
+TEST(JobStore, ShutdownPreservesQueuedJobAndCancelsRunning) {
+    using tqsdk::archive::detail::JobStore;
+    TempDir     dir;
+    const auto  path = dir.path() / "jobs.sqlite3";
+    std::string running_id;
+    std::string queued_id;
+    {
+        JobStore store(8, path);
+        running_id   = store.submit("update", nlohmann::json{{"all", true}}, 0);
+        queued_id    = store.submit("backfill", nlohmann::json{{"all", true}, {"workers", 2}}, 0);
+        auto running = store.take_queued();
+        ASSERT_TRUE(running != nullptr);
+        EXPECT_EQ(running->id, running_id);
+        EXPECT_EQ(store.cancel_running(), 1);
+        EXPECT_TRUE(running->cancel.load());
+
+        auto queued = store.get(queued_id);
+        ASSERT_TRUE(queued.has_value());
+        EXPECT_EQ((*queued)["state"], "queued");
+        EXPECT_FALSE((*queued)["cancel_requested"].get<bool>());
+
+        // 模拟旧版关机留下的 queued+cancel=1；重开 journal 时必须恢复，而不是丢弃。
+        store.cancel_all();
+        queued = store.get(queued_id);
+        ASSERT_TRUE(queued.has_value());
+        EXPECT_TRUE((*queued)["cancel_requested"].get<bool>());
+        store.finish(running_id, "cancelled", nlohmann::json::object(), "");
+    }
+    {
+        JobStore recovered(8, path);
+        auto     queued = recovered.get(queued_id);
+        ASSERT_TRUE(queued.has_value());
+        EXPECT_EQ((*queued)["state"], "queued");
+        EXPECT_EQ((*queued)["stage"], "recovered");
+        EXPECT_FALSE((*queued)["cancel_requested"].get<bool>());
+        auto running = recovered.get(running_id);
+        ASSERT_TRUE(running.has_value());
+        EXPECT_EQ((*running)["state"], "cancelled");
+    }
+}
+
 TEST(ArchiveTickSink, PostsBatchToIngestEndpoint) {
     using namespace tqsdk::archive;
     TempDir     dir;

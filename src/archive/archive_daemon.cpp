@@ -278,9 +278,10 @@ int run_archive_daemon(const ArchiveConfig& cfg) {
             stopping      = true;
             tick->desired = false;
             tick->cancel  = true;
-            // 不依赖主 io_context：先直接让正在执行的 job 看到取消。
+            // 不依赖主 io_context：先直接让正在执行的 job 看到取消；
+            // queued job 保留，下一次启动会继续执行。
             if (jobs) {
-                jobs->cancel_all();
+                jobs->cancel_running();
             }
             // 主线程恢复后取消 scheduler/job 定时器，让 io.run() 收敛。
             asio::post(io, [&] {

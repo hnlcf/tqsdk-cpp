@@ -424,12 +424,14 @@ update_latest_batches(ArchiveDb&                                    db,
         }
         finish_batch();
     }
-    SPDLOG_INFO("[archive] update done batches={} jobs={} failed={} changed={}",
+    SPDLOG_INFO("[archive] update done processed={}/{} jobs={} failed={} changed={}",
+                processed,
                 batches.size(),
                 results.size(),
                 failed,
                 changed_total);
     co_return json{{"ok", failed == 0},
+                   {"processed", processed},
                    {"batches", batches.size()},
                    {"jobs", results.size()},
                    {"failed", failed},

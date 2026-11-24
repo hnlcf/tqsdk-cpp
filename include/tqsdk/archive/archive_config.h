@@ -35,7 +35,7 @@ struct ArchiveTickConfig {
 
 struct ArchiveRuntimeConfig {
     int  update_interval_seconds = 1800;
-    bool initial_update          = true;
+    bool initial_update          = false;
     int  default_workers         = 1;
     int  max_queued_jobs         = 64;
     int  job_retention_days      = 7;

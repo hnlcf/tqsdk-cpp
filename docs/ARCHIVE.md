@@ -351,12 +351,12 @@ tqsdk-archive-cli -c config/archive.toml tick stop
 
 `stop` 和 `shutdown` 是同一个命令：发送 SIGTERM，然后默认等待 60 秒让
 job/tick 自行取消并 flush；`--wait-seconds` 可调整等待时间。SIGTERM 由**独立的
-signal 线程**接收，先设置 `stopping` 并直接 `cancel_all()` 所有 job/tick，再回到
-主 io_context 取消 scheduler/job 定时器；最后关闭 HTTP/UDS、执行
-`TickWriter.flush` 并删除 pid 文件。这样即使主线程正在执行 DuckDB 查询或
-回填任务，`stop` 也不会表现为“信号完全没收到”。收到 SIGTERM 后不是立刻
-`_exit()`；当前 DuckDB 同步调用结束后才会收敛，因此 `stop` 超时时应看
-`run/archived.log`，不要直接 SIGKILL。`start` 只做进程启动，所有业务参数来自配置或 job：
+signal 线程**接收，先设置 `stopping`，直接 `cancel_running()` 正在执行的 job、关闭
+tick，再回到主 io_context 取消 scheduler/job 定时器；**queued job 不取消**，
+下一次启动会继续执行。最后关闭 HTTP/UDS、执行 `TickWriter.flush` 并删除 pid 文件。
+这样即使主线程正在执行 DuckDB 查询或回填任务，`stop` 也不会表现为“信号完全没收到”。
+收到 SIGTERM 后不是立刻 `_exit()`；当前 DuckDB 同步调用或网络 fetch 结束后才会收敛，
+因此 `stop` 超时时应看 `run/archived.log`，不要直接 SIGKILL。`start` 只做进程启动，所有业务参数来自配置或 job：
 
 ```toml
 [archive]
@@ -373,7 +373,7 @@ skip_periods = []
 
 [archive.daemon]
 update_interval_seconds = 1800
-initial_update = true
+initial_update = false
 default_workers = 1
 max_queued_jobs = 64
 jobs_db = "run/archived-jobs.sqlite3"
@@ -434,6 +434,10 @@ job 日志与排队：
 - 周期 update 与用户 backfill 现在同用 FIFO 优先级，且相同参数的 update
   不会重复入队；启动恢复时会取消重复 queued job，并把旧版遗留的
   `update priority=100` 归一化为 0，避免 backfill 长期排队；
+- 启动时 `initial_update=false`（默认）不会立即提交 update，而是在第一个
+  `update_interval_seconds` 周期后提交；显式设置 `initial_update=true` 会在启动时
+  尝试提交一次，如果 journal 里已有相同参数且 queued/running 的 update 则跳过。
+  `update_interval_seconds<=0` 时只有 `initial_update=true` 的那一次（或完全不提交）；
 - 如果日志里只有 `tick flushed`，先执行 `job list` 看 `update/backfill` 的
   `state`。旧二进制不会打印上述 job 生命周期日志，升级后必须重启
   `tqsdk-archived` 才生效。

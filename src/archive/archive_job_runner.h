@@ -84,7 +84,7 @@ public:
     void stop() {
         timer_->cancel();
         if (jobs_) {
-            jobs_->cancel_all();
+            jobs_->cancel_running();
         }
     }
 
@@ -116,7 +116,9 @@ public:
         if (!result.is_object()) {
             return {};
         }
-        return fmt::format("batches={} jobs={} failed={} changed={}",
+        const auto processed = result.value("processed", result.value("batches", 0));
+        return fmt::format("processed={}/{} jobs={} failed={} changed={}",
+                           processed,
                            result.value("batches", 0),
                            result.value("jobs", 0),
                            result.value("failed", 0),
