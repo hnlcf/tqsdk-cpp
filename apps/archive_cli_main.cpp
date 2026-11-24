@@ -158,7 +158,17 @@ int command_start(const tqsdk::archive::ArchiveConfig& cfg,
     return 1;
 }
 
-int command_stop(const tqsdk::archive::ArchiveConfig& cfg) {
+bool pid_is_archived(int pid) {
+    const auto    cmdline = fmt::format("/proc/{}/cmdline", pid);
+    std::ifstream in(cmdline, std::ios::binary);
+    if (!in) {
+        return false;
+    }
+    std::string value((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return value.find("tqsdk-archived") != std::string::npos;
+}
+
+int command_stop(const tqsdk::archive::ArchiveConfig& cfg, int wait_seconds) {
     const auto pid = read_pid(cfg.control_pid_file);
     if (!pid_alive(pid)) {
         std::printf("tqsdk-archived is not running\n");
@@ -166,8 +176,22 @@ int command_stop(const tqsdk::archive::ArchiveConfig& cfg) {
         std::filesystem::remove(cfg.control_pid_file, ec);
         return 0;
     }
-    kill(pid, SIGTERM);
-    for (int i = 0; i < 50; ++i) {
+    if (!pid_is_archived(pid)) {
+        std::fprintf(stderr,
+                     "pid %d is not tqsdk-archived; removing stale pid file %s\n",
+                     pid,
+                     cfg.control_pid_file.c_str());
+        std::error_code ec;
+        std::filesystem::remove(cfg.control_pid_file, ec);
+        return 1;
+    }
+    if (kill(pid, SIGTERM) != 0) {
+        std::fprintf(stderr, "failed to send SIGTERM to pid=%d: %s\n", pid, std::strerror(errno));
+        return 1;
+    }
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(std::max(1, wait_seconds));
+    while (std::chrono::steady_clock::now() < deadline) {
         if (!pid_alive(pid)) {
             std::printf("tqsdk-archived stopped pid=%d\n", pid);
             std::error_code ec;
@@ -176,7 +200,11 @@ int command_stop(const tqsdk::archive::ArchiveConfig& cfg) {
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
-    std::fprintf(stderr, "tqsdk-archived pid=%d did not stop\n", pid);
+    std::fprintf(stderr,
+                 "tqsdk-archived pid=%d is still running after %d sec (SIGTERM sent; "
+                 "check run/archived.log, do not send SIGKILL unless you accept losing the job)\n",
+                 pid,
+                 wait_seconds);
     return 1;
 }
 
@@ -201,7 +229,11 @@ int main(int argc, char** argv) {
     int   wait_seconds = 15;
     start->add_option("--wait-seconds", wait_seconds, "Startup wait")->default_val(15);
 
-    auto*       stop     = app.add_subcommand("stop", "Stop tqsdk-archived");
+    auto* stop = app.add_subcommand("stop", "Stop tqsdk-archived");
+    stop->alias("shutdown");
+    int stop_wait_seconds = 60;
+    stop->add_option("--wait-seconds", stop_wait_seconds, "Graceful shutdown wait")
+        ->default_val(60);
     auto*       status   = app.add_subcommand("status", "Query daemon status");
     auto*       coverage = app.add_subcommand("coverage", "Query archive coverage");
     std::string symbol;
@@ -340,8 +372,6 @@ int main(int argc, char** argv) {
     auto* tick_start  = tick_cmd->add_subcommand("start", "Start tick collection");
     auto* tick_stop   = tick_cmd->add_subcommand("stop", "Stop tick collection");
     auto* tick_status = tick_cmd->add_subcommand("status", "Show tick service status");
-
-    auto* shutdown_cmd = app.add_subcommand("shutdown", "Request daemon shutdown via SIGTERM");
 
     CLI11_PARSE(app, argc, argv);
 
@@ -508,8 +538,8 @@ int main(int argc, char** argv) {
     if (*tick_status) {
         return print_http(cfg, http::verb::get, "/v1/services/tick");
     }
-    if (*stop || *shutdown_cmd) {
-        return command_stop(cfg);
+    if (*stop) {
+        return command_stop(cfg, stop_wait_seconds);
     }
     if (*status) {
         return print_http(cfg, http::verb::get, "/v1/status");

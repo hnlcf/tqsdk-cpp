@@ -170,12 +170,13 @@ C++ 运行时和 Board 分开安装：
 
 ## 状态与测试
 
-- C++：432 项无失败（430 通过，2 项 TqMdNetwork 网络测试按环境跳过）；
+- C++：434 项无失败（432 通过，2 项 TqMdNetwork 网络测试按环境跳过）；
 - Board：Vitest 56/56，Playwright 15/15（含 1440×900、HiDPI、窄窗口、布局菜单、
   右栏/交易面板高度拖动、T 型报价逐行对齐、算法弹窗、期权联动、左拖历史分页）；
   typecheck/build 通过；
-- sanitizers：ASan/UBSan 全量通过；TSan 430/431，唯一失败为既有的
-  OpenSSL/HolidayCalendar process 测试数据竞争（K 线分片合并与历史相关用例均通过）；
+- sanitizers：ASan/UBSan C++ 434/434 + PythonTests 1/1；TSan C++ 434/434 +
+  PythonTests 1/1；`GatewayProcessShutdown` 仍属环境敏感情形，偶发端口 30 秒
+  超时时单独重跑可通过；
 - Rust：扩展 host 单测 + clippy；Tauri 单测 + clippy；
 - 桌面：Debian/RPM 自定义布局构建（`/opt/tqsdk-board`）；
 - CTP 7 天 soak 仍在 `artifacts/ctp_week_045/` 执行，未完成前不宣称连续周通过；

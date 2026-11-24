@@ -122,6 +122,42 @@ bool ArchiveDb::open(std::string& error) {
     }
 }
 
+bool ArchiveDb::apply_runtime_limits(const std::string&           memory_limit,
+                                     const std::filesystem::path& temp_directory,
+                                     const std::string&           max_temp_directory_size,
+                                     std::string&                 error) {
+    std::lock_guard lock(mutex_);
+    if (!impl_) {
+        error = "archive database is not open";
+        return false;
+    }
+    try {
+        if (!temp_directory.empty()) {
+            std::filesystem::create_directories(temp_directory);
+            if (!exec(impl_->connection,
+                      "PRAGMA temp_directory=" + quote_sql_string(temp_directory.string()),
+                      error)) {
+                return false;
+            }
+        }
+        if (!memory_limit.empty() && !exec(impl_->connection,
+                                           "PRAGMA memory_limit=" + quote_sql_string(memory_limit),
+                                           error)) {
+            return false;
+        }
+        if (!max_temp_directory_size.empty() &&
+            !exec(impl_->connection,
+                  "PRAGMA max_temp_directory_size=" + quote_sql_string(max_temp_directory_size),
+                  error)) {
+            return false;
+        }
+        return true;
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
+}
+
 bool ArchiveDb::initialize(std::string& error) {
     std::lock_guard lock(mutex_);
     if (!impl_) {
@@ -445,7 +481,7 @@ std::expected<ArchiveSeriesState, std::string> ArchiveDb::series_state(const std
     }
 }
 
-nlohmann::json ArchiveDb::status_json() const {
+nlohmann::json ArchiveDb::status_json(bool detailed) const {
     std::lock_guard lock(read_mutex_);
     if (!impl_) {
         return nlohmann::json{{"ok", false}, {"error", "archive database is not open"}};
@@ -459,16 +495,37 @@ nlohmann::json ArchiveDb::status_json() const {
             }
             return result.i64(0, 0);
         };
-        return nlohmann::json{
+        auto setting = [&](const char* name) -> std::string {
+            DbResult    result;
+            std::string query_error;
+            if (!impl_->reader.query(
+                    std::string("SELECT current_setting('") + name + "')", result, query_error) ||
+                result.row_count() == 0) {
+                return {};
+            }
+            return result.text(0, 0);
+        };
+        nlohmann::json out{
             {"ok", true},
             {"path", path_.string()},
-            {"kline_rows",
-             count("SELECT count(*) FROM (SELECT DISTINCT symbol, duration_ns, datetime_ns "
-                   "FROM kline_bars)")},
-            {"kline_series",
-             count("SELECT count(*) FROM (SELECT DISTINCT symbol, duration_ns FROM series_state)")},
+            {"detailed", detailed},
+            {"memory_limit", setting("memory_limit")},
+            {"temp_directory", setting("temp_directory")},
+            {"max_temp_directory_size", setting("max_temp_directory_size")},
             {"schema_version", "2"},
         };
+        if (detailed) {
+            out["kline_rows"] =
+                count("SELECT count(*) FROM (SELECT DISTINCT symbol, duration_ns, datetime_ns "
+                      "FROM kline_bars)");
+            out["kline_series"] = count(
+                "SELECT count(*) FROM (SELECT DISTINCT symbol, duration_ns FROM series_state)");
+        } else {
+            // /v1/status 必须快速返回；不在这里扫描 18GB kline_bars。
+            out["kline_rows"]   = nullptr;
+            out["kline_series"] = nullptr;
+        }
+        return out;
     } catch (const std::exception& e) {
         return nlohmann::json{{"ok", false}, {"error", e.what()}};
     }

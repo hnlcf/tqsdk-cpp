@@ -341,15 +341,31 @@ tqsdk-archive-cli 通过 HTTP 控制 daemon，不打开 DuckDB
 
 ```bash
 tqsdk-archive-cli -c config/archive.toml start
+tqsdk-archive-cli -c config/archive.toml stop
+tqsdk-archive-cli -c config/archive.toml shutdown   # stop 的别名
 tqsdk-archive-cli -c config/archive.toml status
 tqsdk-archive-cli -c config/archive.toml tick start
 tqsdk-archive-cli -c config/archive.toml tick status
 tqsdk-archive-cli -c config/archive.toml tick stop
 ```
 
-`start` 只做进程启动，所有业务参数来自配置或 job：
+`stop` 和 `shutdown` 是同一个命令：发送 SIGTERM，然后默认等待 60 秒让
+job/tick 自行取消并 flush；`--wait-seconds` 可调整等待时间。SIGTERM 由**独立的
+signal 线程**接收，先设置 `stopping` 并直接 `cancel_all()` 所有 job/tick，再回到
+主 io_context 取消 scheduler/job 定时器；最后关闭 HTTP/UDS、执行
+`TickWriter.flush` 并删除 pid 文件。这样即使主线程正在执行 DuckDB 查询或
+回填任务，`stop` 也不会表现为“信号完全没收到”。收到 SIGTERM 后不是立刻
+`_exit()`；当前 DuckDB 同步调用结束后才会收敛，因此 `stop` 超时时应看
+`run/archived.log`，不要直接 SIGKILL。`start` 只做进程启动，所有业务参数来自配置或 job：
 
 ```toml
+[archive]
+db = "archive/archive.duckdb"
+# DuckDB 内存上限；超出后 spill 到 temp_directory，避免整机 OOM
+memory_limit = "4GB"
+temp_directory = "run/archived-tmp"
+max_temp_directory_size = "20GB"
+
 [archive.universe]
 all = true
 priority = false
@@ -360,7 +376,7 @@ update_interval_seconds = 1800
 initial_update = true
 default_workers = 1
 max_queued_jobs = 64
-jobs_db = "archive/jobs.sqlite3"
+jobs_db = "run/archived-jobs.sqlite3"
 job_retention_days = 7
 
 [archive.tick]
@@ -384,6 +400,44 @@ tick_socket = "run/archive-tick.sock"
 tick_socket_enabled = true
 ```
 
+内存与 OOM 防护：
+
+- `memory_limit` 默认 `4GB`，DuckDB 超出后 spill 到 `temp_directory`；
+- `temp_directory` 默认 `run/archived-tmp`，应在有空间的真实磁盘上，不要指向容量很小的 tmpfs；
+- `max_temp_directory_size` 限制 spill 上限；
+- `/v1/status` 是快速健康/内存状态，不扫描 18GB 级 `kline_bars`，不会阻塞 stop；
+- 详细行数统计只在内部 `status_json(true)` 使用，不作为 HTTP 健康检查；
+- `/v1/status` 会返回实际生效的 `memory_limit/temp_directory/max_temp_directory_size`；
+- 修改这些字段后必须重启 `tqsdk-archived` 才生效；正在运行的全量回填不会被热更新。
+
+`status` 曾经阻塞的根因是：HTTP 状态接口每次执行
+`SELECT count(*) FROM (SELECT DISTINCT symbol,duration_ns,datetime_ns FROM kline_bars)`，
+在 18GB 级库上要扫描全表；HTTP 服务又是单线程，所以这个慢查询会挡住后续
+`status`/`stop` 控制请求。现在 `/v1/status` 走快速路径（`detailed=false`，
+`kline_rows=null`），只读配置和内存状态，不再扫描 K 线表。
+
+job journal 默认写入 `run/archived-jobs.sqlite3`，不写 `archive/` 数据目录。
+首次以新默认路径启动时，如果检测到旧版 `archive/jobs.sqlite3` 且新文件不存在，
+会用 SQLite backup 做一次只读迁移；旧文件保留不删。迁移失败只告警，不阻止
+daemon 启动。若明确配置了 `jobs_db`，则完全按配置路径执行，不做迁移覆盖。
+
+job 日志与排队：
+
+- job 入队时打印 `job <id> <kind> queued priority=...`，开始时打印
+  `job <id> <kind> start priority=... all=... symbols=...`；
+- `update` 每 10 个 batch（或 30 秒）打印 `update done/total ... fetched/changed/failed`，
+  `job list` 的 `progress` 也会随 batch 推进；
+- `backfill` 打印 `backfill begin jobs=... workers=...`，每完成一个
+  symbol/period 打印 `backfill <symbol> <period> pages=... bars=... status=...`；
+- job 结束打印 `succeeded/cancelled/failed elapsed_ms=...`；返回结果
+  `ok=false` 会标记为 `failed`，不会把“有失败 symbol”的任务记成成功；
+- 周期 update 与用户 backfill 现在同用 FIFO 优先级，且相同参数的 update
+  不会重复入队；启动恢复时会取消重复 queued job，并把旧版遗留的
+  `update priority=100` 归一化为 0，避免 backfill 长期排队；
+- 如果日志里只有 `tick flushed`，先执行 `job list` 看 `update/backfill` 的
+  `state`。旧二进制不会打印上述 job 生命周期日志，升级后必须重启
+  `tqsdk-archived` 才生效。
+
 提交任务时 job params 自包含：
 
 ```bash
@@ -400,7 +454,8 @@ tqsdk-archive-cli -c config/archive.toml job get job-1
 控制接口是 archive HTTP 服务上的 `/v1/jobs` 和 `/v1/services`，受
 `[archive.http].token` 保护。`/v1/services` 现在返回统一 service registry：
 `tick`、`tick_ingest`、`jobs`、`update_scheduler`、`job_runner`、`query`。
-job 按 priority 选择，支持进度和运行中取消；job 状态同步写入
+job 先按 priority、同优先级再按创建时间选择；周期 update 不再使用高优先级
+抢占，相同参数已有活跃 job 时不会重复入队。job 支持进度和运行中取消，状态同步写入
 `jobs_db`，重启后 queued/running 任务会恢复入队。tick 是独立 service，不是
 一次性 job。daemon 内部仍只有一个 job worker，但 tick、HTTP 查询和 job 共享
 同一个 `ArchiveDb`。

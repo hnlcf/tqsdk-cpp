@@ -42,21 +42,25 @@ struct ArchiveRuntimeConfig {
 };
 
 struct ArchiveConfig {
-    std::filesystem::path           db           = "archive/archive.duckdb";
-    std::filesystem::path           symbols_file = "symbol.json";
-    std::filesystem::path           ticks_dir    = "archive/ticks";
-    std::string                     bind         = "127.0.0.1";
-    int                             port         = 18093;
-    std::string                     token;
-    int                             page_limit          = 1000;
-    int                             request_interval_ms = 500;
-    std::string                     kline_run_at        = "03:30";
-    std::filesystem::path           control_pid_file    = "run/archived.pid";
-    std::filesystem::path           control_socket      = "run/archived.sock";
-    std::filesystem::path           jobs_db             = "archive/jobs.sqlite3";
-    bool                            ingest_enabled      = true;
-    std::string                     ingest_bind         = "127.0.0.1";
-    int                             ingest_port         = 18094;
+    std::filesystem::path db           = "archive/archive.duckdb";
+    std::filesystem::path symbols_file = "symbol.json";
+    std::filesystem::path ticks_dir    = "archive/ticks";
+    std::string           bind         = "127.0.0.1";
+    int                   port         = 18093;
+    std::string           token;
+    int                   page_limit          = 1000;
+    int                   request_interval_ms = 500;
+    // DuckDB/进程内存上限；空字符串表示使用 DuckDB 默认值。
+    std::string                     memory_limit            = "4GB";
+    std::filesystem::path           temp_directory          = "run/archived-tmp";
+    std::string                     max_temp_directory_size = "20GB";
+    std::string                     kline_run_at            = "03:30";
+    std::filesystem::path           control_pid_file        = "run/archived.pid";
+    std::filesystem::path           control_socket          = "run/archived.sock";
+    std::filesystem::path           jobs_db                 = "run/archived-jobs.sqlite3";
+    bool                            ingest_enabled          = true;
+    std::string                     ingest_bind             = "127.0.0.1";
+    int                             ingest_port             = 18094;
     std::string                     ingest_token;
     std::filesystem::path           tick_socket         = "run/archive-tick.sock";
     bool                            tick_socket_enabled = true;

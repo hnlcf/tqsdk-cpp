@@ -48,12 +48,15 @@ inline asio::awaitable<void> UpdateScheduler::run(std::atomic<bool>& stopping) {
     while (!stopping.load() && enabled_.load()) {
         if (!first || cfg_.daemon.initial_update) {
             try {
-                jobs_->submit("update",
-                              nlohmann::json{{"all", cfg_.universe.all},
-                                             {"priority", cfg_.universe.priority},
-                                             {"symbols", symbols_},
-                                             {"skip_periods", cfg_.universe.skip_periods}},
-                              100);
+                const auto params = nlohmann::json{{"all", cfg_.universe.all},
+                                                   {"priority", cfg_.universe.priority},
+                                                   {"symbols", symbols_},
+                                                   {"skip_periods", cfg_.universe.skip_periods}};
+                // 周期 update 与用户 backfill 走同一 FIFO 优先级，避免慢更新
+                // 把队列里的 backfill 永久压住；相同参数已有活跃 job 时不再重复入队。
+                if (!jobs_->submit_unique("update", params, 0).has_value()) {
+                    SPDLOG_DEBUG("[archive] update already queued/running; scheduler skipped");
+                }
             } catch (const std::exception& e) {
                 SPDLOG_WARN("[archive] update scheduler skipped: {}", e.what());
             }

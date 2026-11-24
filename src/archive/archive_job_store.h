@@ -71,22 +71,81 @@ CREATE INDEX IF NOT EXISTS idx_jobs_state ON jobs(state);
 
     std::string submit(std::string kind, nlohmann::json params, int priority = 0) {
         std::lock_guard lock(mutex_);
-        const auto      queued = std::count_if(
-            jobs_.begin(), jobs_.end(), [](const auto& job) { return job->state == "queued"; });
-        if (queued >= max_queued_) {
-            throw std::runtime_error("job queue full");
+        return submit_locked(std::move(kind), std::move(params), priority);
+    }
+
+    /// 相同 kind + params 已有 queued/running 时不再重复入队。
+    ///
+    /// update scheduler 使用它，避免周期任务在慢更新时堆满队列并把 backfill
+    /// 永久压在后面。
+    std::optional<std::string>
+    submit_unique(std::string kind, nlohmann::json params, int priority = 0) {
+        std::lock_guard lock(mutex_);
+        for (const auto& job : jobs_) {
+            if ((job->state == "queued" || job->state == "running") && job->kind == kind &&
+                job->params == params) {
+                return std::nullopt;
+            }
         }
-        auto job        = std::make_shared<DaemonJob>();
-        job->id         = fmt::format("job-{}", ++next_id_);
-        job->kind       = std::move(kind);
-        job->params     = std::move(params);
-        job->priority   = priority;
-        job->created_ns = job_now_ns();
-        if (db_) {
-            persist(*job);
+        return submit_locked(std::move(kind), std::move(params), priority);
+    }
+
+    /// 启动恢复时清掉重复的 queued job：running 的同参数任务保留，queued 的
+    /// 同参数副本只保留最早一个。避免旧 journal 里堆积的 update 饿死 backfill。
+    int cancel_duplicate_queued() {
+        std::lock_guard       lock(mutex_);
+        std::set<std::string> active;
+        for (const auto& job : jobs_) {
+            if (job->state == "running") {
+                active.insert(job_key(*job));
+            }
         }
-        jobs_.push_back(job);
-        return job->id;
+        std::set<std::string> kept;
+        int                   cancelled = 0;
+        for (auto& job : jobs_) {
+            if (job->state != "queued") {
+                continue;
+            }
+            const auto key = job_key(*job);
+            if (active.contains(key) || !kept.insert(key).second) {
+                job->cancel      = true;
+                job->state       = "cancelled";
+                job->stage       = "cancelled";
+                job->finished_ns = job_now_ns();
+                if (db_) {
+                    persist(*job);
+                }
+                ++cancelled;
+            }
+        }
+        if (cancelled > 0) {
+            SPDLOG_INFO("[archive] cancelled {} duplicate queued jobs", cancelled);
+        }
+        return cancelled;
+    }
+
+    /// 旧版 scheduler 用 priority=100 提交周期 update，会让用户 backfill
+    /// 长期排队；升级后启动时把这些遗留 update 降回 FIFO 优先级。
+    int normalize_update_priorities(int from_priority = 100, int to_priority = 0) {
+        std::lock_guard lock(mutex_);
+        int             changed = 0;
+        for (auto& job : jobs_) {
+            if (job->kind == "update" && (job->state == "queued" || job->state == "running") &&
+                job->priority == from_priority) {
+                job->priority = to_priority;
+                if (db_) {
+                    persist(*job);
+                }
+                ++changed;
+            }
+        }
+        if (changed > 0) {
+            SPDLOG_INFO("[archive] normalized {} legacy update priority {} -> {}",
+                        changed,
+                        from_priority,
+                        to_priority);
+        }
+        return changed;
     }
 
     std::shared_ptr<DaemonJob> take_queued() {
@@ -118,6 +177,7 @@ CREATE INDEX IF NOT EXISTS idx_jobs_state ON jobs(state);
         for (auto& job : jobs_) {
             if (job->id == id) {
                 job->state  = std::move(state);
+                job->stage  = job->state;
                 job->result = std::move(result);
                 job->error  = std::move(error);
                 if (job->state == "succeeded") {
@@ -201,7 +261,7 @@ CREATE INDEX IF NOT EXISTS idx_jobs_state ON jobs(state);
 
     nlohmann::json summary() const {
         std::lock_guard lock(mutex_);
-        nlohmann::json  out;
+        nlohmann::json  out = nlohmann::json::object();
         for (const auto& job : jobs_) {
             out[job->state] = out.value(job->state, 0) + 1;
         }
@@ -238,6 +298,29 @@ CREATE INDEX IF NOT EXISTS idx_jobs_state ON jobs(state);
     }
 
 private:
+    static std::string job_key(const DaemonJob& job) { return job.kind + '\n' + job.params.dump(); }
+
+    /// 调用方必须持有 mutex_。
+    std::string submit_locked(std::string kind, nlohmann::json params, int priority) {
+        const auto queued = std::count_if(
+            jobs_.begin(), jobs_.end(), [](const auto& job) { return job->state == "queued"; });
+        if (queued >= max_queued_) {
+            throw std::runtime_error("job queue full");
+        }
+        auto job        = std::make_shared<DaemonJob>();
+        job->id         = fmt::format("job-{}", ++next_id_);
+        job->kind       = std::move(kind);
+        job->params     = std::move(params);
+        job->priority   = priority;
+        job->created_ns = job_now_ns();
+        if (db_) {
+            persist(*job);
+        }
+        SPDLOG_INFO("[archive] job {} {} queued priority={}", job->id, job->kind, job->priority);
+        jobs_.push_back(job);
+        return job->id;
+    }
+
     static std::string dump_json(const nlohmann::json& value) {
         return value.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     }

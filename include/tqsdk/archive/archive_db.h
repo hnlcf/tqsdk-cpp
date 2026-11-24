@@ -41,6 +41,11 @@ public:
 
     bool open(std::string& error);
     bool initialize(std::string& error);
+    /// 应用 DuckDB 内存/临时目录上限；必须在 open() 后调用。
+    bool apply_runtime_limits(const std::string&           memory_limit,
+                              const std::filesystem::path& temp_directory,
+                              const std::string&           max_temp_directory_size,
+                              std::string&                 error);
 
     bool upsert_bars(const std::string&           symbol,
                      int64_t                      duration_ns,
@@ -65,7 +70,8 @@ public:
     std::expected<ArchiveSeriesState, std::string> series_state(const std::string& symbol,
                                                                 int64_t            duration_ns);
 
-    nlohmann::json status_json() const;
+    /// detailed=true 会扫描大表统计行数；HTTP /v1/status 使用 detailed=false。
+    nlohmann::json status_json(bool detailed = true) const;
 
     /// 将一批 tick 写成独立 Parquet 文件。调用方负责分片文件名，不能追加到
     /// 已有 Parquet；分片文件由 archive 查询层用 read_parquet(glob) 统一读取。

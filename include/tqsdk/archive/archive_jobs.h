@@ -38,12 +38,14 @@ TqHistoryClient::Options tq_options_from_config(const ArchiveConfig& cfg,
                                                 std::size_t          proxy_index = 0);
 
 /// 最新窗口多合约 update。调用方必须保证 client 与 db 生命周期覆盖 awaitable。
-asio::awaitable<nlohmann::json> update_latest_batches(ArchiveDb&                db,
-                                                      TqHistoryClient&          client,
-                                                      const UpdateOptions&      options,
-                                                      std::vector<std::string>  symbols,
-                                                      std::vector<UpdatePeriod> periods,
-                                                      std::atomic<bool>*        cancel = nullptr);
+asio::awaitable<nlohmann::json>
+update_latest_batches(ArchiveDb&                                    db,
+                      TqHistoryClient&                              client,
+                      const UpdateOptions&                          options,
+                      std::vector<std::string>                      symbols,
+                      std::vector<UpdatePeriod>                     periods,
+                      std::atomic<bool>*                            cancel   = nullptr,
+                      std::function<void(std::size_t, std::size_t)> progress = {});
 
 /// 在 daemon 内执行深历史 backfill。当前使用一个历史 worker，避免阻塞
 /// daemon io_context；command-line backfill 仍可使用多 worker。
@@ -57,6 +59,8 @@ run_backfill_jobs(asio::any_io_executor                         ex,
                   std::function<void(std::size_t, std::size_t)> progress = {});
 
 /// 执行 10m/1M/3M/12M 派生。
-nlohmann::json derive_all_series(ArchiveDb& db, const std::vector<std::string>& symbols);
+nlohmann::json derive_all_series(ArchiveDb&                      db,
+                                 const std::vector<std::string>& symbols,
+                                 std::atomic<bool>*              cancel = nullptr);
 
 } // namespace tqsdk::archive

@@ -42,22 +42,87 @@ public:
                 co_await timer_->async_wait(asio::redirect_error(asio::use_awaitable, ec));
                 continue;
             }
+            const auto started = std::chrono::steady_clock::now();
+            SPDLOG_INFO("[archive] job {} {} start {}", job->id, job->kind, describe_job(*job));
             try {
-                auto result = co_await execute(*job);
-                jobs_->finish(
-                    job->id, job->cancel.load() ? "cancelled" : "succeeded", std::move(result), "");
+                auto       result    = co_await execute(*job);
+                const bool result_ok = !result.is_object() || result.value("ok", true);
+                const auto state =
+                    job->cancel.load() ? "cancelled" : (result_ok ? "succeeded" : "failed");
+                std::string error;
+                if (!result_ok && !job->cancel.load()) {
+                    if (result.contains("error") && result["error"].is_string()) {
+                        error = result["error"].get<std::string>();
+                    } else {
+                        error =
+                            fmt::format("job result not ok (failed={})", result.value("failed", 0));
+                    }
+                }
+                const auto summary = result_summary(result);
+                jobs_->finish(job->id, state, std::move(result), std::move(error));
+                SPDLOG_INFO("[archive] job {} {} {} elapsed_ms={} {}",
+                            job->id,
+                            job->kind,
+                            state,
+                            std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now() - started)
+                                .count(),
+                            summary);
             } catch (const std::exception& e) {
                 jobs_->finish(job->id, "failed", nlohmann::json::object(), e.what());
+                SPDLOG_ERROR("[archive] job {} {} failed elapsed_ms={}: {}",
+                             job->id,
+                             job->kind,
+                             std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::steady_clock::now() - started)
+                                 .count(),
+                             e.what());
             }
         }
     }
 
-    void stop() { timer_->cancel(); }
+    void stop() {
+        timer_->cancel();
+        if (jobs_) {
+            jobs_->cancel_all();
+        }
+    }
 
     nlohmann::json status() const { return nlohmann::json{{"kind", "job_runner"}}; }
 
 private:
 public:
+    static std::string describe_job(const DaemonJob& job) {
+        std::size_t symbols = 0;
+        if (auto it = job.params.find("symbols"); it != job.params.end() && it->is_array()) {
+            symbols = it->size();
+        } else if (auto it = job.params.find("symbol"); it != job.params.end()) {
+            if (it->is_string()) {
+                symbols = 1;
+            } else if (it->is_array()) {
+                symbols = it->size();
+            }
+        }
+        return fmt::format("priority={} all={} symbols={} workers={} refresh={} max_pages={}",
+                           job.priority,
+                           job.params.value("all", false),
+                           symbols,
+                           job.params.value("workers", 0),
+                           job.params.value("refresh", false),
+                           job.params.value("max_pages", 0));
+    }
+
+    static std::string result_summary(const nlohmann::json& result) {
+        if (!result.is_object()) {
+            return {};
+        }
+        return fmt::format("batches={} jobs={} failed={} changed={}",
+                           result.value("batches", 0),
+                           result.value("jobs", 0),
+                           result.value("failed", 0),
+                           result.value("changed", 0));
+    }
+
     static std::vector<std::string> load_symbols(const ArchiveConfig&  cfg,
                                                  bool                  all,
                                                  bool                  priority,
@@ -178,10 +243,17 @@ public:
 
         if (job.kind == "update") {
             TqHistoryClient client(io_.get_executor(), tq_options_from_config(cfg_));
-            UpdateOptions   update_options{
-                cfg_.daemon.default_workers * 20, cfg_.daemon.default_workers, 5000};
+            UpdateOptions   update_options{std::max(1, cfg_.daemon.default_workers) * 20, 3, 5000};
             result = co_await update_latest_batches(
-                db_, client, update_options, job_symbols, periods, &job.cancel);
+                db_,
+                client,
+                update_options,
+                job_symbols,
+                periods,
+                &job.cancel,
+                [jobs = jobs_, id = job.id](std::size_t done, std::size_t total) {
+                    jobs->set_progress(id, total == 0 ? 0 : static_cast<int>(done * 100 / total));
+                });
             co_await client.close();
         } else if (job.kind == "backfill") {
             std::vector<BackfillJob> backfill_jobs;
@@ -207,7 +279,7 @@ public:
                     jobs->set_progress(id, total == 0 ? 0 : static_cast<int>(done * 100 / total));
                 });
         } else if (job.kind == "derive") {
-            result = derive_all_series(db_, job_symbols);
+            result = derive_all_series(db_, job_symbols, &job.cancel);
         } else if (job.kind == "import") {
             const auto symbol   = job.params.value("symbol", std::string{});
             const auto period   = job.params.value("period", std::string{});

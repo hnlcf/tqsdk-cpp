@@ -10,6 +10,7 @@
 #include "tqsdk/node/data/archive_tick_sink.h"
 
 #include "tqsdk/node/data/history_router.h"
+#include "../../src/archive/archive_job_migration.h"
 #include "../../src/archive/archive_job_store.h"
 #include "../../src/archive/archive_tick_socket.h"
 #include "../../src/archive/archive_tick_writer.h"
@@ -170,6 +171,9 @@ TEST(ArchiveDb, PersistsBarsAndReportsCoverage) {
     auto status = db.status_json();
     EXPECT_TRUE(status["ok"].get<bool>());
     EXPECT_EQ(status["kline_rows"].get<int64_t>(), 4);
+    auto fast_status = db.status_json(false);
+    EXPECT_TRUE(fast_status["kline_rows"].is_null());
+    EXPECT_FALSE(fast_status["detailed"].get<bool>());
 }
 
 TEST(ArchiveDb, UpsertsLargePageTwice) {
@@ -314,6 +318,9 @@ TEST(ArchiveConfig, ProxyDisabledByDefaultAndPoolParses) {
         std::ofstream out(disabled_file);
         out << "[archive]\n"
                "db = \"archive.duckdb\"\n"
+               "memory_limit = \"2GB\"\n"
+               "temp_directory = \"archive/tmp\"\n"
+               "max_temp_directory_size = \"8GB\"\n"
                "ticks_dir = \"ticks\"\n"
                "[archive.proxy]\n"
                "enabled = false\n"
@@ -330,6 +337,9 @@ TEST(ArchiveConfig, ProxyDisabledByDefaultAndPoolParses) {
         std::ofstream out(pool_file);
         out << "[archive]\n"
                "db = \"archive.duckdb\"\n"
+               "memory_limit = \"2GB\"\n"
+               "temp_directory = \"archive/tmp\"\n"
+               "max_temp_directory_size = \"8GB\"\n"
                "ticks_dir = \"ticks\"\n"
                "[archive.proxy]\n"
                "enabled = true\n"
@@ -415,8 +425,91 @@ TEST(JobStore, PersistsAndRecoversQueuedJobs) {
         auto                             job = store.get("job-1");
         ASSERT_TRUE(job.has_value());
         EXPECT_EQ((*job)["state"], "succeeded");
+        EXPECT_EQ((*job)["stage"], "succeeded");
         EXPECT_EQ((*job)["progress"], 100);
     }
+}
+
+TEST(JobStore, MigratesLegacyJournalWithoutTouchingSource) {
+    TempDir    dir;
+    const auto legacy = dir.path() / "archive" / "jobs.sqlite3";
+    const auto target = dir.path() / "run" / "archive-jobs.sqlite3";
+    {
+        tqsdk::archive::detail::JobStore store(8, legacy);
+        store.submit("derive", nlohmann::json{{"symbol", "SHFE.rb2701"}}, 7);
+    }
+    ASSERT_TRUE(std::filesystem::exists(legacy));
+
+    std::string error;
+    ASSERT_TRUE(tqsdk::archive::detail::migrate_legacy_job_journal(legacy, target, &error))
+        << error;
+    ASSERT_TRUE(std::filesystem::exists(legacy));
+    ASSERT_TRUE(std::filesystem::exists(target));
+
+    tqsdk::archive::detail::JobStore migrated(8, target);
+    auto                             job = migrated.get("job-1");
+    ASSERT_TRUE(job.has_value());
+    EXPECT_EQ((*job)["kind"], "derive");
+    EXPECT_EQ((*job)["state"], "queued");
+    EXPECT_EQ((*job)["stage"], "recovered");
+    EXPECT_EQ((*job)["priority"], 7);
+
+    // 目标已存在时绝不覆盖，避免第二次启动把新 journal 回滚成旧快照。
+    EXPECT_TRUE(tqsdk::archive::detail::migrate_legacy_job_journal(legacy, target, &error));
+}
+
+TEST(JobStore, DeduplicatesScheduledUpdatesAndRecoveredCopies) {
+    using tqsdk::archive::detail::JobStore;
+    TempDir    dir;
+    const auto path   = dir.path() / "jobs.sqlite3";
+    const auto params = nlohmann::json{{"all", true}};
+    JobStore   store(8, path);
+
+    auto first = store.submit_unique("update", params, 0);
+    ASSERT_TRUE(first.has_value());
+    EXPECT_FALSE(store.submit_unique("update", params, 0).has_value());
+
+    auto running = store.take_queued();
+    ASSERT_TRUE(running != nullptr);
+    const auto duplicate = store.submit("update", params, 0);
+    EXPECT_EQ(store.cancel_duplicate_queued(), 1);
+    auto duplicate_state = store.get(duplicate);
+    ASSERT_TRUE(duplicate_state.has_value());
+    EXPECT_EQ((*duplicate_state)["state"], "cancelled");
+
+    // running 的同参数 job 仍在执行，不能重复入队；finish 后才可以提交下一轮。
+    EXPECT_FALSE(store.submit_unique("update", params, 0).has_value());
+    store.finish(running->id, "succeeded", nlohmann::json{{"ok", true}}, "");
+    EXPECT_TRUE(store.submit_unique("update", params, 0).has_value());
+}
+
+TEST(JobStore, NormalizesLegacyUpdatePrioritySoBackfillRunsNext) {
+    using tqsdk::archive::detail::JobStore;
+    TempDir  dir;
+    JobStore store(8);
+
+    const auto update_params   = nlohmann::json{{"all", true}};
+    const auto backfill_params = nlohmann::json{{"all", true}, {"workers", 2}};
+    const auto first_update    = store.submit("update", update_params, 100);
+    const auto backfill        = store.submit("backfill", backfill_params, 0);
+    const auto second_update   = store.submit("update", update_params, 100);
+
+    auto running = store.take_queued();
+    ASSERT_TRUE(running != nullptr);
+    EXPECT_EQ(running->id, first_update);
+    EXPECT_EQ(store.normalize_update_priorities(), 2);
+
+    store.finish(running->id, "succeeded", nlohmann::json{{"ok", true}}, "");
+    auto next = store.take_queued();
+    ASSERT_TRUE(next != nullptr);
+    EXPECT_EQ(next->id, backfill);
+    EXPECT_EQ(next->kind, "backfill");
+
+    // 第二个 update 仍保留，backfill 不会被丢掉。
+    auto second = store.get(second_update);
+    ASSERT_TRUE(second.has_value());
+    EXPECT_EQ((*second)["state"], "queued");
+    EXPECT_EQ((*second)["priority"], 0);
 }
 
 TEST(ArchiveTickSink, PostsBatchToIngestEndpoint) {
@@ -577,6 +670,9 @@ TEST(ArchiveConfig, ParsesRuntimeUniverseAndTickSections) {
         std::ofstream out(file);
         out << "[archive]\n"
                "db = \"archive.duckdb\"\n"
+               "memory_limit = \"2GB\"\n"
+               "temp_directory = \"archive/tmp\"\n"
+               "max_temp_directory_size = \"8GB\"\n"
                "ticks_dir = \"ticks\"\n"
                "[archive.universe]\n"
                "all = false\n"
@@ -608,6 +704,9 @@ TEST(ArchiveConfig, ParsesRuntimeUniverseAndTickSections) {
     }
     auto cfg = load_archive_config(file);
     ASSERT_TRUE(cfg.has_value()) << cfg.error();
+    EXPECT_EQ(cfg->memory_limit, "2GB");
+    EXPECT_EQ(cfg->temp_directory, "archive/tmp");
+    EXPECT_EQ(cfg->max_temp_directory_size, "8GB");
     EXPECT_FALSE(cfg->universe.all);
     EXPECT_TRUE(cfg->universe.priority);
     ASSERT_EQ(cfg->universe.symbols.size(), 1u);

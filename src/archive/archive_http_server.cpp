@@ -236,7 +236,7 @@ std::pair<unsigned, std::string> ArchiveHttpServer::handle_request(std::string_v
         return control_(method, target, body);
     }
     if (path == "/v1/status") {
-        return json_response(200, db_.status_json());
+        return json_response(200, db_.status_json(false));
     }
 
     const auto query = parse_query(target);

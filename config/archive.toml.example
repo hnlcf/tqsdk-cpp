@@ -9,6 +9,10 @@ symbols_file = "symbol.json"
 ticks_dir = "archive/ticks"
 page_limit = 1000
 request_interval_ms = 500
+# 防止大回填把整机内存吃满；DuckDB 超限会 spill 到 temp_directory
+memory_limit = "4GB"
+temp_directory = "run/archived-tmp"
+max_temp_directory_size = "20GB"
 # 夜盘结束后的归档窗口；只做调度提示，实际由 systemd timer/手动命令触发
 kline_run_at = "03:30"
 
@@ -23,7 +27,7 @@ update_interval_seconds = 1800
 initial_update = true
 default_workers = 1
 max_queued_jobs = 64
-jobs_db = "archive/jobs.sqlite3"
+jobs_db = "run/archived-jobs.sqlite3"
 job_retention_days = 7
 
 [archive.tick]

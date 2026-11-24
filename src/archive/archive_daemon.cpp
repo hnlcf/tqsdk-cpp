@@ -9,6 +9,7 @@
 #include "tqsdk/archive/symbol_universe.h"
 #include "tqsdk/base/constants.h"
 #include "tqsdk/base/domain/tick.h"
+#include "archive_job_migration.h"
 #include "archive_job_runner.h"
 #include "archive_job_store.h"
 #include "archive_service_registry.h"
@@ -19,10 +20,13 @@
 
 #include <boost/asio/co_spawn.hpp>
 #include <boost/asio/io_context.hpp>
+#include <boost/asio/post.hpp>
 #include <boost/asio/signal_set.hpp>
 #include <boost/asio/steady_timer.hpp>
 #include <boost/asio/use_awaitable.hpp>
 #include <boost/asio/use_future.hpp>
+
+#include <spdlog/spdlog.h>
 
 #include <unistd.h>
 #include <atomic>
@@ -59,12 +63,23 @@ int64_t wall_now_ns() {
 int run_archive_daemon(const ArchiveConfig& cfg) {
     ArchiveDb   db(cfg.db);
     std::string error;
-    if (!db.open(error) || !db.initialize(error)) {
+    if (!db.open(error) || !db.initialize(error) ||
+        !db.apply_runtime_limits(
+            cfg.memory_limit, cfg.temp_directory, cfg.max_temp_directory_size, error)) {
         std::fprintf(stderr, "archive daemon open failed: %s\n", error.c_str());
         return 1;
     }
 
+    if (!cfg.jobs_db.empty()) {
+        std::string migration_error;
+        if (!detail::migrate_legacy_job_journal(
+                "archive/jobs.sqlite3", cfg.jobs_db, &migration_error)) {
+            SPDLOG_WARN("[archive] legacy job journal migration failed: {}", migration_error);
+        }
+    }
     auto jobs = std::make_shared<JobStore>(cfg.daemon.max_queued_jobs, cfg.jobs_db);
+    jobs->cancel_duplicate_queued();
+    jobs->normalize_update_priorities();
     if (cfg.daemon.job_retention_days > 0) {
         jobs->prune_finished(static_cast<int64_t>(cfg.daemon.job_retention_days) * 86400LL *
                              1000000000LL);
@@ -216,10 +231,11 @@ int run_archive_daemon(const ArchiveConfig& cfg) {
             pid_out << static_cast<long long>(::getpid()) << "\n";
         }
     }
-    std::thread server_thread([&] { server.run(); });
-
-    asio::io_context                    io;
-    asio::signal_set                    signals(io, SIGINT, SIGTERM);
+    asio::io_context io;
+    // signal_set 独立运行在专用线程：主 io_context 即使正被 DuckDB 查询/任务占用，
+    // SIGTERM 仍能先触发取消标志，避免 `cli stop` 看起来完全无响应。
+    asio::io_context                    signal_io;
+    asio::signal_set                    signals(signal_io, SIGINT, SIGTERM);
     JobRunner                           job_runner(io, db, cfg, jobs, tick_writer.get());
     std::shared_ptr<UpdateScheduler>    scheduler;
     std::unique_ptr<ArchiveTickService> tick_service;
@@ -232,9 +248,19 @@ int run_archive_daemon(const ArchiveConfig& cfg) {
     } catch (const std::exception& e) {
         std::fprintf(stderr, "archive daemon symbols failed: %s\n", e.what());
         server.stop();
-        ingest_server.reset();
+        if (ingest_server) {
+            ingest_server->stop();
+        }
+        if (tick_socket) {
+            tick_socket->stop();
+        }
+        if (ingest_thread.joinable()) {
+            ingest_thread.join();
+        }
+        if (tick_socket_thread.joinable()) {
+            tick_socket_thread.join();
+        }
         tick_writer->stop();
-        server_thread.join();
         return 1;
     }
 
@@ -243,17 +269,28 @@ int run_archive_daemon(const ArchiveConfig& cfg) {
     services->register_service("update_scheduler", [scheduler] { return scheduler->status(); });
     services->register_service("job_runner", [&job_runner] { return job_runner.status(); });
 
-    auto stop_task = asio::co_spawn(
-        io,
-        [&]() -> asio::awaitable<void> {
-            co_await signals.async_wait(asio::use_awaitable);
+    std::thread signal_thread([&] {
+        signals.async_wait([&](const boost::system::error_code& ec, int signo) {
+            if (ec) {
+                return;
+            }
+            SPDLOG_INFO("[archive] shutdown requested by signal {}", signo);
             stopping      = true;
             tick->desired = false;
-            tick_service->request_stop();
-            scheduler->stop();
-            job_runner.stop();
-        },
-        asio::use_future);
+            tick->cancel  = true;
+            // 不依赖主 io_context：先直接让正在执行的 job 看到取消。
+            if (jobs) {
+                jobs->cancel_all();
+            }
+            // 主线程恢复后取消 scheduler/job 定时器，让 io.run() 收敛。
+            asio::post(io, [&] {
+                tick_service->request_stop();
+                scheduler->stop();
+                job_runner.stop();
+            });
+        });
+        signal_io.run();
+    });
 
     auto update_task = asio::co_spawn(io, scheduler->run(stopping), asio::use_future);
 
@@ -261,12 +298,17 @@ int run_archive_daemon(const ArchiveConfig& cfg) {
 
     auto tick_task = asio::co_spawn(io, tick_service->run(db, stopping), asio::use_future);
 
+    std::thread server_thread([&] { server.run(); });
+
     io.run();
     stopping = true;
     tick_service->request_stop();
     scheduler->stop();
     job_runner.stop();
-    signals.cancel();
+    signal_io.stop();
+    if (signal_thread.joinable()) {
+        signal_thread.join();
+    }
     server.stop();
     if (ingest_server) {
         ingest_server->stop();
@@ -284,7 +326,6 @@ int run_archive_daemon(const ArchiveConfig& cfg) {
     tick_writer->stop();
     std::string failure;
     try {
-        stop_task.wait();
         update_task.wait();
         job_task.wait();
         tick_task.wait();

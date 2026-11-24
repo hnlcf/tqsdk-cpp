@@ -39,6 +39,16 @@ std::expected<ArchiveConfig, std::string> load_archive_config(const std::filesys
     if (auto value = (*archive)["kline_run_at"].value<std::string>(); value.has_value()) {
         cfg.kline_run_at = *value;
     }
+    if (auto value = (*archive)["memory_limit"].value<std::string>(); value.has_value()) {
+        cfg.memory_limit = *value;
+    }
+    if (auto value = (*archive)["temp_directory"].value<std::string>(); value.has_value()) {
+        cfg.temp_directory = *value;
+    }
+    if (auto value = (*archive)["max_temp_directory_size"].value<std::string>();
+        value.has_value()) {
+        cfg.max_temp_directory_size = *value;
+    }
     if (auto* tq = (*archive)["tq"].as_table(); tq != nullptr) {
         if (auto value = (*tq)["host"].value<std::string>(); value.has_value()) {
             cfg.tq_host = *value;

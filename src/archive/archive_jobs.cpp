@@ -220,12 +220,14 @@ TqHistoryClient::Options tq_options_from_config(const ArchiveConfig& cfg, std::s
     return options;
 }
 
-asio::awaitable<nlohmann::json> update_latest_batches(ArchiveDb&                db,
-                                                      TqHistoryClient&          client,
-                                                      const UpdateOptions&      options,
-                                                      std::vector<std::string>  symbols,
-                                                      std::vector<UpdatePeriod> periods,
-                                                      std::atomic<bool>*        cancel) {
+asio::awaitable<nlohmann::json>
+update_latest_batches(ArchiveDb&                                    db,
+                      TqHistoryClient&                              client,
+                      const UpdateOptions&                          options,
+                      std::vector<std::string>                      symbols,
+                      std::vector<UpdatePeriod>                     periods,
+                      std::atomic<bool>*                            cancel,
+                      std::function<void(std::size_t, std::size_t)> progress) {
     struct BatchJob {
         std::string              exchange;
         int64_t                  duration_ns = 0;
@@ -257,10 +259,41 @@ asio::awaitable<nlohmann::json> update_latest_batches(ArchiveDb&                
     nlohmann::json results       = nlohmann::json::array();
     int            failed        = 0;
     int            changed_total = 0;
+    std::size_t    processed     = 0;
+    auto           last_log      = std::chrono::steady_clock::now();
+    SPDLOG_INFO("[archive] update begin batches={} symbols={} periods={}",
+                batches.size(),
+                symbols.size(),
+                periods.size());
     for (const auto& batch : batches) {
         if (cancel != nullptr && cancel->load()) {
             break;
         }
+        std::size_t batch_fetched = 0;
+        std::size_t batch_changed = 0;
+        std::size_t batch_failed  = 0;
+        auto        finish_batch  = [&] {
+            ++processed;
+            if (progress) {
+                progress(processed, batches.size());
+            }
+            const auto now_log = std::chrono::steady_clock::now();
+            if (processed == 1 || processed == batches.size() || processed % 10 == 0 ||
+                now_log - last_log >= std::chrono::seconds(30)) {
+                SPDLOG_INFO("[archive] update {}/{} period={} exchange={} symbols={} fetched={} "
+                            "changed={} batch_failed={} failed_total={}",
+                            processed,
+                            batches.size(),
+                            batch.period,
+                            batch.exchange,
+                            batch.symbols.size(),
+                            batch_fetched,
+                            batch_changed,
+                            batch_failed,
+                            failed);
+                last_log = now_log;
+            }
+        };
         std::expected<TqHistoryClient::BatchPage, std::string> page =
             std::unexpected("not fetched");
         int attempts = 0;
@@ -271,6 +304,13 @@ asio::awaitable<nlohmann::json> update_latest_batches(ArchiveDb&                
                 break;
             }
             ++attempts;
+            SPDLOG_WARN("[archive] update fetch {} {} symbols={} attempt {}/{} failed: {}",
+                        batch.period,
+                        batch.exchange,
+                        batch.symbols.size(),
+                        attempts,
+                        options.retries + 1,
+                        page.error());
             if (attempts > options.retries) {
                 break;
             }
@@ -280,13 +320,15 @@ asio::awaitable<nlohmann::json> update_latest_batches(ArchiveDb&                
             co_await timer.async_wait(asio::use_awaitable);
         }
         if (!page) {
-            ++failed;
+            batch_failed = batch.symbols.size();
+            failed += static_cast<int>(batch_failed);
             for (const auto& symbol : batch.symbols) {
                 results.push_back(json{{"symbol", symbol},
                                        {"period", batch.period},
                                        {"ok", false},
                                        {"error", page.error()}});
             }
+            finish_batch();
             continue;
         }
 
@@ -294,6 +336,7 @@ asio::awaitable<nlohmann::json> update_latest_batches(ArchiveDb&                
             auto found = page->pages.find(symbol);
             if (found == page->pages.end()) {
                 ++failed;
+                ++batch_failed;
                 results.push_back(json{{"symbol", symbol},
                                        {"period", batch.period},
                                        {"ok", false},
@@ -304,6 +347,7 @@ asio::awaitable<nlohmann::json> update_latest_batches(ArchiveDb&                
             auto        existing = db.series_state(symbol, batch.duration_ns);
             if (!existing) {
                 ++failed;
+                ++batch_failed;
                 results.push_back(json{{"symbol", symbol},
                                        {"period", batch.period},
                                        {"ok", false},
@@ -314,6 +358,7 @@ asio::awaitable<nlohmann::json> update_latest_batches(ArchiveDb&                
                 db.page_before(symbol, batch.duration_ns, now + batch.duration_ns, 2000);
             if (!local_page) {
                 ++failed;
+                ++batch_failed;
                 results.push_back(json{{"symbol", symbol},
                                        {"period", batch.period},
                                        {"ok", false},
@@ -335,6 +380,7 @@ asio::awaitable<nlohmann::json> update_latest_batches(ArchiveDb&                
             if (!changed.empty() &&
                 !db.upsert_bars(symbol, batch.duration_ns, changed, "tq", error)) {
                 ++failed;
+                ++batch_failed;
                 results.push_back(json{
                     {"symbol", symbol}, {"period", batch.period}, {"ok", false}, {"error", error}});
                 continue;
@@ -361,11 +407,14 @@ asio::awaitable<nlohmann::json> update_latest_batches(ArchiveDb&                
             state.last_run_ns = wall_now_ns();
             if (!db.upsert_state(state, error)) {
                 ++failed;
+                ++batch_failed;
                 results.push_back(json{
                     {"symbol", symbol}, {"period", batch.period}, {"ok", false}, {"error", error}});
                 continue;
             }
             changed_total += static_cast<int>(changed.size());
+            batch_fetched += remote.bars.size();
+            batch_changed += changed.size();
             results.push_back(json{{"symbol", symbol},
                                    {"period", batch.period},
                                    {"exchange", batch.exchange},
@@ -373,7 +422,13 @@ asio::awaitable<nlohmann::json> update_latest_batches(ArchiveDb&                
                                    {"changed", changed.size()},
                                    {"ok", true}});
         }
+        finish_batch();
     }
+    SPDLOG_INFO("[archive] update done batches={} jobs={} failed={} changed={}",
+                batches.size(),
+                results.size(),
+                failed,
+                changed_total);
     co_return json{{"ok", failed == 0},
                    {"batches", batches.size()},
                    {"jobs", results.size()},
@@ -401,6 +456,11 @@ run_backfill_jobs(asio::any_io_executor                         ex,
     std::atomic<int>            remaining{worker_count};
     std::atomic<std::size_t>    completed{0};
     std::vector<nlohmann::json> results(jobs.size());
+    SPDLOG_INFO("[archive] backfill begin jobs={} workers={} max_pages={} refresh={}",
+                jobs.size(),
+                worker_count,
+                options.max_pages,
+                options.refresh);
 
     for (int worker = 0; worker < worker_count; ++worker) {
         auto worker_options = base_options;
@@ -470,6 +530,11 @@ run_backfill_jobs(asio::any_io_executor                         ex,
         co_await timer.async_wait(asio::redirect_error(asio::use_awaitable, ec));
     }
 
+    SPDLOG_INFO("[archive] backfill done completed={}/{} failed={} cancelled={}",
+                completed.load(),
+                jobs.size(),
+                failed.load(),
+                stopping.load());
     co_return json{{"ok", failed.load() == 0},
                    {"jobs", jobs.size()},
                    {"failed", failed.load()},
@@ -477,7 +542,9 @@ run_backfill_jobs(asio::any_io_executor                         ex,
                    {"results", std::move(results)}};
 }
 
-nlohmann::json derive_all_series(ArchiveDb& db, const std::vector<std::string>& symbols) {
+nlohmann::json derive_all_series(ArchiveDb&                      db,
+                                 const std::vector<std::string>& symbols,
+                                 std::atomic<bool>*              cancel) {
     struct DeriveSpec {
         const char* target;
         const char* source;
@@ -487,6 +554,13 @@ nlohmann::json derive_all_series(ArchiveDb& db, const std::vector<std::string>& 
     int                  failed  = 0;
     for (const auto& symbol : symbols) {
         for (const auto& spec : specs) {
+            if (cancel != nullptr && cancel->load()) {
+                return json{{"ok", false},
+                            {"cancelled", true},
+                            {"symbols", symbols.size()},
+                            {"failed", failed},
+                            {"results", std::move(results)}};
+            }
             const auto target_duration = period_duration(spec.target);
             const auto source_duration = period_duration(spec.source);
             auto       source          = db.all_bars(symbol, source_duration);

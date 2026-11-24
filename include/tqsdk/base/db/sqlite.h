@@ -21,8 +21,8 @@ public:
     };
 
     explicit Sqlite(const std::filesystem::path& path,
-                    Mode                         mode      = Mode::ReadWriteCreate,
-                    int                          busy_ms   = 5000,
+                    Mode                         mode       = Mode::ReadWriteCreate,
+                    int                          busy_ms    = 5000,
                     bool                         full_mutex = true)
         : path_(path) {
         if (path_ != ":memory:" && mode == Mode::ReadWriteCreate) {
@@ -40,13 +40,13 @@ public:
         db_->setBusyTimeout(busy_ms);
     }
 
-    SQLite::Database&              raw() { return *db_; }
-    const SQLite::Database&        raw() const { return *db_; }
-    const std::filesystem::path&   path() const { return path_; }
+    SQLite::Database&            raw() { return *db_; }
+    const SQLite::Database&      raw() const { return *db_; }
+    const std::filesystem::path& path() const { return path_; }
 
-    void exec(std::string_view sql) { db_->exec(std::string(sql)); }
+    void    exec(std::string_view sql) { db_->exec(std::string(sql)); }
     int64_t last_insert_rowid() { return db_->getLastInsertRowid(); }
-    int changes() { return db_->getChanges(); }
+    int     changes() { return db_->getChanges(); }
 
     /// 常用读 pragma 的安全设置；只写连接调用。
     void configure_writer() {
@@ -56,14 +56,15 @@ public:
     }
 
 private:
-    std::filesystem::path              path_;
-    std::unique_ptr<SQLite::Database>  db_;
+    std::filesystem::path             path_;
+    std::unique_ptr<SQLite::Database> db_;
 };
 
 /// 简单事务守卫；析构默认回滚，commit 后失效。
 class SqliteTransaction {
 public:
-    explicit SqliteTransaction(SQLite::Database& db) : tx_(db) {}
+    explicit SqliteTransaction(SQLite::Database& db)
+        : tx_(db) {}
     void commit() { tx_.commit(); }
 
 private:
