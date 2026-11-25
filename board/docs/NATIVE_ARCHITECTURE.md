@@ -30,8 +30,9 @@ TqSdk.Contracts
           ↑
       TqSdk.MarketData         (read-through repository)
           ↑
-      TqSdk.Desktop            (Avalonia UI / MVVM)
+      TqSdk.Desktop            (Avalonia UI / MVVM + AppTheme 主题)
           ├── TqSdk.Chart.Avalonia → TqSdk.Chart.Skia → TqSdk.Chart.Core
+          ├── TqSdk.Table (TableView 封装，主题由宿主注入)
           ├── TqSdk.Indicators (F#，独立)
           └── TqSdk.Supervisor (C# 子进程 supervisor)
 ```
@@ -41,7 +42,10 @@ TqSdk.Contracts
 - `TqSdk.Indicators` 不引用 `TqSdk.Chart.Core`，也不引用 Avalonia/SkiaSharp；
 - `TqSdk.Cache`、`TqSdk.Catalog`、`TqSdk.MarketData` 不引用 Avalonia；
 - `TqSdk.Supervisor` 不引用 Avalonia，只通过事件/回调报告状态；
+- `TqSdk.Table` 只依赖 Avalonia；不得引用业务 DTO/网络层，主题通过 `TableTheme` 注入；
 - `TqSdk.Desktop` 负责 UI 线程调度、生命周期和组合；
+- Desktop 的 UI 色值只允许出现在 `AppTheme.cs`，图表实际配色由 `AppTheme.Chart` 提供；
+  XAML 通过 `{StaticResource Tq...}` 引用共享刷子，切换主题不重建窗口；
 - 网络线程只写线程安全的数据结构，不直接操作控件；
 - F# DSL 不在 v1，不把脚本执行引入 UI 线程。
 
@@ -117,12 +121,13 @@ v1 继续使用 node REST 下单/撤单/查询，WS 订阅 order/position/trade/
 
 - DataGrid 已弃用，v1 不采用；
 - 使用 Avalonia 12 内置 `TableView`；
-- 由 `TqSdk.Table`（待实现）封装：
-  - 固定行高（23/24/30/32px）；
-  - 排序状态、列宽/可见性/顺序持久化；
-  - 行选中 → 合约切换；
-  - 行内操作按钮；
-  - 高频行情更新合并到 UI 帧。
+- 由 `TqSdk.Table` 封装（已实现）：
+  - 点击表头三态排序（升序/降序/取消），稳定排序；
+  - 列宽、显隐、排序列持久化到 `tables.json`（原子写入）；
+  - 行双击 → 合约切换，右键菜单/行内操作按钮；
+  - 活动/当前合约筛选，空态与行数统计；
+  - 高频更新按内容去重，保留滚动位置与选中行；
+  - 主题由宿主注入 `TableTheme`，与 AppTheme 共享刷子。
 - 自研绘制表格只有在 TableView 无法满足后续需求时才启动。
 
 ## 8. Supervisor
@@ -149,9 +154,11 @@ v1 继续使用 node REST 下单/撤单/查询，WS 订阅 order/position/trade/
 - [x] read-through K 线 repository
 - [x] C# supervisor
 - [x] TableView 选型 Spike
-- [ ] `TqSdk.Table` 生产封装
+- [x] `TqSdk.Table` 生产封装（排序/列宽/显隐/排序持久化/行操作/筛选）
 - [x] Desktop 期货交易核心 UI（自选/搜索、图表、下单板、持仓/委托/成交）
-- [ ] `TqSdk.Table` 生产封装/排序/列偏好
-- [ ] 订单簿/成交明细/多账户/期权
-- [ ] 下单闭环/真实账户验收
+- [x] 订单簿/分笔/工作区自定义页面/移仓/反手
+- [x] 深/浅双主题与颜色集中管理
+- [x] sim 下单闭环（买入/卖出/平仓/撤单/全撤/反手/移仓 API）
+- [ ] 主终端固定布局迁移到 Dock 默认页面
+- [ ] 真实账户验收（SimNow 实盘链路另见 docs/CTP.md）
 - [ ] Release 性能/长稳

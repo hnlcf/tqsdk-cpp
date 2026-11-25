@@ -8,9 +8,8 @@
         Height="980"
         MinWidth="1180"
         MinHeight="720"
-        Background="#0a1118"
-        FontSize="12"
-        RequestedThemeVariant="Dark">
+        Background="{StaticResource TqBackground}"
+        FontSize="12">
     <Window.Styles>
         <Style Selector="TableView">
             <Setter Property="Background" Value="Transparent" />
@@ -20,50 +19,50 @@
         <Style Selector="TableViewRow">
             <Setter Property="Height" Value="29" />
             <Setter Property="MinHeight" Value="29" />
-            <Setter Property="Background" Value="#0c141d" />
+            <Setter Property="Background" Value="{StaticResource TqPanel}" />
         </Style>
         <Style Selector="TableViewRow:pointerover">
-            <Setter Property="Background" Value="#12202e" />
+            <Setter Property="Background" Value="{StaticResource TqRowHover}" />
         </Style>
         <Style Selector="TableViewColumnHeader">
             <Setter Property="Height" Value="27" />
-            <Setter Property="Background" Value="#101a24" />
-            <Setter Property="Foreground" Value="#8b98a8" />
+            <Setter Property="Background" Value="{StaticResource TqHeader}" />
+            <Setter Property="Foreground" Value="{StaticResource TqMuted}" />
             <Setter Property="FontSize" Value="11" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
         <Style Selector="Border.panel">
-            <Setter Property="Background" Value="#0c141d" />
-            <Setter Property="BorderBrush" Value="#1b2b3a" />
+            <Setter Property="Background" Value="{StaticResource TqPanel}" />
+            <Setter Property="BorderBrush" Value="{StaticResource TqBorder}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="4" />
         </Style>
         <Style Selector="Border.header">
-            <Setter Property="Background" Value="#101a24" />
-            <Setter Property="BorderBrush" Value="#1b2b3a" />
+            <Setter Property="Background" Value="{StaticResource TqHeader}" />
+            <Setter Property="BorderBrush" Value="{StaticResource TqBorder}" />
             <Setter Property="BorderThickness" Value="0,0,0,1" />
         </Style>
         <Style Selector="TextBlock.mono">
             <Setter Property="FontFamily" Value="monospace" />
         </Style>
         <Style Selector="TextBlock.muted">
-            <Setter Property="Foreground" Value="#697887" />
+            <Setter Property="Foreground" Value="{StaticResource TqSubtle}" />
         </Style>
         <Style Selector="TextBlock.section">
             <Setter Property="FontSize" Value="12" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Foreground" Value="#d8e1ea" />
+            <Setter Property="Foreground" Value="{StaticResource TqText}" />
         </Style>
         <Style Selector="Button">
             <Setter Property="Height" Value="26" />
             <Setter Property="Padding" Value="10,0" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="CornerRadius" Value="3" />
-            <Setter Property="Background" Value="#172432" />
-            <Setter Property="Foreground" Value="#d8e1ea" />
+            <Setter Property="Background" Value="{StaticResource TqButton}" />
+            <Setter Property="Foreground" Value="{StaticResource TqText}" />
         </Style>
         <Style Selector="Button:pointerover">
-            <Setter Property="Background" Value="#213447" />
+            <Setter Property="Background" Value="{StaticResource TqButtonHover}" />
         </Style>
         <Style Selector="ComboBox">
             <Setter Property="MinHeight" Value="26" />
@@ -80,10 +79,10 @@
             <Setter Property="FontSize" Value="12" />
             <Setter Property="MinHeight" Value="30" />
             <Setter Property="Padding" Value="12,0" />
-            <Setter Property="Foreground" Value="#8b98a8" />
+            <Setter Property="Foreground" Value="{StaticResource TqMuted}" />
         </Style>
         <Style Selector="TabItem:selected">
-            <Setter Property="Foreground" Value="#4f8cff" />
+            <Setter Property="Foreground" Value="{StaticResource TqAccent}" />
         </Style>
         <Style Selector="ScrollBar">
             <Setter Property="Width" Value="8" />
@@ -93,11 +92,11 @@
 
     <Grid RowDefinitions="44,*,24">
         <!-- top bar -->
-        <Border Grid.Row="0" Padding="12,7" Background="#0d1620" BorderBrush="#1b2b3a" BorderThickness="0,0,0,1">
+        <Border Grid.Row="0" Padding="12,7" Background="{StaticResource TqSurface}" BorderBrush="{StaticResource TqBorder}" BorderThickness="0,0,0,1">
             <DockPanel LastChildFill="False">
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
-                    <TextBlock Text="TQ" FontWeight="Bold" FontSize="18" Foreground="#f0b90b" />
-                    <TextBlock Text="原生终端" FontWeight="SemiBold" Foreground="#d8e1ea" />
+                    <TextBlock Text="TQ" FontWeight="Bold" FontSize="18" Foreground="{StaticResource TqGold}" />
+                    <TextBlock Text="原生终端" FontWeight="SemiBold" Foreground="{StaticResource TqText}" />
                     <AutoCompleteBox x:Name="SearchBox"
                                      Width="330"
                                      PlaceholderText="搜索合约 / 代码 / 拼音"
@@ -109,9 +108,9 @@
                         <AutoCompleteBox.ItemTemplate>
                             <DataTemplate>
                                 <Grid ColumnDefinitions="150,120,*" Margin="4,1">
-                                    <TextBlock Text="{Binding Instrument.InstrumentId}" FontFamily="monospace" Foreground="#d8e1ea" />
-                                    <TextBlock Grid.Column="1" Text="{Binding Instrument.Name}" Foreground="#9fb2c5" Margin="8,0,0,0" />
-                                    <TextBlock Grid.Column="2" Text="{Binding Instrument.ProductName}" Foreground="#526577" Margin="8,0,0,0" />
+                                    <TextBlock Text="{Binding Instrument.InstrumentId}" FontFamily="monospace" Foreground="{StaticResource TqText}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Instrument.Name}" Foreground="{StaticResource TqMuted}" Margin="8,0,0,0" />
+                                    <TextBlock Grid.Column="2" Text="{Binding Instrument.ProductName}" Foreground="{StaticResource TqSubtle}" Margin="8,0,0,0" />
                                 </Grid>
                             </DataTemplate>
                         </AutoCompleteBox.ItemTemplate>
@@ -126,19 +125,20 @@
                     <Button Content="布局" Click="OnWorkspaceClick" />
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                    <Button x:Name="ThemeButton" Content="浅色" Click="OnThemeClick" />
                     <StackPanel Orientation="Horizontal" Spacing="5">
                         <TextBlock Text="权益" Classes="muted" />
-                        <TextBlock x:Name="AccountBalanceText" Text="--" Classes="mono" Foreground="#d8e1ea" />
+                        <TextBlock x:Name="AccountBalanceText" Text="--" Classes="mono" Foreground="{StaticResource TqText}" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Spacing="5">
                         <TextBlock Text="可用" Classes="muted" />
-                        <TextBlock x:Name="AccountAvailableText" Text="--" Classes="mono" Foreground="#9fb2c5" />
+                        <TextBlock x:Name="AccountAvailableText" Text="--" Classes="mono" Foreground="{StaticResource TqMuted}" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Spacing="5">
                         <TextBlock Text="浮盈" Classes="muted" />
-                        <TextBlock x:Name="AccountProfitText" Text="--" Classes="mono" Foreground="#f0b90b" />
+                        <TextBlock x:Name="AccountProfitText" Text="--" Classes="mono" Foreground="{StaticResource TqGold}" />
                     </StackPanel>
-                    <TextBlock x:Name="ConnectionText" Text="连接中" Foreground="#697887" Classes="mono" />
+                    <TextBlock x:Name="ConnectionText" Text="连接中" Foreground="{StaticResource TqSubtle}" Classes="mono" />
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -158,8 +158,8 @@
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <Grid ColumnDefinitions="*,Auto" Margin="6,3">
-                                    <TextBlock Text="{Binding Symbol}" FontFamily="monospace" Foreground="#d8e1ea" />
-                                    <TextBlock Grid.Column="1" Text="{Binding Name}" Foreground="#697887" Margin="8,0,0,0" />
+                                    <TextBlock Text="{Binding Symbol}" FontFamily="monospace" Foreground="{StaticResource TqText}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Name}" Foreground="{StaticResource TqSubtle}" Margin="8,0,0,0" />
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
@@ -173,9 +173,9 @@
                     <Border Padding="10,0" Classes="header">
                         <DockPanel>
                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                <TextBlock x:Name="ChartSymbolText" Text="--" FontFamily="monospace" FontSize="15" Foreground="#d8e1ea" />
+                                <TextBlock x:Name="ChartSymbolText" Text="--" FontFamily="monospace" FontSize="15" Foreground="{StaticResource TqText}" />
                                 <TextBlock x:Name="ChartPeriodText" Text="1m" Classes="mono muted" />
-                                <TextBlock x:Name="ChartQuoteText" Text="" FontFamily="monospace" Foreground="#f0b90b" />
+                                <TextBlock x:Name="ChartQuoteText" Text="" FontFamily="monospace" Foreground="{StaticResource TqGold}" />
                             </StackPanel>
                             <TextBlock DockPanel.Dock="Right" Text="滚轮缩放 · 拖动平移 · 十字光标" Classes="muted" VerticalAlignment="Center" />
                         </DockPanel>
@@ -188,8 +188,8 @@
             <Border Grid.RowSpan="2" Grid.Column="2" Classes="panel" Margin="6,0,0,0">
                 <ScrollViewer>
                     <StackPanel Spacing="10" Margin="12">
-                        <TextBlock Text="下单" FontSize="15" FontWeight="SemiBold" Foreground="#d8e1ea" />
-                        <TextBlock x:Name="OrderSymbolText" Text="--" FontFamily="monospace" Foreground="#4f8cff" />
+                        <TextBlock Text="下单" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource TqText}" />
+                        <TextBlock x:Name="OrderSymbolText" Text="--" FontFamily="monospace" Foreground="{StaticResource TqAccent}" />
                         <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
                             <ComboBox x:Name="DirectionBox" SelectedIndex="0">
                                 <ComboBoxItem Content="买入" />
@@ -207,10 +207,10 @@
                         <TextBlock Text="手数" Classes="muted" FontSize="11" />
                         <NumericUpDown x:Name="VolumeBox" Minimum="1" Increment="1" Value="1" FormatString="0" />
                         <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                            <Button x:Name="BuyButton" Content="买入" Background="#ea3943" Foreground="White" Click="OnBuyClick" />
-                            <Button Grid.Column="1" x:Name="SellButton" Content="卖出" Background="#16c784" Foreground="#04120c" Click="OnSellClick" />
+                            <Button x:Name="BuyButton" Content="买入" Background="{StaticResource TqUp}" Foreground="{StaticResource TqOnAccent}" Click="OnBuyClick" />
+                            <Button Grid.Column="1" x:Name="SellButton" Content="卖出" Background="{StaticResource TqDown}" Foreground="{StaticResource TqOnAccent}" Click="OnSellClick" />
                         </Grid>
-                        <TextBlock x:Name="OrderMessageText" Text="" TextWrapping="Wrap" FontSize="11" Foreground="#9fb2c5" />
+                        <TextBlock x:Name="OrderMessageText" Text="" TextWrapping="Wrap" FontSize="11" Foreground="{StaticResource TqMuted}" />
                         <Separator />
                         <TextBlock Text="持仓" Classes="section" />
                         <TextBlock Text="当前合约持仓会在下方表格显示" Classes="muted" FontSize="11" TextWrapping="Wrap" />
@@ -227,6 +227,8 @@
                                 <TableViewColumn Header="合约" Binding="{Binding Symbol}" Width="145" />
                                 <TableViewColumn Header="方向" Binding="{Binding Direction}" Width="55" />
                                 <TableViewColumn Header="手数" Binding="{Binding Volume}" Width="60" HorizontalContentAlignment="Right" />
+                                <TableViewColumn Header="今仓" Binding="{Binding TodayVolume}" Width="60" HorizontalContentAlignment="Right" />
+                                <TableViewColumn Header="昨仓" Binding="{Binding HisVolume}" Width="60" HorizontalContentAlignment="Right" />
                                 <TableViewColumn Header="开仓均价" Binding="{Binding OpenPrice, StringFormat={}{0:F1}}" Width="95" HorizontalContentAlignment="Right" />
                                 <TableViewColumn Header="最新价" Binding="{Binding LastPrice, StringFormat={}{0:F1}}" Width="95" HorizontalContentAlignment="Right" />
                                 <TableViewColumn Header="保证金" Binding="{Binding Margin, StringFormat={}{0:F0}}" Width="100" HorizontalContentAlignment="Right" />
@@ -244,7 +246,10 @@
                                 <TableViewColumn Header="开平" Binding="{Binding Offset}" Width="55" />
                                 <TableViewColumn Header="价格" Binding="{Binding Price, StringFormat={}{0:F1}}" Width="85" HorizontalContentAlignment="Right" />
                                 <TableViewColumn Header="手数" Binding="{Binding Volume}" Width="60" HorizontalContentAlignment="Right" />
-                                <TableViewColumn Header="状态" Binding="{Binding Status}" Width="120" />
+                                <TableViewColumn Header="剩余" Binding="{Binding VolumeLeft}" Width="55" HorizontalContentAlignment="Right" />
+                                <TableViewColumn Header="类型" Binding="{Binding PriceType}" Width="70" />
+                                <TableViewColumn Header="状态" Binding="{Binding Status}" Width="90" />
+                                <TableViewColumn Header="消息" Binding="{Binding LastMsg}" Width="150" />
                                 <TableViewColumn Header="操作" Width="74">
                                     <TableViewColumn.CellTemplate>
                                         <DataTemplate>
@@ -259,12 +264,14 @@
                         <TableView x:Name="TradesTable" ItemsSource="{Binding Trades}" CanUserResizeColumns="True">
                             <TableView.Columns>
                                 <TableViewColumn Header="时间" Binding="{Binding TimeText}" Width="150" />
-                                <TableViewColumn Header="成交号" Binding="{Binding TradeId}" Width="140" />
+                                <TableViewColumn Header="成交号" Binding="{Binding TradeId}" Width="130" />
+                                <TableViewColumn Header="订单号" Binding="{Binding OrderId}" Width="130" />
                                 <TableViewColumn Header="合约" Binding="{Binding Symbol}" Width="140" />
                                 <TableViewColumn Header="方向" Binding="{Binding Direction}" Width="55" />
                                 <TableViewColumn Header="开平" Binding="{Binding Offset}" Width="55" />
                                 <TableViewColumn Header="价格" Binding="{Binding Price, StringFormat={}{0:F1}}" Width="90" HorizontalContentAlignment="Right" />
                                 <TableViewColumn Header="手数" Binding="{Binding Volume}" Width="60" HorizontalContentAlignment="Right" />
+                                <TableViewColumn Header="手续费" Binding="{Binding Commission, StringFormat={}{0:F2}}" Width="75" HorizontalContentAlignment="Right" />
                             </TableView.Columns>
                         </TableView>
                     </TabItem>
@@ -273,10 +280,10 @@
         </Grid>
 
         <!-- footer -->
-        <Border Grid.Row="2" Padding="12,3" Background="#0d1620" BorderBrush="#1b2b3a" BorderThickness="0,1,0,0">
+        <Border Grid.Row="2" Padding="12,3" Background="{StaticResource TqSurface}" BorderBrush="{StaticResource TqBorder}" BorderThickness="0,1,0,0">
             <Grid ColumnDefinitions="*,Auto">
-                <TextBlock x:Name="StatusText" Text="初始化..." Foreground="#9fb2c5" FontFamily="monospace" />
-                <TextBlock x:Name="MetricsText" Grid.Column="1" Text="" Foreground="#526577" FontFamily="monospace" />
+                <TextBlock x:Name="StatusText" Text="初始化..." Foreground="{StaticResource TqMuted}" FontFamily="monospace" />
+                <TextBlock x:Name="MetricsText" Grid.Column="1" Text="" Foreground="{StaticResource TqSubtle}" FontFamily="monospace" />
             </Grid>
         </Border>
     </Grid>

@@ -15,6 +15,7 @@
     <Project Path="src/TqSdk.MarketData.Client/TqSdk.MarketData.Client.csproj" />
     <Project Path="src/TqSdk.MarketData/TqSdk.MarketData.csproj" />
     <Project Path="src/TqSdk.Supervisor/TqSdk.Supervisor.csproj" />
+    <Project Path="src/TqSdk.Table/TqSdk.Table.csproj" />
     <Project Path="src/TqSdk.Trading.Client/TqSdk.Trading.Client.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -27,6 +28,7 @@
     <Project Path="tests/TqSdk.MarketData.Client.Tests/TqSdk.MarketData.Client.Tests.csproj" />
     <Project Path="tests/TqSdk.MarketData.Tests/TqSdk.MarketData.Tests.csproj" />
     <Project Path="tests/TqSdk.Supervisor.Tests/TqSdk.Supervisor.Tests.csproj" />
+    <Project Path="tests/TqSdk.Table.Tests/TqSdk.Table.Tests.csproj" />
     <Project Path="tests/TqSdk.Trading.Client.Tests/TqSdk.Trading.Client.Tests.csproj" />
   </Folder>
 </Solution>

@@ -5,6 +5,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using TqSdk.Catalog;
 using TqSdk.MarketData.Client;
 
 namespace TqSdk.Desktop;
@@ -94,7 +95,7 @@ internal sealed class WorkspaceWatchlistWidget : UserControl
         };
         var add = new Button { Content = "加入", Height = 26, Padding = new Thickness(8, 0) };
         var remove = new Button { Content = "移除", Height = 26, Padding = new Thickness(8, 0) };
-        add.Click += (_, _) => AddSymbol();
+        add.Click += (_, _) => _ = AddSymbolAsync();
         remove.Click += (_, _) => RemoveSelected();
         var addRow = new Grid
         {
@@ -217,31 +218,51 @@ internal sealed class WorkspaceWatchlistWidget : UserControl
         }
     }
 
-    private void AddSymbol()
+    private async Task AddSymbolAsync()
     {
-        var symbol = _entry.Text?.Trim();
-        if (string.IsNullOrWhiteSpace(symbol)) return;
-        symbol = symbol.ToUpperInvariant();
-        if (!symbol.Contains('.'))
+        var query = _entry.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(query)) return;
+        _entry.IsEnabled = false;
+        try
         {
-            var exchange = "";
-            if (StartsWithAny(symbol, ["RB", "CU", "AU", "AG", "AL", "ZN", "NI", "SN", "PB", "HC", "SS"]))
-                exchange = "SHFE";
-            else if (StartsWithAny(symbol, ["SA", "MA", "TA", "SR", "CF", "RM", "OI", "FG", "AP", "UR"]))
-                exchange = "CZCE";
-            else if (StartsWithAny(symbol, ["IF", "IC", "IH", "IM"]))
-                exchange = "CFFEX";
-            else if (StartsWithAny(symbol, ["M", "Y", "P", "C", "CS", "I", "J", "JM", "EG", "PP", "L", "V", "PVC"]))
-                exchange = "DCE";
-            if (exchange.Length > 0) symbol = exchange + "." + symbol;
+            var resolved = await _context.ResolveSymbol(query);
+            var symbol = resolved?.Instrument.InstrumentId ?? query.ToUpperInvariant();
+            var name = resolved?.Instrument.Name ?? "";
+            if (resolved is null && !symbol.Contains('.'))
+            {
+                var exchange = InferExchange(symbol);
+                if (exchange.Length > 0) symbol = exchange + "." + symbol;
+            }
+            var existing = _context.Watchlist.FirstOrDefault(item => item.Symbol == symbol);
+            if (existing is null)
+            {
+                _context.Watchlist.Add(new WatchItem(symbol, name));
+                SyncRows();
+            }
+            else if (existing.Name.Length == 0 && name.Length > 0)
+            {
+                _context.Watchlist[_context.Watchlist.IndexOf(existing)] = existing with { Name = name };
+                SyncRows();
+            }
+            _entry.Text = "";
         }
-        var existing = _context.Watchlist.FirstOrDefault(item => item.Symbol == symbol);
-        if (existing is null)
+        finally
         {
-            _context.Watchlist.Add(new WatchItem(symbol, ""));
-            SyncRows();
+            _entry.IsEnabled = true;
         }
-        _entry.Text = "";
+    }
+
+    private static string InferExchange(string symbol)
+    {
+        if (StartsWithAny(symbol, ["RB", "CU", "AU", "AG", "AL", "ZN", "NI", "SN", "PB", "HC", "SS"]))
+            return "SHFE";
+        if (StartsWithAny(symbol, ["SA", "MA", "TA", "SR", "CF", "RM", "OI", "FG", "AP", "UR"]))
+            return "CZCE";
+        if (StartsWithAny(symbol, ["IF", "IC", "IH", "IM"]))
+            return "CFFEX";
+        if (StartsWithAny(symbol, ["M", "Y", "P", "C", "CS", "I", "J", "JM", "EG", "PP", "L", "V", "PVC"]))
+            return "DCE";
+        return "";
     }
 
     private void RemoveSelected()

@@ -165,17 +165,29 @@ public sealed class TqChartRenderer
             if (!bar.IsValid) continue;
             var x = (float)viewport.IndexToX(index, plot.X, plot.Width);
             if (x < plot.X - barWidth || x > plot.Right + barWidth) continue;
-            var color = bar.Close >= bar.Open ? theme.Up : theme.Down;
+            var isUp = bar.Close >= bar.Open;
+            var color = isUp ? theme.Up : theme.Down;
             wickPaint.Color = ToColor(color);
             bodyPaint.Color = ToColor(color);
+            bodyPaint.Style = isUp ? SKPaintStyle.Stroke : SKPaintStyle.Fill;
+            bodyPaint.StrokeWidth = 1;
             var high = (float)scale.PriceToY(bar.High);
             var low = (float)scale.PriceToY(bar.Low);
             var open = (float)scale.PriceToY(bar.Open);
             var close = (float)scale.PriceToY(bar.Close);
-            canvas.DrawLine(x, high, x, low, wickPaint);
             var top = Math.Min(open, close);
             var bottom = Math.Max(open, close);
             if (bottom - top < 1) bottom = top + 1;
+            // 上涨为空心 K：影线只画实体上下两端，不穿过蜡烛实体。
+            if (isUp)
+            {
+                canvas.DrawLine(x, high, x, top, wickPaint);
+                canvas.DrawLine(x, bottom, x, low, wickPaint);
+            }
+            else
+            {
+                canvas.DrawLine(x, high, x, low, wickPaint);
+            }
             canvas.DrawRect(
                 new SKRect(x - (float)bodyWidth / 2, top, x + (float)bodyWidth / 2, bottom),
                 bodyPaint);

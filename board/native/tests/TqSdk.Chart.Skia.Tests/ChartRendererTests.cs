@@ -75,6 +75,62 @@ public sealed class ChartRendererTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void UpCandleBodyIsHollow()
+    {
+        var scene = new ChartScene
+        {
+            Symbol = "TEST.rb",
+            PeriodLabel = "1m",
+            PriceDecimals = 1,
+            Bars = [new Bar(0, 101, 115, 95, 109, 1_000)],
+            Panes = [new ChartPane("main", "主图", ChartPaneKind.Main, 1)],
+            Series = [],
+        };
+        var viewport = new ChartViewportSnapshot(-0.5, 1);
+        var theme = ChartTheme.Dark with
+        {
+            Grid = ChartTheme.Dark.Background,
+            Border = ChartTheme.Dark.Background,
+        };
+        using var surface = SKSurface.Create(new SKImageInfo(400, 300));
+        var renderer = new TqChartRenderer();
+        renderer.Render(surface.Canvas, 400, 300, scene, viewport, default, theme);
+
+        var layout = ChartLayoutEngine.Compute(400, 300, scene.Panes);
+        var scale = new PriceScale(
+            layout.Panes[0].Plot,
+            ChartRangeCalculator.ForPane(scene, viewport, layout.Panes[0]));
+        using var image = surface.Snapshot();
+        using var bitmap = SKBitmap.FromImage(image);
+        var x = (int)(layout.Panes[0].Plot.X + layout.Panes[0].Plot.Width / 2);
+        var y = (int)scale.PriceToY(105);
+        var center = bitmap.GetPixel(x, y);
+
+        var background = new SKColor(theme.Background.ToArgb());
+        Assert.True(
+            Math.Abs(center.Red - background.Red) <= 2
+            && Math.Abs(center.Green - background.Green) <= 2
+            && Math.Abs(center.Blue - background.Blue) <= 2,
+            $"up candle body is not hollow: {center} vs {background}");
+        Assert.True(
+            FindUpColor(bitmap, layout.Panes[0].Plot),
+            "up candle outline is missing");
+    }
+
+    private static bool FindUpColor(SKBitmap bitmap, ChartRect rect)
+    {
+        for (var y = (int)rect.Y; y < (int)rect.Bottom; y++)
+        {
+            for (var x = (int)rect.X; x < (int)rect.Right; x++)
+            {
+                var pixel = bitmap.GetPixel(x, y);
+                if (pixel.Red > 100 && pixel.Red > pixel.Green + 30) return true;
+            }
+        }
+        return false;
+    }
+
+    [Fact]
     public void RendersEmptySceneWithoutThrowing()
     {
         var renderer = new TqChartRenderer();

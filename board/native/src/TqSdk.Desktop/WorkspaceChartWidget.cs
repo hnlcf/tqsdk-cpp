@@ -14,4 +14,6 @@ internal sealed class WorkspaceChartWidget : UserControl
     }
 
     public void SetScene(ChartScene scene) => _chart.SetScene(scene);
+
+    public void ApplyTheme() => _chart.Palette = AppTheme.Chart;
 }

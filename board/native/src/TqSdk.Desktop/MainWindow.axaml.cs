@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using TqSdk.Cache;
@@ -64,6 +65,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        ThemeButton.Content = AppTheme.IsLight ? "深色" : "浅色";
+        Chart.Palette = AppTheme.Chart;
+        AppTheme.ThemeChanged += OnThemeChanged;
         DataContext = _viewModel;
         SearchBox.ItemsSource = _searchResults;
         Watchlist.ItemsSource = _watchlist;
@@ -114,6 +118,7 @@ public partial class MainWindow : Window
             _resizeTimer.Stop();
             _resizeTimer.Start();
         };
+        KeyDown += OnWindowKeyDown;
         _frameLogEnabled = Environment.GetEnvironmentVariable("TQSDK_FRAME_LOG") == "1";
         Opened += async (_, _) =>
         {
@@ -126,6 +131,7 @@ public partial class MainWindow : Window
         };
         Closed += async (_, _) =>
         {
+            AppTheme.ThemeChanged -= OnThemeChanged;
             _timer.Stop();
             _resizeTimer.Stop();
             _searchTimer.Stop();
@@ -299,9 +305,9 @@ public partial class MainWindow : Window
             ],
             Series =
             [
-                new ChartSeries("ema20", "trend", "EMA20", ChartSeriesKind.Line, ema20, ChartColor.FromHex("#f0b90b"), 1.2),
-                new ChartSeries("ema60", "trend", "EMA60", ChartSeriesKind.Line, ema60, ChartColor.FromHex("#53b7ff"), 1.2),
-                new ChartSeries("rsi14", "rsi", "RSI14", ChartSeriesKind.Line, rsi14, ChartColor.FromHex("#a78bfa"), 1.2),
+                new ChartSeries("ema20", "trend", "EMA20", ChartSeriesKind.Line, ema20, AppTheme.EmaFast, 1.2),
+                new ChartSeries("ema60", "trend", "EMA60", ChartSeriesKind.Line, ema60, AppTheme.EmaSlow, 1.2),
+                new ChartSeries("rsi14", "rsi", "RSI14", ChartSeriesKind.Line, rsi14, AppTheme.Oscillator, 1.2),
             ],
         };
     }
@@ -430,10 +436,13 @@ public partial class MainWindow : Window
                     position.InstrumentId,
                     "多",
                     position.VolumeLong.Value,
+                    position.VolumeLongToday ?? 0,
+                    position.VolumeLongHis ?? 0,
                     position.OpenPriceLong ?? 0,
                     position.LastPrice ?? 0,
                     position.MarginLong ?? 0,
-                    position.FloatProfitLong ?? 0));
+                    position.FloatProfitLong ?? 0,
+                    position.PositionProfit ?? 0));
             }
             if (position.VolumeShort is > 0)
             {
@@ -441,10 +450,13 @@ public partial class MainWindow : Window
                     position.InstrumentId,
                     "空",
                     position.VolumeShort.Value,
+                    position.VolumeShortToday ?? 0,
+                    position.VolumeShortHis ?? 0,
                     position.OpenPriceShort ?? 0,
                     position.LastPrice ?? 0,
                     position.MarginShort ?? 0,
-                    position.FloatProfitShort ?? 0));
+                    position.FloatProfitShort ?? 0,
+                    position.PositionProfit ?? 0));
             }
         }
         Replace(_viewModel.Positions, positions);
@@ -462,25 +474,27 @@ public partial class MainWindow : Window
                 order.LimitPrice ?? 0,
                 order.VolumeOrign ?? 0,
                 order.VolumeLeft ?? 0,
-                order.IsDead == true ? "已结束" : order.Status ?? "",
-                order.PriceType ?? "",
+                OrderStatusText(order),
+                PriceTypeText(order.PriceType),
                 order.LastMsg ?? "",
-                order.IsDead == true))
+                order.IsDead == true,
+                order.IsError == true))
             .ToList();
         Replace(_viewModel.Orders, orders);
-
         var trades = (snapshot.Trades is null
                 ? Enumerable.Empty<TradeSnapshotDto>()
                 : snapshot.Trades.Values)
             .OrderByDescending(trade => trade.TradeDateTime ?? 0)
             .Select(trade => new TradeRow(
                 trade.TradeId,
+                trade.OrderId ?? "",
                 FormatTime(trade.TradeDateTime),
                 trade.InstrumentId,
                 DirectionText(trade.Direction),
                 OffsetText(trade.Offset),
                 trade.Price ?? 0,
-                trade.Volume ?? 0))
+                trade.Volume ?? 0,
+                trade.Commission ?? 0))
             .ToList();
         Replace(_viewModel.Trades, trades);
     }
@@ -531,12 +545,14 @@ public partial class MainWindow : Window
             PositionProvider = () => CurrentPosition,
             AccountProvider = () => CurrentAccount,
             OpenSymbol = (symbol, name) => _ = OpenSymbolAsync(symbol, name),
+            ResolveSymbol = ResolveSymbolAsync,
             SubmitOrder = SubmitOrderRequestCoreAsync,
             PreflightOrder = PreflightOrderCoreAsync,
             CancelOrder = CancelOrderCoreAsync,
             CancelAllOrders = CancelAllOrdersCoreAsync,
             FlattenPositions = FlattenPositionsCoreAsync,
             ReversePosition = ReversePositionCoreAsync,
+            RollPosition = RollPositionCoreAsync,
         });
         _workspaceWindow.Closed += (_, _) => _workspaceWindow = null;
         _workspaceWindow.Show();
@@ -701,6 +717,33 @@ public partial class MainWindow : Window
         }
     }
 
+    internal async Task<(bool Success, string Message)> RollPositionCoreAsync(
+        RollPositionRequestDto request)
+    {
+        if (_trading is null) return (false, "交易未连接");
+        if (string.IsNullOrWhiteSpace(request.FromSymbol) || string.IsNullOrWhiteSpace(request.ToSymbol))
+            return (false, "移仓需要源合约和目标合约");
+        if (request.Volume <= 0) return (false, "移仓手数必须大于 0");
+        try
+        {
+            var result = await _trading.RollPositionAsync(
+                request.FromSymbol,
+                request.ToSymbol,
+                request.Volume,
+                _account);
+            var snapshot = await _trading.GetTradingSnapshotAsync(_account);
+            _tradingBook.Apply(snapshot, snapshot: true);
+            return (result.Success == true,
+                result.Success == true
+                    ? $"已提交移仓：{request.FromSymbol} → {request.ToSymbol} {request.Volume} 手"
+                    : result.Errors?.FirstOrDefault() ?? result.Error ?? "移仓失败");
+        }
+        catch (Exception exception)
+        {
+            return (false, "移仓失败: " + exception.Message);
+        }
+    }
+
     internal async Task<(bool Success, string Message)> FlattenPositionsCoreAsync(string? symbol)
     {
         if (_trading is null) return (false, "交易未连接");
@@ -717,6 +760,27 @@ public partial class MainWindow : Window
         catch (Exception exception)
         {
             return (false, "平仓失败: " + exception.Message);
+        }
+    }
+
+    private void OnWindowKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.T && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            AppTheme.Toggle();
+            e.Handled = true;
+        }
+    }
+
+    private void OnThemeClick(object? sender, RoutedEventArgs e) => AppTheme.Toggle();
+
+    private void OnThemeChanged()
+    {
+        ThemeButton.Content = AppTheme.IsLight ? "深色" : "浅色";
+        Chart.Palette = AppTheme.Chart;
+        if (_bars is { Length: > 0 })
+        {
+            Chart.SetScene(BuildScene(_symbol, _periodLabel, _bars), fit: false);
         }
     }
 
@@ -787,6 +851,20 @@ public partial class MainWindow : Window
         }
     }
 
+    internal async Task<InstrumentSearchResult?> ResolveSymbolAsync(string query)
+    {
+        if (_catalog is not { IsReady: true } || string.IsNullOrWhiteSpace(query)) return null;
+        try
+        {
+            var results = await Task.Run(() => _catalog.Search(query, 1));
+            return results.FirstOrDefault();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private async Task OpenSymbolAsync(string symbol, string name)
     {
         AddWatchlist(symbol, name);
@@ -833,10 +911,29 @@ public partial class MainWindow : Window
         _ => offset ?? "",
     };
 
+    private static string PriceTypeText(string? priceType) => priceType switch
+    {
+        "LIMIT" => "限价",
+        "MARKET" => "市价",
+        "BEST" => "对价",
+        null or "" => "",
+        _ => priceType,
+    };
+
+    private static string OrderStatusText(OrderSnapshotDto order)
+    {
+        if (order.IsError == true) return "错误";
+        if (order.IsDead != true) return "活动";
+        if ((order.VolumeLeft ?? 0) <= 0) return "全部成交";
+        if (order.LastMsg?.Contains('撤') == true) return "已撤单";
+        return "已结束";
+    }
+
     private static string FormatTime(long? timestamp)
     {
-        if (timestamp is null or 0) return "";
+        if (timestamp is null or 0) return "--";
         var ms = TqTime.ToMilliseconds(timestamp.Value);
+        if (ms < 946_684_800_000) return "--";
         return DateTimeOffset.FromUnixTimeMilliseconds(ms)
             .ToOffset(TimeSpan.FromHours(8))
             .ToString("MM-dd HH:mm:ss");

@@ -6,38 +6,10 @@
         Title="TQSDK 自定义页面"
         Width="1500"
         Height="900"
-        MinWidth="1100"
+        MinWidth="1300"
         MinHeight="680"
-        Background="#0a1118"
-        FontSize="12"
-        RequestedThemeVariant="Dark">
-    <Window.Resources>
-        <SolidColorBrush x:Key="DockThemeBackgroundBrush" Color="#0a1118" />
-        <SolidColorBrush x:Key="DockThemeForegroundBrush" Color="#d8e1ea" />
-        <SolidColorBrush x:Key="DockThemeAccentBrush" Color="#4f8cff" />
-        <SolidColorBrush x:Key="DockThemeBorderLowBrush" Color="#1b2b3a" />
-        <SolidColorBrush x:Key="DockThemeControlBackgroundBrush" Color="#0c141d" />
-        <SolidColorBrush x:Key="DockSurfaceWorkbenchBrush" Color="#0a1118" />
-        <SolidColorBrush x:Key="DockSurfacePanelBrush" Color="#0c141d" />
-        <SolidColorBrush x:Key="DockSurfaceHeaderBrush" Color="#101a24" />
-        <SolidColorBrush x:Key="DockSurfaceHeaderActiveBrush" Color="#142235" />
-        <SolidColorBrush x:Key="DockSurfaceSidebarBrush" Color="#0d1620" />
-        <SolidColorBrush x:Key="DockTabBackgroundBrush" Color="#0c141d" />
-        <SolidColorBrush x:Key="DockTabActiveBackgroundBrush" Color="#101a24" />
-        <SolidColorBrush x:Key="DockTabForegroundBrush" Color="#8b98a8" />
-        <SolidColorBrush x:Key="DockTabSelectedForegroundBrush" Color="#d8e1ea" />
-        <SolidColorBrush x:Key="DockTabHoverBackgroundBrush" Color="#142235" />
-        <SolidColorBrush x:Key="DockDocumentTabStripBackgroundBrush" Color="#0d1620" />
-        <SolidColorBrush x:Key="DockTabActiveIndicatorBrush" Color="#4f8cff" />
-        <SolidColorBrush x:Key="DockSeparatorBrush" Color="#1b2b3a" />
-        <SolidColorBrush x:Key="DockSplitterIdleBrush" Color="#1b2b3a" />
-        <SolidColorBrush x:Key="DockSplitterHoverBrush" Color="#4f8cff" />
-        <SolidColorBrush x:Key="DockSplitterDragBrush" Color="#4f8cff" />
-        <SolidColorBrush x:Key="DockBorderSubtleBrush" Color="#1b2b3a" />
-        <SolidColorBrush x:Key="DockBorderStrongBrush" Color="#26384a" />
-        <SolidColorBrush x:Key="DockChromeButtonForegroundBrush" Color="#8b98a8" />
-        <SolidColorBrush x:Key="DockChromeButtonHoverBackgroundBrush" Color="#1b2b3a" />
-    </Window.Resources>
+        Background="{StaticResource TqBackground}"
+        FontSize="12">
 
     <Window.Styles>
         <Style Selector="TableView">
@@ -51,8 +23,8 @@
         </Style>
         <Style Selector="TableViewColumnHeader">
             <Setter Property="Height" Value="26" />
-            <Setter Property="Background" Value="#101a24" />
-            <Setter Property="Foreground" Value="#8b98a8" />
+            <Setter Property="Background" Value="{StaticResource TqHeader}" />
+            <Setter Property="Foreground" Value="{StaticResource TqMuted}" />
             <Setter Property="FontSize" Value="11" />
         </Style>
         <Style Selector="Button">
@@ -70,11 +42,11 @@
     </Window.Styles>
 
     <Grid RowDefinitions="44,*">
-        <Border Background="#0d1620" BorderBrush="#1b2b3a" BorderThickness="0,0,0,1">
+        <Border Background="{StaticResource TqSurface}" BorderBrush="{StaticResource TqBorder}" BorderThickness="0,0,0,1">
             <DockPanel LastChildFill="False" Margin="10,0">
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <TextBlock Text="TQ" FontSize="18" FontWeight="Bold" Foreground="#f0b90b" />
-                    <TextBlock Text="自定义页面" FontSize="13" Foreground="#d8e1ea" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <TextBlock Text="TQ" FontSize="18" FontWeight="Bold" Foreground="{StaticResource TqGold}" />
+                    <TextBlock Text="自定义页面" FontSize="13" Foreground="{StaticResource TqText}" VerticalAlignment="Center" Margin="0,0,8,0" />
                     <ComboBox x:Name="PageBox" Width="150" SelectionChanged="OnPageChanged" />
                     <Button Content="+ 页面" Click="OnNewPageClick" />
                     <Button Content="重命名" Click="OnRenamePageClick" />
@@ -82,13 +54,14 @@
                     <Button Content="删除" Click="OnDeletePageClick" />
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <Button x:Name="ThemeButton" Content="浅色" Click="OnThemeClick" />
                     <StackPanel Orientation="Horizontal" Spacing="5">
-                        <TextBlock Text="权益" FontSize="11" Foreground="#7b8794" />
-                        <TextBlock x:Name="WorkspaceBalanceText" Text="--" FontFamily="monospace" FontSize="11" Foreground="#d8e1ea" />
-                        <TextBlock Text="可用" FontSize="11" Foreground="#7b8794" />
-                        <TextBlock x:Name="WorkspaceAvailableText" Text="--" FontFamily="monospace" FontSize="11" Foreground="#9fb2c5" />
-                        <TextBlock Text="浮盈" FontSize="11" Foreground="#7b8794" />
-                        <TextBlock x:Name="WorkspaceProfitText" Text="--" FontFamily="monospace" FontSize="11" Foreground="#f0b90b" />
+                        <TextBlock Text="权益" FontSize="11" Foreground="{StaticResource TqMuted}" />
+                        <TextBlock x:Name="WorkspaceBalanceText" Text="--" FontFamily="monospace" FontSize="11" Foreground="{StaticResource TqText}" />
+                        <TextBlock Text="可用" FontSize="11" Foreground="{StaticResource TqMuted}" />
+                        <TextBlock x:Name="WorkspaceAvailableText" Text="--" FontFamily="monospace" FontSize="11" Foreground="{StaticResource TqMuted}" />
+                        <TextBlock Text="浮盈" FontSize="11" Foreground="{StaticResource TqMuted}" />
+                        <TextBlock x:Name="WorkspaceProfitText" Text="--" FontFamily="monospace" FontSize="11" Foreground="{StaticResource TqGold}" />
                     </StackPanel>
                     <Button Content="添加组件">
                         <Button.Flyout>
@@ -108,9 +81,10 @@
                     </Button>
                     <Button Content="全撤" Click="OnCancelAllClick" />
                     <Button Content="平当前" Click="OnFlattenClick" />
+                    <Button Content="移仓" Click="OnRollClick" />
                     <Button Content="保存布局" Click="OnSaveLayoutClick" />
                     <Button Content="恢复默认" Click="OnResetLayoutClick" />
-                    <TextBlock x:Name="StatusText" Text="" FontSize="11" Foreground="#697887" VerticalAlignment="Center" Margin="8,0,0,0" />
+                    <TextBlock x:Name="StatusText" Text="" FontSize="11" Foreground="{StaticResource TqSubtle}" VerticalAlignment="Center" Margin="8,0,0,0" />
                 </StackPanel>
             </DockPanel>
         </Border>

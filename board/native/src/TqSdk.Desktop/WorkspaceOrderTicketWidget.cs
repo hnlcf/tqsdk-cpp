@@ -18,6 +18,7 @@ internal sealed class WorkspaceOrderTicketWidget : UserControl
     private readonly TextBox _volume;
     private readonly ComboBox _priceType;
     private readonly ComboBox _advanced;
+    private readonly ComboBox _closeOffset;
     private readonly Button _buy;
     private readonly Button _sell;
     private readonly Button _close;
@@ -59,9 +60,17 @@ internal sealed class WorkspaceOrderTicketWidget : UserControl
             Height = 26,
             FontSize = 12,
         };
-        _buy = MakeButton("买开", "#f6465d", Brushes.White);
-        _sell = MakeButton("卖开", "#0ecb81", Brush.Parse("#04120c"));
-        _close = MakeButton("平仓", "#30475e", WorkspaceText.Text);
+        _closeOffset = new ComboBox
+        {
+            ItemsSource = new[] { "平仓", "平今", "平昨" },
+            SelectedIndex = 0,
+            Height = 26,
+            FontSize = 11,
+        };
+        ToolTip.SetTip(_closeOffset, "平仓方式：平仓 / 平今 / 平昨");
+        _buy = MakeButton("买开", AppTheme.Up, AppTheme.OnAccent);
+        _sell = MakeButton("卖开", AppTheme.Down, AppTheme.OnAccent);
+        _close = MakeButton("平仓", AppTheme.Button, AppTheme.Text);
         _buy.Click += async (_, _) => await SubmitAsync("BUY", "OPEN");
         _sell.Click += async (_, _) => await SubmitAsync("SELL", "OPEN");
         _close.Click += async (_, _) =>
@@ -70,7 +79,13 @@ internal sealed class WorkspaceOrderTicketWidget : UserControl
             var direction = (position?.VolumeLong ?? 0) >= (position?.VolumeShort ?? 0)
                 ? "SELL"
                 : "BUY";
-            await SubmitAsync(direction, "CLOSE");
+            var offset = _closeOffset.SelectedIndex switch
+            {
+                1 => "CLOSETODAY",
+                2 => "CLOSEYESTERDAY",
+                _ => "CLOSE",
+            };
+            await SubmitAsync(direction, offset);
         };
         var decrement = new Button { Content = "−", Width = 28, Height = 28 };
         var increment = new Button { Content = "+", Width = 28, Height = 28 };
@@ -85,10 +100,11 @@ internal sealed class WorkspaceOrderTicketWidget : UserControl
         Grid.SetColumn(increment, 4);
         var typeRow = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("*,6,110"),
-            Children = { _priceType, _advanced },
+            ColumnDefinitions = new ColumnDefinitions("*,4,78,4,84"),
+            Children = { _priceType, _advanced, _closeOffset },
         };
         Grid.SetColumn(_advanced, 2);
+        Grid.SetColumn(_closeOffset, 4);
         var buttons = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("*,5,*,5,*"),
@@ -260,11 +276,21 @@ internal sealed class WorkspaceOrderTicketWidget : UserControl
         {
             price = direction == "BUY" ? quote?.AskPrice1 ?? price : quote?.BidPrice1 ?? price;
         }
-        if (offset == "CLOSE")
+        if (offset is "CLOSE" or "CLOSETODAY" or "CLOSEYESTERDAY")
         {
             var available = direction == "SELL"
-                ? position?.VolumeLong ?? 0
-                : position?.VolumeShort ?? 0;
+                ? offset switch
+                {
+                    "CLOSETODAY" => position?.VolumeLongToday ?? 0,
+                    "CLOSEYESTERDAY" => position?.VolumeLongHis ?? 0,
+                    _ => position?.VolumeLong ?? 0,
+                }
+                : offset switch
+                {
+                    "CLOSETODAY" => position?.VolumeShortToday ?? 0,
+                    "CLOSEYESTERDAY" => position?.VolumeShortHis ?? 0,
+                    _ => position?.VolumeShort ?? 0,
+                };
             if (available <= 0)
             {
                 error = direction == "SELL" ? "没有可平的多头仓位" : "没有可平的空头仓位";
@@ -298,14 +324,14 @@ internal sealed class WorkspaceOrderTicketWidget : UserControl
         _close.IsEnabled = !busy;
     }
 
-    private static Button MakeButton(string text, string background, IBrush foreground) => new()
+    private static Button MakeButton(string text, IBrush background, IBrush foreground) => new()
     {
         Content = text,
         Height = 26,
         Padding = new Thickness(0),
         HorizontalAlignment = HorizontalAlignment.Stretch,
         HorizontalContentAlignment = HorizontalAlignment.Center,
-        Background = Brush.Parse(background),
+        Background = background,
         Foreground = foreground,
         FontSize = 12,
         FontWeight = FontWeight.SemiBold,

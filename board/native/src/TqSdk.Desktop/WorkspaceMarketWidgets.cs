@@ -11,11 +11,11 @@ namespace TqSdk.Desktop;
 
 internal static class WorkspaceText
 {
-    public static readonly IBrush Text = Brush.Parse("#d8e1ea");
-    public static readonly IBrush Muted = Brush.Parse("#7b8794");
-    public static readonly IBrush Up = Brush.Parse("#f6465d");
-    public static readonly IBrush Down = Brush.Parse("#0ecb81");
-    public static readonly IBrush Accent = Brush.Parse("#4f8cff");
+    public static IBrush Text => AppTheme.Text;
+    public static IBrush Muted => AppTheme.Muted;
+    public static IBrush Up => AppTheme.Up;
+    public static IBrush Down => AppTheme.Down;
+    public static IBrush Accent => AppTheme.Accent;
 
     public static string Price(double? value, int decimals) =>
         value is > 0 ? value.Value.ToString("F" + Math.Clamp(decimals, 0, 4)) : "--";
@@ -122,7 +122,12 @@ internal sealed class WorkspaceQuoteWidget : UserControl
         _change.Text = change is null
             ? ""
             : $"{change:+0.00;-0.00;0.00}  {pct:+0.00;-0.00;0.00}%";
-        var tone = change is >= 0 ? WorkspaceText.Up : WorkspaceText.Down;
+        var tone = change switch
+        {
+            > 0 => WorkspaceText.Up,
+            < 0 => WorkspaceText.Down,
+            _ => WorkspaceText.Muted,
+        };
         _last.Foreground = tone;
         _change.Foreground = tone;
         Set(_open, WorkspaceText.Price(quote.Open, decimals));
@@ -133,6 +138,8 @@ internal sealed class WorkspaceQuoteWidget : UserControl
         Set(_openInterest, quote.OpenInterest is > 0 ? quote.OpenInterest.Value.ToString("N0") : "--");
         Set(_bid1, WorkspaceText.Price(quote.BidPrice1, decimals));
         Set(_ask1, WorkspaceText.Price(quote.AskPrice1, decimals));
+        _bid1.Foreground = WorkspaceText.Up;
+        _ask1.Foreground = WorkspaceText.Down;
         Set(_upper, WorkspaceText.Price(quote.UpperLimit, decimals));
         Set(_lower, WorkspaceText.Price(quote.LowerLimit, decimals));
     }
@@ -162,9 +169,11 @@ internal sealed class WorkspaceQuoteWidget : UserControl
 
 internal sealed class WorkspaceOrderBookWidget : UserControl
 {
+    private static IBrush AskBarBrush => AppTheme.DownFaint;
+    private static IBrush BidBarBrush => AppTheme.UpFaint;
     private readonly Action<double, string> _onPrice;
-    private readonly List<(Button Button, TextBlock Price, TextBlock Volume, bool IsAsk, int Level)> _rows = [];
-    private QuoteSnapshot? _quote;
+    private readonly List<(Button Button, TextBlock Price, TextBlock Volume, Border Bar, bool IsAsk, int Level)> _rows = [];
+    private readonly TextBlock _spread;
 
     public WorkspaceOrderBookWidget(Action<double, string> onPrice)
     {
@@ -172,8 +181,8 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
         var panel = new StackPanel { Margin = new Thickness(4, 2, 4, 4) };
         var head = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("48,*,*"),
-            Margin = new Thickness(6, 2),
+            ColumnDefinitions = new ColumnDefinitions("42,*,64"),
+            Margin = new Thickness(8, 2),
             Children =
             {
                 WorkspaceText.Label("档位"),
@@ -188,6 +197,22 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
         {
             panel.Children.Add(CreateRow(level, true));
         }
+        _spread = new TextBlock
+        {
+            Text = "价差  --",
+            FontSize = 10,
+            Foreground = WorkspaceText.Muted,
+            FontFamily = new FontFamily("monospace"),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 2, 0, 2),
+        };
+        panel.Children.Add(new Border
+        {
+            BorderBrush = AppTheme.Border,
+            BorderThickness = new Thickness(0, 1, 0, 1),
+            Padding = new Thickness(0, 1),
+            Child = _spread,
+        });
         for (var level = 1; level <= 5; level++)
         {
             panel.Children.Add(CreateRow(level, false));
@@ -201,52 +226,70 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
 
     public void Update(QuoteSnapshot? quote)
     {
-        _quote = quote;
-        var decimals = quote?.PriceDecs ?? 1;
+        var decimals = Math.Clamp(quote?.PriceDecs ?? 1, 0, 4);
+        var maxVolume = 0L;
         foreach (var row in _rows)
         {
-            var level = row.Level;
-            var price = row.IsAsk
-                ? level switch
-                {
-                    1 => quote?.AskPrice1,
-                    2 => quote?.AskPrice2,
-                    3 => quote?.AskPrice3,
-                    4 => quote?.AskPrice4,
-                    _ => quote?.AskPrice5,
-                }
-                : level switch
-                {
-                    1 => quote?.BidPrice1,
-                    2 => quote?.BidPrice2,
-                    3 => quote?.BidPrice3,
-                    4 => quote?.BidPrice4,
-                    _ => quote?.BidPrice5,
-                };
-            var volume = row.IsAsk
-                ? level switch
-                {
-                    1 => quote?.AskVolume1,
-                    2 => quote?.AskVolume2,
-                    3 => quote?.AskVolume3,
-                    4 => quote?.AskVolume4,
-                    _ => quote?.AskVolume5,
-                }
-                : level switch
-                {
-                    1 => quote?.BidVolume1,
-                    2 => quote?.BidVolume2,
-                    3 => quote?.BidVolume3,
-                    4 => quote?.BidVolume4,
-                    _ => quote?.BidVolume5,
-                };
+            var volume = VolumeAt(quote, row.IsAsk, row.Level);
+            if (volume is > 0) maxVolume = Math.Max(maxVolume, volume.Value);
+        }
+        foreach (var row in _rows)
+        {
+            var price = PriceAt(quote, row.IsAsk, row.Level);
+            var volume = VolumeAt(quote, row.IsAsk, row.Level);
             row.Price.Text = WorkspaceText.Price(price, decimals);
             row.Volume.Text = WorkspaceText.Volume(volume);
             row.Price.Foreground = row.IsAsk ? WorkspaceText.Down : WorkspaceText.Up;
+            row.Price.FontWeight = row.Level == 1 ? FontWeight.SemiBold : FontWeight.Normal;
             row.Button.Tag = price;
             row.Button.IsEnabled = price is > 0;
+            var ratio = maxVolume > 0 && volume is > 0 ? (double)volume.Value / maxVolume : 0;
+            row.Bar.Width = ratio > 0 ? 6 + 58 * ratio : 0;
+            row.Bar.IsVisible = ratio > 0;
+            row.Bar.Background = row.IsAsk ? AskBarBrush : BidBarBrush;
         }
+        var bid = quote?.BidPrice1;
+        var ask = quote?.AskPrice1;
+        _spread.Text = bid is > 0 && ask is > 0
+            ? $"价差  {(ask.Value - bid.Value).ToString("F" + decimals)}    {(ask.Value - bid.Value) / ask.Value * 100:F2}%"
+            : "价差  --";
     }
+
+    private static double? PriceAt(QuoteSnapshot? quote, bool isAsk, int level) => isAsk
+        ? level switch
+        {
+            1 => quote?.AskPrice1,
+            2 => quote?.AskPrice2,
+            3 => quote?.AskPrice3,
+            4 => quote?.AskPrice4,
+            _ => quote?.AskPrice5,
+        }
+        : level switch
+        {
+            1 => quote?.BidPrice1,
+            2 => quote?.BidPrice2,
+            3 => quote?.BidPrice3,
+            4 => quote?.BidPrice4,
+            _ => quote?.BidPrice5,
+        };
+
+    private static long? VolumeAt(QuoteSnapshot? quote, bool isAsk, int level) => isAsk
+        ? level switch
+        {
+            1 => quote?.AskVolume1,
+            2 => quote?.AskVolume2,
+            3 => quote?.AskVolume3,
+            4 => quote?.AskVolume4,
+            _ => quote?.AskVolume5,
+        }
+        : level switch
+        {
+            1 => quote?.BidVolume1,
+            2 => quote?.BidVolume2,
+            3 => quote?.BidVolume3,
+            4 => quote?.BidVolume4,
+            _ => quote?.BidVolume5,
+        };
 
     private Button CreateRow(int level, bool isAsk)
     {
@@ -255,12 +298,14 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
             Text = (isAsk ? "卖" : "买") + level,
             FontSize = 11,
             Foreground = isAsk ? WorkspaceText.Down : WorkspaceText.Up,
+            VerticalAlignment = VerticalAlignment.Center,
         };
         var price = new TextBlock
         {
             FontFamily = new FontFamily("monospace"),
             FontSize = 11,
             Foreground = isAsk ? WorkspaceText.Down : WorkspaceText.Up,
+            VerticalAlignment = VerticalAlignment.Center,
         };
         var volume = new TextBlock
         {
@@ -268,13 +313,26 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
             FontSize = 11,
             Foreground = WorkspaceText.Muted,
             HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var bar = new Border
+        {
+            Height = 13,
+            Width = 0,
+            IsVisible = false,
+            CornerRadius = new CornerRadius(2),
+            Background = isAsk ? AskBarBrush : BidBarBrush,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 2, 0),
         };
         var grid = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("42,88,64"),
+            ColumnDefinitions = new ColumnDefinitions("42,*,64"),
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            Children = { label, price, volume },
+            Children = { label, bar, price, volume },
         };
+        Grid.SetColumn(bar, 2);
         Grid.SetColumn(price, 1);
         Grid.SetColumn(volume, 2);
         var button = new Button
@@ -293,17 +351,18 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
                 _onPrice(value, isAsk ? "BUY" : "SELL");
             }
         };
-        _rows.Add((button, price, volume, isAsk, level));
+        _rows.Add((button, price, volume, bar, isAsk, level));
         return button;
     }
 }
 
-internal sealed record TapeRow(string Time, double Price, long Volume, bool IsBuy);
+internal sealed record TapeRow(string Time, double Price, long Volume, bool IsBuy, bool IsLarge);
 
 internal sealed class WorkspaceTapeWidget : UserControl
 {
     private readonly ObservableCollection<TapeRow> _rows = [];
     private readonly ListBox _list;
+    private readonly TextBlock _empty;
     private string? _symbol;
     private long? _lastVolume;
     private double? _lastPrice;
@@ -318,28 +377,72 @@ internal sealed class WorkspaceTapeWidget : UserControl
             ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<TapeRow>((row, _) =>
                 new Grid
                 {
-                    ColumnDefinitions = new ColumnDefinitions("72,*,Auto"),
+                    ColumnDefinitions = new ColumnDefinitions("72,*,60"),
                     Children =
                     {
-                        new TextBlock { Text = row.Time, Foreground = WorkspaceText.Muted, FontFamily = new FontFamily("monospace") },
+                        new TextBlock
+                        {
+                            Text = row.Time,
+                            Foreground = WorkspaceText.Muted,
+                            FontFamily = new FontFamily("monospace"),
+                            VerticalAlignment = VerticalAlignment.Center,
+                        },
                         new TextBlock
                         {
                             Text = row.Price.ToString("F2"),
                             Foreground = row.IsBuy ? WorkspaceText.Up : WorkspaceText.Down,
                             FontFamily = new FontFamily("monospace"),
+                            VerticalAlignment = VerticalAlignment.Center,
                             [Grid.ColumnProperty] = 1,
                         },
                         new TextBlock
                         {
                             Text = row.Volume.ToString("N0"),
-                            Foreground = WorkspaceText.Muted,
+                            Foreground = row.IsLarge ? WorkspaceText.Text : WorkspaceText.Muted,
+                            FontWeight = row.IsLarge ? FontWeight.Bold : FontWeight.Normal,
                             FontFamily = new FontFamily("monospace"),
+                            HorizontalAlignment = HorizontalAlignment.Right,
+                            VerticalAlignment = VerticalAlignment.Center,
                             [Grid.ColumnProperty] = 2,
                         },
                     },
                 }, supportsRecycling: true),
         };
-        Content = _list;
+        var head = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("72,*,60"),
+            Margin = new Thickness(10, 2, 10, 2),
+            Children =
+            {
+                WorkspaceText.Label("时间"),
+                WorkspaceText.Label("价格"),
+                WorkspaceText.Label("手数"),
+            },
+        };
+        Grid.SetColumn(head.Children[1], 1);
+        Grid.SetColumn(head.Children[2], 2);
+        head.Children[2].HorizontalAlignment = HorizontalAlignment.Right;
+        _empty = new TextBlock
+        {
+            Text = "等待成交",
+            FontSize = 11,
+            Foreground = WorkspaceText.Muted,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+        };
+        var body = new Grid();
+        body.Children.Add(_list);
+        body.Children.Add(_empty);
+        var separator = new Border { Height = 1, Background = AppTheme.Border };
+        var root = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,Auto,*"),
+            Children = { head, separator, body },
+        };
+        Grid.SetRow(separator, 1);
+        Grid.SetRow(body, 2);
+        Content = root;
     }
 
     public void Update(QuoteSnapshot? quote)
@@ -351,19 +454,23 @@ internal sealed class WorkspaceTapeWidget : UserControl
             _lastVolume = null;
             _lastPrice = null;
             _rows.Clear();
+            _empty.IsVisible = true;
         }
         var volume = quote.Volume;
         var price = quote.LastPrice;
         if (volume is null || price is null || price <= 0) return;
         if (_lastVolume is { } previous && volume > previous)
         {
+            var delta = volume.Value - previous;
             var side = _lastPrice is null || price >= _lastPrice;
-            _rows.Insert(0, new TapeRow(
-                DateTime.Now.ToString("HH:mm:ss"),
-                price.Value,
-                volume.Value - previous,
-                side));
+            var average = _rows.Count == 0 ? 0 : _rows.Take(20).Average(row => row.Volume);
+            var large = delta >= Math.Max(30, average * 2);
+            var time = quote.DateTime is { Length: >= 19 } stamp
+                ? stamp.Substring(11, 8)
+                : DateTime.Now.ToString("HH:mm:ss");
+            _rows.Insert(0, new TapeRow(time, price.Value, delta, side, large));
             while (_rows.Count > 80) _rows.RemoveAt(_rows.Count - 1);
+            _empty.IsVisible = false;
         }
         _lastVolume = volume;
         _lastPrice = price;

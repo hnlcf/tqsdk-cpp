@@ -40,6 +40,7 @@ internal sealed class WorkspacePageStore
 
     public IReadOnlyList<WorkspacePageInfo> Pages => _index.Pages;
     public string ActivePageId => _index.ActivePageId;
+    public string RootPath => _root;
 
     public async Task LoadAsync(CancellationToken cancellationToken = default)
     {

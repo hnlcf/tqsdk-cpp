@@ -25,7 +25,18 @@ public sealed class TqChartControl : Control
     }
 
     public ChartScene? Scene { get; set; }
-    public ChartTheme Palette { get; set; } = ChartTheme.Dark;
+
+    private ChartTheme _palette = ChartTheme.Dark;
+    public ChartTheme Palette
+    {
+        get => _palette;
+        set
+        {
+            if (ReferenceEquals(_palette, value)) return;
+            _palette = value;
+            InvalidateVisual();
+        }
+    }
     public ChartViewport Viewport { get; } = new();
     public int InitialVisibleBars { get; set; } = 180;
 

@@ -17,7 +17,7 @@ internal sealed class TextPromptWindow : Window
         Height = 150;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = Brush.Parse("#0d1620");
+        Background = AppTheme.Surface;
         FontSize = 12;
         _input = new TextBox
         {

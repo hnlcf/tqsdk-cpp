@@ -17,12 +17,15 @@
 - 实时用最新价更新最后一根 K 线，并展示涨跌幅、WS 状态和渲染耗时。
 - 对齐现有 Web Board 的四区布局：左侧自选、中间图表、右侧下单板、底部持仓/委托/成交；
 - 顶栏「布局」打开自定义页面窗口：页面新建/重命名/复制/删除、组件添加、Dock 拖拽/拆分/浮动、布局按页保存/恢复；
-- 工作区组件：五档盘口、行情信息、分笔、自选实时涨跌、三键下单、限价/对价/市价/五档价、FAK/FOK、预检、全撤、平当前；
+- 工作区组件：五档盘口、行情信息、分笔、自选实时涨跌、三键下单、限价/对价/市价/五档价、FAK/FOK、预检、全撤、平当前、反手、移仓；
 - 合约搜索接本地 SQLite catalog，支持代码/中文/拼音/别名/typo；
 - 已接账户、持仓、委托、成交、下单、撤单（sim node 验证）；
 - 窗口拖动缩放时暂停高频 UI 更新并做 150ms debounce，避免 resize 期间布局/绘制抖动；
 - 搜索输入 90ms debounce，catalog 初始化和模糊检索移出 UI 线程；
-- 紧凑深色样式：12px 主字号、29px 表格行、27px 表头、TQ 金色品牌色、虚线十字光标；
+- 紧凑深/浅双主题：顶栏按钮或 `Ctrl+T` 实时切换，偏好持久化到 `~/.local/share/tqsdk/board/ui.json`；
+- 所有 UI/图表/表格颜色集中在 `AppTheme`（UI + 客户端图表调色板）与 `TableTheme` 注入点管理，桌面源码禁止散落色值（有单测守门）；
+- K 线上涨为空心红 K，下跌及成交量在暗色主题使用 `#00F1F1`，亮色主题使用可读的 `#009E9E`；
+- 12px 主字号、29px 表格行、27px 表头、TQ 金色品牌色、虚线十字光标；
 - 若 node 不可达，自动降级为 20,000 根本地合成 K 线。
 
 本切片验证的结论：
@@ -53,7 +56,8 @@ board/native/
 │   ├── TqSdk.Chart.Core/        # 无 Avalonia/Skia 依赖的纯图表模型与数学
 │   ├── TqSdk.Chart.Skia/        # 只负责 SkiaSharp 绘制
 │   ├── TqSdk.Chart.Avalonia/    # TqChartControl，输入/视口/自定义 draw op
-│   └── TqSdk.Desktop/           # Avalonia 桌面壳和 PoC 页面
+│   ├── TqSdk.Table/             # TableView 封装：排序/列宽/显隐/排序持久化、行操作、筛选
+│   └── TqSdk.Desktop/           # Avalonia 桌面壳、工作区、主题、交易页面
 ├── spikes/
 │   ├── TqSdk.TableSpike/        # DataGrid/TableView 选型实验（非产品代码）
 │   └── TqSdk.WorkspaceSpike/    # Dock.Avalonia 自定义布局 Spike（非产品代码）
@@ -66,6 +70,8 @@ board/native/
     ├── TqSdk.Catalog.Tests/
     ├── TqSdk.MarketData.Tests/
     ├── TqSdk.Indicators.Tests/
+    ├── TqSdk.Table.Tests/
+    ├── TqSdk.Desktop.Tests/
     └── TqSdk.Supervisor.Tests/
 ```
 
@@ -81,6 +87,8 @@ board/native/
 - `Supervisor` **禁止**引用 Avalonia；通过事件/回调把状态交给 UI 层。
 - `Desktop` 负责组合、生命周期和 UI 线程调度；网络线程不得直接操作控件。
 - 所有 REST/WS DTO 放在 `TqSdk.Contracts`，避免各层重复定义协议。
+- `TqSdk.Table` 只依赖 Avalonia，主题由宿主通过 `TableTheme` 注入；不得引用业务 DTO 或网络层。
+- Desktop 的 UI 色值只能出现在 `AppTheme.cs`；图表库默认调色板与客户端 `AppTheme.Chart` 分离，客户端实际配色以 `AppTheme.Chart` 为准。
 - 后续指标/策略不得直接访问渲染器或 UI；输入是 bar/序列，输出是序列或信号。
 - F# DSL 在 v1 不实现；当前只做独立编译的 F# 指标库。
 
@@ -140,6 +148,25 @@ with this version of SkiaSharp. Supported versions are in the range [157.0, 158.
 
 因此升级 Avalonia/SkiaSharp 必须成对验证原生资产，不能只改 managed 包。
 
+### .NET 10 JIT 稳定性 workaround
+
+本机 .NET 10.0.13 在高压 resize/重绘 + 新代码路径下曾出现分层 JIT 线程崩溃：
+
+```text
+LinearScan::getKillSetForCall(GenTreeCall*)
+```
+
+core 显示崩溃发生在 `libclrjit.so` 的分层编译线程，不是业务异常。Desktop 的
+`runtimeconfig.template.json` 已显式关闭分层编译/PGO：
+
+```json
+"System.Runtime.TieredCompilation": false,
+"System.Runtime.TieredPGO": false
+```
+
+关闭后同一组 24 轮「下单 + 反复 resize + 主题切换」压测稳定通过，UI 帧
+p95 约 17.5ms。升级 .NET runtime 后应重新评估并移除该 workaround。
+
 ## 4. 当前实现细节
 
 ### 数据
@@ -180,14 +207,15 @@ with this version of SkiaSharp. Supported versions are in the range [157.0, 158.
 | `QuoteBook` 100,000 次稀疏 diff 合并 | 约 37.9ms（约 2.6M 次/秒，不含解析/UI） |
 | 真实 node 28,486 合约刷新 + 索引构建 | 约 2.2s（含 REST/缓存/拼音索引） |
 | 28,486 合约 `lwg2701` 搜索 | 约 9ms，`SHFE.rb2701` 排第一 |
-| 单元/渲染测试 | 62 个全部通过 |
+| 单元/渲染测试 | 77 个全部通过 |
+| 压力测试：下单 + resize + 主题切换（16 轮） | 无崩溃，帧 p95 约 17.5ms |
 
 首帧包含字体/绘制对象初始化；后续帧才是稳态。下一步会补 release 基准、
 接入 TableView 生产封装、1,000 ticks/s 端到端压测和长时间内存曲线。
 
 ## 6. 已知限制 / 未实现
 
-- Desktop 已有基础下单闭环；尚无生产级 `TqSdk.Table` 封装、列排序/列偏好持久化、订单簿/成交明细侧栏、多账户/期权/算法单。
+- Desktop 已有完整 sim 下单闭环、工作区表格排序/列宽/显隐/排序持久化、盘口/分笔/持仓/委托/成交；仍缺多账户/期权/算法单、表格列顺序拖拽和导出。
 - C# supervisor 已有独立模块和单测，但还没有接入 sidecar 打包/token UI/窗口布局。
 - F# 指标库已有 EMA/MA/BOLL/MACD/RSI/ATR/Donchian；还没有接入图表和 F# DSL。
 - 客户端缓存/目录搜索已有 headless 模块，但还没有接入 Desktop UI。
@@ -198,13 +226,12 @@ with this version of SkiaSharp. Supported versions are in the range [157.0, 158.
 
 ## 7. 下一阶段
 
-1. 把虚拟表格（10k 行、固定行高、排序/列偏好持久化）抽成 `TqSdk.Table`；
-   DataGrid Spike 结论是改用内置 `TableView`，见
-   [../docs/NATIVE_TABLE_SPIKE.md](../docs/NATIVE_TABLE_SPIKE.md)。
+1. `TqSdk.Table` 生产封装已完成（排序、列宽/显隐/排序持久化、行操作、筛选），
+   DataGrid Spike 结论见 [../docs/NATIVE_TABLE_SPIKE.md](../docs/NATIVE_TABLE_SPIKE.md)。
 2. 自定义页面窗口已接入 Desktop（Dock.Avalonia + 页面存储 + 组件菜单 + 保存/恢复）；
    下一步把主终端固定布局迁移到 Dock 默认页面，方案见
    [../docs/NATIVE_WORKSPACE.md](../docs/NATIVE_WORKSPACE.md)。
-3. 完成 `TqSdk.Table` 生产封装（排序、列宽/顺序/显隐持久化、行操作）并接入订单簿/成交明细。
+3. 深/浅主题已完成并接入图表、Dock、交易表；继续补列顺序拖拽、多显示器浮动窗口 clamp。
 4. 把 F# 指标库参数化接入图表（目前使用固定 EMA/RSI）并持久化指标参数。
 5. 评估受限 F# DSL → IR（`lag/rolling/ema/cross/shift`），不在 UI 线程执行脚本。
 6. 把静态图层缓存为 `SKPicture`，做 release 基准和长时间 soak。

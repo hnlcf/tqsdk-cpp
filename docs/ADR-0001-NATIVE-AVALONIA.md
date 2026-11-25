@@ -62,7 +62,17 @@ TqSdk.Chart.Avalonia  Avalonia 控件 + ICustomDrawOperation + 输入
 - 只有第三方插件生态确有必要时，才用 Wasmtime .NET 继续承载 TQW1 WASM；
 - 策略插件与指标插件分开设计，不共享不受限的脚本执行模型。
 
-### 2.4 服务端与桌面壳
+### 2.4 主题与表格
+
+- 客户端颜色必须集中管理：UI 色值只在 `AppTheme`，XAML 使用共享
+  `SolidColorBrush` 资源（`Tq...`），主题切换原地改 Color，不重建窗口；
+- 图表实际调色板由 `AppTheme.Chart` 提供，`Chart.Core` 的 Dark/Light 仅作为
+  图表库默认值；涨K为空心红，跌K/成交量暗色 `#00F1F1`、亮色 `#009E9E`；
+- 自定义表格采用 `TqSdk.Table` 封装 Avalonia `TableView`，排序/列宽/显隐/
+  排序列持久化，主题通过 `TableTheme` 注入；
+- Desktop 源码中的散落色值由单测扫描守门。
+
+### 2.5 服务端与桌面壳
 
 - node 仍是唯一数据/交易服务端，原生 UI 直接访问 REST + WS；
 - Tauri 的 supervisor/sidecar/token/窗口扩展能力后续在 C# 重做，或把必要的
@@ -95,6 +105,8 @@ TqSdk.Chart.Avalonia  Avalonia 控件 + ICustomDrawOperation + 输入
 - Tauri 的 supervisor、sidecar、token、扩展宿主需要重做；
 - 短期存在 Web 与原生双实现，修 bug 可能要做两次；
 - Avalonia 与 SkiaSharp 版本必须成对验证，原生资产问题会直接导致启动崩溃；
+- .NET 10.0.13 分层 JIT 在高压 resize 场景存在 `libclrjit` 崩溃；Desktop 已关闭
+  TieredCompilation/PGO 作为 workaround，升级 runtime 后必须复核；
 - F# 指标库/DSL 的设计和工具链仍是新增成本。
 
 ## 5. 通过标准（摘要）
@@ -116,13 +128,15 @@ TqSdk.Chart.Avalonia  Avalonia 控件 + ICustomDrawOperation + 输入
 - 4 pane：K 线、成交量、EMA20/60、RSI14；
 - 1,600×900 下 2,000 根可见 K 线稳态渲染约 5ms（Debug 构建）；
 - 十字光标、滚轮缩放、左键拖动、实时最后一根 K 线更新已跑通；
-- 62 个 .NET 单元/渲染测试通过；100k 稀疏 quote 合并约 37.9ms；
-  28,486 合约目录刷新+索引约 2.2s，`lwg2701` 查询约 9ms。
+- 77 个 .NET 单元/渲染测试通过；100k 稀疏 quote 合并约 37.9ms；
+  28,486 合约目录刷新+索引约 2.2s，`lwg2701` 查询约 9ms；
+- 深/浅双主题、空心涨K、青色跌K/成交量、交易表排序/列偏好与工作区布局恢复已跑通；
+  16 轮下单+resize+主题切换压测无崩溃，UI 帧 p95 约 17.5ms。
 
 ## 7. 待决问题
 
 1. F# 指标库是否与 `TqSdk.Chart.Core` 同解决方案，还是独立 `TqSdk.Indicators`？
 2. F# DSL 的语法/IR 边界和错误诊断格式；
-3. 自绘虚拟表格是否复用 Avalonia `DataGrid` 的编辑/焦点模型，还是完全自研；
+3. 表格列顺序拖拽、导出和超大数据集仍需继续验证；
 4. Tauri supervisor 是 C# 重写还是保留 Rust 子进程；
 5. 原生发行版的自动更新、崩溃上报和打包格式（deb/rpm/AppImage）。

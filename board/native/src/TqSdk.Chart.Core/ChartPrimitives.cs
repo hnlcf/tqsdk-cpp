@@ -30,6 +30,10 @@ public readonly record struct ChartColor(byte R, byte G, byte B, byte A = 255)
     public uint ToArgb() => ((uint)A << 24) | ((uint)R << 16) | ((uint)G << 8) | B;
 }
 
+/// <summary>
+/// 图表配色。Desktop 客户端的实际配色由 AppTheme.Chart 统一提供；
+/// 这里的 Dark/Light 是图表库的默认值，供 headless 测试和独立控件使用。
+/// </summary>
 public sealed record ChartTheme
 {
     public ChartColor Background { get; init; } = ChartColor.FromHex("#0a1118");
@@ -39,7 +43,7 @@ public sealed record ChartTheme
     public ChartColor Text { get; init; } = ChartColor.FromHex("#d8e1ea");
     public ChartColor Muted { get; init; } = ChartColor.FromHex("#7f909f");
     public ChartColor Up { get; init; } = ChartColor.FromHex("#f6465d");
-    public ChartColor Down { get; init; } = ChartColor.FromHex("#0ecb81");
+    public ChartColor Down { get; init; } = ChartColor.FromHex("#00f1f1");
     public ChartColor Crosshair { get; init; } = ChartColor.FromHex("#9fb2c5");
     public ChartColor CrosshairLabel { get; init; } = ChartColor.FromHex("#26384a");
     public ChartColor Accent { get; init; } = ChartColor.FromHex("#4f8cff");
@@ -54,6 +58,8 @@ public sealed record ChartTheme
         Border = ChartColor.FromHex("#c9d3df"),
         Text = ChartColor.FromHex("#1c2733"),
         Muted = ChartColor.FromHex("#697887"),
+        Up = ChartColor.FromHex("#d92d45"),
+        Down = ChartColor.FromHex("#009e9e"),
         Crosshair = ChartColor.FromHex("#4c5f72"),
         CrosshairLabel = ChartColor.FromHex("#dce5ef"),
     };

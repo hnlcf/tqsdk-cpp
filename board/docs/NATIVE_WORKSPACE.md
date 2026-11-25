@@ -241,3 +241,39 @@ Desktop 已新增「布局」入口，打开独立 `WorkspaceWindow`：
 工作区组件已完善：五档盘口点击带入价格、行情信息、分笔成交、自选实时涨跌、三键下单、价格类型/FAK/FOK、预检、全撤、平当前、持仓反手/平仓。
 
 仍待做：主终端默认布局直接由 Dock 承载、浮动窗口多显示器 clamp、组件数量限制、组件标题/样式进一步对齐快期 3。
+
+## 11. 交易表、交易闭环与双主题（2026-11-25）
+
+### 交易表
+
+新增 `TqSdk.Table`（只依赖 Avalonia，不依赖业务层）：
+
+- `TableSortState`：单列三态排序（升序 → 降序 → 取消），稳定排序，数值/字符串/null 统一比较；
+- `TableLayoutStore`：按表 id 持久化列宽、显隐、排序列到工作区根目录 `tables.json`，原子写入；
+- `TradingTableView<T>`：基于虚拟化 `TableView`，支持点击表头排序、列宽拖动、列显隐选择、行双击、右键菜单、工具栏筛选、空态；
+- 表头使用纯文本 `Header` + 表级指针命中排序，不把 Control 塞进 Header，避免 Dock/主题重排时 visual parent 冲突；
+- `TableTheme` 由 Desktop 注入，和 `AppTheme` 共享同一组刷子，主题切换时表格即时重绘。
+
+工作区表格现状：
+
+- 持仓：合约/方向/手数/今仓/昨仓/开仓均价/最新价/保证金/浮动盈亏/操作（反手/平/移）；
+- 委托：时间/订单号/合约/方向/开平/价格/手数/剩余/类型/状态/操作/消息，状态按错误/活动/结束着色；
+- 成交：时间/成交号/订单号/合约/方向/开平/价格/手数/手续费；
+- 行双击联动图表，右键菜单支持打开 K 线、撤单、反手、平仓、移仓、复制编号；
+- 工具栏「仅活动」「仅当前合约」筛选，行数实时更新；
+- 移仓对话框贯通 `POST /positions/roll`，顶栏也提供当前合约移仓入口。
+
+### 主题
+
+- `AppTheme` 是 Desktop 的唯一颜色来源：UI 刷子、`TableTheme`、`AppTheme.Chart` 图表调色板都在此定义；
+- 资源以共享 `SolidColorBrush` 实例注册到 `Application.Resources`，XAML 用 `{StaticResource Tq...}`，切换时原地改 Color，已创建控件无需重建；
+- Fluent 的 `RequestedThemeVariant`、Dock 主题资源、图表 palette 同步切换；
+- 顶栏「浅色/深色」按钮或 `Ctrl+T` 实时切换；偏好写入 `~/.local/share/tqsdk/board/ui.json`；
+- 图表：上涨空心红 K，下跌/成交量暗色 `#00F1F1`、亮色 `#009E9E`；上涨/下跌、坐标、网格、十字光标全部随主题切换；
+- 单测：`ThemeTests` 校验暗/亮图表色值、`TableTheme` 共享刷子，并扫描 Desktop/Chart 源码禁止散落 `#RRGGBB`。
+
+### 稳定性
+
+- 关闭 .NET 10.0.13 分层编译/PGO（`runtimeconfig.template.json`）规避 `libclrjit` 崩溃；
+- 已通过 16 轮「下单 + resize + 主题切换」压测与 24 轮「下单 + resize」压测，无崩溃，UI 帧 p95 约 17.5ms；
+- 工作区布局序列化/恢复自测可用（`TQSDK_SELFTEST_LAYOUT` 落盘，`TQSDK_BLOTTER=orders|trades` 便于验收截图）。

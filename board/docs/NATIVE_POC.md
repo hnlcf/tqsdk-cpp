@@ -40,7 +40,7 @@
 - [x] 4 pane 同时绘制；
 - [x] 2,000 根可见 K 线稳态 < 16ms（Debug 实测约 5ms）；
 - [x] 真实 node K 线 + WS 状态 + 实价更新；
-- [x] 阶段 1 时 17 个 .NET 测试通过（当前全解决方案 62 个）。
+- [x] 阶段 1 时 17 个 .NET 测试通过（当前全解决方案 77 个）。
 
 ### 阶段 2：行情吞吐（部分完成）
 
@@ -57,7 +57,7 @@
 - [ ] msgpack 支持与 JSON 路径的等价测试；
 - [ ] 断线重连后的状态收敛/缺口检测。
 
-### 阶段 3：虚拟表格（Spike 完成，待实现）
+### 阶段 3：虚拟表格（完成）
 
 Spike 结论见 [NATIVE_TABLE_SPIKE.md](NATIVE_TABLE_SPIKE.md)：DataGrid 已弃用，
 v1 采用 Avalonia 内置 `TableView` + `TqSdk.Table` 封装，不立即自研。
@@ -70,13 +70,14 @@ v1 采用 Avalonia 内置 `TableView` + `TqSdk.Table` 封装，不立即自研�
 - 行内操作按钮（平仓/撤单）不因滚动丢失；
 - 滚动时 p95 帧 < 16ms，快速拖拽不白屏。
 
-建议实现：
+已实现：
 
-- 先做 `TqSdk.Table.Core`（行模型、排序/过滤、viewport 计算、纯单测）；
-- 再做 Avalonia 自绘表格或虚拟化 `ItemsControl`；
-- 复用 Web 端 `tablePreferences` 的语义和 key 格式，保证迁移可对照。
+- `TqSdk.Table` 封装虚拟化 `TableView`，`TableSortState` + `TableLayoutStore` 纯单测覆盖；
+- 列宽/显隐/排序列原子持久化到工作区 `tables.json`；
+- 交易表接入持仓/委托/成交，行内反手/平/移、双击打开 K 线、右键撤单/复制；
+- 主题通过 `TableTheme` 注入，与 AppTheme 共享刷子。
 
-### 阶段 4：交易闭环（未完成）
+### 阶段 4：交易闭环（sim 已完成，真实账户待验收）
 
 需要一个真实 node（sim 或 SimNow）：
 
@@ -110,14 +111,14 @@ No-Go 或延期条件：
 | 20,000 根总数据、4 pane | 稳态 p95 < 16ms | 阶段 1 通过（Debug 约 5ms / 2k 可见） |
 | 2,000 根可见 K 线 | 稳态 < 16ms | 通过（Debug 约 5ms） |
 | 1,000 quote diffs/s | UI 线程不阻塞、无持续队列增长 | 合并层已测；UI/解析整链路未压测 |
-| 10,000 行虚拟表格 | 滚动 60fps | Spike 通过：≤30 次/秒滚动 p95≈17.4ms；待封装实现 |
+| 10,000 行虚拟表格 | 滚动 60fps | Spike 通过：≤30 次/秒滚动 p95≈17.4ms；生产封装已实现，10k 行复测待 Release |
 | 连续 2 小时 | 内存稳定，无持续增长 | 未测 |
 | 断线恢复 | 30s 内状态收敛 | 未测 |
 
 注意：当前数字是 Fedora 44 / Wayland / Debug 构建 / 单机；不能当作 release
 或跨机器承诺。正式基准需要：
 
-- Release + `DOTNET_TieredPGO` 默认配置；
+- Release + runtimeconfig（当前为规避 .NET 10 JIT 崩溃关闭 TieredCompilation/PGO）；
 - 固定 CPU 频率/负载说明；
 - 100 帧以上 warmup，报告 p50/p95/p99；
 - 同时记录 managed heap、working set、GC gen0/1/2；

@@ -15,10 +15,13 @@ public sealed record PositionRow(
     string Symbol,
     string Direction,
     long Volume,
+    long TodayVolume,
+    long HisVolume,
     double OpenPrice,
     double LastPrice,
     double Margin,
-    double FloatProfit);
+    double FloatProfit,
+    double PositionProfit);
 
 public sealed record OrderRow(
     string OrderId,
@@ -32,13 +35,16 @@ public sealed record OrderRow(
     string Status,
     string PriceType,
     string LastMsg,
-    bool IsDead);
+    bool IsDead,
+    bool IsError);
 
 public sealed record TradeRow(
     string TradeId,
+    string OrderId,
     string TimeText,
     string Symbol,
     string Direction,
     string Offset,
     double Price,
-    long Volume);
+    long Volume,
+    double Commission);

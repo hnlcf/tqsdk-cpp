@@ -15,6 +15,7 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            AppTheme.Initialize(this);
             desktop.MainWindow = new MainWindow();
         }
 

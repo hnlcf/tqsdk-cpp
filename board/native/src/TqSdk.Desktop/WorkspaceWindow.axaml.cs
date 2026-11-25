@@ -1,10 +1,13 @@
 using System.Collections.ObjectModel;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Dock.Model.Avalonia.Json;
 using Dock.Model.Core;
+using TqSdk.Catalog;
 using TqSdk.Chart.Core;
+using TqSdk.Table;
 
 namespace TqSdk.Desktop;
 
@@ -12,6 +15,7 @@ public partial class WorkspaceWindow : Window
 {
     private readonly WorkspaceContext _context;
     private readonly WorkspacePageStore _store = new();
+    private readonly TableLayoutStore _tableLayouts;
     private readonly AvaloniaDockSerializer _serializer = new();
     private readonly DispatcherTimer _refreshTimer;
     private List<WorkspacePageInfo> _pages = [];
@@ -29,6 +33,10 @@ public partial class WorkspaceWindow : Window
     {
         _context = context;
         InitializeComponent();
+        ThemeButton.Content = AppTheme.IsLight ? "深色" : "浅色";
+        AppTheme.ThemeChanged += OnThemeChanged;
+        KeyDown += OnWindowKeyDown;
+        _tableLayouts = new TableLayoutStore(Path.Combine(_store.RootPath, "tables.json"));
         _refreshTimer = new DispatcherTimer
         {
             Interval = TimeSpan.FromMilliseconds(500),
@@ -38,6 +46,7 @@ public partial class WorkspaceWindow : Window
         Opened += async (_, _) => await LoadAsync();
         Closed += async (_, _) =>
         {
+            AppTheme.ThemeChanged -= OnThemeChanged;
             _refreshTimer.Stop();
             await SaveCurrentAsync();
         };
@@ -61,6 +70,7 @@ public partial class WorkspaceWindow : Window
         PositionProvider = () => null,
         AccountProvider = () => null,
         OpenSymbol = (_, _) => { },
+        ResolveSymbol = _ => Task.FromResult<InstrumentSearchResult?>(null),
         SubmitOrder = _ => Task.FromResult((false, "设计模式")),
         PreflightOrder = _ => Task.FromResult(new TqSdk.Contracts.PreInsertCheckDto
         {
@@ -71,6 +81,7 @@ public partial class WorkspaceWindow : Window
         CancelAllOrders = () => Task.FromResult((false, "设计模式")),
         FlattenPositions = _ => Task.FromResult((false, "设计模式")),
         ReversePosition = _ => Task.FromResult((false, "设计模式")),
+        RollPosition = _ => Task.FromResult((false, "设计模式")),
     };
 
     private void RefreshAll()
@@ -144,7 +155,7 @@ public partial class WorkspaceWindow : Window
             }
         }
 
-        _factory = new WorkspaceDockFactory(_context);
+        _factory = new WorkspaceDockFactory(_context, _tableLayouts);
         Dock.InitializeFactory = false;
         Dock.InitializeLayout = false;
         Dock.Factory = _factory;
@@ -153,6 +164,12 @@ public partial class WorkspaceWindow : Window
         _factory.InitLayout(layout);
         _factory.RefreshCharts();
         StatusText.Text = $"页面：{page.Name}";
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_LAYOUT") is { Length: > 0 } dumpPath)
+        {
+            var json = _serializer.Serialize(layout);
+            await File.WriteAllTextAsync(dumpPath, json);
+            StatusText.Text = $"布局自检已写入 {dumpPath}";
+        }
     }
 
     private async Task SaveCurrentAsync()
@@ -266,6 +283,38 @@ public partial class WorkspaceWindow : Window
         StatusText.Text = result.Message;
     }
 
+    private void OnWindowKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.T && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            AppTheme.Toggle();
+            e.Handled = true;
+        }
+    }
+
+    private void OnThemeClick(object? sender, RoutedEventArgs e) => AppTheme.Toggle();
+
+    private void OnThemeChanged()
+    {
+        ThemeButton.Content = AppTheme.IsLight ? "深色" : "浅色";
+        _factory?.ApplyTheme();
+    }
+
+    private async void OnRollClick(object? sender, RoutedEventArgs e)
+    {
+        var position = _context.PositionProvider();
+        var volume = Math.Max(position?.VolumeLong ?? 0, position?.VolumeShort ?? 0);
+        if (volume <= 0)
+        {
+            StatusText.Text = "当前合约没有可移仓持仓";
+            return;
+        }
+        var request = await RollPositionWindow.ShowAsync(this, _context.SymbolProvider(), volume);
+        if (request is null) return;
+        var result = await _context.RollPosition(request);
+        StatusText.Text = result.Message;
+    }
+
     private async void OnSaveLayoutClick(object? sender, RoutedEventArgs e) => await SaveCurrentAsync();
 
     private void OnResetLayoutClick(object? sender, RoutedEventArgs e)
@@ -290,7 +339,6 @@ public partial class WorkspaceWindow : Window
 
     private void AddWidget(string kind)
     {
-        _factory?.AddWidget(kind);
-        StatusText.Text = $"已添加组件：{kind}";
+        StatusText.Text = _factory?.AddWidget(kind) ?? "布局尚未加载";
     }
 }
