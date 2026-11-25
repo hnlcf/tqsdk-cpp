@@ -20,7 +20,13 @@ import TradingOperationDialog, { type TradingOperation } from "./TradingOperatio
 import OrdersTable from "./trading/OrdersTable";
 import PositionsTable from "./trading/PositionsTable";
 import TradesTable from "./trading/TradesTable";
-import { buildPositionRows, type PositionRow } from "./trading/positionRows";
+import {
+  buildPositionRows,
+  defaultPositionSortDirection,
+  sortPositionRows,
+  type PositionRow,
+  type PositionSort,
+} from "./trading/positionRows";
 
 export { buildPositionRows } from "./trading/positionRows";
 export type { PositionRow } from "./trading/positionRows";
@@ -51,6 +57,10 @@ export default function TradingTables(props: Props) {
   const blotterRowHeight = () => (props.density === "compact" ? 23 : 30);
   const [operation, setOperation] = createSignal<TradingOperation>();
   const [positionColumns, setPositionColumns] = createSignal<PositionColumnPreference[]>(readPositionColumns());
+  const [positionSort, setPositionSort] = createSignal<PositionSort>({
+    id: "symbol",
+    direction: "asc",
+  });
   const [columnsOpen, setColumnsOpen] = createSignal(false);
   const [scrollState, setScrollState] = createSignal<
     Record<Tab, { top: number; height: number }>
@@ -78,6 +88,14 @@ export default function TradingTables(props: Props) {
         column.id === id ? { ...column, visible: !column.visible } : column,
       );
     });
+  }
+
+  function togglePositionSort(id: PositionColumnId) {
+    setPositionSort((current) =>
+      current.id === id
+        ? { id, direction: current.direction === "asc" ? "desc" : "asc" }
+        : { id, direction: defaultPositionSortDirection(id) },
+    );
   }
 
   function movePositionColumn(id: PositionColumnId, direction: -1 | 1) {
@@ -109,7 +127,10 @@ export default function TradingTables(props: Props) {
 
   const positionRows = createMemo(() => {
     quoteRevision();
-    return buildPositionRows(props.positions, props.quotes, props.account);
+    return sortPositionRows(
+      buildPositionRows(props.positions, props.quotes, props.account),
+      positionSort(),
+    );
   });
   const orderRows = createMemo(() =>
     Object.values(props.orders).sort(
@@ -295,6 +316,8 @@ export default function TradingTables(props: Props) {
               windowing={positionWindow()}
               selected={props.selected}
               ready={props.ready}
+              sort={positionSort()}
+              onSort={togglePositionSort}
               onSelect={props.onSelect}
               onReverse={props.onReverse ? openReverse : undefined}
               onRoll={props.onRoll ? openRoll : undefined}

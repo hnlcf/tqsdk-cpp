@@ -1,6 +1,7 @@
 import type { AccountSnapshot, PositionSnapshot, Quote } from "../../api/client";
 import { finite, priceDecimals } from "../../lib/format";
 import { fallbackVolumeMultiple, instrumentName } from "../../lib/instruments";
+import type { PositionColumnId } from "../../lib/tablePreferences";
 
 export interface PositionRow {
   symbol: string;
@@ -15,6 +16,51 @@ export interface PositionRow {
   marketValue: number | null;
   capitalRatio: number | null;
   decimals: number;
+}
+
+export type PositionSortKey = PositionColumnId;
+export type PositionSortDirection = "asc" | "desc";
+
+export interface PositionSort {
+  id: PositionSortKey;
+  direction: PositionSortDirection;
+}
+
+const NUMERIC_SORT_KEYS = new Set<PositionSortKey>([
+  "total",
+  "openAverage",
+  "lastPrice",
+  "margin",
+  "profit",
+  "profitRatio",
+  "marketValue",
+  "capitalRatio",
+]);
+
+/** First click on a numeric column should show the largest values first. */
+export function defaultPositionSortDirection(id: PositionSortKey): PositionSortDirection {
+  return NUMERIC_SORT_KEYS.has(id) ? "desc" : "asc";
+}
+
+/**
+ * Sorts a position snapshot without mutating the caller. Null prices/P&L are
+ * always placed at the bottom; equal values fall back to symbol order so live
+ * quote updates cannot make rows swap places randomly.
+ */
+export function sortPositionRows(rows: PositionRow[], sort: PositionSort): PositionRow[] {
+  return [...rows].sort((left, right) => {
+    const a = left[sort.id];
+    const b = right[sort.id];
+    if (a === null && b === null) return left.symbol.localeCompare(right.symbol);
+    if (a === null) return 1;
+    if (b === null) return -1;
+    let result =
+      typeof a === "string" || typeof b === "string"
+        ? String(a).localeCompare(String(b), "zh-CN")
+        : a - b;
+    if (sort.direction === "desc") result = -result;
+    return result || left.symbol.localeCompare(right.symbol);
+  });
 }
 
 function weightedOpen(

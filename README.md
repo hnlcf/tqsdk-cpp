@@ -157,7 +157,8 @@ C++ 运行时和 Board 分开安装：
 - node REST、WebSocket diff、多账户、组合权益、期权分析、缓存；
 - Board：交易终端、期货列表、期权链、运维页、多窗口/网格、WASM 指标；
 - Board 行情按字段合并稀疏 diff，K 线 WASM pane/图例布局稳定，自选列对齐；
-  委托/成交表固定列宽，长报错状态省略显示，滚动到底部时列宽不横向抖动；
+  委托/成交表第一列为完整 datetime，固定列宽且长状态省略；虚拟行高与窗口化常量一致，
+  滚动到底部时不再横向或纵向抖动；持仓表各列可点击排序；
   选中合约有持仓时在 K 线开仓均价画虚线并在左上角标注手数/浮盈；
   下单提供点击/成功/失败音效与顶部淡出气泡，并提示 CTP 异步拒单；
 - Board K 线左拖历史分页：node 先读 SQLite，缓存不足时经 HistoryRouter
@@ -175,7 +176,7 @@ C++ 运行时和 Board 分开安装：
 ## 状态与测试
 
 - C++：438 项无失败（436 通过，2 项 TqMdNetwork 网络测试按环境跳过）；
-- Board：Vitest 78/78，Playwright 15/15（含 1440×900、HiDPI、窄窗口、布局菜单、
+- Board：Vitest 85/85，Playwright 15/15（含 1440×900、HiDPI、窄窗口、布局菜单、
   右栏/交易面板高度拖动、T 型报价逐行对齐、算法弹窗、期权联动、左拖历史分页）；
   typecheck/build 通过；
 - sanitizers：ASan/UBSan C++ 438/438 + PythonTests 1/1；TSan C++ 438/438 +

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { AccountSnapshot, PositionSnapshot, Quote } from "../../api/client";
-import { buildPositionRows } from "./positionRows";
+import {
+  buildPositionRows,
+  defaultPositionSortDirection,
+  sortPositionRows,
+  type PositionRow,
+} from "./positionRows";
 
 function position(overrides: Partial<PositionSnapshot>): PositionSnapshot {
   return {
@@ -79,5 +84,65 @@ describe("buildPositionRows", () => {
       undefined,
     );
     expect(rows).toEqual([]);
+  });
+});
+
+function row(overrides: Partial<PositionRow> & { symbol: string }): PositionRow {
+  return {
+    name: overrides.symbol,
+    direction: "多",
+    total: 0,
+    openAverage: null,
+    lastPrice: null,
+    margin: 0,
+    profit: 0,
+    profitRatio: null,
+    marketValue: null,
+    capitalRatio: null,
+    decimals: 2,
+    ...overrides,
+  };
+}
+
+describe("sortPositionRows", () => {
+  const rows = [
+    row({ symbol: "SHFE.rb2701", name: "螺纹钢", total: 2, profit: 100, lastPrice: 3800 }),
+    row({ symbol: "DCE.m2705", name: "豆粕", total: 1, profit: -50, lastPrice: null }),
+    row({ symbol: "CZCE.SA701", name: "纯碱", total: 5, profit: 20, lastPrice: 1500 }),
+  ];
+
+  it("sorts numeric columns descending and ascending", () => {
+    expect(
+      sortPositionRows(rows, { id: "total", direction: "desc" }).map((item) => item.symbol),
+    ).toEqual(["CZCE.SA701", "SHFE.rb2701", "DCE.m2705"]);
+    expect(
+      sortPositionRows(rows, { id: "total", direction: "asc" }).map((item) => item.symbol),
+    ).toEqual(["DCE.m2705", "SHFE.rb2701", "CZCE.SA701"]);
+  });
+
+  it("keeps null values at the bottom in both directions", () => {
+    for (const direction of ["asc", "desc"] as const) {
+      expect(
+        sortPositionRows(rows, { id: "lastPrice", direction }).at(-1)?.symbol,
+      ).toBe("DCE.m2705");
+    }
+  });
+
+  it("uses text order for name and does not mutate the input", () => {
+    expect(
+      sortPositionRows(rows, { id: "name", direction: "asc" }).map((item) => item.name),
+    ).toEqual(["纯碱", "豆粕", "螺纹钢"]);
+    expect(rows.map((item) => item.symbol)).toEqual([
+      "SHFE.rb2701",
+      "DCE.m2705",
+      "CZCE.SA701",
+    ]);
+  });
+
+  it("uses descending for numeric first clicks and ascending for text", () => {
+    expect(defaultPositionSortDirection("total")).toBe("desc");
+    expect(defaultPositionSortDirection("profit")).toBe("desc");
+    expect(defaultPositionSortDirection("name")).toBe("asc");
+    expect(defaultPositionSortDirection("symbol")).toBe("asc");
   });
 });

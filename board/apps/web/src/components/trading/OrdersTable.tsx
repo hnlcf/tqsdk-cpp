@@ -2,7 +2,7 @@ import { Index, Show } from "solid-js";
 import type { OrderSnapshot } from "../../api/client";
 import { formatPrice, formatVolume } from "../../lib/format";
 import type { VirtualWindow } from "../../lib/virtual";
-import { DIRECTION_LABEL, OFFSET_LABEL } from "./labels";
+import { DIRECTION_LABEL, OFFSET_LABEL, tradeDateTime } from "./labels";
 
 interface Props {
   rows: OrderSnapshot[];
@@ -14,18 +14,20 @@ export default function OrdersTable(props: Props) {
   return (
     <table class="orders-table">
       <colgroup>
-        <col style={{ width: "12%" }} />
-        <col style={{ width: "14%" }} />
-        <col style={{ width: "8%" }} />
-        <col style={{ width: "8%" }} />
-        <col style={{ width: "10%" }} />
-        <col style={{ width: "8%" }} />
-        <col style={{ width: "8%" }} />
-        <col style={{ width: "23%" }} />
+        <col style={{ width: "16%" }} />
+        <col style={{ width: "11%" }} />
+        <col style={{ width: "13%" }} />
+        <col style={{ width: "7%" }} />
+        <col style={{ width: "7%" }} />
         <col style={{ width: "9%" }} />
+        <col style={{ width: "7%" }} />
+        <col style={{ width: "7%" }} />
+        <col style={{ width: "16%" }} />
+        <col style={{ width: "7%" }} />
       </colgroup>
       <thead>
         <tr>
+          <th>datetime</th>
           <th>订单号</th>
           <th>合约</th>
           <th>方向</th>
@@ -40,12 +42,13 @@ export default function OrdersTable(props: Props) {
       <tbody>
         <Show when={props.windowing.paddingTop > 0}>
           <tr class="virtual-spacer" style={{ height: `${props.windowing.paddingTop}px` }}>
-            <td colSpan={9} />
+            <td colSpan={10} />
           </tr>
         </Show>
         <Index each={props.rows}>
           {(row) => (
             <tr>
+              <td class="mono">{tradeDateTime(row().insert_date_time)}</td>
               <td class="mono">{row().order_id}</td>
               <td>{row().instrument_id}</td>
               <td class={row().direction === "BUY" ? "positive" : "negative"}>
@@ -82,7 +85,7 @@ export default function OrdersTable(props: Props) {
         </Index>
         <Show when={props.windowing.paddingBottom > 0}>
           <tr class="virtual-spacer" style={{ height: `${props.windowing.paddingBottom}px` }}>
-            <td colSpan={9} />
+            <td colSpan={10} />
           </tr>
         </Show>
       </tbody>

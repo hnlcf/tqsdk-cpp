@@ -401,6 +401,33 @@ html[data-theme="light"] .indicator-block {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+
+.trading-tables .positions-table th.sorted {
+  color: var(--text);
+}
+
+.trading-tables .positions-table .position-sort {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+.trading-tables .positions-table .position-sort-arrow {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.trading-tables .positions-table th.sorted .position-sort-arrow {
+  color: var(--blue);
+}
 /* ---- account selector ---- */
 .account-select {
   display: flex;

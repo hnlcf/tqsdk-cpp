@@ -61,6 +61,17 @@ async function mockRest(page: Page, shouldFailOrder: () => boolean = () => false
             float_profit: 1000,
             volume_multiple: 10,
           },
+          "DCE.m2705": {
+            instrument_id: "DCE.m2705",
+            volume_long: 1,
+            volume_short: 0,
+            open_price_long: 3000,
+            last_price: 3010,
+            margin: 3000,
+            float_profit: 100,
+            volume_multiple: 10,
+            price_decs: 0,
+          },
         },
         orders: Object.fromEntries(
           Array.from({ length: 500 }, (_, index) => [
@@ -75,15 +86,38 @@ async function mockRest(page: Page, shouldFailOrder: () => boolean = () => false
               volume_orign: 1,
               volume_left: 1,
               limit_price: 3800,
+              insert_date_time: 1_760_000_000_000_000_000 + index * 1_000_000_000,
             },
           ]),
         ),
-        trades: {},
+        trades: {
+          "trade-1": {
+            trade_id: "trade-1",
+            instrument_id: "SHFE.rb2701",
+            direction: "BUY",
+            offset: "OPEN",
+            price: 3800,
+            volume: 2,
+            trade_date_time: 1_760_000_060_000_000_000,
+          },
+          "trade-2": {
+            trade_id: "trade-2",
+            instrument_id: "SHFE.rb2701",
+            direction: "SELL",
+            offset: "CLOSE",
+            price: 3810,
+            volume: 1,
+            trade_date_time: 1_760_000_120_000_000_000,
+          },
+        },
       };
     } else if (path === "/portfolio") {
       body = {
         accounts: {},
-        positions: [{ account_id: "default", instrument_id: "SHFE.rb2701", volume_long: 2, volume_short: 0 }],
+        positions: [
+          { account_id: "default", instrument_id: "SHFE.rb2701", volume_long: 2, volume_short: 0 },
+          { account_id: "default", instrument_id: "DCE.m2705", volume_long: 1, volume_short: 0 },
+        ],
         totals: { balance: 1_000_000, available: 900_000, margin: 100_000, float_profit: 2400 },
       };
     } else if (path.startsWith("/quote/")) {
@@ -391,7 +425,22 @@ test("live market simulation: streaming quotes and real user interactions", asyn
 
   await page.locator(".table-tabs button", { hasText: "委托" }).click();
   expect(await page.locator(".table-scroll tbody tr").count()).toBeLessThan(100);
+  await expect(page.locator(".orders-table th").first()).toHaveText("datetime");
+  await expect(
+    page.locator(".orders-table tbody tr").first().locator("td").first(),
+  ).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/);
   const jitterScroll = page.locator(".trading-tables .table-scroll");
+  const densityBefore = await page.evaluate(() => document.documentElement.dataset.density);
+  const expectedOrderRowHeight = densityBefore === "compact" ? 23 : 30;
+  const renderedOrderHeights = await jitterScroll.evaluate((element) =>
+    [...element.querySelectorAll("tbody tr:not(.virtual-spacer)")].map(
+      (row) => row.getBoundingClientRect().height,
+    ),
+  );
+  expect(renderedOrderHeights.length).toBeGreaterThan(0);
+  renderedOrderHeights.forEach((height) => {
+    expect(Math.abs(height - expectedOrderRowHeight)).toBeLessThanOrEqual(0.6);
+  });
   const headerGeometry = () =>
     jitterScroll.evaluate((element) =>
       [...element.querySelectorAll("th")].map((header) => {
@@ -413,7 +462,41 @@ test("live market simulation: streaming quotes and real user interactions", asyn
     expect(Math.abs(header.x - headersAtTop[index].x)).toBeLessThanOrEqual(1);
     expect(Math.abs(header.width - headersAtTop[index].width)).toBeLessThanOrEqual(1);
   });
+  const renderedOrderHeightsAtBottom = await jitterScroll.evaluate((element) =>
+    [...element.querySelectorAll("tbody tr:not(.virtual-spacer)")].map(
+      (row) => row.getBoundingClientRect().height,
+    ),
+  );
+  renderedOrderHeightsAtBottom.forEach((height) => {
+    expect(Math.abs(height - expectedOrderRowHeight)).toBeLessThanOrEqual(0.6);
+  });
+
+  await page.locator(".table-tabs button", { hasText: "成交" }).click();
+  await expect(page.locator(".trades-table th").first()).toHaveText("datetime");
+  await expect(
+    page.locator(".trades-table tbody tr").first().locator("td").first(),
+  ).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/);
+
   await page.locator(".table-tabs button", { hasText: "持仓" }).click();
+  const positionDataRows = page.locator(".positions-table tbody tr:not(.virtual-spacer)");
+  await expect(positionDataRows.first()).toContainText("DCE.m2705");
+  const expectedPositionRowHeight = densityBefore === "compact" ? 24 : 32;
+  const renderedPositionHeights = await positionDataRows.evaluateAll((rows) =>
+    rows.map((row) => row.getBoundingClientRect().height),
+  );
+  expect(renderedPositionHeights.length).toBeGreaterThan(1);
+  renderedPositionHeights.forEach((height) => {
+    expect(Math.abs(height - expectedPositionRowHeight)).toBeLessThanOrEqual(0.6);
+  });
+  const totalHeader = page.locator(".positions-table th", { hasText: "持仓数" });
+  await expect(totalHeader).toHaveAttribute("aria-sort", "none");
+  const totalSort = page.locator(".positions-table .position-sort", { hasText: "持仓数" });
+  await totalSort.click();
+  await expect(totalHeader).toHaveAttribute("aria-sort", "descending");
+  await expect(positionDataRows.first()).toContainText("SHFE.rb2701");
+  await totalSort.click();
+  await expect(totalHeader).toHaveAttribute("aria-sort", "ascending");
+  await expect(positionDataRows.first()).toContainText("DCE.m2705");
 
   if ((await page.evaluate(() => document.documentElement.dataset.density)) !== "compact") {
     await page.locator(".layout-menu-trigger").click();
@@ -430,6 +513,19 @@ test("live market simulation: streaming quotes and real user interactions", asyn
   await page.locator(".layout-menu-trigger").click();
   await page.getByLabel("切换密度").click();
   expect(await page.evaluate(() => document.documentElement.dataset.density)).toBe("standard");
+  for (const [tabLabel, tableClass, expectedHeight] of [
+    ["委托", ".orders-table", 30],
+    ["持仓", ".positions-table", 32],
+  ] as const) {
+    await page.locator(".table-tabs button", { hasText: tabLabel }).click();
+    const heights = await page
+      .locator(`${tableClass} tbody tr:not(.virtual-spacer)`)
+      .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height));
+    expect(heights.length).toBeGreaterThan(0);
+    heights.forEach((height) => {
+      expect(Math.abs(height - expectedHeight)).toBeLessThanOrEqual(0.6);
+    });
+  }
 
   for (const [label, count] of [
     ["2×2", 4],
@@ -470,7 +566,9 @@ test("live market simulation: streaming quotes and real user interactions", asyn
   await page.getByRole("button", { name: "保证金预检" }).click();
   await expect(page.locator(".ticket-message")).toContainText("预检通过");
 
-  const reverseButton = page.getByRole("button", { name: "反手" });
+  const reverseButton = page
+    .locator(".positions-table tbody tr", { hasText: "SHFE.rb2701" })
+    .getByRole("button", { name: "反手" });
   await expect(reverseButton).toBeEnabled();
   await page.waitForTimeout(100);
   await reverseButton.click();

@@ -2,11 +2,12 @@ import { For, Index, Show } from "solid-js";
 import { formatMoney, formatPrice, formatVolume } from "../../lib/format";
 import {
   POSITION_COLUMN_LABELS,
+  type PositionColumnId,
   type PositionColumnPreference,
 } from "../../lib/tablePreferences";
 import type { VirtualWindow } from "../../lib/virtual";
 import { ratioText } from "./labels";
-import type { PositionRow } from "./positionRows";
+import type { PositionRow, PositionSort } from "./positionRows";
 
 interface Props {
   rows: PositionRow[];
@@ -16,6 +17,8 @@ interface Props {
   windowing: VirtualWindow;
   selected: string;
   ready: boolean;
+  sort: PositionSort;
+  onSort: (id: PositionColumnId) => void;
   onSelect: (symbol: string) => void;
   onReverse?: (row: PositionRow) => void;
   onRoll?: (row: PositionRow) => void;
@@ -80,8 +83,31 @@ export default function PositionsTable(props: Props) {
         <tr>
           <For each={props.columns}>
             {(column) => (
-              <th title={POSITION_COLUMN_LABELS[column.id]}>
-                {POSITION_COLUMN_LABELS[column.id]}
+              <th
+                class={props.sort.id === column.id ? "sorted" : ""}
+                aria-sort={
+                  props.sort.id !== column.id
+                    ? "none"
+                    : props.sort.direction === "asc"
+                      ? "ascending"
+                      : "descending"
+                }
+              >
+                <button
+                  type="button"
+                  class="position-sort"
+                  title={`按${POSITION_COLUMN_LABELS[column.id]}排序`}
+                  onClick={() => props.onSort(column.id)}
+                >
+                  {POSITION_COLUMN_LABELS[column.id]}
+                  <span class="position-sort-arrow" aria-hidden="true">
+                    {props.sort.id === column.id
+                      ? props.sort.direction === "asc"
+                        ? "↑"
+                        : "↓"
+                      : "↕"}
+                  </span>
+                </button>
               </th>
             )}
           </For>
@@ -100,9 +126,13 @@ export default function PositionsTable(props: Props) {
               class={props.selected === row().symbol ? "selected" : ""}
               onClick={() => props.onSelect(row().symbol)}
             >
-              <For each={props.columns}>
-                {(column) => renderCell(column, row())}
-              </For>
+              <Show when={row()} keyed>
+                {(item) => (
+                  <For each={props.columns}>
+                    {(column) => renderCell(column, item)}
+                  </For>
+                )}
+              </Show>
               <td class="row-actions">
                 <Show when={props.onReverse}>
                   <button

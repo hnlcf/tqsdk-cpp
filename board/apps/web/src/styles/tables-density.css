@@ -864,3 +864,36 @@
   font-size: 10.7px;
 }
 
+/* Trading-table virtualization is fixed-row. The DOM row height must match
+   the constants consumed by virtualWindow() exactly, otherwise each rendered
+   window shifts the rows by the delta and the blotter appears to jitter while
+   scrolling. Keep td vertical padding out of the row height and use a compact
+   line box; table buttons inherit it for their own height. */
+.trading-tables {
+  --position-row-height: 32px;
+  --blotter-row-height: 30px;
+}
+
+[data-density="compact"] .trading-tables {
+  --position-row-height: 24px;
+  --blotter-row-height: 23px;
+}
+
+.trading-tables .positions-table tbody tr:not(.virtual-spacer) {
+  height: var(--position-row-height);
+  line-height: 17px;
+}
+
+.trading-tables .orders-table tbody tr:not(.virtual-spacer),
+.trading-tables .trades-table tbody tr:not(.virtual-spacer) {
+  height: var(--blotter-row-height);
+  line-height: 16px;
+}
+
+.trading-tables .positions-table tbody td,
+.trading-tables .orders-table tbody td,
+.trading-tables .trades-table tbody td {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
