@@ -101,10 +101,13 @@ describe("market stream", () => {
     socket.message({ type: "welcome", protocol: 1 });
     socket.message({ type: "snapshot", data: { quotes: { "SHFE.rb2701": { last_price: 100 } } } });
     socket.message({ type: "diff", data: { quotes: { "SHFE.rb2701": { last_price: 101 } } } });
+    socket.message({ type: "diff", data: { quotes: { "SHFE.rb2701": { volume: 120 } } } });
     expect(batches).toHaveLength(0);
     vi.advanceTimersByTime(1);
     expect(batches).toHaveLength(1);
-    expect((batches[0]["SHFE.rb2701"] as { last_price: number }).last_price).toBe(101);
+    const quote = batches[0]["SHFE.rb2701"] as { last_price: number; volume: number };
+    expect(quote.last_price).toBe(101);
+    expect(quote.volume).toBe(120);
     stream.close();
   });
 

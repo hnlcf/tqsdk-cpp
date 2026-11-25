@@ -157,7 +157,7 @@ export default function ChartPanel(props: Props) {
             <button type="button" aria-label="清除画线" onClick={clearDrawings}>
               清除
             </button>
-            <span class="drawing-count">画线 {drawings().length}</span>
+            {/* <span class="drawing-count">画线 {drawings().length}</span> */}
           </div>
         </Show>
         <div class="toolbar-tools">
@@ -175,7 +175,7 @@ export default function ChartPanel(props: Props) {
               </select>
             </label>
           </Show>
-          <span class="wasm-toolbar-badge">WASM {activeWasm()}</span>
+          {/* <span class="wasm-toolbar-badge">WASM {activeWasm()}</span> */}
           <Show when={props.onPopout}>
             <button type="button" class="tool-button" title="在新窗口打开当前合约" onClick={() => props.onPopout?.()}>
               新窗口

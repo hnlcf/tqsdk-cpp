@@ -25,6 +25,8 @@ import OpsPage from "./pages/OpsPage";
 import ConnectionSettings from "./components/ConnectionSettings";
 import { useWasmIndicators } from "./hooks/useWasmIndicators";
 import { finite, formatMoney, priceDecimals } from "./lib/format";
+import { mergeQuoteMap } from "./lib/quotes";
+import { playFeedbackSound } from "./lib/feedback";
 import { currentConnection } from "./lib/connection";
 import { useWorkspaceLayout } from "./hooks/useWorkspaceLayout";
 import { useMarketStream } from "./hooks/useMarketStream";
@@ -108,7 +110,11 @@ export default function App() {
   const [tape, setTape] = createSignal<TapeRow[]>([]);
   const [ticketPrice, setTicketPrice] = createSignal(0);
   const [ticketSideHint, setTicketSideHint] = createSignal<"BUY" | "SELL" | "">("");
-  const [toast, setToast] = createSignal("");
+  const [toast, setToast] = createSignal<{
+    id: number;
+    message: string;
+    tone: "info" | "success" | "error";
+  }>();
   const [connectionOpen, setConnectionOpen] = createSignal(false);
   const [bottomPanelOpen, setBottomPanelOpen] = createSignal(readBottomPanelOpen());
 
@@ -140,7 +146,7 @@ export default function App() {
     duration: activeDuration,
     adjust: chartAdjust,
     onQuote: (symbol, quote) =>
-      setQuotes((previous) => ({ ...previous, [symbol]: quote })),
+      setQuotes((previous) => mergeQuoteMap(previous, { [symbol]: quote })),
     onError: notify,
   });
   const chartBars = chartData.chartBars;
@@ -163,7 +169,8 @@ export default function App() {
       duration: activeDuration,
       adjust: () => "none",
       enabled: () => chartGrid() !== "1x1" && index < gridCellCount(),
-      onQuote: (symbol, quote) => setQuotes((previous) => ({ ...previous, [symbol]: quote })),
+      onQuote: (symbol, quote) =>
+        setQuotes((previous) => mergeQuoteMap(previous, { [symbol]: quote })),
       onError: () => {},
     }),
   );
@@ -191,6 +198,10 @@ export default function App() {
     symbol: selected,
     streamStatus,
     notify,
+    onOrderError: (message) => {
+      notify(message, "error");
+      playFeedbackSound("error");
+    },
   });
   const {
     ready,
@@ -254,10 +265,21 @@ export default function App() {
     return { ...current, balance: equity, float_profit: floatProfit };
   });
 
-  function notify(message: string) {
-    setToast(message);
-    window.setTimeout(() => setToast((current) => (current === message ? "" : current)), 4000);
+  let toastSequence = 0;
+  let toastTimer: number | undefined;
+  function notify(
+    message: string,
+    tone: "info" | "success" | "error" = "info",
+  ) {
+    if (!message) return;
+    window.clearTimeout(toastTimer);
+    const id = ++toastSequence;
+    setToast({ id, message, tone });
+    toastTimer = window.setTimeout(() => {
+      setToast((current) => (current?.id === id ? undefined : current));
+    }, 4200);
   }
+  onCleanup(() => window.clearTimeout(toastTimer));
 
   function recordTape(symbol: string, quote: Quote) {
     const previousVolume = lastVolume.get(symbol);
@@ -409,7 +431,7 @@ export default function App() {
       if (account === selectedAccount()) setStreamStatus(status);
     },
     onQuote: (next) => {
-      setQuotes((previous) => ({ ...previous, ...next }));
+      setQuotes((previous) => mergeQuoteMap(previous, next));
       for (const [symbol, quote] of Object.entries(next)) recordTape(symbol, quote);
     },
     onTradeData: (data, snapshot, account) => {
@@ -744,6 +766,7 @@ export default function App() {
                     sideHint={ticketSideHint()}
                     onSubmit={submitTicket}
                     onPreflight={preflightTicket}
+                    onFeedback={notify}
                   />
                 </div>
               </div>
@@ -764,9 +787,11 @@ export default function App() {
       <ConnectionSettings open={connectionOpen()} onClose={() => setConnectionOpen(false)} />
 
       <Show when={toast()}>
-        <div class="toast" role="status">
-          {toast()}
-        </div>
+        {(current) => (
+          <div class={`toast toast-${current().tone}`} role="status" aria-live="polite">
+            {current().message}
+          </div>
+        )}
       </Show>
 
       <footer class="footer">

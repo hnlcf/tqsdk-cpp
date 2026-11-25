@@ -21,6 +21,7 @@ import {
   type Quote,
 } from "../api/client";
 import type { Bar } from "../data/mock";
+import { mergeQuoteMap } from "../lib/quotes";
 import { readOptionFocus, saveOptionFocus } from "../lib/storage";
 import { virtualWindow } from "../lib/virtual";
 
@@ -272,7 +273,7 @@ export default function OptionsPage(props: Props) {
 
   onMount(async () => {
     stream = createMarketStream({
-      onQuote: (next) => setQuotes((previous) => ({ ...previous, ...next })),
+      onQuote: (next) => setQuotes((previous) => mergeQuoteMap(previous, next)),
       onStatus: (next) => {
         if (next === "online") setStatus("live");
       },
@@ -444,7 +445,7 @@ export default function OptionsPage(props: Props) {
       for (const item of [...response.calls, ...response.puts]) {
         seed[item.instrument_id] = item.quote;
       }
-      setQuotes((previous) => ({ ...previous, ...seed }));
+      setQuotes((previous) => mergeQuoteMap(previous, seed));
       setLoadError("");
       setStatus("live");
     } catch (error) {

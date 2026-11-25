@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Index, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type {
   AccountSnapshot,
   OrderSnapshot,
@@ -472,14 +472,14 @@ export default function TradingTables(props: Props) {
                     <td colSpan={positionColSpan()} />
                   </tr>
                 </Show>
-                <For each={visiblePositions()}>
+                <Index each={visiblePositions()}>
                   {(row) => (
                     <tr
-                      class={props.selected === row.symbol ? "selected" : ""}
-                      onClick={() => props.onSelect(row.symbol)}
+                      class={props.selected === row().symbol ? "selected" : ""}
+                      onClick={() => props.onSelect(row().symbol)}
                     >
                       <For each={visiblePositionColumns()}>
-                        {(column) => renderPositionCell(column, row)}
+                        {(column) => renderPositionCell(column, row())}
                       </For>
                       <td class="row-actions">
                         <Show when={props.onReverse}>
@@ -489,7 +489,7 @@ export default function TradingTables(props: Props) {
                             disabled={!props.ready}
                             onClick={(event) => {
                               event.stopPropagation();
-                              if (props.ready) openReverse(row);
+                              if (props.ready) openReverse(row());
                             }}
                           >
                             反手
@@ -502,7 +502,7 @@ export default function TradingTables(props: Props) {
                             disabled={!props.ready}
                             onClick={(event) => {
                               event.stopPropagation();
-                              if (props.ready) openRoll(row);
+                              if (props.ready) openRoll(row());
                             }}
                           >
                             移仓
@@ -511,7 +511,7 @@ export default function TradingTables(props: Props) {
                       </td>
                     </tr>
                   )}
-                </For>
+                </Index>
                 <Show when={positionWindow().paddingBottom > 0}>
                   <tr class="virtual-spacer" style={{ height: `${positionWindow().paddingBottom}px` }}>
                     <td colSpan={positionColSpan()} />
@@ -547,31 +547,33 @@ export default function TradingTables(props: Props) {
                     <td colSpan={9} />
                   </tr>
                 </Show>
-                <For each={visibleOrders()}>
+                <Index each={visibleOrders()}>
                   {(row) => (
                     <tr>
-                      <td class="mono">{row.order_id}</td>
-                      <td>{row.instrument_id}</td>
-                      <td class={row.direction === "BUY" ? "positive" : "negative"}>
-                        {DIRECTION_LABEL[row.direction ?? ""] ?? row.direction ?? "—"}
+                      <td class="mono">{row().order_id}</td>
+                      <td>{row().instrument_id}</td>
+                      <td class={row().direction === "BUY" ? "positive" : "negative"}>
+                        {DIRECTION_LABEL[row().direction ?? ""] ?? row().direction ?? "—"}
                       </td>
-                      <td>{OFFSET_LABEL[row.offset ?? ""] ?? row.offset ?? "—"}</td>
-                      <td class="mono">{formatPrice(row.limit_price, 2)}</td>
-                      <td class="mono">{formatVolume(row.volume_orign)}</td>
-                      <td class="mono">{formatVolume(row.volume_left)}</td>
+                      <td>{OFFSET_LABEL[row().offset ?? ""] ?? row().offset ?? "—"}</td>
+                      <td class="mono">{formatPrice(row().limit_price, 2)}</td>
+                      <td class="mono">{formatVolume(row().volume_orign)}</td>
+                      <td class="mono">{formatVolume(row().volume_left)}</td>
                       <td>
-                        <span class={`order-status ${row.is_dead ? "done" : "alive"}`}>
-                          {row.last_msg || row.status || (row.is_dead ? "FINISHED" : "ALIVE")}
+                        <span class={`order-status ${row().is_dead ? "done" : "alive"}`}>
+                          {row().last_msg ||
+                            row().status ||
+                            (row().is_dead ? "FINISHED" : "ALIVE")}
                         </span>
                       </td>
                       <td>
-                        <Show when={!row.is_dead}>
+                        <Show when={!row().is_dead}>
                           <button
                             type="button"
                             class="table-action"
                             onClick={(event) => {
                               event.stopPropagation();
-                              void props.onCancel(row.order_id);
+                              void props.onCancel(row().order_id);
                             }}
                           >
                             撤单
@@ -580,7 +582,7 @@ export default function TradingTables(props: Props) {
                       </td>
                     </tr>
                   )}
-                </For>
+                </Index>
                 <Show when={orderWindow().paddingBottom > 0}>
                   <tr class="virtual-spacer" style={{ height: `${orderWindow().paddingBottom}px` }}>
                     <td colSpan={9} />
@@ -614,21 +616,21 @@ export default function TradingTables(props: Props) {
                     <td colSpan={7} />
                   </tr>
                 </Show>
-                <For each={visibleTrades()}>
+                <Index each={visibleTrades()}>
                   {(row) => (
                     <tr>
-                      <td class="mono">{row.trade_id}</td>
-                      <td>{row.instrument_id}</td>
-                      <td class={row.direction === "BUY" ? "positive" : "negative"}>
-                        {DIRECTION_LABEL[row.direction ?? ""] ?? row.direction ?? "—"}
+                      <td class="mono">{row().trade_id}</td>
+                      <td>{row().instrument_id}</td>
+                      <td class={row().direction === "BUY" ? "positive" : "negative"}>
+                        {DIRECTION_LABEL[row().direction ?? ""] ?? row().direction ?? "—"}
                       </td>
-                      <td>{OFFSET_LABEL[row.offset ?? ""] ?? row.offset ?? "—"}</td>
-                      <td class="mono">{formatPrice(row.price, 2)}</td>
-                      <td class="mono">{formatVolume(row.volume)}</td>
-                      <td class="mono">{tradeTime(row.trade_date_time)}</td>
+                      <td>{OFFSET_LABEL[row().offset ?? ""] ?? row().offset ?? "—"}</td>
+                      <td class="mono">{formatPrice(row().price, 2)}</td>
+                      <td class="mono">{formatVolume(row().volume)}</td>
+                      <td class="mono">{tradeTime(row().trade_date_time)}</td>
                     </tr>
                   )}
-                </For>
+                </Index>
                 <Show when={tradeWindow().paddingBottom > 0}>
                   <tr class="virtual-spacer" style={{ height: `${tradeWindow().paddingBottom}px` }}>
                     <td colSpan={7} />

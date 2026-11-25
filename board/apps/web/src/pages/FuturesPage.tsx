@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { createMarketStream, getInstruments, type MarketStream, type Quote } from "../api/client";
+import { mergeQuoteMap } from "../lib/quotes";
 import { FUTURES_ROWS, type FuturesRow } from "../data/mock";
 
 interface Props {
@@ -17,7 +18,7 @@ export default function FuturesPage(props: Props) {
 
   onMount(async () => {
     stream = createMarketStream({
-      onQuote: (next) => setQuotes((previous) => ({ ...previous, ...next })),
+      onQuote: (next) => setQuotes((previous) => mergeQuoteMap(previous, next)),
     });
     onCleanup(() => stream?.close());
     try {

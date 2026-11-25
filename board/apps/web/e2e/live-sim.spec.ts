@@ -10,11 +10,17 @@ const baseQuote = (symbol: string, price: number) => ({
   ask_price1: price + 1,
   bid_volume1: 10,
   ask_volume1: 12,
+  open: price - 10,
+  highest: price + 4,
+  lowest: price - 12,
   pre_close: price - 6,
   pre_settlement: price - 6,
   volume: 12000,
   open_interest: 68000,
+  upper_limit: price + 100,
+  lower_limit: price - 100,
   price_tick: 1,
+  price_decs: 1,
   volume_multiple: 10,
   instrument_name: "螺纹钢",
 });
@@ -28,7 +34,7 @@ const bars = Array.from({ length: 40 }, (_, index) => ({
   volume: 100 + index,
 }));
 
-async function mockRest(page: Page) {
+async function mockRest(page: Page, shouldFailOrder: () => boolean = () => false) {
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     if (!url.pathname.startsWith("/api/")) {
@@ -90,6 +96,10 @@ async function mockRest(page: Page) {
       body = { instruments: [{ instrument_id: "SHFE.rb2701", name: "螺纹钢", exchange_id: "SHFE" }], count: 1, catalog: { loaded: true } };
     } else if (path === "/pre-insert") {
       body = { ok: true, margin: 380, commission: 2, available: 900000, max_volume: 100 };
+    } else if (path === "/order") {
+      body = shouldFailOrder()
+        ? { success: false, error: "mock exchange rejected" }
+        : { success: true, order_id: "mock-order-1" };
     }
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
   });
@@ -111,11 +121,32 @@ async function installLiveSocket(page: Page) {
       private symbols = ["SHFE.rb2701"];
 
       constructor(readonly url: string) {
+        (window as typeof window & { __pushOrderError?: () => void }).__pushOrderError = () => {
+          this.onmessage?.({
+            data: JSON.stringify({
+              type: "diff",
+              data: {
+                orders: {
+                  "mock-order-1": {
+                    order_id: "mock-order-1",
+                    instrument_id: "SHFE.rb2701",
+                    direction: "BUY",
+                    offset: "OPEN",
+                    status: "FINISHED",
+                    is_dead: true,
+                    is_error: true,
+                    last_msg: "mock async reject",
+                  },
+                },
+              },
+            }),
+          });
+        };
         window.setTimeout(() => {
           this.readyState = LiveSocket.OPEN;
           this.onopen?.();
           this.onmessage?.({ data: JSON.stringify({ type: "welcome" }) });
-          this.timer = window.setInterval(() => this.pushDiff(), 90);
+          this.timer = window.setInterval(() => this.pushDiff(), 220);
         }, 20);
       }
 
@@ -128,13 +159,28 @@ async function installLiveSocket(page: Page) {
           ask_price1: price + 1,
           bid_volume1: 10,
           ask_volume1: 12,
+          open: price - 10,
+          highest: price + 4,
+          lowest: price - 12,
           pre_close: price - 6,
           pre_settlement: price - 6,
           volume: 12000 + this.tick,
           open_interest: 68000,
+          upper_limit: price + 100,
+          lower_limit: price - 100,
           price_tick: 1,
+          price_decs: 1,
           volume_multiple: 10,
           instrument_name: "螺纹钢",
+        };
+      }
+
+      /** Real WS quote diffs carry changed fields only, not the full quote. */
+      private quoteDiff(price: number) {
+        return {
+          datetime: "2026-11-16 10:30:00.000000",
+          last_price: price,
+          volume: 12000 + this.tick,
         };
       }
 
@@ -144,7 +190,7 @@ async function installLiveSocket(page: Page) {
         const payload = {
           type: "diff",
           data: {
-            quotes: Object.fromEntries(this.symbols.map((symbol) => [symbol, this.quote(symbol, price)])),
+            quotes: Object.fromEntries(this.symbols.map((symbol) => [symbol, this.quoteDiff(price)])),
             klines: {
               "SHFE.rb2701": {
                 "60000000000": {
@@ -181,11 +227,55 @@ async function installLiveSocket(page: Page) {
   });
 }
 
+async function installAudioProbe(page: Page) {
+  await page.addInitScript(() => {
+    const knob = () => ({
+      setValueAtTime() {},
+      exponentialRampToValueAtTime() {},
+    });
+    class FakeOscillator {
+      type = "sine";
+      frequency = knob();
+      connect() {}
+      start() {
+        (window as typeof window & { __toneStarts?: number }).__toneStarts =
+          ((window as typeof window & { __toneStarts?: number }).__toneStarts ?? 0) + 1;
+      }
+      stop() {}
+    }
+    class FakeGain {
+      gain = knob();
+      connect() {}
+    }
+    class FakeAudioContext {
+      state = "running";
+      currentTime = 0;
+      destination = {};
+      createOscillator() {
+        return new FakeOscillator();
+      }
+      createGain() {
+        return new FakeGain();
+      }
+      resume() {
+        return Promise.resolve();
+      }
+    }
+    Object.defineProperty(window, "AudioContext", {
+      configurable: true,
+      value: FakeAudioContext,
+    });
+    (window as typeof window & { __toneStarts?: number }).__toneStarts = 0;
+  });
+}
+
 test("live market simulation: streaming quotes and real user interactions", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await installLiveSocket(page);
-  await mockRest(page);
+  await installAudioProbe(page);
+  let failOrder = false;
+  await mockRest(page, () => failOrder);
   await page.goto("/?theme=dark");
   await expect(page.locator(".symbol-title h1")).toHaveText("SHFE.rb2701");
   await expect(page.locator(".positions-table")).toContainText("SHFE.rb2701");
@@ -194,6 +284,101 @@ test("live market simulation: streaming quotes and real user interactions", asyn
   await expect
     .poll(() => page.locator(".quote-block strong").textContent(), { timeout: 3000 })
     .not.toBe(firstPrice);
+
+  // WS diffs above contain only datetime/last_price/volume. Snapshot fields
+  // such as open/high/low/previous settlement must survive field-level merge.
+  for (const label of ["今开", "最高", "最低", "昨结", "买一", "卖一", "涨停", "跌停"]) {
+    await expect(page.locator(".quote-cell", { hasText: label }).locator("strong")).not.toHaveText("—");
+  }
+
+  const paneLegend = page.locator(".pane-legend").first();
+  await expect(paneLegend).toBeVisible({ timeout: 5000 });
+  const paneTopBefore = (await paneLegend.boundingBox())?.y ?? 0;
+  await page.waitForTimeout(1200);
+  const paneTopAfter = (await paneLegend.boundingBox())?.y ?? 0;
+  expect(Math.abs(paneTopAfter - paneTopBefore)).toBeLessThanOrEqual(1);
+
+  const watchColumns = await page.locator(".watch-row").evaluateAll((rows) =>
+    rows.map((row) => {
+      const main = row.querySelector(".watch-main")?.getBoundingClientRect();
+      const price = row.querySelector(".watch-price")?.getBoundingClientRect();
+      return {
+        left: Math.round(main?.left ?? 0),
+        right: Math.round(price?.right ?? 0),
+      };
+    }),
+  );
+  expect(new Set(watchColumns.map((column) => column.left)).size).toBe(1);
+  expect(new Set(watchColumns.map((column) => column.right)).size).toBe(1);
+
+  // Quote updates recompute position values, but the row DOM must survive so
+  // CSS :hover does not flicker every tick.
+  const positionRow = page
+    .locator(".positions-table tbody tr", { hasText: "SHFE.rb2701" })
+    .first();
+  await positionRow.evaluate((row) => {
+    (row as HTMLElement & { __tqStableRow?: boolean }).__tqStableRow = true;
+  });
+  await page.waitForTimeout(700);
+  expect(
+    await positionRow.evaluate((row) =>
+      Boolean((row as HTMLElement & { __tqStableRow?: boolean }).__tqStableRow),
+    ),
+  ).toBe(true);
+
+  // Dragging the main/sub-pane separator changes pane geometry without
+  // changing the chart container, so the absolutely positioned MACD legend
+  // must receive its own resize notification.
+  const paneSeparator = page
+    .locator('.chart-canvas tr[style*="height: 1px"] div[style*="cursor: row-resize"]')
+    .last();
+  const separatorBox = await paneSeparator.boundingBox();
+  if (!separatorBox) throw new Error("pane separator box missing");
+  const legendTopBeforeDrag = (await paneLegend.boundingBox())?.y ?? 0;
+  await page.mouse.move(
+    separatorBox.x + separatorBox.width / 2,
+    separatorBox.y + separatorBox.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    separatorBox.x + separatorBox.width / 2,
+    separatorBox.y + separatorBox.height / 2 + 30,
+    { steps: 6 },
+  );
+  await page.mouse.up();
+  await page.waitForTimeout(250);
+  const legendTopAfterDrag = (await paneLegend.boundingBox())?.y ?? 0;
+  expect(legendTopAfterDrag - legendTopBeforeDrag).toBeGreaterThan(15);
+
+  const toneStarts = () =>
+    page.evaluate(
+      () => (window as typeof window & { __toneStarts?: number }).__toneStarts ?? 0,
+    );
+  const tonesBeforeSuccess = await toneStarts();
+  await page.locator(".quick-order.buy").click();
+  await expect(page.locator(".toast-success")).toContainText("已提交");
+  expect(await toneStarts()).toBeGreaterThan(tonesBeforeSuccess);
+
+  // A CTP exchange rejection arrives after the HTTP ACK. It must replace the
+  // accepted toast with the real order error and play the error cue.
+  const tonesBeforeAsyncError = await toneStarts();
+  await page.evaluate(() => {
+    (window as typeof window & { __pushOrderError?: () => void }).__pushOrderError?.();
+  });
+  await expect(page.locator(".toast-error")).toContainText("mock async reject");
+  expect(await toneStarts()).toBeGreaterThan(tonesBeforeAsyncError);
+
+  failOrder = true;
+  const tonesBeforeFailure = await toneStarts();
+  await page.locator(".quick-order.buy").click();
+  await expect(page.locator(".toast-error")).toContainText("mock exchange rejected");
+  expect(await toneStarts()).toBeGreaterThan(tonesBeforeFailure);
+  const toastStyle = await page.locator(".toast-error").evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { animation: style.animationName, top: element.getBoundingClientRect().top };
+  });
+  expect(toastStyle.animation).toBe("toast-bubble");
+  expect(toastStyle.top).toBeLessThan(140);
 
   await page.locator(".table-tabs button", { hasText: "委托" }).click();
   expect(await page.locator(".table-scroll tbody tr").count()).toBeLessThan(100);

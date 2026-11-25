@@ -811,7 +811,12 @@ export function createMarketStream(
     if (Object.keys(quotes).length > 0) handlers.onQuote?.(quotes);
   };
   const queueQuotes = (quotes: Record<string, Quote>) => {
-    Object.assign(pendingQuotes, quotes);
+    // Several diffs can arrive inside one animation frame. Merge fields per
+    // symbol instead of letting the last sparse diff replace earlier ones.
+    for (const [symbol, quote] of Object.entries(quotes)) {
+      const pending = pendingQuotes[symbol];
+      pendingQuotes[symbol] = pending ? { ...pending, ...quote } : quote;
+    }
     if (quoteFrame !== undefined) return;
     if (typeof window.requestAnimationFrame === "function") {
       quoteFrame = window.requestAnimationFrame(flushQuotes);

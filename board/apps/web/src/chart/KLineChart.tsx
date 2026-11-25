@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import {
   AreaSeries,
   CandlestickSeries,
@@ -25,6 +25,7 @@ import { chartColors, type Theme } from "./theme";
 import type { WasmSeries } from "../indicators/wasm/types";
 import { drawingLine, type ChartDrawing, type DrawMode, type NewChartDrawing } from "./drawings";
 import { chinaDateTime, chinaTickMark } from "./time";
+import { computePaneHeights, wasmSeriesLayoutKey } from "./indicatorLayout";
 import { formatLegendPrice, toCandlestick, toLineData, toLineStyle, toVolumeData } from "./seriesMapping";
 
 interface Props {
@@ -57,6 +58,9 @@ export default function KLineChart(props: Props) {
   let priceLine: IPriceLine | undefined;
   let dataKey = "";
   let appliedResetKey = "";
+  let appliedWasmLayoutKey = "";
+  let paneLayoutSignature = "";
+  let paneLayoutForce = false;
   let fitPending = true;
   let lastBarCount = 0;
   let lastFirstTime = 0;
@@ -69,6 +73,7 @@ export default function KLineChart(props: Props) {
   let pendingTrend: { t1: number; price1: number } | undefined;
   let externalSync = false;
   let resizeObserver: ResizeObserver | undefined;
+  let paneResizeObserver: ResizeObserver | undefined;
   let paneFrame = 0;
   let legendFrame = 0;
   const [ready, setReady] = createSignal(false);
@@ -113,27 +118,66 @@ export default function KLineChart(props: Props) {
     });
   }
 
-  function updatePaneLayout() {
-    if (!chart || !container) return;
-    const panes = chart.panes();
-    if (panes.length > 1) {
-      const total = Math.max(240, container.clientHeight - 24);
-      const subHeight = Math.max(84, Math.min(128, Math.round(total * 0.16)));
-      const mainHeight = Math.max(220, total - subHeight * (panes.length - 1));
-      if (Math.abs(panes[0].getHeight() - mainHeight) > 1) panes[0].setHeight(mainHeight);
-      for (let index = 1; index < panes.length; index++) {
-        if (Math.abs(panes[index].getHeight() - subHeight) > 1) {
-          panes[index].setHeight(subHeight);
-        }
-      }
-    }
+  function measuredTimeAxisHeight(): number {
+    if (!container) return 30;
+    const table = container.querySelector<HTMLTableElement>(".tv-lightweight-charts table");
+    const lastRow = table?.rows.item(table.rows.length - 1);
+    const measured = lastRow?.getBoundingClientRect().height ?? 0;
+    return measured > 0 && measured < 100 ? measured : 30;
+  }
 
+  function scheduleLegendRefresh() {
     // Lightweight Charts applies pane height changes on its next layout pass;
     // defer the legend geometry read until that pass has completed.
     window.cancelAnimationFrame(legendFrame);
     legendFrame = window.requestAnimationFrame(() => {
       legendFrame = window.requestAnimationFrame(refreshPaneLegends);
     });
+  }
+
+  function scheduleImmediateLegendRefresh() {
+    window.cancelAnimationFrame(legendFrame);
+    legendFrame = window.requestAnimationFrame(refreshPaneLegends);
+  }
+
+  function observePaneGeometry() {
+    if (!chart || !paneResizeObserver) return;
+    paneResizeObserver.disconnect();
+    for (const pane of chart.panes()) {
+      const element = pane.getHTMLElement();
+      if (element) paneResizeObserver.observe(element);
+    }
+  }
+
+  function updatePaneLayout(force: boolean) {
+    if (!chart || !container) return;
+    const panes = chart.panes();
+    const signature = `${panes.length}:${container.clientWidth}x${container.clientHeight}`;
+    if (!force && signature === paneLayoutSignature) {
+      scheduleLegendRefresh();
+      return;
+    }
+    paneLayoutSignature = signature;
+
+    if (panes.length > 1) {
+      const heights = computePaneHeights(
+        container.clientHeight,
+        panes.length,
+        measuredTimeAxisHeight(),
+      );
+      if (heights) {
+        if (Math.abs(panes[0].getHeight() - heights.main) > 1) {
+          panes[0].setHeight(heights.main);
+        }
+        for (let index = 1; index < panes.length; index++) {
+          if (Math.abs(panes[index].getHeight() - heights.sub) > 1) {
+            panes[index].setHeight(heights.sub);
+          }
+        }
+      }
+    }
+    observePaneGeometry();
+    scheduleLegendRefresh();
   }
 
   function refreshPaneLegends() {
@@ -160,9 +204,14 @@ export default function KLineChart(props: Props) {
     setPaneLegends(next);
   }
 
-  function schedulePaneLayout() {
+  function schedulePaneLayout(force = false) {
+    if (force) paneLayoutForce = true;
     window.cancelAnimationFrame(paneFrame);
-    paneFrame = window.requestAnimationFrame(updatePaneLayout);
+    paneFrame = window.requestAnimationFrame(() => {
+      const runForced = paneLayoutForce;
+      paneLayoutForce = false;
+      updatePaneLayout(runForced);
+    });
   }
 
   function ensurePane(index: number) {
@@ -274,12 +323,18 @@ export default function KLineChart(props: Props) {
     }
   }
 
-  function rebuildIndicators() {
+  function rebuildIndicators(force = false) {
     if (!chart || !candle) return;
+    const layoutKey = wasmSeriesLayoutKey(props.wasmSeries);
+    if (!force && layoutKey === appliedWasmLayoutKey) {
+      updateWasmIndicators(props.bars);
+      return;
+    }
+    appliedWasmLayoutKey = layoutKey;
     clearIndicators();
     addWasmSeries();
     updateWasmIndicators(props.bars);
-    schedulePaneLayout();
+    schedulePaneLayout(true);
   }
 
   function clearDrawings() {
@@ -579,17 +634,23 @@ export default function KLineChart(props: Props) {
 
     setReady(true);
     updateSeriesData(true);
-    rebuildIndicators();
+    rebuildIndicators(true);
     syncDrawings();
 
     if (typeof ResizeObserver !== "undefined") {
       resizeObserver = new ResizeObserver(() => schedulePaneLayout());
       resizeObserver.observe(container);
+      // The container size does not change when the user drags the separator
+      // between the main chart and an indicator pane. Observe each pane as
+      // well so its absolutely-positioned legend follows that drag.
+      paneResizeObserver = new ResizeObserver(() => scheduleImmediateLegendRefresh());
     }
 
     onCleanup(() => {
       resizeObserver?.disconnect();
       resizeObserver = undefined;
+      paneResizeObserver?.disconnect();
+      paneResizeObserver = undefined;
       window.cancelAnimationFrame(paneFrame);
       window.cancelAnimationFrame(legendFrame);
       if (chart && visibleRangeHandler) {
@@ -639,18 +700,19 @@ export default function KLineChart(props: Props) {
       wickDownColor: theme.down,
     });
     volume.applyOptions({ color: theme.volumeDown });
-    rebuildIndicators();
   });
 
   createEffect(() => {
-    if (!ready() || !chart) return;
-    // Rebuild only when the symbol/reset key, WASM series definition or theme
-    // changes; incremental price updates must not recreate series.
-    props.symbol;
-    props.resetKey;
-    props.wasmSeries;
-    colors();
-    rebuildIndicators();
+    if (!ready() || !chart || !candle) return;
+    // Live indicator values arrive in a new array every debounce. Only a
+    // change in the series layout may remove/recreate panes; otherwise update
+    // data in place so the pane separator stays fixed.
+    const layoutKey = wasmSeriesLayoutKey(props.wasmSeries);
+    if (layoutKey !== appliedWasmLayoutKey) {
+      rebuildIndicators();
+      return;
+    }
+    updateWasmIndicators(untrack(() => props.bars));
   });
 
   createEffect(() => {

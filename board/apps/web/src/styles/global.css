@@ -2219,17 +2219,60 @@ html[data-theme="light"] .source-badge.live {
 
 .toast {
   position: fixed;
-  z-index: 20;
-  right: 20px;
-  bottom: 20px;
-  max-width: 420px;
-  padding: 10px 14px;
+  z-index: 100;
+  top: 64px;
+  left: 50%;
+  max-width: min(680px, calc(100vw - 32px));
+  padding: 10px 16px;
   border: 1px solid rgba(79, 140, 255, 0.45);
-  border-radius: 8px;
-  background: rgba(12, 22, 33, 0.96);
+  border-radius: 9px;
+  background: rgba(12, 22, 33, 0.97);
   color: var(--text);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
   font-size: 14.3px;
+  line-height: 1.45;
+  text-align: center;
+  pointer-events: none;
+  transform: translateX(-50%);
+  animation: toast-bubble 4.2s ease forwards;
+}
+
+.toast-success {
+  border-color: rgba(22, 199, 132, 0.62);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45), 0 0 24px rgba(22, 199, 132, 0.12);
+}
+
+.toast-error {
+  border-color: rgba(234, 57, 67, 0.68);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45), 0 0 24px rgba(234, 57, 67, 0.14);
+}
+
+@keyframes toast-bubble {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+  8%,
+  76% {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -5px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
+}
+
+html[data-theme="light"] .toast {
+  background: rgba(255, 255, 255, 0.98);
+  color: #172331;
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.16);
 }
 
 html[data-theme="light"] .chart-stage,
@@ -3987,7 +4030,7 @@ html[data-theme="light"] .indicator-popover {
 }
 
 [data-density="compact"] .toast {
-  bottom: 28px;
+  top: 54px;
   padding: 6px 10px;
   font-size: 11.9px;
 }
@@ -7324,6 +7367,46 @@ html[data-theme="light"] .option-head-table th.col-select {
 [data-density="compact"] .watch-row {
   padding-top: 2px;
   padding-bottom: 2px;
+}
+
+/* Keep the two watchlist columns on exactly the same x positions for every
+   contract: names are left-aligned, prices/percentages are right-aligned. */
+.watch-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px;
+  align-items: center;
+  column-gap: 8px;
+  padding-left: 8px;
+  padding-right: 46px;
+}
+
+.watch-main {
+  min-width: 0;
+  align-items: flex-start;
+  text-align: left;
+}
+
+.watch-main strong,
+.watch-main small {
+  max-width: 100%;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.watch-price {
+  min-width: 0;
+  width: 100%;
+  align-items: flex-end;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.watch-price strong,
+.watch-price small {
+  width: 100%;
+  text-align: right;
 }
 
 /* T-quote wings and the strike column are three independent tables. The old

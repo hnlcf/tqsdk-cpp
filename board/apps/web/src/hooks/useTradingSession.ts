@@ -42,6 +42,7 @@ interface Options {
   symbol: Accessor<string>;
   streamStatus: Accessor<StreamStatus>;
   notify: (message: string) => void;
+  onOrderError?: (message: string) => void;
 }
 
 /**
@@ -57,6 +58,8 @@ export function useTradingSession(options: Options) {
   const [orders, setOrders] = createSignal<Record<string, OrderSnapshot>>({});
   const [trades, setTrades] = createSignal<Record<string, TradeSnapshot>>({});
   const [portfolio, setPortfolio] = createSignal<PortfolioResponse>();
+  const [pendingOrderIds, setPendingOrderIds] = createSignal<string[]>([]);
+  const pendingOrderTimers = new Map<string, number>();
   let snapshotLoaded = false;
   let refreshInFlight = false;
 
@@ -151,6 +154,25 @@ export function useTradingSession(options: Options) {
     }
   }
 
+  function clearPendingOrder(id: string) {
+    const timer = pendingOrderTimers.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      pendingOrderTimers.delete(id);
+    }
+    setPendingOrderIds((previous) => previous.filter((item) => item !== id));
+  }
+
+  function trackPendingOrder(id: string) {
+    if (!id) return;
+    setPendingOrderIds((previous) => (previous.includes(id) ? previous : [...previous, id]));
+    if (pendingOrderTimers.has(id)) return;
+    pendingOrderTimers.set(
+      id,
+      window.setTimeout(() => clearPendingOrder(id), 60_000),
+    );
+  }
+
   async function submitTicket(order: TicketOrder): Promise<string> {
     if (!tradingReady()) throw new Error("交易网关未就绪");
     if (order.priceType === "LIMIT" && (!Number.isFinite(order.price) || order.price <= 0)) {
@@ -158,6 +180,7 @@ export function useTradingSession(options: Options) {
     }
     const result = await insertOrder(orderRequest(order), options.account());
     if (!result.success) throw new Error(result.error || "报单失败");
+    if (result.order_id) trackPendingOrder(result.order_id);
     void refreshReady();
     return result.order_id ? `已提交 ${result.order_id}` : "已提交";
   }
@@ -254,6 +277,39 @@ export function useTradingSession(options: Options) {
       setTrades({});
       void loadSnapshot(accountId);
     });
+  });
+
+  createEffect(() => {
+    const pending = pendingOrderIds();
+    if (pending.length === 0) return;
+    const current = orders();
+    const settled: string[] = [];
+    for (const id of pending) {
+      const order = current[id];
+      if (!order?.is_dead) continue;
+      settled.push(id);
+      if (order.is_error) {
+        options.onOrderError?.(
+          `报单失败 ${order.order_id || id}：${order.last_msg || "交易所拒绝报单"}`,
+        );
+      }
+    }
+    if (settled.length === 0) return;
+    batch(() => {
+      for (const id of settled) {
+        const timer = pendingOrderTimers.get(id);
+        if (timer !== undefined) {
+          window.clearTimeout(timer);
+          pendingOrderTimers.delete(id);
+        }
+      }
+      setPendingOrderIds((previous) => previous.filter((id) => !settled.includes(id)));
+    });
+  });
+
+  onCleanup(() => {
+    for (const timer of pendingOrderTimers.values()) window.clearTimeout(timer);
+    pendingOrderTimers.clear();
   });
 
   onMount(() => {

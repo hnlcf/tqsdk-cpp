@@ -120,6 +120,10 @@ WebSocket 订阅必须显式发送 `subscribe`，交易 topics 为
 `account`、`orders`、`trades`、`positions`；缺省只推行情。断线采用指数退避
 重连，重连后重新订阅，以服务端 snapshot 覆盖本地状态，再用 diff 追赶。
 
+`quotes` diff 只包含变化字段（以及目录静态字段），不是完整 quote。前端以
+symbol 为单位做字段级合并：未出现的键保留上次值，显式 `null` 也保留最近
+有效值。只有交易实体（orders/trades/positions）才按 id/symbol 做对象级 upsert。
+
 ## 5. 关键边界
 
 - 前端不链接 `tqsdk_core`，只认 REST/WS；

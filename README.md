@@ -156,6 +156,8 @@ C++ 运行时和 Board 分开安装：
 - Tq 行情、CTP 真实交易、Sim 本地撮合；两进程 IPC + 跨机 TLS/mTLS；
 - node REST、WebSocket diff、多账户、组合权益、期权分析、缓存；
 - Board：交易终端、期货列表、期权链、运维页、多窗口/网格、WASM 指标；
+- Board 行情按字段合并稀疏 diff，K 线 WASM pane/图例布局稳定，自选列对齐；
+  下单提供点击/成功/失败音效与顶部淡出气泡，并提示 CTP 异步拒单；
 - Board K 线左拖历史分页：node 先读 SQLite，缓存不足时经 HistoryRouter
   查询 archive；archive 未覆盖时再经 `md_history` 回退 TQ 历史窗口，主图/网格自动续页并保持可视区；
 - Board 算法下单：冰山下单、高效冰山、定时拆单，`AlgoOrderTask` 驱动真实子单；
@@ -171,7 +173,7 @@ C++ 运行时和 Board 分开安装：
 ## 状态与测试
 
 - C++：438 项无失败（436 通过，2 项 TqMdNetwork 网络测试按环境跳过）；
-- Board：Vitest 56/56，Playwright 15/15（含 1440×900、HiDPI、窄窗口、布局菜单、
+- Board：Vitest 69/69，Playwright 15/15（含 1440×900、HiDPI、窄窗口、布局菜单、
   右栏/交易面板高度拖动、T 型报价逐行对齐、算法弹窗、期权联动、左拖历史分页）；
   typecheck/build 通过；
 - sanitizers：ASan/UBSan C++ 438/438 + PythonTests 1/1；TSan C++ 438/438 +

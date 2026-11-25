@@ -113,6 +113,9 @@ node；bridge 只接受当前注册的 node origin。配置字段和时序图见
 - 三键下单：买开/卖开/平仓直接提交；价格类型支持限价/对价/市价/五档价；
   指令支持普通/FAK/FOK，数量条件支持 ANY/MIN 与最小成交手数；
   后端映射 IOC+ANY/ALL/MIN 并保留 advanced 审计字段；
+- 行情 diff 是字段级增量：前端按 symbol 合并字段，不再用最近一条稀疏 diff
+  覆盖整份 quote；缺失字段沿用上一次快照，显式 `null` 也保留最近有效值。
+  行情信息、盘口、自选和持仓最新价因此不会在无新 tick 时退回 `—`；
 - 持仓/委托/成交：REST + WS 合并；持仓多空合并为一行，
   显示合约名、最新价、开仓均价、保证金、浮动盈亏、浮盈比例、持仓市值、资金占比；
 - 持仓实时性：quote 更新时前端重算浮动盈亏/市值，交易快照 5s 兜底对账；
@@ -136,6 +139,12 @@ node；bridge 只接受当前注册的 node origin。配置字段和时序图见
   行情/分笔/盘口高度；两者都写入 localStorage，持仓/委托/成交表随可用高度
   自动伸展并滚动，不再使用固定的 190px/260px 上下限；
 - 主图只显示主图指标图例；副图指标图例贴在各自副图顶部，并显示当前数值；
+- 主图/副图分隔线只由 K 线容器和 pane 数量决定；WASM 实时数值更新不再重建
+  pane。用户拖动主图/MACD 分隔线时，副图图例通过 pane `ResizeObserver` 跟随移动；
+- 下单按钮在提交瞬间播放轻提示音；成功/失败分别播放不同音调，并在页面顶部
+  显示 4.2 秒后淡出的气泡；HTTP 已接受但 CTP 异步拒单时，会用订单终态错误
+  替换成功气泡；
+- 自选列表固定两列：左侧合约代码/名称左对齐，右侧价格/涨跌幅右对齐；
 - 副图高度限制为 84–128px，默认 MACD 不再占主图同等高度；
 - MACD HIST 按“零轴上红、零轴下绿”显示，透明度随柱体绝对值变化；右侧价格轴不再显示指标序列 tag。
 
@@ -307,7 +316,7 @@ pnpm --dir board typecheck
 pnpm --dir board build
 ```
 
-当前 Vitest 覆盖（56 项，含 WebSocket 行情合并、虚拟窗口、列配置、期权焦点缓存和算法任务 API）；Playwright E2E（15 项）：
+当前 Vitest 覆盖（69 项，含字段级行情合并、K 线 pane 布局、下单提示音、虚拟窗口、列配置、期权焦点缓存和算法任务 API）；Playwright E2E（15 项）：
 
 - 自选搜索 `ao` 后目录返回的合约代码保持大写，不因输入小写而改写；
 - 通过 1m/5m 周期切换、分时切换、图表缩放；
@@ -337,6 +346,12 @@ pnpm --dir board build
   右栏不产生整体滚动条，三块卡片填满且各自内部滚动，交易面板中的下单板保持可见；
 - Roboto 与 TQ SimSun 均通过 `document.fonts.check` 实际加载；
 - 分时 session、bar 合并、series 映射、layout、trade diff、画线序列有纯函数单测；
+- 稀疏 WS quote diff 下今开/最高/最低/昨结/买卖一仍保持显示，验证字段级合并；
+- 实时 quote 更新期间持仓行 DOM 保持同一节点，验证 `:hover` 不闪；
+- 主图/副图图例在行情更新时 y 坐标稳定，拖动 pane 分隔线后图例同步移动；
+- 下单点击/成功/失败均触发合成提示音，成功和失败分别显示顶部气泡；
+  CTP 异步拒单会以 `报单失败 ...` 替换成功提示；
+- 自选列表所有行的名称左边界和价格右边界分别一致；
 - WS 账户作用域、重连退避和重新订阅有 fake WebSocket 单测；
 - 主连 1m 图表左拖触发历史分页：请求携带首根 bar 的 `before` 与
   `limit=300`，显示 loading，prepend 后 `data-bar-count` 从 200 增至 500；
@@ -445,6 +460,13 @@ artifacts/web_ui_live_20261120_184617/
 ## 11. 性能与组件边界
 
 - `createMarketStream()` 将 quote diff 按 animation frame 合并；
+- `mergeQuote()` / `mergeQuoteMap()` 在所有页面按字段合并行情，避免稀疏 diff
+  清空快照字段；`createMarketStream()` 在 animation frame 内也按 symbol 合并多个
+  diff 的字段；
+- `TradingTables` 的持仓/委托/成交行使用 `<Index>` 保持行 DOM 稳定；行情每 tick
+  只更新单元格内容，不会重建 `<tr>` 导致 `:hover` 高亮闪烁；
+- `KLineChart` 用 WASM series 的结构 key 决定是否重建 pane；数值数组变化只
+  `setData()`，pane 高度按时间轴/分隔条扣除后计算并缓存布局签名；
 - `mergeTradeData()` 对“只包含行情键”的 snapshot 保留上一份交易实体，
   避免行情快照把持仓/委托清空；
 - `useTradingSession()` 在 WS 在线时不再用较旧的 REST snapshot 覆盖实时交易状态；

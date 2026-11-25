@@ -1,6 +1,7 @@
 import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import type { AccountSnapshot, PositionSnapshot, PreInsertCheck, Quote } from "../api/client";
 import { formatMoney, formatPrice } from "../lib/format";
+import { playFeedbackSound } from "../lib/feedback";
 import AlgoOrderDialog from "./AlgoOrderDialog";
 
 export type TicketSide = "BUY" | "SELL";
@@ -33,6 +34,7 @@ interface Props {
   onPriceChange: (price: number) => void;
   onSubmit: (order: TicketOrder) => Promise<string>;
   onPreflight?: (order: TicketOrder) => Promise<PreInsertCheck>;
+  onFeedback?: (message: string, tone: "info" | "success" | "error") => void;
 }
 
 interface TicketAction {
@@ -157,23 +159,32 @@ export default function OrderTicketPanel(props: Props) {
     };
   }
 
+  function reject(message: string) {
+    setMessage(message);
+    props.onFeedback?.(message, "error");
+    playFeedbackSound("error");
+  }
+
   async function submit(action: TicketAction) {
+    // The first call also unlocks the shared Web Audio context from the user
+    // gesture, so the later success/error cue is allowed to play.
+    playFeedbackSound("click");
     if (!props.ready) {
-      setMessage("交易网关未就绪，禁止报单");
+      reject("交易网关未就绪，禁止报单");
       return;
     }
     if (isLimit() && (!Number.isFinite(props.price) || props.price <= 0)) {
-      setMessage("请输入有效限价");
+      reject("请输入有效限价");
       return;
     }
     const available = closeAvailable(action);
     if (action.offset === "CLOSE" && available <= 0) {
-      setMessage(action.side === "SELL" ? "没有可平的多头仓位" : "没有可平的空头仓位");
+      reject(action.side === "SELL" ? "没有可平的多头仓位" : "没有可平的空头仓位");
       return;
     }
     const qty = Math.max(1, Math.floor(volume()));
     if (action.offset === "CLOSE" && qty > available) {
-      setMessage(`可平数量最多 ${available} 手`);
+      reject(`可平数量最多 ${available} 手`);
       return;
     }
     setBusy(true);
@@ -181,8 +192,10 @@ export default function OrderTicketPanel(props: Props) {
     try {
       const result = await props.onSubmit(ticketOrder(action));
       setMessage(result);
+      props.onFeedback?.(result, "success");
+      playFeedbackSound("success");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      reject(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(false);
     }
