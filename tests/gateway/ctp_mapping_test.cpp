@@ -54,7 +54,7 @@ TEST(CtpConvert, OrderAndTradeJson) {
     EXPECT_DOUBLE_EQ(tj["price"], 3799.0);
 }
 
-TEST(CtpConvert, ShfeMarketAndBestAreConvertedToLimit) {
+TEST(CtpConvert, UnsupportedMarketAndBestAreConvertedToLimit) {
     Quote quote;
     quote.instrument_id = "SHFE.ao2701";
     quote.upper_limit   = 2750.0;
@@ -66,7 +66,7 @@ TEST(CtpConvert, ShfeMarketAndBestAreConvertedToLimit) {
     buy_market.instrument_id = "SHFE.ao2701";
     buy_market.direction     = Direction::BUY;
     buy_market.price_type    = PriceType::ANY;
-    auto market              = normalize_shfe_order_price(buy_market, &quote);
+    auto market              = normalize_order_price(buy_market, &quote);
     ASSERT_TRUE(market.ok());
     EXPECT_TRUE(market.converted);
     EXPECT_EQ(market.request.price_type, PriceType::LIMIT);
@@ -77,7 +77,7 @@ TEST(CtpConvert, ShfeMarketAndBestAreConvertedToLimit) {
     sell_market.instrument_id = "SHFE.ao2701";
     sell_market.direction     = Direction::SELL;
     sell_market.price_type    = PriceType::ANY;
-    auto sell                 = normalize_shfe_order_price(sell_market, &quote);
+    auto sell                 = normalize_order_price(sell_market, &quote);
     ASSERT_TRUE(sell.ok());
     EXPECT_DOUBLE_EQ(sell.request.limit_price, 2550.0);
 
@@ -85,7 +85,7 @@ TEST(CtpConvert, ShfeMarketAndBestAreConvertedToLimit) {
     buy_best.instrument_id = "SHFE.ao2701";
     buy_best.direction     = Direction::BUY;
     buy_best.price_type    = PriceType::BEST;
-    auto best              = normalize_shfe_order_price(buy_best, &quote);
+    auto best              = normalize_order_price(buy_best, &quote);
     ASSERT_TRUE(best.ok());
     EXPECT_DOUBLE_EQ(best.request.limit_price, 2632.0);
 
@@ -93,19 +93,32 @@ TEST(CtpConvert, ShfeMarketAndBestAreConvertedToLimit) {
     sell_best.instrument_id = "SHFE.ao2701";
     sell_best.direction     = Direction::SELL;
     sell_best.price_type    = PriceType::BEST;
-    auto best_sell          = normalize_shfe_order_price(sell_best, &quote);
+    auto best_sell          = normalize_order_price(sell_best, &quote);
     ASSERT_TRUE(best_sell.ok());
     EXPECT_DOUBLE_EQ(best_sell.request.limit_price, 2631.0);
 
     InsertOrderReq non_shfe = buy_market;
     non_shfe.instrument_id  = "DCE.i2701";
-    auto unchanged          = normalize_shfe_order_price(non_shfe, &quote);
+    auto unchanged          = normalize_order_price(non_shfe, &quote);
     ASSERT_TRUE(unchanged.ok());
     EXPECT_FALSE(unchanged.converted);
     EXPECT_EQ(unchanged.request.price_type, PriceType::ANY);
 
+    // DCE rejects CTP BestPrice with order error 79; 对价 must become a
+    // counterparty-priced IOC limit order on every exchange.
+    InsertOrderReq dce_best;
+    dce_best.instrument_id = "DCE.m2705";
+    dce_best.direction     = Direction::BUY;
+    dce_best.price_type    = PriceType::BEST;
+    auto dce_best_result   = normalize_order_price(dce_best, &quote);
+    ASSERT_TRUE(dce_best_result.ok());
+    EXPECT_TRUE(dce_best_result.converted);
+    EXPECT_EQ(dce_best_result.request.price_type, PriceType::LIMIT);
+    EXPECT_DOUBLE_EQ(dce_best_result.request.limit_price, 2632.0);
+    EXPECT_EQ(dce_best_result.request.time_cond, TimeCondition::IOC);
+
     quote.upper_limit = kUnknownDouble;
-    auto missing      = normalize_shfe_order_price(buy_market, &quote);
+    auto missing      = normalize_order_price(buy_market, &quote);
     EXPECT_FALSE(missing.ok());
 }
 

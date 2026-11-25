@@ -253,18 +253,20 @@ ws://host:port/stream?encoding=msgpack
 - 账户/订单/成交/持仓 key 使用字符串 id；
 - K 线 duration 用纳秒整数。
 
-## 5. SHFE 价格归一化
+## 5. CTP 价格归一化
 
-CTP SHFE 不接受 AnyPrice/BestPrice。node 侧统一转换为可报限价：
+CTP 各交易所支持的 `OrderPriceType` 不同：SHFE/INE 不接受 AnyPrice，DCE 等
+交易所也会拒绝 BestPrice（错误 79）。node 侧统一转换为可报限价：
 
 | 用户意图 | CTP 字段 |
 |---|---|
-| BUY ANY | `LIMIT`, `upper_limit`, `IOC` |
-| SELL ANY | `LIMIT`, `lower_limit`, `IOC` |
-| BUY BEST | `LIMIT`, `ask_price1`, `IOC` |
-| SELL BEST | `LIMIT`, `bid_price1`, `IOC` |
+| SHFE/INE BUY ANY | `LIMIT`, `upper_limit`, `IOC` |
+| SHFE/INE SELL ANY | `LIMIT`, `lower_limit`, `IOC` |
+| 任意交易所 BUY BEST | `LIMIT`, `ask_price1`, `IOC` |
+| 任意交易所 SELL BEST | `LIMIT`, `bid_price1`, `IOC` |
 
-缺少有效 quote 时本地直接拒绝，不发送非法 CTP 报单。详见 [CTP.md](CTP.md)。
+缺少有效 quote 时本地直接拒绝，不发送非法 CTP 报单。DCE 的 AnyPrice
+保留原生映射，`FIVELEVEL` 暂不改写。详见 [CTP.md](CTP.md)。
 
 ## 6. 错误与状态码约定
 

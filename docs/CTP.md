@@ -358,21 +358,25 @@ python3 scripts/simnow_acceptance.py --symbol SHFE.rb2701 --orders --yes
 python3 scripts/test_simnow_acceptance.py
 ```
 
-## 9. SHFE 市价/对价单转换
+## 9. 不支持的市价/对价单转换
 
-SHFE 不接受 CTP 的 `AnyPrice` / `BestPrice` 报单类型。node 在
-`TqApi::insert_order` 发送命令前，会利用已合并的 quote 做确定性转换：
+CTP 的价格类型并非所有交易所都支持：SHFE/INE 不接受 `AnyPrice`，DCE 等
+交易所也会拒绝 `BestPrice`，柜台表现为错误 79“已撤单报单被拒绝
+DCE:不被支持的报单类型”。node 在 `TqApi::insert_order` 发送命令前，会
+利用已合并的 quote 做确定性转换：
 
-| 用户意图 | SHFE 实际报单 |
+| 用户意图 | 实际报单 |
 |---|---|
-| BUY 市价 | 涨停价 LIMIT + IOC |
-| SELL 市价 | 跌停价 LIMIT + IOC |
-| BUY 对价 | 卖一价 LIMIT + IOC |
-| SELL 对价 | 买一价 LIMIT + IOC |
+| SHFE/INE BUY 市价 | 涨停价 LIMIT + IOC |
+| SHFE/INE SELL 市价 | 跌停价 LIMIT + IOC |
+| 任意交易所 BUY 对价 | 卖一价 LIMIT + IOC |
+| 任意交易所 SELL 对价 | 买一价 LIMIT + IOC |
 
 - 转换发生在 node 侧，`tqsdk-gw` / CTP 最终收到的都是合法限价单；
 - 没有有效停板价或买一/卖一价时，下单直接返回错误，不会发送错误的 CTP 报单；
-- 其他交易所仍保留原有 `ANY` / `BEST` 映射；
+- DCE 的 `AnyPrice` 本身受支持，仍原样发送；DCE `BEST` 则统一转换，
+  避免再出现错误 79；
+- `FIVELEVEL` 暂未做转换，仍按交易所原生能力透传；
 - CTP 网关仍对市价单发送 `LimitPrice=0`，作为最后的字段兜底。
 
 ## 10. quote 静态元数据

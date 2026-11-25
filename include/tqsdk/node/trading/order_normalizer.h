@@ -8,13 +8,15 @@
 
 namespace tqsdk {
 
-/// SHFE 不支持 CTP 的 AnyPrice/BestPrice 报单类型。这里把用户的
-/// “市价/对价”意图翻译成实际可报的限价单：
+/// CTP 的报单价格类型并非所有交易所都支持：SHFE/INE 不支持 AnyPrice，
+/// DCE 等交易所也会拒绝 BestPrice（错误 79“不被支持的报单类型”）。
+/// 这里把用户的“市价/对价”意图翻译成实际可报的限价单：
 ///   - 市价 BUY  -> 涨停价限价，IOC；
 ///   - 市价 SELL -> 跌停价限价，IOC；
 ///   - 对价 BUY  -> 卖一价限价，IOC；
 ///   - 对价 SELL -> 买一价限价，IOC。
-/// 其他交易所/其他价格类型原样返回。
+/// 对价转换适用于所有交易所，因为“对手价 + IOC”与 BestPrice 的成交意图一致。
+/// 其他价格类型原样返回。
 struct OrderPriceNormalization {
     InsertOrderReq request;
     bool           converted = false;
@@ -51,19 +53,26 @@ inline std::string order_exchange(const InsertOrderReq& request) {
     return request.instrument_id.substr(0, dot);
 }
 
-inline bool needs_shfe_limit_conversion(const InsertOrderReq& request) {
-    return order_exchange(request) == "SHFE" &&
-           (request.price_type == PriceType::ANY || request.price_type == PriceType::BEST);
+inline bool needs_limit_price_conversion(const InsertOrderReq& request) {
+    if (request.price_type == PriceType::BEST) {
+        // BestPrice is rejected by DCE and other exchanges; counterparty
+        // price + IOC is the portable equivalent.
+        return true;
+    }
+    const auto exchange = order_exchange(request);
+    return (exchange == "SHFE" || exchange == "INE") && request.price_type == PriceType::ANY;
 }
 
-inline OrderPriceNormalization normalize_shfe_order_price(const InsertOrderReq& request,
-                                                          const Quote*          quote) {
+inline OrderPriceNormalization normalize_order_price(const InsertOrderReq& request,
+                                                     const Quote*          quote) {
     OrderPriceNormalization result{request, false, {}};
-    if (!needs_shfe_limit_conversion(request)) {
+    if (!needs_limit_price_conversion(request)) {
         return result;
     }
+    const auto exchange = order_exchange(request);
     if (quote == nullptr) {
-        result.error = "SHFE 市价/对价单缺少行情快照";
+        result.error = exchange + (request.price_type == PriceType::ANY ? " 市价单缺少行情快照"
+                                                                        : " 对价单缺少行情快照");
         return result;
     }
 
@@ -74,8 +83,9 @@ inline OrderPriceNormalization normalize_shfe_order_price(const InsertOrderReq& 
         price = request.direction == Direction::BUY ? quote->ask_price1 : quote->bid_price1;
     }
     if (!std::isfinite(price) || price <= 0.0) {
-        result.error = request.price_type == PriceType::ANY ? "SHFE 市价单缺少有效停板价"
-                                                            : "SHFE 对价单缺少有效买一/卖一价";
+        result.error =
+            exchange + (request.price_type == PriceType::ANY ? " 市价单缺少有效停板价"
+                                                             : " 对价单缺少有效买一/卖一价");
         return result;
     }
 

@@ -30,8 +30,8 @@ asio::awaitable<Order*> TqTradingService::insert_order(const InsertOrderReq&  re
     o.is_dead       = false;
     o.is_error      = false;
 
-    // SHFE 不接受 CTP 的 AnyPrice/BestPrice：在 node 侧利用已合并的 quote
-    // 转换成可报的限价单，避免柜台直接返回“报单字段/类型不支持”。
+    // CTP 的部分交易所不接受 AnyPrice/BestPrice：在 node 侧利用已合并的
+    // quote 转换成可报的限价单，避免柜台直接返回“不被支持的报单类型”。
     const InsertOrderReq advanced_req = apply_advanced_order(req);
     if (auto risk_error = risk_.check_insert(advanced_req); risk_error.has_value()) {
         o.is_error = true;
@@ -42,11 +42,11 @@ asio::awaitable<Order*> TqTradingService::insert_order(const InsertOrderReq&  re
                             (uint64_t)OrderField::status | (uint64_t)OrderField::last_msg;
         co_return &o;
     }
-    const bool   normalize_shfe = td_ != nullptr && td_->needs_shfe_price_normalization();
-    const Quote* quote          = normalize_shfe ? data_.quotes.find(req.instrument_id) : nullptr;
+    const bool   normalize_price = td_ != nullptr && td_->needs_price_normalization();
+    const Quote* quote           = normalize_price ? data_.quotes.find(req.instrument_id) : nullptr;
     const OrderPriceNormalization normalized =
-        normalize_shfe ? normalize_shfe_order_price(advanced_req, quote)
-                       : OrderPriceNormalization{advanced_req, false, {}};
+        normalize_price ? normalize_order_price(advanced_req, quote)
+                        : OrderPriceNormalization{advanced_req, false, {}};
     if (!normalized.ok()) {
         o.is_error = true;
         o.is_dead  = true;

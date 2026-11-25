@@ -144,9 +144,9 @@ public:
     // 远端网关需要先收到一次完整 Snapshot 才算就绪；本地/mock 网关默认无需。
     virtual bool requires_initial_trade_snapshot() const { return false; }
 
-    /// 是否应按 SHFE 规则把 AnyPrice/BestPrice 转成实际限价单。
+    /// 是否应按 CTP 兼容规则把不受支持的 AnyPrice/BestPrice 转成限价单。
     /// 本地 Sim/Mock 有自己的撮合语义，不应走 CTP 转换。
-    virtual bool needs_shfe_price_normalization() const { return false; }
+    virtual bool needs_price_normalization() const { return false; }
 
     /// 当前交易阶段；CTP 在每日结算期间会主动断开，阶段用于区分预期断线和故障。
     virtual TradingCalendar::Phase session_phase() const { return TradingCalendar::Phase::Unknown; }

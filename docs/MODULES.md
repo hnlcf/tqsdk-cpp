@@ -96,7 +96,7 @@ snapshot
 event_output
 snapshot_ready
 requires_initial_trade_snapshot
-needs_shfe_price_normalization
+needs_price_normalization
 session_phase
 ```
 
@@ -203,7 +203,7 @@ json_convert.*         领域 -> JSON
 instrument/instrument_catalog.*   symbol.json/latest.json 加载与刷新
 trading/trading_calendar.h        phase/night/holiday 规则
 trading/holiday_calendar.*        节假日 URL、缓存、后台刷新
-trading/order_normalizer.h        SHFE 市价/对价 -> 限价
+trading/order_normalizer.h        CTP 不支持的市价/对价 -> 限价
 util/http_download.*              低频同步 HTTP(S) GET
 ```
 

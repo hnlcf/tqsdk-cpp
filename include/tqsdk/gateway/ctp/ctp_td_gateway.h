@@ -36,7 +36,7 @@ public:
 
     nlohmann::json         snapshot() const override;
     bool                   snapshot_ready() const override;
-    bool                   needs_shfe_price_normalization() const override { return true; }
+    bool                   needs_price_normalization() const override { return true; }
     TradingCalendar::Phase session_phase() const override;
 
     Channel<TradeEvent>& event_output() override { return ch_; }

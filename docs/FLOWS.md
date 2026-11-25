@@ -96,7 +96,7 @@ TQSDK Board OrderTicket
   -> POST /order
   -> TqApi.insert_order
      ├─ 创建本地占位 Order（立即可见）
-     ├─ CTP/SHFE 价格归一化（如需）
+     ├─ CTP 不支持的市价/对价 -> 限价归一化
      └─ TradingGateway.insert_order
           -> RemoteTdGateway
           -> IPC Command
