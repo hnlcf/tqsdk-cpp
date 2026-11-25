@@ -257,7 +257,7 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 - 合约列表数据来自 `CatalogRepository.All` / `Search`，双击打开图表；
 - 期权页调用 `/catalog/options/products`、`/catalog/option-chain/{underlying}` 和
   `/option/analytics/{underlying}`；T 型报价由 `OptionTQuoteControl` 自绘（CALL 左/PUT 右/行权价居中），
-  只展示最近到期、距标的最近的 20 档行权价，并把这些合约加入 WS 订阅；
+  只展示最近到期、距标的最近的 60 档行权价，并把这些合约加入 WS 订阅；
 - 新增静态页：在 `MainWindow.axaml` 增加 TabItem + 控件，数据访问走现有 REST 仓库；
 - 自定义布局页已内嵌 `WorkspaceView`（`DockControl` + 页面/组件工具栏）；
 - 动态增加**顶层** 自定义标签页仍待做，目前自定义页面在布局标签内部切换。

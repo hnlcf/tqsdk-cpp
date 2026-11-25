@@ -119,7 +119,7 @@ public partial class MainWindow
                 : strikes.Count == 0 ? 0 : strikes[strikes.Count / 2];
             var selectedStrikes = strikes
                 .OrderBy(value => Math.Abs(value - center))
-                .Take(20)
+                .Take(60)
                 .ToHashSet();
             calls = calls.Where(item => selectedStrikes.Contains(item.StrikePrice ?? 0)).ToList();
             puts = puts.Where(item => selectedStrikes.Contains(item.StrikePrice ?? 0)).ToList();

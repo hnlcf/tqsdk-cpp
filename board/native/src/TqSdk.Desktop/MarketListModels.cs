@@ -74,6 +74,9 @@ internal sealed class OptionRow : INotifyPropertyChanged
     private string _openInterest = "--";
     private string _iv = "--";
     private string _delta = "--";
+    private string _gamma = "--";
+    private string _theta = "--";
+    private string _vega = "--";
     private IBrush _tone = AppTheme.Muted;
 
     public OptionRow(string instrumentId, double strike, int decimals)
@@ -94,6 +97,9 @@ internal sealed class OptionRow : INotifyPropertyChanged
     public string OpenInterest { get => _openInterest; private set => Set(ref _openInterest, value); }
     public string Iv { get => _iv; private set => Set(ref _iv, value); }
     public string Delta { get => _delta; private set => Set(ref _delta, value); }
+    public string Gamma { get => _gamma; private set => Set(ref _gamma, value); }
+    public string Theta { get => _theta; private set => Set(ref _theta, value); }
+    public string Vega { get => _vega; private set => Set(ref _vega, value); }
     public IBrush Tone { get => _tone; private set => Set(ref _tone, value); }
 
     public void Update(QuoteSnapshot? quote)
@@ -129,6 +135,15 @@ internal sealed class OptionRow : INotifyPropertyChanged
             : "--";
         Delta = analytics?.Greeks?.Delta is { } delta
             ? delta.ToString("0.000")
+            : "--";
+        Gamma = analytics?.Greeks?.Gamma is { } gamma
+            ? gamma.ToString("0.0000")
+            : "--";
+        Theta = analytics?.Greeks?.Theta is { } theta
+            ? theta.ToString("0.000")
+            : "--";
+        Vega = analytics?.Greeks?.Vega is { } vega
+            ? vega.ToString("0.000")
             : "--";
     }
 

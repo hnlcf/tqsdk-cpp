@@ -10,15 +10,17 @@ namespace TqSdk.Desktop;
 
 /// <summary>
 /// T 型期权报价：中间行权价，左侧 CALL、右侧 PUT，逐行对齐。
-/// 不依赖第三方表格组件；行数按最近到期 + 最近 20 档行权价控制，
+/// 不依赖第三方表格组件；行数按最近到期 + 最近 60 档行权价控制，
 /// 点击任一侧行打开对应期权图表。
 /// </summary>
 internal sealed class OptionTQuoteControl : UserControl
 {
-    private static readonly string[] CallHeaders = ["Delta", "持仓", "成交量", "IV", "涨跌", "最新"];
-    private static readonly string[] PutHeaders = ["最新", "涨跌", "IV", "成交量", "持仓", "Delta"];
+    private static readonly string[] CallHeaders =
+        ["Vega", "Theta", "Gamma", "Delta", "持仓", "成交量", "IV", "涨跌", "最新"];
+    private static readonly string[] PutHeaders =
+        ["最新", "涨跌", "IV", "成交量", "持仓", "Delta", "Gamma", "Theta", "Vega"];
     private static readonly string[] Columns =
-        ["*", "*", "*", "*", "*", "*", "76", "*", "*", "*", "*", "*", "*"];
+        ["*", "*", "*", "*", "*", "*", "*", "*", "*", "76", "*", "*", "*", "*", "*", "*", "*", "*", "*"];
 
     private readonly Action<string> _openOption;
     private readonly Grid _body;
@@ -85,17 +87,20 @@ internal sealed class OptionTQuoteControl : UserControl
 
     private static void UpdateSide(OptionRow? row, IReadOnlyList<TextBlock> cells, bool isCall)
     {
-        if (row is null || cells.Count < 6) return;
+        if (row is null || cells.Count < 9) return;
         if (isCall)
         {
-            cells[0].Text = row.Delta;
-            cells[1].Text = row.OpenInterest;
-            cells[2].Text = row.Volume;
-            cells[3].Text = row.Iv;
-            cells[4].Text = row.Change;
-            cells[5].Text = row.Last;
-            cells[4].Foreground = row.Tone;
-            cells[5].Foreground = row.Tone;
+            cells[0].Text = row.Vega;
+            cells[1].Text = row.Theta;
+            cells[2].Text = row.Gamma;
+            cells[3].Text = row.Delta;
+            cells[4].Text = row.OpenInterest;
+            cells[5].Text = row.Volume;
+            cells[6].Text = row.Iv;
+            cells[7].Text = row.Change;
+            cells[8].Text = row.Last;
+            cells[7].Foreground = row.Tone;
+            cells[8].Foreground = row.Tone;
         }
         else
         {
@@ -105,6 +110,9 @@ internal sealed class OptionTQuoteControl : UserControl
             cells[3].Text = row.Volume;
             cells[4].Text = row.OpenInterest;
             cells[5].Text = row.Delta;
+            cells[6].Text = row.Gamma;
+            cells[7].Text = row.Theta;
+            cells[8].Text = row.Vega;
             cells[0].Foreground = row.Tone;
             cells[1].Foreground = row.Tone;
         }
@@ -119,7 +127,7 @@ internal sealed class OptionTQuoteControl : UserControl
         };
         var callCells = new List<TextBlock>();
         var putCells = new List<TextBlock>();
-        for (var column = 0; column < 6; column++)
+        for (var column = 0; column < 9; column++)
         {
             var cell = Cell(call, column, isCall: true);
             callCells.Add(cell);
@@ -138,13 +146,13 @@ internal sealed class OptionTQuoteControl : UserControl
             Background = AppTheme.HeaderActive,
         };
         grid.Children.Add(strikeCell);
-        Grid.SetColumn(strikeCell, 6);
-        for (var column = 0; column < 6; column++)
+        Grid.SetColumn(strikeCell, 9);
+        for (var column = 0; column < 9; column++)
         {
             var cell = Cell(put, column, isCall: false);
             putCells.Add(cell);
             grid.Children.Add(cell);
-            Grid.SetColumn(cell, 7 + column);
+            Grid.SetColumn(cell, 10 + column);
         }
         var border = new Border
         {
@@ -173,11 +181,14 @@ internal sealed class OptionTQuoteControl : UserControl
             : isCall
                 ? column switch
                 {
-                    0 => row.Delta,
-                    1 => row.OpenInterest,
-                    2 => row.Volume,
-                    3 => row.Iv,
-                    4 => row.Change,
+                    0 => row.Vega,
+                    1 => row.Theta,
+                    2 => row.Gamma,
+                    3 => row.Delta,
+                    4 => row.OpenInterest,
+                    5 => row.Volume,
+                    6 => row.Iv,
+                    7 => row.Change,
                     _ => row.Last,
                 }
                 : column switch
@@ -187,14 +198,19 @@ internal sealed class OptionTQuoteControl : UserControl
                     2 => row.Iv,
                     3 => row.Volume,
                     4 => row.OpenInterest,
-                    _ => row.Delta,
+                    5 => row.Delta,
+                    6 => row.Gamma,
+                    7 => row.Theta,
+                    _ => row.Vega,
                 };
         return new TextBlock
         {
             Text = text,
             FontFamily = new FontFamily("monospace"),
             FontSize = 11,
-            Foreground = column is 4 or 5 ? row?.Tone ?? AppTheme.Muted : isCall ? AppTheme.Text : AppTheme.Text,
+            Foreground = (isCall ? column is 7 or 8 : column is 0 or 1)
+                ? row?.Tone ?? AppTheme.Muted
+                : AppTheme.Text,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(5, 0, 7, 0),
@@ -213,18 +229,18 @@ internal sealed class OptionTQuoteControl : UserControl
         callGroup.HorizontalAlignment = HorizontalAlignment.Left;
         callGroup.FontWeight = FontWeight.Bold;
         grid.Children.Add(callGroup);
-        Grid.SetColumnSpan(callGroup, 6);
+        Grid.SetColumnSpan(callGroup, 9);
         var strikeGroup = HeaderLabel("行权价", AppTheme.Gold);
         strikeGroup.HorizontalAlignment = HorizontalAlignment.Center;
         strikeGroup.FontWeight = FontWeight.Bold;
         grid.Children.Add(strikeGroup);
-        Grid.SetColumn(strikeGroup, 6);
+        Grid.SetColumn(strikeGroup, 9);
         var putGroup = HeaderLabel("PUT 认沽", AppTheme.Down);
         putGroup.HorizontalAlignment = HorizontalAlignment.Right;
         putGroup.FontWeight = FontWeight.Bold;
         grid.Children.Add(putGroup);
-        Grid.SetColumn(putGroup, 7);
-        Grid.SetColumnSpan(putGroup, 6);
+        Grid.SetColumn(putGroup, 10);
+        Grid.SetColumnSpan(putGroup, 9);
         for (var i = 0; i < CallHeaders.Length; i++)
         {
             var label = HeaderLabel(CallHeaders[i], AppTheme.Up);
@@ -235,13 +251,13 @@ internal sealed class OptionTQuoteControl : UserControl
         var strike = HeaderLabel("", AppTheme.Gold);
         Grid.SetRow(strike, 1);
         grid.Children.Add(strike);
-        Grid.SetColumn(strike, 6);
+        Grid.SetColumn(strike, 9);
         for (var i = 0; i < PutHeaders.Length; i++)
         {
             var label = HeaderLabel(PutHeaders[i], AppTheme.Down);
             Grid.SetRow(label, 1);
             grid.Children.Add(label);
-            Grid.SetColumn(label, 7 + i);
+            Grid.SetColumn(label, 10 + i);
         }
         return grid;
     }
