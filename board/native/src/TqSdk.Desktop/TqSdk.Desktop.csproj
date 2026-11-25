@@ -22,5 +22,10 @@
     <ProjectReference Include="..\TqSdk.Chart.Core\TqSdk.Chart.Core.csproj" />
     <ProjectReference Include="..\TqSdk.MarketData.Client\TqSdk.MarketData.Client.csproj" />
     <ProjectReference Include="..\TqSdk.Contracts\TqSdk.Contracts.csproj" />
+    <ProjectReference Include="..\TqSdk.Cache\TqSdk.Cache.csproj" />
+    <ProjectReference Include="..\TqSdk.Catalog\TqSdk.Catalog.csproj" />
+    <ProjectReference Include="..\TqSdk.MarketData\TqSdk.MarketData.csproj" />
+    <ProjectReference Include="..\TqSdk.Trading.Client\TqSdk.Trading.Client.csproj" />
+    <ProjectReference Include="..\TqSdk.Indicators\TqSdk.Indicators.fsproj" />
   </ItemGroup>
 </Project>

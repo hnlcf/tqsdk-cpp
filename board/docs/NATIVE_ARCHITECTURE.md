@@ -150,6 +150,8 @@ v1 继续使用 node REST 下单/撤单/查询，WS 订阅 order/position/trade/
 - [x] C# supervisor
 - [x] TableView 选型 Spike
 - [ ] `TqSdk.Table` 生产封装
-- [ ] Desktop 期货交易核心 UI
+- [x] Desktop 期货交易核心 UI（自选/搜索、图表、下单板、持仓/委托/成交）
+- [ ] `TqSdk.Table` 生产封装/排序/列偏好
+- [ ] 订单簿/成交明细/多账户/期权
 - [ ] 下单闭环/真实账户验收
 - [ ] Release 性能/长稳

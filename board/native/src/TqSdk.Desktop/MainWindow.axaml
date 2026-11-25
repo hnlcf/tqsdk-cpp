@@ -2,30 +2,220 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:chart="clr-namespace:TqSdk.Chart.Avalonia;assembly=TqSdk.Chart.Avalonia"
         x:Class="TqSdk.Desktop.MainWindow"
-        Title="TqSdk Native Chart PoC"
-        Width="1500"
-        Height="900"
-        MinWidth="900"
-        MinHeight="560"
+        x:CompileBindings="False"
+        Title="TQSDK Native Terminal"
+        Width="1600"
+        Height="980"
+        MinWidth="1180"
+        MinHeight="720"
         Background="#0a1118"
         RequestedThemeVariant="Dark">
-    <Grid RowDefinitions="Auto,*,Auto">
-        <Border Grid.Row="0" Padding="14,9" Background="#0d1620" BorderBrush="#26384a" BorderThickness="0,0,0,1">
+    <Window.Styles>
+        <Style Selector="TableViewRow">
+            <Setter Property="Height" Value="30" />
+            <Setter Property="MinHeight" Value="30" />
+        </Style>
+        <Style Selector="TableViewColumnHeader">
+            <Setter Property="Height" Value="28" />
+        </Style>
+        <Style Selector="Border.panel">
+            <Setter Property="Background" Value="#0d1620" />
+            <Setter Property="BorderBrush" Value="#26384a" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="TextBlock.mono">
+            <Setter Property="FontFamily" Value="monospace" />
+        </Style>
+        <Style Selector="TextBlock.muted">
+            <Setter Property="Foreground" Value="#697887" />
+        </Style>
+    </Window.Styles>
+
+    <Grid RowDefinitions="44,*,24">
+        <!-- top bar -->
+        <Border Grid.Row="0" Padding="12,7" Background="#0d1620" BorderBrush="#26384a" BorderThickness="0,0,0,1">
             <DockPanel LastChildFill="False">
-                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="18" VerticalAlignment="Center">
-                    <TextBlock Text="TQSDK NATIVE" FontWeight="Bold" Foreground="#4f8cff" LetterSpacing="1.4" />
-                    <TextBlock x:Name="SymbolText" Text="SHFE.rb2701" FontFamily="monospace" FontSize="16" Foreground="#d8e1ea" />
-                    <TextBlock x:Name="PeriodText" Text="1m" FontFamily="monospace" Foreground="#7f909f" />
-                    <TextBlock x:Name="QuoteText" Text="" FontFamily="monospace" FontSize="16" Foreground="#f0b90b" />
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+                    <TextBlock Text="TQ" FontWeight="Bold" FontSize="18" Foreground="#4f8cff" />
+                    <TextBlock Text="原生终端" FontWeight="SemiBold" Foreground="#d8e1ea" />
+                    <AutoCompleteBox x:Name="SearchBox"
+                                     Width="330"
+                                     PlaceholderText="搜索合约 / 代码 / 拼音"
+                                     FilterMode="None"
+                                     MinimumPrefixLength="0"
+                                     IsTextCompletionEnabled="False"
+                                     TextChanged="OnSearchTextChanged"
+                                     SelectionChanged="OnSearchSelectionChanged">
+                        <AutoCompleteBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid ColumnDefinitions="150,120,*" Margin="4,1">
+                                    <TextBlock Text="{Binding Instrument.InstrumentId}" FontFamily="monospace" Foreground="#d8e1ea" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Instrument.Name}" Foreground="#9fb2c5" Margin="8,0,0,0" />
+                                    <TextBlock Grid.Column="2" Text="{Binding Instrument.ProductName}" Foreground="#526577" Margin="8,0,0,0" />
+                                </Grid>
+                            </DataTemplate>
+                        </AutoCompleteBox.ItemTemplate>
+                    </AutoCompleteBox>
+                    <ComboBox x:Name="PeriodBox" Width="76" SelectedIndex="0">
+                        <ComboBoxItem Content="1m" />
+                        <ComboBoxItem Content="5m" />
+                        <ComboBoxItem Content="15m" />
+                        <ComboBoxItem Content="1h" />
+                        <ComboBoxItem Content="1d" />
+                    </ComboBox>
                 </StackPanel>
-                <TextBlock DockPanel.Dock="Right" Text="滚轮缩放 · 左键拖动平移 · 十字光标" Foreground="#697887" VerticalAlignment="Center" />
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <TextBlock Text="权益" Classes="muted" />
+                        <TextBlock x:Name="AccountBalanceText" Text="--" Classes="mono" Foreground="#d8e1ea" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <TextBlock Text="可用" Classes="muted" />
+                        <TextBlock x:Name="AccountAvailableText" Text="--" Classes="mono" Foreground="#9fb2c5" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <TextBlock Text="浮盈" Classes="muted" />
+                        <TextBlock x:Name="AccountProfitText" Text="--" Classes="mono" Foreground="#f0b90b" />
+                    </StackPanel>
+                    <TextBlock x:Name="ConnectionText" Text="连接中" Foreground="#697887" Classes="mono" />
+                </StackPanel>
             </DockPanel>
         </Border>
-        <chart:TqChartControl Grid.Row="1" x:Name="Chart" />
-        <Border Grid.Row="2" Padding="12,6" Background="#0d1620" BorderBrush="#26384a" BorderThickness="0,1,0,0">
+
+        <!-- workspace -->
+        <Grid Grid.Row="1" Margin="6" ColumnDefinitions="250,*,330" RowDefinitions="*,310">
+            <!-- watchlist -->
+            <Border Grid.RowSpan="2" Grid.Column="0" Classes="panel" Margin="0,0,6,0">
+                <Grid RowDefinitions="32,*">
+                    <Border Padding="10,0" BorderBrush="#26384a" BorderThickness="0,0,0,1">
+                        <DockPanel>
+                            <TextBlock Text="自选" FontWeight="SemiBold" Foreground="#d8e1ea" VerticalAlignment="Center" />
+                            <TextBlock x:Name="WatchlistCountText" DockPanel.Dock="Right" Text="0" Classes="mono muted" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </Border>
+                    <ListBox Grid.Row="1" x:Name="Watchlist" Background="Transparent" SelectionChanged="OnWatchlistSelectionChanged">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid ColumnDefinitions="*,Auto" Margin="6,3">
+                                    <TextBlock Text="{Binding Symbol}" FontFamily="monospace" Foreground="#d8e1ea" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Name}" Foreground="#697887" Margin="8,0,0,0" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+            </Border>
+
+            <!-- chart -->
+            <Border Grid.Row="0" Grid.Column="1" Classes="panel">
+                <Grid RowDefinitions="32,*">
+                    <Border Padding="10,0" BorderBrush="#26384a" BorderThickness="0,0,0,1">
+                        <DockPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                <TextBlock x:Name="ChartSymbolText" Text="--" FontFamily="monospace" FontSize="15" Foreground="#d8e1ea" />
+                                <TextBlock x:Name="ChartPeriodText" Text="1m" Classes="mono muted" />
+                                <TextBlock x:Name="ChartQuoteText" Text="" FontFamily="monospace" Foreground="#f0b90b" />
+                            </StackPanel>
+                            <TextBlock DockPanel.Dock="Right" Text="滚轮缩放 · 拖动平移 · 十字光标" Classes="muted" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </Border>
+                    <chart:TqChartControl Grid.Row="1" x:Name="Chart" />
+                </Grid>
+            </Border>
+
+            <!-- order ticket / quote -->
+            <Border Grid.RowSpan="2" Grid.Column="2" Classes="panel" Margin="6,0,0,0">
+                <ScrollViewer>
+                    <StackPanel Spacing="10" Margin="12">
+                        <TextBlock Text="下单" FontSize="16" FontWeight="SemiBold" Foreground="#d8e1ea" />
+                        <TextBlock x:Name="OrderSymbolText" Text="--" FontFamily="monospace" Foreground="#4f8cff" />
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                            <ComboBox x:Name="DirectionBox" SelectedIndex="0">
+                                <ComboBoxItem Content="买入" />
+                                <ComboBoxItem Content="卖出" />
+                            </ComboBox>
+                            <ComboBox Grid.Column="1" x:Name="OffsetBox" SelectedIndex="0">
+                                <ComboBoxItem Content="开仓" />
+                                <ComboBoxItem Content="平仓" />
+                                <ComboBoxItem Content="平今" />
+                                <ComboBoxItem Content="平昨" />
+                            </ComboBox>
+                        </Grid>
+                        <TextBlock Text="价格" Classes="muted" />
+                        <NumericUpDown x:Name="PriceBox" Minimum="0" Increment="0.2" FormatString="0.0" />
+                        <TextBlock Text="手数" Classes="muted" />
+                        <NumericUpDown x:Name="VolumeBox" Minimum="1" Increment="1" Value="1" FormatString="0" />
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                            <Button x:Name="BuyButton" Content="买入" Background="#ea3943" Foreground="White" Click="OnBuyClick" />
+                            <Button Grid.Column="1" x:Name="SellButton" Content="卖出" Background="#16c784" Foreground="#04120c" Click="OnSellClick" />
+                        </Grid>
+                        <TextBlock x:Name="OrderMessageText" Text="" TextWrapping="Wrap" Foreground="#9fb2c5" />
+                        <Separator />
+                        <TextBlock Text="持仓" FontWeight="SemiBold" Foreground="#d8e1ea" />
+                        <TextBlock Text="当前合约持仓会在下方表格显示" Classes="muted" TextWrapping="Wrap" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+
+            <!-- bottom blotters -->
+            <Border Grid.Row="1" Grid.Column="1" Classes="panel" Margin="0,6,0,0">
+                <TabControl Padding="0">
+                    <TabItem Header="持仓">
+                        <TableView x:Name="PositionsTable" ItemsSource="{Binding Positions}" CanUserResizeColumns="True">
+                            <TableView.Columns>
+                                <TableViewColumn Header="合约" Binding="{Binding Symbol}" Width="145" />
+                                <TableViewColumn Header="方向" Binding="{Binding Direction}" Width="55" />
+                                <TableViewColumn Header="手数" Binding="{Binding Volume}" Width="60" HorizontalContentAlignment="Right" />
+                                <TableViewColumn Header="开仓均价" Binding="{Binding OpenPrice, StringFormat={}{0:F1}}" Width="95" HorizontalContentAlignment="Right" />
+                                <TableViewColumn Header="最新价" Binding="{Binding LastPrice, StringFormat={}{0:F1}}" Width="95" HorizontalContentAlignment="Right" />
+                                <TableViewColumn Header="保证金" Binding="{Binding Margin, StringFormat={}{0:F0}}" Width="100" HorizontalContentAlignment="Right" />
+                                <TableViewColumn Header="浮动盈亏" Binding="{Binding FloatProfit, StringFormat={}{0:F2}}" Width="105" HorizontalContentAlignment="Right" />
+                            </TableView.Columns>
+                        </TableView>
+                    </TabItem>
+                    <TabItem Header="委托">
+                        <TableView x:Name="OrdersTable" ItemsSource="{Binding Orders}" CanUserResizeColumns="True">
+                            <TableView.Columns>
+                                <TableViewColumn Header="时间" Binding="{Binding TimeText}" Width="145" />
+                                <TableViewColumn Header="订单号" Binding="{Binding OrderId}" Width="140" />
+                                <TableViewColumn Header="合约" Binding="{Binding Symbol}" Width="140" />
+                                <TableViewColumn Header="方向" Binding="{Binding Direction}" Width="55" />
+                                <TableViewColumn Header="开平" Binding="{Binding Offset}" Width="55" />
+                                <TableViewColumn Header="价格" Binding="{Binding Price, StringFormat={}{0:F1}}" Width="85" HorizontalContentAlignment="Right" />
+                                <TableViewColumn Header="手数" Binding="{Binding Volume}" Width="60" HorizontalContentAlignment="Right" />
+                                <TableViewColumn Header="状态" Binding="{Binding Status}" Width="120" />
+                                <TableViewColumn Header="操作" Width="74">
+                                    <TableViewColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Button Content="撤单" Padding="6,2" Click="OnCancelOrderClick" />
+                                        </DataTemplate>
+                                    </TableViewColumn.CellTemplate>
+                                </TableViewColumn>
+                            </TableView.Columns>
+                        </TableView>
+                    </TabItem>
+                    <TabItem Header="成交">
+                        <TableView x:Name="TradesTable" ItemsSource="{Binding Trades}" CanUserResizeColumns="True">
+                            <TableView.Columns>
+                                <TableViewColumn Header="时间" Binding="{Binding TimeText}" Width="150" />
+                                <TableViewColumn Header="成交号" Binding="{Binding TradeId}" Width="140" />
+                                <TableViewColumn Header="合约" Binding="{Binding Symbol}" Width="140" />
+                                <TableViewColumn Header="方向" Binding="{Binding Direction}" Width="55" />
+                                <TableViewColumn Header="开平" Binding="{Binding Offset}" Width="55" />
+                                <TableViewColumn Header="价格" Binding="{Binding Price, StringFormat={}{0:F1}}" Width="90" HorizontalContentAlignment="Right" />
+                                <TableViewColumn Header="手数" Binding="{Binding Volume}" Width="60" HorizontalContentAlignment="Right" />
+                            </TableView.Columns>
+                        </TableView>
+                    </TabItem>
+                </TabControl>
+            </Border>
+        </Grid>
+
+        <!-- footer -->
+        <Border Grid.Row="2" Padding="12,3" Background="#0d1620" BorderBrush="#26384a" BorderThickness="0,1,0,0">
             <Grid ColumnDefinitions="*,Auto">
-                <TextBlock x:Name="StatusText" Foreground="#9fb2c5" FontFamily="monospace" Margin="0,0,24,0" />
-                <TextBlock Grid.Column="1" Text="Avalonia + SkiaSharp / no WebView" Foreground="#526577" />
+                <TextBlock x:Name="StatusText" Text="初始化..." Foreground="#9fb2c5" FontFamily="monospace" />
+                <TextBlock x:Name="MetricsText" Grid.Column="1" Text="" Foreground="#526577" FontFamily="monospace" />
             </Grid>
         </Border>
     </Grid>
