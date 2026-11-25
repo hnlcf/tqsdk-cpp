@@ -57,6 +57,7 @@ public partial class MainWindow : Window
     private bool _loaded;
     private bool _resizeSuspended;
     private string _pendingSearchText = "";
+    private int _searchGeneration;
     private int _loadGeneration;
 
     public MainWindow()
@@ -101,7 +102,7 @@ public partial class MainWindow : Window
         _searchTimer.Tick += (_, _) =>
         {
             _searchTimer.Stop();
-            RunSearch(_pendingSearchText);
+            _ = RunSearchAsync(_pendingSearchText);
         };
         _searchTimer.Stop();
         PeriodBox.SelectionChanged += OnPeriodChanged;
@@ -156,7 +157,7 @@ public partial class MainWindow : Window
             _loaded = true;
             _timer.Start();
 
-            var catalogTask = _catalog.InitializeAsync();
+            var catalogTask = Task.Run(() => _catalog.InitializeAsync());
             await LoadTradingAsync();
             await LoadChartAsync(_symbol, _symbolName, fit: true);
             SelectWatchlist(_symbol);
@@ -550,19 +551,32 @@ public partial class MainWindow : Window
     {
         if (_updatingSearch) return;
         _pendingSearchText = SearchBox.Text ?? "";
+        Interlocked.Increment(ref _searchGeneration);
         _searchTimer.Stop();
         if (_pendingSearchText.Length == 0)
         {
+            _updatingSearch = true;
             _searchResults.Clear();
+            _updatingSearch = false;
             return;
         }
         _searchTimer.Start();
     }
 
-    private void RunSearch(string query)
+    private async Task RunSearchAsync(string query)
     {
         if (_updatingSearch || _catalog is not { IsReady: true }) return;
-        var results = _catalog.Search(query, 20);
+        var generation = Interlocked.Increment(ref _searchGeneration);
+        IReadOnlyList<InstrumentSearchResult> results;
+        try
+        {
+            results = await Task.Run(() => _catalog.Search(query, 20));
+        }
+        catch
+        {
+            return;
+        }
+        if (generation != Volatile.Read(ref _searchGeneration)) return;
         _updatingSearch = true;
         _searchResults.Clear();
         foreach (var result in results) _searchResults.Add(result);
@@ -573,6 +587,7 @@ public partial class MainWindow : Window
     {
         if (_updatingSearch || SearchBox.SelectedItem is not InstrumentSearchResult result) return;
         _searchTimer.Stop();
+        Interlocked.Increment(ref _searchGeneration);
         _updatingSearch = true;
         SearchBox.SelectedItem = null;
         SearchBox.Text = "";
