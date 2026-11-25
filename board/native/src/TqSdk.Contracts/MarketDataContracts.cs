@@ -149,4 +149,13 @@ public sealed record StreamEnvelopeDto
 [JsonSerializable(typeof(QuoteDto))]
 [JsonSerializable(typeof(SubscribeRequestDto))]
 [JsonSerializable(typeof(StreamEnvelopeDto))]
+[JsonSerializable(typeof(AccountSnapshotDto))]
+[JsonSerializable(typeof(AccountsResponseDto))]
+[JsonSerializable(typeof(PositionSnapshotDto))]
+[JsonSerializable(typeof(OrderSnapshotDto))]
+[JsonSerializable(typeof(TradeSnapshotDto))]
+[JsonSerializable(typeof(TradingDataDto))]
+[JsonSerializable(typeof(InsertOrderRequestDto))]
+[JsonSerializable(typeof(TradingCommandResponseDto))]
+[JsonSerializable(typeof(PreInsertCheckDto))]
 public partial class ContractsJsonContext : JsonSerializerContext;

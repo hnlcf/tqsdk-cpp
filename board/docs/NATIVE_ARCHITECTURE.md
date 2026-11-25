@@ -24,6 +24,7 @@ v1 只做期货交易核心：
 TqSdk.Contracts
   ↑
   ├── TqSdk.MarketData.Client  (REST/WS 协议客户端)
+  ├── TqSdk.Trading.Client     (交易 REST、TradingBook)
   ├── TqSdk.Cache              (SQLite 客户端缓存)
   └── TqSdk.Catalog            (目录 + 拼音/模糊搜索)
           ↑

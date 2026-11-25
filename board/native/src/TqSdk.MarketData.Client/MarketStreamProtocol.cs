@@ -22,4 +22,16 @@ public static class MarketStreamProtocol
         }
         return result;
     }
+
+    public static TradingDataDto? ParseTradingData(JsonElement data)
+    {
+        if (data.ValueKind != JsonValueKind.Object) return null;
+        var hasTrading = data.TryGetProperty("account", out _)
+            || data.TryGetProperty("positions", out _)
+            || data.TryGetProperty("orders", out _)
+            || data.TryGetProperty("trades", out _);
+        return hasTrading
+            ? data.Deserialize(ContractsJsonContext.Default.TradingDataDto)
+            : null;
+    }
 }

@@ -37,6 +37,7 @@ public sealed class MarketStreamClient : IAsyncDisposable
 
     public event Action<MarketStreamStatus>? StatusChanged;
     public event Action? QuotesChanged;
+    public event Action<TradingDataDto, bool>? TradeDataReceived;
     public event Action<Exception>? Error;
 
     public void SetSubscription(
@@ -194,9 +195,16 @@ public sealed class MarketStreamClient : IAsyncDisposable
             if (type is not ("snapshot" or "diff")) return;
             if (!root.TryGetProperty("data", out var data)) return;
             var quotes = MarketStreamProtocol.ParseQuotes(data);
-            if (quotes.Count == 0) return;
-            _quotes.Apply(quotes);
-            QuotesChanged?.Invoke();
+            if (quotes.Count > 0)
+            {
+                _quotes.Apply(quotes);
+                QuotesChanged?.Invoke();
+            }
+            var trading = MarketStreamProtocol.ParseTradingData(data);
+            if (trading is not null)
+            {
+                TradeDataReceived?.Invoke(trading, type == "snapshot");
+            }
         }
         catch (JsonException exception)
         {

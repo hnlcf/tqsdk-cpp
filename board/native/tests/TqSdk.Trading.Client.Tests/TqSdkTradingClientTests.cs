@@ -1,0 +1,183 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using TqSdk.Contracts;
+using TqSdk.MarketData.Client;
+using TqSdk.Trading.Client;
+
+namespace TqSdk.Trading.Client.Tests;
+
+public sealed class TqSdkTradingClientTests
+{
+    [Fact]
+    public async Task ReadsTradingSnapshotWithAccountQuery()
+    {
+        HttpRequestMessage? captured = null;
+        var handler = new StubHandler(request =>
+        {
+            captured = request;
+            return JsonResponse(
+                """
+                {
+                  "account": {"balance": 1000000, "available": 800000},
+                  "positions": {"SHFE.rb2701": {"instrument_id": "SHFE.rb2701", "volume_long": 2, "last_price": 3800}},
+                  "orders": {"O1": {"order_id": "O1", "instrument_id": "SHFE.rb2701", "direction": "BUY", "offset": "OPEN", "volume_orign": 1, "volume_left": 1, "is_dead": false}},
+                  "trades": {"T1": {"trade_id": "T1", "order_id": "O1", "instrument_id": "SHFE.rb2701", "price": 3800, "volume": 1}}
+                }
+                """);
+        });
+        using var http = new HttpClient(handler);
+        using var client = new TqSdkTradingClient(Options(), http);
+
+        var snapshot = await client.GetTradingSnapshotAsync("default");
+
+        Assert.NotNull(captured);
+        Assert.Equal("/trading-snapshot?account=default", captured.RequestUri?.PathAndQuery);
+        Assert.Equal(1_000_000, snapshot.Account?.Balance);
+        Assert.Equal(2, snapshot.Positions?["SHFE.rb2701"].VolumeLong);
+        Assert.Equal("BUY", snapshot.Orders?["O1"].Direction);
+        Assert.Equal(3_800, snapshot.Trades?["T1"].Price);
+    }
+
+    [Fact]
+    public async Task InsertOrderPostsSnakeCaseJson()
+    {
+        string? body = null;
+        var handler = new StubHandler(request =>
+        {
+            body = request.Content?.ReadAsStringAsync().GetAwaiter().GetResult();
+            return JsonResponse("""{"success":true,"order_id":"O1","error":""}""");
+        });
+        using var http = new HttpClient(handler);
+        using var client = new TqSdkTradingClient(Options(), http);
+
+        var result = await client.InsertOrderAsync(
+            new InsertOrderRequestDto
+            {
+                InstrumentId = "SHFE.rb2701",
+                ExchangeId = "SHFE",
+                Direction = "BUY",
+                Offset = "OPEN",
+                PriceType = "LIMIT",
+                LimitPrice = 3_800,
+                Volume = 2,
+            },
+            "default");
+
+        Assert.True(result.Success);
+        Assert.Equal("O1", result.OrderId);
+        Assert.NotNull(body);
+        Assert.Contains("\"instrument_id\":\"SHFE.rb2701\"", body);
+        Assert.Contains("\"direction\":\"BUY\"", body);
+        Assert.Contains("\"volume\":2", body);
+    }
+
+    [Fact]
+    public async Task CancelOrderUsesDeleteEndpoint()
+    {
+        HttpRequestMessage? captured = null;
+        var handler = new StubHandler(request =>
+        {
+            captured = request;
+            return JsonResponse("""{"success":true,"order_id":"O1","error":""}""");
+        });
+        using var http = new HttpClient(handler);
+        using var client = new TqSdkTradingClient(Options(), http);
+
+        var result = await client.CancelOrderAsync("O1", "default");
+
+        Assert.True(result.Success);
+        Assert.Equal(HttpMethod.Delete, captured?.Method);
+        Assert.Equal("/order/O1?account=default", captured?.RequestUri?.PathAndQuery);
+    }
+
+    [Fact]
+    public void TradingBookReplacesSnapshotsAndMergesDiffs()
+    {
+        var book = new TradingBook();
+        book.Apply(
+            new TradingDataDto
+            {
+                Account = new AccountSnapshotDto { Balance = 1_000, Available = 800 },
+                Positions = new Dictionary<string, PositionSnapshotDto>
+                {
+                    ["A"] = new() { InstrumentId = "A", VolumeLong = 1 },
+                },
+                Orders = new Dictionary<string, OrderSnapshotDto>
+                {
+                    ["O1"] = new() { OrderId = "O1", InstrumentId = "A" },
+                },
+            },
+            snapshot: true);
+        book.Apply(
+            new TradingDataDto
+            {
+                Account = new AccountSnapshotDto { Balance = 1_100, Available = 900 },
+                Positions = new Dictionary<string, PositionSnapshotDto>
+                {
+                    ["A"] = new() { InstrumentId = "A", VolumeLong = 3 },
+                },
+                Orders = new Dictionary<string, OrderSnapshotDto>
+                {
+                    ["O2"] = new() { OrderId = "O2", InstrumentId = "B" },
+                },
+            },
+            snapshot: false);
+
+        var merged = book.Snapshot();
+        Assert.Equal(1_100, merged.Account?.Balance);
+        Assert.Equal(3, merged.Positions?["A"].VolumeLong);
+        Assert.Equal(2, merged.Orders?.Count);
+
+        book.Apply(
+            new TradingDataDto
+            {
+                Orders = new Dictionary<string, OrderSnapshotDto>
+                {
+                    ["O3"] = new() { OrderId = "O3", InstrumentId = "C" },
+                },
+            },
+            snapshot: true);
+        var replaced = book.Snapshot();
+        Assert.Single(replaced.Orders!);
+        Assert.Empty(replaced.Positions!);
+    }
+
+    [Fact]
+    public void StreamProtocolParsesTradingData()
+    {
+        using var document = JsonDocument.Parse(
+            """
+            {
+              "account": {"balance": 1000},
+              "positions": {"SHFE.rb2701": {"instrument_id": "SHFE.rb2701", "volume_long": 4}},
+              "orders": {},
+              "trades": {}
+            }
+            """);
+
+        var data = MarketStreamProtocol.ParseTradingData(document.RootElement);
+
+        Assert.NotNull(data);
+        Assert.Equal(1_000, data.Account?.Balance);
+        Assert.Equal(4, data.Positions?["SHFE.rb2701"].VolumeLong);
+    }
+
+    private static TqSdkConnectionOptions Options() => new()
+    {
+        BaseUri = new Uri("http://127.0.0.1:18091"),
+    };
+
+    private static HttpResponseMessage JsonResponse(string json) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(json, Encoding.UTF8, "application/json"),
+    };
+
+    private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> handler) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(handler(request));
+    }
+}
