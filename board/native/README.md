@@ -36,14 +36,26 @@ board/native/
 ├── src/
 │   ├── TqSdk.Contracts/         # REST/WS DTO + System.Text.Json source gen
 │   ├── TqSdk.MarketData.Client/ # REST、WS、QuoteBook、重连/心跳、diff 合并
+│   ├── TqSdk.Cache/             # 客户端 SQLite 缓存（K线、目录、meta）
+│   ├── TqSdk.Catalog/           # 28k 合约目录 + 拼音/模糊搜索索引
+│   ├── TqSdk.MarketData/        # read-through K线/目录 repository
+│   ├── TqSdk.Indicators/        # 独立 F# 指标库（无 UI/Core 依赖）
+│   ├── TqSdk.Supervisor/        # C# node/gw supervisor
 │   ├── TqSdk.Chart.Core/        # 无 Avalonia/Skia 依赖的纯图表模型与数学
 │   ├── TqSdk.Chart.Skia/        # 只负责 SkiaSharp 绘制
 │   ├── TqSdk.Chart.Avalonia/    # TqChartControl，输入/视口/自定义 draw op
 │   └── TqSdk.Desktop/           # Avalonia 桌面壳和 PoC 页面
+├── spikes/
+│   └── TqSdk.TableSpike/        # DataGrid/TableView 选型实验（非产品代码）
 └── tests/
     ├── TqSdk.Chart.Core.Tests/
     ├── TqSdk.Chart.Skia.Tests/
-    └── TqSdk.MarketData.Client.Tests/
+    ├── TqSdk.MarketData.Client.Tests/
+    ├── TqSdk.Cache.Tests/
+    ├── TqSdk.Catalog.Tests/
+    ├── TqSdk.MarketData.Tests/
+    ├── TqSdk.Indicators.Tests/
+    └── TqSdk.Supervisor.Tests/
 ```
 
 ### 边界规则
@@ -52,9 +64,14 @@ board/native/
 - `Chart.Skia` **禁止**处理输入、窗口、HTTP/WS；只接收不可变绘制状态。
 - `Chart.Avalonia` **禁止**包含业务数据请求；只做控件、事件和屏幕坐标转换。
 - `MarketData.Client` **禁止**引用任何 UI 程序集。
+- `Cache`/`Catalog`/`MarketData` **禁止**引用 Avalonia；缓存和搜索必须可 headless 测试。
+- `Indicators`（F#）**独立**于 `Chart.Core`，只接收 float 序列、返回序列/结果；
+  不引用 Avalonia、SkiaSharp、网络或 UI。
+- `Supervisor` **禁止**引用 Avalonia；通过事件/回调把状态交给 UI 层。
 - `Desktop` 负责组合、生命周期和 UI 线程调度；网络线程不得直接操作控件。
 - 所有 REST/WS DTO 放在 `TqSdk.Contracts`，避免各层重复定义协议。
 - 后续指标/策略不得直接访问渲染器或 UI；输入是 bar/序列，输出是序列或信号。
+- F# DSL 在 v1 不实现；当前只做独立编译的 F# 指标库。
 
 ### 渲染路径
 
@@ -150,16 +167,19 @@ with this version of SkiaSharp. Supported versions are in the range [157.0, 158.
 | 20,000 根总数据、2,000 根可见、4 pane | 首帧约 36ms，预热后约 5.0ms |
 | 真实 node：600 根、180 根可见、4 pane | UI 实测 1.62–3.29ms |
 | `QuoteBook` 100,000 次稀疏 diff 合并 | 约 37.9ms（约 2.6M 次/秒，不含解析/UI） |
-| 单元/渲染测试 | 17 个全部通过（7 Core + 7 Client + 3 Skia） |
+| 真实 node 28,486 合约刷新 + 索引构建 | 约 2.2s（含 REST/缓存/拼音索引） |
+| 28,486 合约 `lwg2701` 搜索 | 约 9ms，`SHFE.rb2701` 排第一 |
+| 单元/渲染测试 | 46 个全部通过 |
 
 首帧包含字体/绘制对象初始化；后续帧才是稳态。下一步会补 release 基准、
-10k 行虚拟表格、1,000 ticks/s 压测和长时间内存曲线。
+接入 TableView 生产封装、1,000 ticks/s 端到端压测和长时间内存曲线。
 
 ## 6. 已知限制 / 未实现
 
-- 还没有持仓、委托、成交、下单、期权链、虚拟表格；当前只有单合约图表。
-- 没有 Tauri sidecar supervisor、token UI、插件宿主、窗口布局持久化。
-- 指标是 PoC 里的 C# 临时 EMA/RSI；还没有 F# 指标库或 F# DSL。
+- 还没有持仓、委托、成交、下单、期权链；虚拟表格已有 Spike，尚无生产封装。
+- C# supervisor 已有独立模块和单测，但还没有接入 sidecar 打包/token UI/窗口布局。
+- F# 指标库已有 EMA/MA/BOLL/MACD/RSI/ATR/Donchian；还没有接入图表和 F# DSL。
+- 客户端缓存/目录搜索已有 headless 模块，但还没有接入 Desktop UI。
 - WS 只支持 JSON，不支持 msgpack；重连/批量策略只做了基础版。
 - 十字光标价格标签固定在 pane 右侧；还没有拖动价格轴、锁定/隐藏指标等高级交互。
 - 没有 pixel-perfect 复刻 Web CSS；这是有意为之：原生控件 + 自绘图表优先。
@@ -167,9 +187,11 @@ with this version of SkiaSharp. Supported versions are in the range [157.0, 158.
 
 ## 7. 下一阶段
 
-1. 把虚拟表格（10k 行、稳定 DOM/视口、排序持久化）抽成 `TqSdk.Table` + 原生控件。
+1. 把虚拟表格（10k 行、固定行高、排序/列偏好持久化）抽成 `TqSdk.Table`；
+   DataGrid Spike 结论是改用内置 `TableView`，见
+   [../docs/NATIVE_TABLE_SPIKE.md](../docs/NATIVE_TABLE_SPIKE.md)。
 2. 接入持仓/委托/成交/账户 REST + WS，完成下单闭环。
-3. 建立 F# 指标库：EMA/MA/BOLL/MACD/RSI/ATR/Donchian，先编译进主程序。
+3. 把 F# 指标库接入图表/IPC，并做指标参数持久化。
 4. 评估受限 F# DSL → IR（`lag/rolling/ema/cross/shift`），不在 UI 线程执行脚本。
 5. 把静态图层缓存为 `SKPicture`，做 release 基准和长时间 soak。
 6. 只有第三方插件生态确有必要时，才引入 Wasmtime .NET + TQW1 WASM。

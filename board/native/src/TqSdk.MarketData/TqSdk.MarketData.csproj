@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\TqSdk.MarketData.Client\TqSdk.MarketData.Client.csproj" />
+    <ProjectReference Include="..\TqSdk.Cache\TqSdk.Cache.csproj" />
+    <ProjectReference Include="..\TqSdk.Catalog\TqSdk.Catalog.csproj" />
+    <ProjectReference Include="..\TqSdk.Contracts\TqSdk.Contracts.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>

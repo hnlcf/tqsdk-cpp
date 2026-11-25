@@ -63,6 +63,60 @@ public sealed record QuoteDto
     public string? InstrumentName { get; init; }
 }
 
+public sealed record InstrumentDto
+{
+    [JsonPropertyName("class")]
+    public string ClassName { get; init; } = "";
+
+    public string InstrumentId { get; init; } = "";
+    public string ExchangeId { get; init; } = "";
+    public string InsId { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string Product { get; init; } = "";
+    public string ProductId { get; init; } = "";
+    public string ProductName { get; init; } = "";
+    public string? UnderlyingProduct { get; init; }
+    public string? UnderlyingSymbol { get; init; }
+    public string? OptionClass { get; init; }
+    public double? StrikePrice { get; init; }
+    public double? ExpireDatetime { get; init; }
+    public bool Expired { get; init; }
+    public int? DeliveryMonth { get; init; }
+    public int? DeliveryYear { get; init; }
+    public double? LastPrice { get; init; }
+    public double? OpenInterest { get; init; }
+    public double? PreVolume { get; init; }
+    public double? VolumeMultiple { get; init; }
+    public double? PriceTick { get; init; }
+    public int? PriceDecs { get; init; }
+    public double? Margin { get; init; }
+    public double? Commission { get; init; }
+    public double? CommissionRate { get; init; }
+    public double? MarginRate { get; init; }
+}
+
+public sealed record CatalogStatusDto
+{
+    public bool Enabled { get; init; }
+    public bool Loaded { get; init; }
+    public string? Source { get; init; }
+    public string? File { get; init; }
+    public string? Url { get; init; }
+    public int Total { get; init; }
+    public int Active { get; init; }
+    public int Futures { get; init; }
+    public int Options { get; init; }
+    public long LoadedAt { get; init; }
+    public int RefreshIntervalSec { get; init; }
+}
+
+public sealed record CatalogResponseDto
+{
+    public IReadOnlyList<InstrumentDto> Instruments { get; init; } = [];
+    public int Count { get; init; }
+    public CatalogStatusDto? Catalog { get; init; }
+}
+
 public sealed record KlineSubscriptionDto
 {
     public string Symbol { get; init; } = "";
@@ -90,6 +144,8 @@ public sealed record StreamEnvelopeDto
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     GenerationMode = JsonSourceGenerationMode.Default)]
 [JsonSerializable(typeof(KlineResponseDto))]
+[JsonSerializable(typeof(InstrumentDto))]
+[JsonSerializable(typeof(CatalogResponseDto))]
 [JsonSerializable(typeof(QuoteDto))]
 [JsonSerializable(typeof(SubscribeRequestDto))]
 [JsonSerializable(typeof(StreamEnvelopeDto))]

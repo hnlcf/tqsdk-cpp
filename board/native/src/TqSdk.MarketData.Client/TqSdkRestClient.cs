@@ -1,10 +1,31 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using TqSdk.Contracts;
 
 namespace TqSdk.MarketData.Client;
 
-public sealed class TqSdkRestClient : IDisposable
+public interface IMarketDataApi
+{
+    Task<KlineResponseDto> GetKlineAsync(
+        string symbol,
+        long durationNs,
+        int limit = 500,
+        long? before = null,
+        int? width = null,
+        CancellationToken cancellationToken = default);
+
+    Task<CatalogResponseDto> GetInstrumentsAsync(
+        int limit = 20_000,
+        int offset = 0,
+        string? query = null,
+        string? exchange = null,
+        string? classes = null,
+        bool includeExpired = false,
+        CancellationToken cancellationToken = default);
+}
+
+public sealed class TqSdkRestClient : IMarketDataApi, IDisposable
 {
     private readonly HttpClient _http;
     private readonly TqSdkConnectionOptions _options;
@@ -45,6 +66,38 @@ public sealed class TqSdkRestClient : IDisposable
         }
 
         var relative = $"kline/{Uri.EscapeDataString(symbol)}/{durationNs}?{string.Join('&', query)}";
+        return await GetJsonAsync(relative, ContractsJsonContext.Default.KlineResponseDto, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<CatalogResponseDto> GetInstrumentsAsync(
+        int limit = 20_000,
+        int offset = 0,
+        string? query = null,
+        string? exchange = null,
+        string? classes = null,
+        bool includeExpired = false,
+        CancellationToken cancellationToken = default)
+    {
+        var parameters = new List<string>
+        {
+            $"limit={limit}",
+            $"offset={offset}",
+            $"include_expired={(includeExpired ? "true" : "false")}",
+        };
+        if (!string.IsNullOrWhiteSpace(query)) parameters.Add($"q={Uri.EscapeDataString(query)}");
+        if (!string.IsNullOrWhiteSpace(exchange)) parameters.Add($"exchange={Uri.EscapeDataString(exchange)}");
+        if (!string.IsNullOrWhiteSpace(classes)) parameters.Add($"classes={Uri.EscapeDataString(classes)}");
+        var relative = $"catalog/instruments?{string.Join('&', parameters)}";
+        return await GetJsonAsync(relative, ContractsJsonContext.Default.CatalogResponseDto, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<T> GetJsonAsync<T>(
+        string relative,
+        JsonTypeInfo<T> typeInfo,
+        CancellationToken cancellationToken)
+    {
         using var response = await _http.GetAsync(BuildUri(relative), cancellationToken)
             .ConfigureAwait(false);
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken)
@@ -59,10 +112,9 @@ public sealed class TqSdkRestClient : IDisposable
             throw new TqSdkHttpException(response.StatusCode, message ?? "request failed");
         }
 
-        return await JsonSerializer
-            .DeserializeAsync(stream, ContractsJsonContext.Default.KlineResponseDto, cancellationToken)
-            .ConfigureAwait(false)
-            ?? throw new TqSdkHttpException(response.StatusCode, "empty kline response");
+        var value = await JsonSerializer.DeserializeAsync(stream, typeInfo, cancellationToken)
+            .ConfigureAwait(false);
+        return value ?? throw new TqSdkHttpException(response.StatusCode, "empty response");
     }
 
     private Uri BuildUri(string relative)

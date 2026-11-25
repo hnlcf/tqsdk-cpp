@@ -84,6 +84,8 @@
 | [../board/docs/DESKTOP.md](../board/docs/DESKTOP.md) | Tauri、sidecar、token/CORS、桌面打包 |
 | [../board/docs/EXTENSIONS.md](../board/docs/EXTENSIONS.md) | TQW1/TQW2、manifest、wasmtime 沙箱、签名 |
 | [../board/docs/NATIVE_POC.md](../board/docs/NATIVE_POC.md) | Avalonia 原生重写 PoC 计划、通过标准、实测 |
+| [../board/docs/NATIVE_ARCHITECTURE.md](../board/docs/NATIVE_ARCHITECTURE.md) | v1 项目边界、客户端缓存/搜索、supervisor、数据归属 |
+| [../board/docs/NATIVE_TABLE_SPIKE.md](../board/docs/NATIVE_TABLE_SPIKE.md) | DataGrid/TableView 虚拟表格验证与选型 |
 | [ADR-0001-NATIVE-AVALONIA.md](ADR-0001-NATIVE-AVALONIA.md) | 原生 Avalonia + 自绘 SkiaSharp + F# 指标决策 |
 | [../board/docs/INDICATORS.md](../board/docs/INDICATORS.md) | WASM 指标 ABI、Manifest、SDK 和 Worker |
 

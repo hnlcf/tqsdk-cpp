@@ -1,0 +1,123 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:dg="clr-namespace:Avalonia.Controls;assembly=Avalonia.Controls.DataGrid"
+        x:Class="TqSdk.TableSpike.MainWindow"
+        x:CompileBindings="False"
+        Title="TqSdk Native Table Spike"
+        Width="1500"
+        Height="900"
+        MinWidth="1000"
+        MinHeight="600"
+        Background="#0a1118"
+        RequestedThemeVariant="Dark">
+    <Window.Styles>
+        <Style Selector="TableViewRow">
+            <Setter Property="Height" Value="30" />
+            <Setter Property="MinHeight" Value="30" />
+        </Style>
+        <Style Selector="TableViewColumnHeader">
+            <Setter Property="Height" Value="30" />
+        </Style>
+    </Window.Styles>
+    <Grid RowDefinitions="Auto,*,Auto">
+        <Border Grid.Row="0" Padding="12,8" Background="#0d1620" BorderBrush="#26384a" BorderThickness="0,0,0,1">
+            <DockPanel LastChildFill="False">
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <TextBlock Text="TABLE SPIKE" FontWeight="Bold" Foreground="#4f8cff" Margin="0,0,12,0" />
+                    <Button Content="按合约排序" Click="OnSortSymbol" />
+                    <Button Content="按盈亏排序" Click="OnSortProfit" />
+                    <Button Content="切换名称列" Click="OnToggleName" />
+                    <Button Content="导出列宽" Click="OnDumpWidths" />
+                </StackPanel>
+                <TextBlock x:Name="WidthText" DockPanel.Dock="Right" Foreground="#697887" VerticalAlignment="Center" />
+            </DockPanel>
+        </Border>
+        <TabControl Grid.Row="1" x:Name="Tabs" Padding="0">
+            <TabItem Header="DataGrid（已弃用）">
+                <dg:DataGrid x:Name="Grid"
+                             ItemsSource="{Binding Rows}"
+                             AutoGenerateColumns="False"
+                             IsReadOnly="True"
+                             CanUserSortColumns="True"
+                             CanUserResizeColumns="True"
+                             CanUserReorderColumns="True"
+                             RowHeight="30"
+                             ColumnHeaderHeight="30"
+                             HeadersVisibility="Column"
+                             GridLinesVisibility="None"
+                             SelectionMode="Single"
+                             BorderThickness="0"
+                             Background="#0a1118">
+                    <dg:DataGrid.Columns>
+                        <dg:DataGridTextColumn Header="合约" Binding="{Binding Symbol}" SortMemberPath="Symbol" Width="150" />
+                        <dg:DataGridTextColumn Header="名称" Binding="{Binding Name}" SortMemberPath="Name" Width="130" />
+                        <dg:DataGridTextColumn Header="方向" Binding="{Binding Direction}" SortMemberPath="Direction" Width="70" />
+                        <dg:DataGridTextColumn Header="手数" Binding="{Binding Total}" SortMemberPath="Total" Width="70" />
+                        <dg:DataGridTextColumn Header="开仓均价" Binding="{Binding OpenAverage, StringFormat={}{0:F1}}" SortMemberPath="OpenAverage" Width="100" />
+                        <dg:DataGridTextColumn Header="最新价" Binding="{Binding LastPrice, StringFormat={}{0:F1}}" SortMemberPath="LastPrice" Width="100" />
+                        <dg:DataGridTextColumn Header="保证金" Binding="{Binding Margin, StringFormat={}{0:F0}}" SortMemberPath="Margin" Width="110" />
+                        <dg:DataGridTemplateColumn Header="浮动盈亏" SortMemberPath="Profit" Width="120">
+                            <dg:DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Profit, StringFormat={}{0:F2}}"
+                                               Foreground="{Binding ProfitBrush}"
+                                               FontFamily="monospace"
+                                               VerticalAlignment="Center" />
+                                </DataTemplate>
+                            </dg:DataGridTemplateColumn.CellTemplate>
+                        </dg:DataGridTemplateColumn>
+                        <dg:DataGridTextColumn Header="收益率" Binding="{Binding ProfitRatio, StringFormat={}{0:P2}}" SortMemberPath="ProfitRatio" Width="90" />
+                        <dg:DataGridTemplateColumn Header="操作" Width="80" CanUserSort="False">
+                            <dg:DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Button Content="反手" Click="OnReverseClick" Padding="6,2" />
+                                </DataTemplate>
+                            </dg:DataGridTemplateColumn.CellTemplate>
+                        </dg:DataGridTemplateColumn>
+                    </dg:DataGrid.Columns>
+                </dg:DataGrid>
+            </TabItem>
+            <TabItem Header="TableView（内置只读）">
+                <TableView x:Name="TableView"
+                           ItemsSource="{Binding Rows}"
+                           CanUserResizeColumns="True"
+                           Background="#0a1118">
+                    <TableView.Columns>
+                        <TableViewColumn Header="合约" Binding="{Binding Symbol}" Width="150" />
+                        <TableViewColumn Header="名称" Binding="{Binding Name}" Width="130" />
+                        <TableViewColumn Header="方向" Binding="{Binding Direction}" Width="70" />
+                        <TableViewColumn Header="手数" Binding="{Binding Total}" Width="70" HorizontalContentAlignment="Right" />
+                        <TableViewColumn Header="开仓均价" Binding="{Binding OpenAverage, StringFormat={}{0:F1}}" Width="100" HorizontalContentAlignment="Right" />
+                        <TableViewColumn Header="最新价" Binding="{Binding LastPrice, StringFormat={}{0:F1}}" Width="100" HorizontalContentAlignment="Right" />
+                        <TableViewColumn Header="保证金" Binding="{Binding Margin, StringFormat={}{0:F0}}" Width="110" HorizontalContentAlignment="Right" />
+                        <TableViewColumn Header="浮动盈亏" Width="120" HorizontalContentAlignment="Right">
+                            <TableViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Profit, StringFormat={}{0:F2}}"
+                                               Foreground="{Binding ProfitBrush}"
+                                               FontFamily="monospace"
+                                               HorizontalAlignment="Right"
+                                               VerticalAlignment="Center" />
+                                </DataTemplate>
+                            </TableViewColumn.CellTemplate>
+                        </TableViewColumn>
+                        <TableViewColumn Header="收益率" Binding="{Binding ProfitRatio, StringFormat={}{0:P2}}" Width="90" HorizontalContentAlignment="Right" />
+                        <TableViewColumn Header="操作" Width="80">
+                            <TableViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Button Content="反手" Click="OnReverseClick" Padding="6,2" />
+                                </DataTemplate>
+                            </TableViewColumn.CellTemplate>
+                        </TableViewColumn>
+                    </TableView.Columns>
+                </TableView>
+            </TabItem>
+        </TabControl>
+        <Border Grid.Row="2" Padding="12,6" Background="#0d1620" BorderBrush="#26384a" BorderThickness="0,1,0,0">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock x:Name="StatusText" Text="{Binding StatusText}" Foreground="#9fb2c5" FontFamily="monospace" Margin="0,0,24,0" />
+                <TextBlock x:Name="MetricsText" Grid.Column="1" Text="{Binding MetricsText}" Foreground="#697887" FontFamily="monospace" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
