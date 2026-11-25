@@ -199,3 +199,26 @@ RootDock
 | 浮动窗口跨屏丢失 | 恢复时按当前屏幕工作区 clamp 几何 |
 | 多页面内存增长 | 非活动页面只保留 JSON；组件视图按页面懒加载 |
 | 过度自由度影响交易效率 | 默认固定布局 + 明确进入编辑模式；提供布局模板 |
+
+
+## 9. Spike 结果（2026-11-25）
+
+已新增 `board/native/spikes/TqSdk.WorkspaceSpike`：
+
+- Dock.Avalonia 12.2.0 + Fluent 主题正常启动；
+- 左侧自选、中央自绘图表、右侧下单、底部持仓/委托/成交标签页可停靠；
+- 拖动分割条、标签页切换、添加图表组件可用；
+- 自绘 `TqChartControl` 作为文档内容正常绘制；
+- 布局 JSON 序列化/反序列化通过自测：
+
+```text
+workspace_selftest_ok widgets=13 bytes=13696
+```
+
+重要发现：
+
+- `Dock.Model.Avalonia` 的模型带 Avalonia `Resources` 等属性，默认 `DockSerializer` 恢复会失败；
+- 布局持久化应使用 `Dock.Model.Avalonia.Json.AvaloniaDockSerializer`；
+- 生产实现优先使用 `Dock.Model.Mvvm` + `ContextLocator` + DataTemplate，业务组件只序列化稳定 widget id/context，不序列化控件树。
+
+生产接入仍需完成：页面管理、组件面板、默认布局迁移、浮动窗口边界、真实交易数据绑定。

@@ -51,7 +51,8 @@ board/native/
 │   ├── TqSdk.Chart.Avalonia/    # TqChartControl，输入/视口/自定义 draw op
 │   └── TqSdk.Desktop/           # Avalonia 桌面壳和 PoC 页面
 ├── spikes/
-│   └── TqSdk.TableSpike/        # DataGrid/TableView 选型实验（非产品代码）
+│   ├── TqSdk.TableSpike/        # DataGrid/TableView 选型实验（非产品代码）
+│   └── TqSdk.WorkspaceSpike/    # Dock.Avalonia 自定义布局 Spike（非产品代码）
 └── tests/
     ├── TqSdk.Chart.Core.Tests/
     ├── TqSdk.Chart.Skia.Tests/
@@ -196,7 +197,8 @@ with this version of SkiaSharp. Supported versions are in the range [157.0, 158.
 1. 把虚拟表格（10k 行、固定行高、排序/列偏好持久化）抽成 `TqSdk.Table`；
    DataGrid Spike 结论是改用内置 `TableView`，见
    [../docs/NATIVE_TABLE_SPIKE.md](../docs/NATIVE_TABLE_SPIKE.md)。
-2. 用 Dock.Avalonia 实现自定义页面/组件布局（拖拽、拆分、保存/恢复），方案见
+2. Dock.Avalonia 自定义页面/组件布局 spike 已通过（`spikes/TqSdk.WorkspaceSpike`）；
+   接下来做生产页面管理、组件面板和主终端接入，方案见
    [../docs/NATIVE_WORKSPACE.md](../docs/NATIVE_WORKSPACE.md)。
 3. 完成 `TqSdk.Table` 生产封装（排序、列宽/顺序/显隐持久化、行操作）并接入订单簿/成交明细。
 4. 把 F# 指标库参数化接入图表（目前使用固定 EMA/RSI）并持久化指标参数。

@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/spikes/">
     <Project Path="spikes/TqSdk.TableSpike/TqSdk.TableSpike.csproj" />
+    <Project Path="spikes/TqSdk.WorkspaceSpike/TqSdk.WorkspaceSpike.csproj" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/TqSdk.Cache/TqSdk.Cache.csproj" />
