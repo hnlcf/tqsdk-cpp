@@ -78,6 +78,7 @@ public partial class MainWindow : Window
             _watchlist.Add(item);
         }
         WatchlistCountText.Text = _watchlist.Count.ToString();
+        _watchlist.CollectionChanged += (_, _) => UpdateStreamSubscription();
         PeriodBox.SelectedIndex = 0;
 
         _timer = new DispatcherTimer(
@@ -312,7 +313,7 @@ public partial class MainWindow : Window
         _stream.StatusChanged += status => Volatile.Write(ref _streamStatusCode, (int)status);
         _stream.TradeDataReceived += (data, snapshot) => _tradingBook.Apply(data, snapshot);
         _stream.SetSubscription(
-            [_symbol],
+            StreamSymbols(),
             topics: ["account", "orders", "trades", "positions"]);
         _stream.Start();
     }
@@ -320,9 +321,15 @@ public partial class MainWindow : Window
     private void UpdateStreamSubscription()
     {
         _stream?.SetSubscription(
-            [_symbol],
+            StreamSymbols(),
             topics: ["account", "orders", "trades", "positions"]);
     }
+
+    private string[] StreamSymbols() =>
+        _watchlist.Select(item => item.Symbol)
+            .Append(_symbol)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
 
     private void OnAnimationFrame(TimeSpan timestamp)
     {
@@ -454,7 +461,10 @@ public partial class MainWindow : Window
                 OffsetText(order.Offset),
                 order.LimitPrice ?? 0,
                 order.VolumeOrign ?? 0,
+                order.VolumeLeft ?? 0,
                 order.IsDead == true ? "已结束" : order.Status ?? "",
+                order.PriceType ?? "",
+                order.LastMsg ?? "",
                 order.IsDead == true))
             .ToList();
         Replace(_viewModel.Orders, orders);
@@ -485,6 +495,14 @@ public partial class MainWindow : Window
 
     internal TerminalViewModel ViewModel => _viewModel;
     internal ObservableCollection<WatchItem> WatchlistItems => _watchlist;
+    internal QuoteSnapshot? CurrentQuote => LookupQuote(_symbol);
+    internal QuoteSnapshot? LookupQuote(string symbol) =>
+        _stream is not null && _stream.Quotes.TryGet(symbol, out var quote) ? quote : null;
+    internal PositionSnapshotDto? CurrentPosition =>
+        _tradingBook.Snapshot().Positions?.TryGetValue(_symbol, out var position) == true
+            ? position
+            : null;
+    internal AccountSnapshotDto? CurrentAccount => _tradingBook.Snapshot().Account;
 
     internal ChartScene CreateChartSceneSnapshot()
     {
@@ -508,9 +526,16 @@ public partial class MainWindow : Window
             Watchlist = _watchlist,
             SceneProvider = CreateChartSceneSnapshot,
             SymbolProvider = () => _symbol,
+            QuoteProvider = () => CurrentQuote,
+            QuoteLookup = LookupQuote,
+            PositionProvider = () => CurrentPosition,
+            AccountProvider = () => CurrentAccount,
             OpenSymbol = (symbol, name) => _ = OpenSymbolAsync(symbol, name),
-            SubmitOrder = SubmitOrderCoreAsync,
+            SubmitOrder = SubmitOrderRequestCoreAsync,
+            PreflightOrder = PreflightOrderCoreAsync,
             CancelOrder = CancelOrderCoreAsync,
+            CancelAllOrders = CancelAllOrdersCoreAsync,
+            FlattenPositions = FlattenPositionsCoreAsync,
         });
         _workspaceWindow.Closed += (_, _) => _workspaceWindow = null;
         _workspaceWindow.Show();
@@ -545,27 +570,40 @@ public partial class MainWindow : Window
         long volume,
         string offset)
     {
+        var request = new InsertOrderRequestDto
+        {
+            InstrumentId = _symbol,
+            ExchangeId = _catalog?.Find(_symbol)?.ExchangeId,
+            Direction = direction,
+            Offset = offset,
+            PriceType = "LIMIT",
+            LimitPrice = price,
+            Volume = volume,
+        };
+        return await SubmitOrderRequestCoreAsync(request);
+    }
+
+    internal async Task<(bool Success, string Message)> SubmitOrderRequestCoreAsync(
+        InsertOrderRequestDto request)
+    {
         if (_trading is null || _bars is null || _bars.Length == 0)
         {
             return (false, "交易未连接");
         }
-        if (price <= 0 || volume <= 0)
+        if (request.LimitPrice < 0 || request.Volume <= 0)
         {
             return (false, "请输入有效价格和手数");
         }
         try
         {
-            var result = await _trading.InsertOrderAsync(
-                new InsertOrderRequestDto
-                {
-                    InstrumentId = _symbol,
-                    ExchangeId = _catalog?.Find(_symbol)?.ExchangeId,
-                    Direction = direction,
-                    Offset = offset,
-                    LimitPrice = price,
-                    Volume = volume,
-                },
-                _account);
+            request = request with
+            {
+                InstrumentId = string.IsNullOrWhiteSpace(request.InstrumentId)
+                    ? _symbol
+                    : request.InstrumentId,
+                ExchangeId = request.ExchangeId ?? _catalog?.Find(_symbol)?.ExchangeId,
+            };
+            var result = await _trading.InsertOrderAsync(request, _account);
             var message = result.Success == true
                 ? $"已报单 {result.OrderId}"
                 : result.Error ?? "下单失败";
@@ -580,6 +618,19 @@ public partial class MainWindow : Window
         {
             return (false, "下单失败: " + exception.Message);
         }
+    }
+
+    internal async Task<PreInsertCheckDto> PreflightOrderCoreAsync(InsertOrderRequestDto request)
+    {
+        if (_trading is null) throw new InvalidOperationException("交易未连接");
+        request = request with
+        {
+            InstrumentId = string.IsNullOrWhiteSpace(request.InstrumentId)
+                ? _symbol
+                : request.InstrumentId,
+            ExchangeId = request.ExchangeId ?? _catalog?.Find(_symbol)?.ExchangeId,
+        };
+        return await _trading.PreInsertOrderAsync(request, _account);
     }
 
     private async void OnCancelOrderClick(object? sender, RoutedEventArgs e)
@@ -608,6 +659,44 @@ public partial class MainWindow : Window
         catch (Exception exception)
         {
             return (false, "撤单失败: " + exception.Message);
+        }
+    }
+
+    internal async Task<(bool Success, string Message)> CancelAllOrdersCoreAsync()
+    {
+        if (_trading is null) return (false, "交易未连接");
+        try
+        {
+            var result = await _trading.CancelAllOrdersAsync(_account);
+            var snapshot = await _trading.GetTradingSnapshotAsync(_account);
+            _tradingBook.Apply(snapshot, snapshot: true);
+            return (result.Success == true,
+                result.Success == true
+                    ? $"已提交全撤：{result.OrderIds?.Count ?? 0} 笔"
+                    : result.Errors?.FirstOrDefault() ?? result.Error ?? "全撤失败");
+        }
+        catch (Exception exception)
+        {
+            return (false, "全撤失败: " + exception.Message);
+        }
+    }
+
+    internal async Task<(bool Success, string Message)> FlattenPositionsCoreAsync(string? symbol)
+    {
+        if (_trading is null) return (false, "交易未连接");
+        try
+        {
+            var result = await _trading.FlattenPositionsAsync(symbol, _account);
+            var snapshot = await _trading.GetTradingSnapshotAsync(_account);
+            _tradingBook.Apply(snapshot, snapshot: true);
+            return (result.Success == true,
+                result.Success == true
+                    ? $"已提交平仓：{result.OrderIds?.Count ?? 0} 笔"
+                    : result.Errors?.FirstOrDefault() ?? result.Error ?? "平仓失败");
+        }
+        catch (Exception exception)
+        {
+            return (false, "平仓失败: " + exception.Message);
         }
     }
 

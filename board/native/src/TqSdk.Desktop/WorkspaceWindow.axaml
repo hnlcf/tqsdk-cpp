@@ -81,13 +81,24 @@
                     <Button Content="复制" Click="OnDuplicatePageClick" />
                     <Button Content="删除" Click="OnDeletePageClick" />
                 </StackPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <TextBlock Text="权益" FontSize="11" Foreground="#7b8794" />
+                        <TextBlock x:Name="WorkspaceBalanceText" Text="--" FontFamily="monospace" FontSize="11" Foreground="#d8e1ea" />
+                        <TextBlock Text="可用" FontSize="11" Foreground="#7b8794" />
+                        <TextBlock x:Name="WorkspaceAvailableText" Text="--" FontFamily="monospace" FontSize="11" Foreground="#9fb2c5" />
+                        <TextBlock Text="浮盈" FontSize="11" Foreground="#7b8794" />
+                        <TextBlock x:Name="WorkspaceProfitText" Text="--" FontFamily="monospace" FontSize="11" Foreground="#f0b90b" />
+                    </StackPanel>
                     <Button Content="添加组件">
                         <Button.Flyout>
                             <MenuFlyout>
                                 <MenuItem Header="图表" Click="OnAddChartClick" />
                                 <MenuItem Header="自选" Click="OnAddWatchlistClick" />
                                 <MenuItem Header="下单板" Click="OnAddTicketClick" />
+                                <MenuItem Header="行情信息" Click="OnAddQuoteClick" />
+                                <MenuItem Header="盘口" Click="OnAddBookClick" />
+                                <MenuItem Header="分笔成交" Click="OnAddTapeClick" />
                                 <Separator />
                                 <MenuItem Header="持仓" Click="OnAddPositionsClick" />
                                 <MenuItem Header="委托" Click="OnAddOrdersClick" />
@@ -95,6 +106,8 @@
                             </MenuFlyout>
                         </Button.Flyout>
                     </Button>
+                    <Button Content="全撤" Click="OnCancelAllClick" />
+                    <Button Content="平当前" Click="OnFlattenClick" />
                     <Button Content="保存布局" Click="OnSaveLayoutClick" />
                     <Button Content="恢复默认" Click="OnResetLayoutClick" />
                     <TextBlock x:Name="StatusText" Text="" FontSize="11" Foreground="#697887" VerticalAlignment="Center" Margin="8,0,0,0" />

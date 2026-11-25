@@ -92,6 +92,48 @@ public sealed class TqSdkTradingClientTests
     }
 
     [Fact]
+    public async Task CancelAllUsesPostEndpoint()
+    {
+        HttpRequestMessage? captured = null;
+        var handler = new StubHandler(request =>
+        {
+            captured = request;
+            return JsonResponse("""{"success":true,"order_ids":["O1","O2"],"errors":[]}""");
+        });
+        using var http = new HttpClient(handler);
+        using var client = new TqSdkTradingClient(Options(), http);
+
+        var result = await client.CancelAllOrdersAsync("default");
+
+        Assert.True(result.Success);
+        Assert.Equal(2, result.OrderIds?.Count);
+        Assert.Equal(HttpMethod.Post, captured?.Method);
+        Assert.Equal("/orders/cancel-all?account=default", captured?.RequestUri?.PathAndQuery);
+    }
+
+    [Fact]
+    public async Task FlattenPositionsPostsOptionalSymbol()
+    {
+        string? body = null;
+        HttpRequestMessage? captured = null;
+        var handler = new StubHandler(request =>
+        {
+            captured = request;
+            body = request.Content?.ReadAsStringAsync().GetAwaiter().GetResult();
+            return JsonResponse("""{"success":true,"order_ids":["O3"],"errors":[]}""");
+        });
+        using var http = new HttpClient(handler);
+        using var client = new TqSdkTradingClient(Options(), http);
+
+        var result = await client.FlattenPositionsAsync("SHFE.rb2701", "default");
+
+        Assert.True(result.Success);
+        Assert.Equal(HttpMethod.Post, captured?.Method);
+        Assert.Equal("/positions/flatten?account=default", captured?.RequestUri?.PathAndQuery);
+        Assert.Contains("\"symbol\":\"SHFE.rb2701\"", body);
+    }
+
+    [Fact]
     public void TradingBookReplacesSnapshotsAndMergesDiffs()
     {
         var book = new TradingBook();

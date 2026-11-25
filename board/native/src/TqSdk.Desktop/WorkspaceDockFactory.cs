@@ -15,10 +15,18 @@ internal sealed class WorkspaceDockFactory : Factory
 {
     private readonly WorkspaceContext _context;
     private readonly List<WorkspaceChartWidget> _charts = [];
+    private readonly List<WorkspaceQuoteWidget> _quotes = [];
+    private readonly List<WorkspaceOrderBookWidget> _books = [];
+    private readonly List<WorkspaceTapeWidget> _tapes = [];
+    private readonly List<WorkspaceOrderTicketWidget> _tickets = [];
+    private readonly List<WorkspaceWatchlistWidget> _watchlists = [];
     private DocumentDock? _chartDock;
     private DocumentDock? _blotterDock;
     private ToolDock? _leftDock;
     private ToolDock? _rightDock;
+    private ToolDock? _quoteDock;
+    private ToolDock? _bookDock;
+    private ToolDock? _tapeDock;
     private int _nextChart = 1;
 
     public WorkspaceDockFactory(WorkspaceContext context)
@@ -30,6 +38,11 @@ internal sealed class WorkspaceDockFactory : Factory
     {
         _nextChart = 1;
         _charts.Clear();
+        _quotes.Clear();
+        _books.Clear();
+        _tapes.Clear();
+        _tickets.Clear();
+        _watchlists.Clear();
         var chart = CreateChartDocument("chart-1", "图表");
         var positions = CreateDocument("positions", "持仓", CreatePositionsTable());
         var orders = CreateDocument("orders", "委托", CreateOrdersTable());
@@ -64,7 +77,10 @@ internal sealed class WorkspaceDockFactory : Factory
         };
 
         var watchlist = CreateTool("watchlist", "自选", CreateWatchlistContent());
-        var ticket = CreateTool("order-ticket", "下单", CreateOrderTicketContent());
+        var quote = CreateTool("quote", "行情", CreateQuoteContent());
+        var tape = CreateTool("tape", "分笔", CreateTapeContent());
+        var book = CreateTool("order-book", "盘口", CreateBookContent());
+        var ticket = CreateTool("order-ticket", "下单", CreateTicketContent());
         _leftDock = new ToolDock
         {
             Id = "left",
@@ -74,14 +90,56 @@ internal sealed class WorkspaceDockFactory : Factory
             VisibleDockables = CreateList<IDockable>(watchlist),
             ActiveDockable = watchlist,
         };
+        _quoteDock = new ToolDock
+        {
+            Id = "right-quote",
+            Title = "行情",
+            Alignment = Alignment.Top,
+            Proportion = 0.26,
+            VisibleDockables = CreateList<IDockable>(quote),
+            ActiveDockable = quote,
+        };
+        _tapeDock = new ToolDock
+        {
+            Id = "right-tape",
+            Title = "分笔",
+            Alignment = Alignment.Top,
+            Proportion = 0.10,
+            VisibleDockables = CreateList<IDockable>(tape),
+            ActiveDockable = tape,
+        };
+        _bookDock = new ToolDock
+        {
+            Id = "right-book",
+            Title = "盘口",
+            Alignment = Alignment.Top,
+            Proportion = 0.32,
+            VisibleDockables = CreateList<IDockable>(book),
+            ActiveDockable = book,
+        };
         _rightDock = new ToolDock
         {
             Id = "right",
-            Title = "右侧",
-            Alignment = Alignment.Right,
-            Proportion = 0.22,
+            Title = "下单",
+            Alignment = Alignment.Top,
+            Proportion = 0.32,
             VisibleDockables = CreateList<IDockable>(ticket),
             ActiveDockable = ticket,
+        };
+        var rightRail = new ProportionalDock
+        {
+            Id = "right-rail",
+            Title = "右侧",
+            Orientation = Dock.Model.Core.Orientation.Vertical,
+            Proportion = 0.25,
+            VisibleDockables = CreateList<IDockable>(
+                _quoteDock,
+                new ProportionalDockSplitter(),
+                _tapeDock,
+                new ProportionalDockSplitter(),
+                _bookDock,
+                new ProportionalDockSplitter(),
+                _rightDock),
         };
 
         var main = new ProportionalDock
@@ -94,7 +152,7 @@ internal sealed class WorkspaceDockFactory : Factory
                 new ProportionalDockSplitter(),
                 center,
                 new ProportionalDockSplitter(),
-                _rightDock),
+                rightRail),
         };
 
         var root = (RootDock)CreateRootDock();
@@ -126,6 +184,15 @@ internal sealed class WorkspaceDockFactory : Factory
                 case ToolDock { Id: "right" } right:
                     _rightDock = right;
                     break;
+                case ToolDock { Id: "right-quote" } quote:
+                    _quoteDock = quote;
+                    break;
+                case ToolDock { Id: "right-book" } book:
+                    _bookDock = book;
+                    break;
+                case ToolDock { Id: "right-tape" } tape:
+                    _tapeDock = tape;
+                    break;
                 case Document { Content: null } document:
                     document.Content = CreateContentFor(document.Id, document.Title);
                     break;
@@ -144,6 +211,12 @@ internal sealed class WorkspaceDockFactory : Factory
         {
             chart.SetScene(scene);
         }
+        var quote = _context.QuoteProvider();
+        foreach (var widget in _quotes) widget.Update(quote);
+        foreach (var widget in _books) widget.Update(quote);
+        foreach (var widget in _tapes) widget.Update(quote);
+        foreach (var widget in _tickets) widget.Update();
+        foreach (var widget in _watchlists) widget.Update();
     }
 
     public void AddWidget(string kind)
@@ -170,8 +243,32 @@ internal sealed class WorkspaceDockFactory : Factory
             case "order-ticket":
                 if (_rightDock is not null)
                 {
-                    var tool = CreateTool($"order-ticket-{Guid.NewGuid():N}"[..22], "下单", CreateOrderTicketContent());
+                    var tool = CreateTool($"order-ticket-{Guid.NewGuid():N}"[..22], "下单", CreateTicketContent());
                     AddDockable(_rightDock, tool);
+                    SetActiveDockable(tool);
+                }
+                break;
+            case "quote":
+                if (_quoteDock is not null)
+                {
+                    var tool = CreateTool($"quote-{Guid.NewGuid():N}"[..18], "行情", CreateQuoteContent());
+                    AddDockable(_quoteDock, tool);
+                    SetActiveDockable(tool);
+                }
+                break;
+            case "tape":
+                if (_tapeDock is not null)
+                {
+                    var tool = CreateTool($"tape-{Guid.NewGuid():N}"[..18], "分笔", CreateTapeContent());
+                    AddDockable(_tapeDock, tool);
+                    SetActiveDockable(tool);
+                }
+                break;
+            case "order-book":
+                if (_bookDock is not null)
+                {
+                    var tool = CreateTool($"order-book-{Guid.NewGuid():N}"[..22], "盘口", CreateBookContent());
+                    AddDockable(_bookDock, tool);
                     SetActiveDockable(tool);
                 }
                 break;
@@ -208,7 +305,10 @@ internal sealed class WorkspaceDockFactory : Factory
     {
         if (id.StartsWith("chart-", StringComparison.Ordinal)) return CreateChartContent();
         if (id.StartsWith("watchlist", StringComparison.Ordinal)) return CreateWatchlistContent();
-        if (id.StartsWith("order-ticket", StringComparison.Ordinal)) return CreateOrderTicketContent();
+        if (id.StartsWith("order-ticket", StringComparison.Ordinal)) return CreateTicketContent();
+        if (id.StartsWith("quote", StringComparison.Ordinal)) return CreateQuoteContent();
+        if (id.StartsWith("order-book", StringComparison.Ordinal)) return CreateBookContent();
+        if (id.StartsWith("tape", StringComparison.Ordinal)) return CreateTapeContent();
         if (id.StartsWith("positions", StringComparison.Ordinal)) return CreatePositionsTable();
         if (id.StartsWith("orders", StringComparison.Ordinal)) return CreateOrdersTable();
         if (id.StartsWith("trades", StringComparison.Ordinal)) return CreateTradesTable();
@@ -229,152 +329,48 @@ internal sealed class WorkspaceDockFactory : Factory
 
     private object CreateWatchlistContent()
     {
-        var list = new ListBox
-        {
-            Background = Brushes.Transparent,
-            ItemsSource = _context.Watchlist,
-            ItemTemplate = new FuncDataTemplate<WatchItem>((item, _) => new Grid
-            {
-                ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-                Children =
-                {
-                    new TextBlock
-                    {
-                        Text = item.Symbol,
-                        Foreground = Brush.Parse("#d8e1ea"),
-                        FontFamily = new FontFamily("monospace"),
-                        FontSize = 12,
-                    },
-                    new TextBlock
-                    {
-                        Text = item.Name,
-                        Foreground = Brush.Parse("#697887"),
-                        FontSize = 11,
-                        Margin = new Thickness(8, 0, 0, 0),
-                        [Grid.ColumnProperty] = 1,
-                    },
-                },
-            }, supportsRecycling: true),
-        };
-        list.SelectionChanged += (_, _) =>
-        {
-            if (list.SelectedItem is WatchItem item)
-            {
-                _context.OpenSymbol(item.Symbol, item.Name);
-            }
-        };
-        return list;
+        var widget = new WorkspaceWatchlistWidget(_context);
+        _watchlists.Add(widget);
+        widget.Update();
+        return widget;
     }
 
-    private object CreateOrderTicketContent()
+    private object CreateQuoteContent()
     {
-        var symbol = _context.SymbolProvider();
-        var scene = _context.SceneProvider();
-        var price = scene.Bars.Count > 0 ? scene.Bars[^1].Close : 0;
-        var message = new TextBlock
-        {
-            Text = "",
-            FontSize = 11,
-            Foreground = Brush.Parse("#9fb2c5"),
-            TextWrapping = TextWrapping.Wrap,
-        };
-        var priceBox = new TextBox
-        {
-            Text = price.ToString("F1"),
-            PlaceholderText = "价格",
-            FontSize = 12,
-            Height = 28,
-        };
-        var volumeBox = new TextBox
-        {
-            Text = "1",
-            PlaceholderText = "手数",
-            FontSize = 12,
-            Height = 28,
-        };
-        var offsetBox = new ComboBox
-        {
-            SelectedIndex = 0,
-            Height = 26,
-            FontSize = 12,
-            ItemsSource = new[] { "开仓", "平仓", "平今", "平昨" },
-        };
-        var buy = new Button
-        {
-            Content = "买入",
-            Background = Brush.Parse("#f6465d"),
-            Foreground = Brushes.White,
-            Height = 28,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-        };
-        var sell = new Button
-        {
-            Content = "卖出",
-            Background = Brush.Parse("#0ecb81"),
-            Foreground = Brush.Parse("#04120c"),
-            Height = 28,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-        };
-        var buttons = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("*,8,*"),
-            Children = { buy, sell },
-        };
-        Grid.SetColumn(sell, 2);
-        buy.Click += async (_, _) => await SubmitAsync("BUY");
-        sell.Click += async (_, _) => await SubmitAsync("SELL");
+        var widget = new WorkspaceQuoteWidget();
+        _quotes.Add(widget);
+        widget.Update(_context.QuoteProvider());
+        return widget;
+    }
 
-        return new StackPanel
-        {
-            Margin = new Thickness(10),
-            Spacing = 8,
-            Children =
-            {
-                new TextBlock
-                {
-                    Text = symbol,
-                    FontFamily = new FontFamily("monospace"),
-                    Foreground = Brush.Parse("#4f8cff"),
-                    FontSize = 12,
-                },
-                new TextBlock { Text = "价格", Foreground = Brush.Parse("#697887"), FontSize = 11 },
-                priceBox,
-                new TextBlock { Text = "手数", Foreground = Brush.Parse("#697887"), FontSize = 11 },
-                volumeBox,
-                offsetBox,
-                buttons,
-                message,
-            },
-        };
+    private object CreateTapeContent()
+    {
+        var widget = new WorkspaceTapeWidget();
+        _tapes.Add(widget);
+        widget.Update(_context.QuoteProvider());
+        return widget;
+    }
 
-        async Task SubmitAsync(string direction)
+    private object CreateBookContent()
+    {
+        var widget = new WorkspaceOrderBookWidget((price, side) =>
         {
-            if (!double.TryParse(priceBox.Text, out var parsedPrice)
-                || !long.TryParse(volumeBox.Text, out var parsedVolume))
+            foreach (var ticket in _tickets)
             {
-                message.Text = "请输入有效价格和手数";
-                return;
+                ticket.SetPrice(price, side);
             }
-            var offset = offsetBox.SelectedIndex switch
-            {
-                1 => "CLOSE",
-                2 => "CLOSETODAY",
-                3 => "CLOSEYESTERDAY",
-                _ => "OPEN",
-            };
-            buy.IsEnabled = false;
-            sell.IsEnabled = false;
-            try
-            {
-                var result = await _context.SubmitOrder(direction, parsedPrice, parsedVolume, offset);
-                message.Text = result.Message;
-            }
-            finally
-            {
-                buy.IsEnabled = true;
-                sell.IsEnabled = true;
-            }
-        }
+        });
+        _books.Add(widget);
+        widget.Update(_context.QuoteProvider());
+        return widget;
+    }
+
+    private object CreateTicketContent()
+    {
+        var widget = new WorkspaceOrderTicketWidget(_context);
+        _tickets.Add(widget);
+        widget.Update();
+        return widget;
     }
 
     private object CreatePositionsTable()
@@ -400,6 +396,8 @@ internal sealed class WorkspaceDockFactory : Factory
         AddColumn(table, "开平", "Offset", 50);
         AddColumn(table, "价格", "Price", 75, HorizontalAlignment.Right, "F1");
         AddColumn(table, "手数", "Volume", 55, HorizontalAlignment.Right);
+        AddColumn(table, "剩余", "VolumeLeft", 55, HorizontalAlignment.Right);
+        AddColumn(table, "类型", "PriceType", 70);
         AddColumn(table, "状态", "Status", 90);
         table.Columns.Add(new TableViewColumn
         {
@@ -407,7 +405,14 @@ internal sealed class WorkspaceDockFactory : Factory
             Width = new GridLength(64),
             CellTemplate = new FuncDataTemplate<OrderRow>((row, _) =>
             {
-                var button = new Button { Content = "撤单", FontSize = 11, Height = 24, Padding = new Thickness(6, 0) };
+                var button = new Button
+                {
+                    Content = row.IsDead ? "已结束" : "撤单",
+                    FontSize = 11,
+                    Height = 24,
+                    Padding = new Thickness(6, 0),
+                    IsEnabled = !row.IsDead,
+                };
                 button.Click += async (_, _) =>
                 {
                     var result = await _context.CancelOrder(row.OrderId);

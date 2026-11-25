@@ -33,7 +33,7 @@ public partial class WorkspaceWindow : Window
         {
             Interval = TimeSpan.FromMilliseconds(500),
         };
-        _refreshTimer.Tick += (_, _) => _factory?.RefreshCharts();
+        _refreshTimer.Tick += (_, _) => RefreshAll();
         _refreshTimer.Stop();
         Opened += async (_, _) => await LoadAsync();
         Closed += async (_, _) =>
@@ -56,10 +56,35 @@ public partial class WorkspaceWindow : Window
             Series = [],
         },
         SymbolProvider = () => "--",
+        QuoteProvider = () => null,
+        QuoteLookup = _ => null,
+        PositionProvider = () => null,
+        AccountProvider = () => null,
         OpenSymbol = (_, _) => { },
-        SubmitOrder = (_, _, _, _) => Task.FromResult((false, "设计模式")),
+        SubmitOrder = _ => Task.FromResult((false, "设计模式")),
+        PreflightOrder = _ => Task.FromResult(new TqSdk.Contracts.PreInsertCheckDto
+        {
+            Ok = false,
+            Error = "设计模式",
+        }),
         CancelOrder = _ => Task.FromResult((false, "设计模式")),
+        CancelAllOrders = () => Task.FromResult((false, "设计模式")),
+        FlattenPositions = _ => Task.FromResult((false, "设计模式")),
     };
+
+    private void RefreshAll()
+    {
+        _factory?.RefreshCharts();
+        var account = _context.AccountProvider();
+        SetText(WorkspaceBalanceText, WorkspaceText.Money(account?.Balance));
+        SetText(WorkspaceAvailableText, WorkspaceText.Money(account?.Available));
+        SetText(WorkspaceProfitText, WorkspaceText.Money(account?.FloatProfit));
+    }
+
+    private static void SetText(TextBlock block, string value)
+    {
+        if (block.Text != value) block.Text = value;
+    }
 
     private async Task LoadAsync()
     {
@@ -228,6 +253,18 @@ public partial class WorkspaceWindow : Window
         }
     }
 
+    private async void OnCancelAllClick(object? sender, RoutedEventArgs e)
+    {
+        var result = await _context.CancelAllOrders();
+        StatusText.Text = result.Message;
+    }
+
+    private async void OnFlattenClick(object? sender, RoutedEventArgs e)
+    {
+        var result = await _context.FlattenPositions(_context.SymbolProvider());
+        StatusText.Text = result.Message;
+    }
+
     private async void OnSaveLayoutClick(object? sender, RoutedEventArgs e) => await SaveCurrentAsync();
 
     private void OnResetLayoutClick(object? sender, RoutedEventArgs e)
@@ -243,6 +280,9 @@ public partial class WorkspaceWindow : Window
     private void OnAddChartClick(object? sender, RoutedEventArgs e) => AddWidget("chart");
     private void OnAddWatchlistClick(object? sender, RoutedEventArgs e) => AddWidget("watchlist");
     private void OnAddTicketClick(object? sender, RoutedEventArgs e) => AddWidget("order-ticket");
+    private void OnAddQuoteClick(object? sender, RoutedEventArgs e) => AddWidget("quote");
+    private void OnAddBookClick(object? sender, RoutedEventArgs e) => AddWidget("order-book");
+    private void OnAddTapeClick(object? sender, RoutedEventArgs e) => AddWidget("tape");
     private void OnAddPositionsClick(object? sender, RoutedEventArgs e) => AddWidget("positions");
     private void OnAddOrdersClick(object? sender, RoutedEventArgs e) => AddWidget("orders");
     private void OnAddTradesClick(object? sender, RoutedEventArgs e) => AddWidget("trades");

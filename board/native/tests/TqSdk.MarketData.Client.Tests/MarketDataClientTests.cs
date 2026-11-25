@@ -61,6 +61,43 @@ public sealed class MarketStreamProtocolTests
     }
 
     [Fact]
+    public void ParsesFiveLevelBookAndHighestLowest()
+    {
+        using var document = JsonDocument.Parse(
+            """
+            {
+              "quotes": {
+                "SHFE.rb2701": {
+                  "last_price": 3062,
+                  "highest": 3075,
+                  "lowest": 3014,
+                  "bid_price1": 3061, "bid_price2": 3060, "bid_price3": 3059,
+                  "bid_price4": 3058, "bid_price5": 3057,
+                  "ask_price1": 3062, "ask_price2": 3063, "ask_price3": 3064,
+                  "ask_price4": 3065, "ask_price5": 3066,
+                  "bid_volume1": 240, "bid_volume2": 451, "bid_volume3": 352,
+                  "bid_volume4": 944, "bid_volume5": 479,
+                  "ask_volume1": 1, "ask_volume2": 193, "ask_volume3": 563,
+                  "ask_volume4": 1294, "ask_volume5": 369
+                }
+              }
+            }
+            """);
+
+        var quotes = MarketStreamProtocol.ParseQuotes(document.RootElement);
+        var book = new QuoteBook();
+        book.Apply(quotes);
+        Assert.True(book.TryGet("SHFE.rb2701", out var snapshot));
+        Assert.NotNull(snapshot);
+        Assert.Equal(3_075, snapshot.High);
+        Assert.Equal(3_014, snapshot.Low);
+        Assert.Equal(3_066, snapshot.AskPrice5);
+        Assert.Equal(1_294, snapshot.AskVolume4);
+        Assert.Equal(3_057, snapshot.BidPrice5);
+        Assert.Equal(944, snapshot.BidVolume4);
+    }
+
+    [Fact]
     public void MissingQuotesProducesEmptyMap()
     {
         using var document = JsonDocument.Parse("""{"account":{"balance":1}}""");

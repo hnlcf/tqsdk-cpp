@@ -85,6 +85,27 @@ public sealed class TqSdkTradingClient : IDisposable
             ContractsJsonContext.Default.PreInsertCheckDto,
             cancellationToken);
 
+    public Task<TradingCommandResponseDto> CancelAllOrdersAsync(
+        string? account = null,
+        CancellationToken cancellationToken = default) =>
+        PostJsonAsync(
+            AccountPath("/orders/cancel-all", account),
+            new FlattenRequestDto(),
+            ContractsJsonContext.Default.FlattenRequestDto,
+            ContractsJsonContext.Default.TradingCommandResponseDto,
+            cancellationToken);
+
+    public Task<TradingCommandResponseDto> FlattenPositionsAsync(
+        string? symbol = null,
+        string? account = null,
+        CancellationToken cancellationToken = default) =>
+        PostJsonAsync(
+            AccountPath("/positions/flatten", account),
+            new FlattenRequestDto { Symbol = string.IsNullOrWhiteSpace(symbol) ? null : symbol },
+            ContractsJsonContext.Default.FlattenRequestDto,
+            ContractsJsonContext.Default.TradingCommandResponseDto,
+            cancellationToken);
+
     public async Task<TradingCommandResponseDto> CancelOrderAsync(
         string orderId,
         string? account = null,

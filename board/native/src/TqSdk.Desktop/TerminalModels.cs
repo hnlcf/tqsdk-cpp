@@ -28,7 +28,10 @@ public sealed record OrderRow(
     string Offset,
     double Price,
     long Volume,
+    long VolumeLeft,
     string Status,
+    string PriceType,
+    string LastMsg,
     bool IsDead);
 
 public sealed record TradeRow(

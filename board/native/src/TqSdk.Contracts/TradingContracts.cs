@@ -139,6 +139,11 @@ public sealed record TradingCommandResponseDto
     public IReadOnlyList<string>? Errors { get; init; }
 }
 
+public sealed record FlattenRequestDto
+{
+    public string? Symbol { get; init; }
+}
+
 public sealed record PreInsertCheckDto
 {
     public bool Ok { get; init; }

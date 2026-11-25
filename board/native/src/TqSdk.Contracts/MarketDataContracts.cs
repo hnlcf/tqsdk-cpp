@@ -46,13 +46,31 @@ public sealed record QuoteDto
     public double? LastPrice { get; init; }
     public double? BidPrice1 { get; init; }
     public double? AskPrice1 { get; init; }
+    public double? BidPrice2 { get; init; }
+    public double? AskPrice2 { get; init; }
+    public double? BidPrice3 { get; init; }
+    public double? AskPrice3 { get; init; }
+    public double? BidPrice4 { get; init; }
+    public double? AskPrice4 { get; init; }
+    public double? BidPrice5 { get; init; }
+    public double? AskPrice5 { get; init; }
     public long? BidVolume1 { get; init; }
     public long? AskVolume1 { get; init; }
+    public long? BidVolume2 { get; init; }
+    public long? AskVolume2 { get; init; }
+    public long? BidVolume3 { get; init; }
+    public long? AskVolume3 { get; init; }
+    public long? BidVolume4 { get; init; }
+    public long? AskVolume4 { get; init; }
+    public long? BidVolume5 { get; init; }
+    public long? AskVolume5 { get; init; }
     public long? Volume { get; init; }
     public double? OpenInterest { get; init; }
     public double? Open { get; init; }
-    public double? High { get; init; }
-    public double? Low { get; init; }
+    [JsonPropertyName("highest")]
+    public double? Highest { get; init; }
+    [JsonPropertyName("lowest")]
+    public double? Lowest { get; init; }
     public double? PreClose { get; init; }
     public double? PreSettlement { get; init; }
     public double? UpperLimit { get; init; }
@@ -158,4 +176,5 @@ public sealed record StreamEnvelopeDto
 [JsonSerializable(typeof(InsertOrderRequestDto))]
 [JsonSerializable(typeof(TradingCommandResponseDto))]
 [JsonSerializable(typeof(PreInsertCheckDto))]
+[JsonSerializable(typeof(FlattenRequestDto))]
 public partial class ContractsJsonContext : JsonSerializerContext;
