@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -14,25 +15,25 @@ using TqSdk.Trading.Client;
 
 namespace TqSdk.Desktop;
 
+/// <summary>
+/// 主窗口：组合 node REST/WS、合约目录、图表、下单与自定义工作区。
+/// 启动/数据流/关键方法索引见 board/docs/NATIVE_CODE_MAP.md。
+///
+/// 后续拆分方向（避免继续膨胀）：
+/// - ChartViewController：周期/Pane 配置/BuildScene；
+/// - TradingController：交易写操作与 snapshot 收敛；
+/// - WorkspaceHost：独立窗口/标签页宿主。
+/// </summary>
 public partial class MainWindow : Window
 {
     private readonly TerminalViewModel _viewModel = new();
     private readonly TradingBook _tradingBook = new();
     private readonly ObservableCollection<WatchItem> _watchlist = [];
     private readonly ObservableCollection<InstrumentSearchResult> _searchResults = [];
+
     private readonly DispatcherTimer _timer;
     private readonly DispatcherTimer _resizeTimer;
     private readonly DispatcherTimer _searchTimer;
-    private readonly string[] _periodLabels = ["1m", "5m", "15m", "1h", "1d"];
-    private readonly long[] _periodDurations =
-    [
-        60_000_000_000,
-        300_000_000_000,
-        900_000_000_000,
-        3_600_000_000_000,
-        86_400_000_000_000,
-    ];
-
     private TqSdkConnectionOptions? _options;
     private TqSdkRestClient? _rest;
     private TqSdkTradingClient? _trading;
@@ -71,6 +72,9 @@ public partial class MainWindow : Window
         DataContext = _viewModel;
         SearchBox.ItemsSource = _searchResults;
         Watchlist.ItemsSource = _watchlist;
+        ContractTable.ItemsSource = _contractRows;
+        OptionCallsTable.ItemsSource = _callRows;
+        OptionPutsTable.ItemsSource = _putRows;
         foreach (var item in new[]
                  {
                      new WatchItem("SHFE.rb2701", "螺纹"),
@@ -83,7 +87,15 @@ public partial class MainWindow : Window
         }
         WatchlistCountText.Text = _watchlist.Count.ToString();
         _watchlist.CollectionChanged += (_, _) => UpdateStreamSubscription();
-        PeriodBox.SelectedIndex = 0;
+        BuildPeriodStrip();
+        BuildPaneMenu();
+        Chart.PaneResizeRequested += (_, args) => ResizeChartPanes(args.Heights);
+        Chart.PeriodStepRequested += (_, direction) => StepPeriod(direction);
+        Watchlist.AddHandler(
+            InputElement.PointerWheelChangedEvent,
+            OnWatchlistWheel,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
 
         _timer = new DispatcherTimer(
             TimeSpan.FromMilliseconds(250),
@@ -111,7 +123,11 @@ public partial class MainWindow : Window
             _ = RunSearchAsync(_pendingSearchText);
         };
         _searchTimer.Stop();
-        PeriodBox.SelectionChanged += OnPeriodChanged;
+        _contractSearchTimer.Tick += (_, _) =>
+        {
+            _contractSearchTimer.Stop();
+            RefreshContractList(ContractSearchBox.Text ?? "");
+        };
         SizeChanged += (_, _) =>
         {
             _resizeSuspended = true;
@@ -143,11 +159,18 @@ public partial class MainWindow : Window
         };
     }
 
+    /// <summary>
+    /// 启动入口：建立 REST/交易/缓存/目录客户端，加载账户与首屏 K 线，
+    /// 然后启动 WS。任一阶段失败都会记录日志并保留可诊断的 UI 状态，
+    /// 不再生成合成 K 线掩盖连接问题。
+    /// </summary>
+    // ---- 启动与连接 -------------------------------------------------------
     private async Task LoadAsync()
     {
         var baseUrl = Environment.GetEnvironmentVariable("TQSDK_NODE_URL")
             ?? "http://127.0.0.1:18081";
         var token = Environment.GetEnvironmentVariable("TQSDK_NODE_TOKEN");
+        AppLog.Info("Connect", $"node base url = {baseUrl}, token={(string.IsNullOrWhiteSpace(token) ? "none" : "set")}");
         try
         {
             _options = new TqSdkConnectionOptions
@@ -165,6 +188,7 @@ public partial class MainWindow : Window
             _source = $"node {baseUrl}";
             _loaded = true;
             _timer.Start();
+            AppLog.Info("Connect", "REST/WS/trading clients initialized");
 
             var catalogTask = Task.Run(() => _catalog.InitializeAsync());
             await LoadTradingAsync();
@@ -180,6 +204,9 @@ public partial class MainWindow : Window
                 var catalog = await catalogTask;
                 StatusText.Text =
                     $"catalog {catalog.InstrumentCount:N0} · {catalog.UpdatedAt:HH:mm:ss} · {_source}";
+                AppLog.Info("Catalog", $"loaded {catalog.InstrumentCount:N0} instruments, fromApi={catalog.FromApi}");
+                RefreshContractList("");
+                await LoadOptionProductsAsync();
             }
             catch (Exception exception)
             {
@@ -190,13 +217,10 @@ public partial class MainWindow : Window
         {
             _source = "offline";
             StatusText.Text = "连接失败: " + exception.Message;
+            AppLog.Error("Connect", "initialization failed", exception);
             if (_bars is null)
             {
-                ShowScene(
-                    "SYNTH.rb",
-                    "1m",
-                    GenerateBars(2_000),
-                    "synthetic fallback");
+                ShowScene(_symbol, _periodLabel, [], "offline");
             }
         }
     }
@@ -210,118 +234,40 @@ public partial class MainWindow : Window
             _account = string.IsNullOrWhiteSpace(accounts.Default) ? null : accounts.Default;
             var snapshot = await _trading.GetTradingSnapshotAsync(_account);
             _tradingBook.Apply(snapshot, snapshot: true);
+            AppLog.Info(
+                "Trading",
+                $"snapshot account={_account ?? "<default>"} positions={snapshot.Positions?.Count ?? 0} "
+                + $"orders={snapshot.Orders?.Count ?? 0} trades={snapshot.Trades?.Count ?? 0}");
         }
         catch (Exception exception)
         {
             OrderMessageText.Text = "交易快照不可用: " + exception.Message;
+            AppLog.Warn("Trading", "trading snapshot unavailable", exception);
         }
     }
 
-    private async Task LoadChartAsync(string symbol, string name, bool fit)
-    {
-        var generation = Interlocked.Increment(ref _loadGeneration);
-        var targetPeriod = _periodLabel;
-        var targetDuration = _durationNs;
-        if (_marketData is null)
-        {
-            if (_bars is null)
-            {
-                var fallback = GenerateBars(2_000);
-                ShowScene("SYNTH.rb", targetPeriod, fallback, "synthetic");
-            }
-            return;
-        }
-
-        try
-        {
-            var result = await _marketData.GetKlineAsync(symbol, targetDuration, 600);
-            if (generation != Volatile.Read(ref _loadGeneration)) return;
-            if (result.Bars.Count == 0) throw new InvalidOperationException("node returned zero bars");
-            _symbol = symbol;
-            _symbolName = name;
-            _periodLabel = targetPeriod;
-            _durationNs = targetDuration;
-            ChartSymbolText.Text = symbol;
-            ChartPeriodText.Text = targetPeriod;
-            OrderSymbolText.Text = symbol;
-            ShowScene(
-                symbol,
-                targetPeriod,
-                result.Bars.Select(ToBar).ToArray(),
-                result.FromCache ? "cache" : _source,
-                fit);
-            UpdateStreamSubscription();
-        }
-        catch (Exception exception)
-        {
-            if (generation != Volatile.Read(ref _loadGeneration)) return;
-            if (_bars is null)
-            {
-                ShowScene("SYNTH.rb", targetPeriod, GenerateBars(2_000), "synthetic");
-            }
-            StatusText.Text = $"图表加载失败: {exception.Message}";
-        }
-    }
-
-    private void ShowScene(
-        string symbol,
-        string period,
-        IReadOnlyList<Bar> bars,
-        string source,
-        bool fit = true)
-    {
-        _source = source;
-        _bars = bars.ToArray();
-        _lastAppliedPrice = null;
-        _symbol = symbol;
-        var scene = BuildScene(symbol, period, _bars);
-        Chart.SetScene(scene, fit);
-        ChartQuoteText.Text = _bars.Length > 0 ? _bars[^1].Close.ToString("F1") : "";
-        if (!fit) return;
-        var decimals = _catalog?.Find(symbol)?.PriceDecs ?? 1;
-        PriceBox.FormatString = "F" + Math.Clamp(decimals, 0, 4);
-        PriceBox.Value = (decimal?)_bars[^1].Close;
-    }
-
-    private ChartScene BuildScene(string symbol, string period, IReadOnlyList<Bar> bars)
-    {
-        var closes = bars.Select(bar => bar.Close).ToArray();
-        var ema20 = Ema.Calculate(20, closes);
-        var ema60 = Ema.Calculate(60, closes);
-        var rsi14 = Rsi.Calculate(14, closes);
-        var decimals = _catalog?.Find(symbol)?.PriceDecs ?? 1;
-        return new ChartScene
-        {
-            Symbol = symbol,
-            PeriodLabel = period,
-            PriceDecimals = Math.Clamp(decimals, 0, 4),
-            Bars = bars,
-            Panes =
-            [
-                new ChartPane("main", "主图", ChartPaneKind.Main, 4.2),
-                new ChartPane("volume", "成交量", ChartPaneKind.Volume, 1.1),
-                new ChartPane("trend", "EMA 20 / 60", ChartPaneKind.Sub, 1.25),
-                new ChartPane("rsi", "RSI 14", ChartPaneKind.Sub, 1.25),
-            ],
-            Series =
-            [
-                new ChartSeries("ema20", "trend", "EMA20", ChartSeriesKind.Line, ema20, AppTheme.EmaFast, 1.2),
-                new ChartSeries("ema60", "trend", "EMA60", ChartSeriesKind.Line, ema60, AppTheme.EmaSlow, 1.2),
-                new ChartSeries("rsi14", "rsi", "RSI14", ChartSeriesKind.Line, rsi14, AppTheme.Oscillator, 1.2),
-            ],
-        };
-    }
-
+    /// <summary>
+    /// 拉取/复用 K 线并替换图表场景。generation 用于丢弃用户快速切换后
+    /// 已经过期的异步结果；结果同时更新 DataSourceText（实时/缓存/离线）。
+    /// </summary>
     private void StartStream()
     {
         if (_options is null) return;
         _stream = new MarketStreamClient(_options);
-        _stream.StatusChanged += status => Volatile.Write(ref _streamStatusCode, (int)status);
+        _stream.StatusChanged += status =>
+        {
+            var previous = Interlocked.Exchange(ref _streamStatusCode, (int)status);
+            if (previous != (int)status)
+            {
+                AppLog.Info("MarketStream", $"status {previous} -> {(int)status} ({status})");
+            }
+        };
         _stream.TradeDataReceived += (data, snapshot) => _tradingBook.Apply(data, snapshot);
         _stream.SetSubscription(
             StreamSymbols(),
             topics: ["account", "orders", "trades", "positions"]);
         _stream.Start();
+        AppLog.Info("MarketStream", $"started subscriptions={StreamSymbols().Length} symbols");
     }
 
     private void UpdateStreamSubscription()
@@ -334,6 +280,7 @@ public partial class MainWindow : Window
     private string[] StreamSymbols() =>
         _watchlist.Select(item => item.Symbol)
             .Append(_symbol)
+            .Concat(_optionSymbols)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
 
@@ -376,6 +323,7 @@ public partial class MainWindow : Window
         ApplyLiveQuote();
         RefreshBlotters();
         RefreshAccount();
+        UpdateOptionQuotes();
         var stream = (MarketStreamStatus)Volatile.Read(ref _streamStatusCode);
         var metrics = Chart.LastMetrics;
         SetText(ConnectionText, stream switch
@@ -391,37 +339,7 @@ public partial class MainWindow : Window
         SetText(MetricsText, $"render {metrics.FrameMilliseconds:F2} ms · {_symbol}");
     }
 
-    private void ApplyLiveQuote()
-    {
-        if (_stream is null || _bars is null || _bars.Length == 0) return;
-        if (!_stream.Quotes.TryGet(_symbol, out var quote)
-            || quote?.LastPrice is not double last
-            || last <= 0)
-        {
-            return;
-        }
-        if (_lastAppliedPrice is double previous && Math.Abs(previous - last) < 1e-9) return;
-        _lastAppliedPrice = last;
-        var change = quote.PreSettlement is > 0
-            ? (last - quote.PreSettlement.Value) / quote.PreSettlement.Value * 100
-            : (double?)null;
-        SetText(
-            ChartQuoteText,
-            change is null
-                ? last.ToString("F1")
-                : $"{last:F1}  {change:+0.00;-0.00;0.00}%");
-        var bars = (Bar[])_bars.Clone();
-        var lastBar = bars[^1];
-        bars[^1] = lastBar with
-        {
-            Close = last,
-            High = Math.Max(lastBar.High, last),
-            Low = Math.Min(lastBar.Low, last),
-        };
-        _bars = bars;
-        Chart.SetScene(BuildScene(_symbol, _periodLabel, bars), fit: false);
-    }
-
+    // ---- 交易快照、持仓/委托/成交行 ---------------------------------------
     private void RefreshBlotters()
     {
         var snapshot = _tradingBook.Snapshot();
@@ -518,13 +436,7 @@ public partial class MainWindow : Window
             : null;
     internal AccountSnapshotDto? CurrentAccount => _tradingBook.Snapshot().Account;
 
-    internal ChartScene CreateChartSceneSnapshot()
-    {
-        return _bars is { Length: > 0 }
-            ? BuildScene(_symbol, _periodLabel, _bars)
-            : BuildScene("SYNTH.rb", _periodLabel, GenerateBars(2_000));
-    }
-
+    // ---- 自定义工作区窗口 -------------------------------------------------
     private void OnWorkspaceClick(object? sender, RoutedEventArgs e) => OpenWorkspace();
 
     private void OpenWorkspace()
@@ -546,6 +458,8 @@ public partial class MainWindow : Window
             AccountProvider = () => CurrentAccount,
             OpenSymbol = (symbol, name) => _ = OpenSymbolAsync(symbol, name),
             ResolveSymbol = ResolveSymbolAsync,
+            StepPeriod = StepPeriod,
+            ResizeChartPanes = ResizeChartPanes,
             SubmitOrder = SubmitOrderRequestCoreAsync,
             PreflightOrder = PreflightOrderCoreAsync,
             CancelOrder = CancelOrderCoreAsync,
@@ -556,6 +470,7 @@ public partial class MainWindow : Window
         });
         _workspaceWindow.Closed += (_, _) => _workspaceWindow = null;
         _workspaceWindow.Show();
+        AppLog.Info("Workspace", "workspace window opened");
     }
 
     private async void OnBuyClick(object? sender, RoutedEventArgs e) => await PlaceOrderAsync("BUY");
@@ -600,6 +515,11 @@ public partial class MainWindow : Window
         return await SubmitOrderRequestCoreAsync(request);
     }
 
+    /// <summary>
+    /// 交易写操作统一入口：补齐 instrument/exchange，调用 REST，成功后重拉
+    /// snapshot 让表格与账户在同一帧收敛。所有结果写入 Trading 日志。
+    /// </summary>
+    // ---- 交易写操作：统一从 MainWindow 进入，便于日志与 snapshot 收敛 ----
     internal async Task<(bool Success, string Message)> SubmitOrderRequestCoreAsync(
         InsertOrderRequestDto request)
     {
@@ -624,6 +544,11 @@ public partial class MainWindow : Window
             var message = result.Success == true
                 ? $"已报单 {result.OrderId}"
                 : result.Error ?? "下单失败";
+            AppLog.Info(
+                "Trading",
+                $"insert {request.InstrumentId} {request.Direction}/{request.Offset} "
+                + $"vol={request.Volume} price={request.LimitPrice} ok={result.Success} "
+                + $"order={result.OrderId ?? "-"} msg={message}");
             if (result.Success == true)
             {
                 var snapshot = await _trading.GetTradingSnapshotAsync(_account);
@@ -633,6 +558,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
+            AppLog.Error("Trading", "insert order failed", exception);
             return (false, "下单失败: " + exception.Message);
         }
     }
@@ -666,6 +592,7 @@ public partial class MainWindow : Window
             var message = result.Success == true
                 ? $"已撤单 {orderId}"
                 : result.Error ?? "撤单失败";
+            AppLog.Info("Trading", $"cancel {orderId} ok={result.Success} msg={message}");
             if (result.Success == true)
             {
                 var snapshot = await _trading.GetTradingSnapshotAsync(_account);
@@ -675,6 +602,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
+            AppLog.Error("Trading", $"cancel {orderId} failed", exception);
             return (false, "撤单失败: " + exception.Message);
         }
     }
@@ -685,6 +613,7 @@ public partial class MainWindow : Window
         try
         {
             var result = await _trading.CancelAllOrdersAsync(_account);
+            AppLog.Info("Trading", $"cancel-all ok={result.Success} count={result.OrderIds?.Count ?? 0}");
             var snapshot = await _trading.GetTradingSnapshotAsync(_account);
             _tradingBook.Apply(snapshot, snapshot: true);
             return (result.Success == true,
@@ -704,6 +633,7 @@ public partial class MainWindow : Window
         try
         {
             var result = await _trading.ReversePositionAsync(symbol, _account);
+            AppLog.Info("Trading", $"reverse {symbol} ok={result.Success}");
             var snapshot = await _trading.GetTradingSnapshotAsync(_account);
             _tradingBook.Apply(snapshot, snapshot: true);
             return (result.Success == true,
@@ -717,6 +647,9 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// 移仓：先由 node 校验源/目标合约与目标行情，再生成平源/开目标任务。
+    /// </summary>
     internal async Task<(bool Success, string Message)> RollPositionCoreAsync(
         RollPositionRequestDto request)
     {
@@ -731,6 +664,9 @@ public partial class MainWindow : Window
                 request.ToSymbol,
                 request.Volume,
                 _account);
+            AppLog.Info(
+                "Trading",
+                $"roll {request.FromSymbol}->{request.ToSymbol} vol={request.Volume} ok={result.Success}");
             var snapshot = await _trading.GetTradingSnapshotAsync(_account);
             _tradingBook.Apply(snapshot, snapshot: true);
             return (result.Success == true,
@@ -750,6 +686,7 @@ public partial class MainWindow : Window
         try
         {
             var result = await _trading.FlattenPositionsAsync(symbol, _account);
+            AppLog.Info("Trading", $"flatten {symbol ?? "<all>"} ok={result.Success} count={result.OrderIds?.Count ?? 0}");
             var snapshot = await _trading.GetTradingSnapshotAsync(_account);
             _tradingBook.Apply(snapshot, snapshot: true);
             return (result.Success == true,
@@ -765,14 +702,34 @@ public partial class MainWindow : Window
 
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.T && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        if (!e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
+        if (e.Key == Key.T)
         {
             AppTheme.Toggle();
+            e.Handled = true;
+            return;
+        }
+        var tabIndex = e.Key switch
+        {
+            Key.D1 => 0,
+            Key.D2 => 1,
+            Key.D3 => 2,
+            Key.D4 => 3,
+            _ => -1,
+        };
+        if (tabIndex >= 0 && tabIndex < MainTabs.ItemCount)
+        {
+            MainTabs.SelectedIndex = tabIndex;
+            AppLog.Debug("Tabs", $"switched to tab {tabIndex}");
             e.Handled = true;
         }
     }
 
-    private void OnThemeClick(object? sender, RoutedEventArgs e) => AppTheme.Toggle();
+    private void OnThemeClick(object? sender, RoutedEventArgs e)
+    {
+        AppTheme.Toggle();
+        AppLog.Info("Theme", $"theme switched to {(AppTheme.IsLight ? "light" : "dark")}");
+    }
 
     private void OnThemeChanged()
     {
@@ -784,6 +741,7 @@ public partial class MainWindow : Window
         }
     }
 
+    // ---- 搜索、自选、周期与快捷键交互 -------------------------------------
     private void OnSearchTextChanged(object? sender, TextChangedEventArgs e)
     {
         if (_updatingSearch) return;
@@ -840,17 +798,33 @@ public partial class MainWindow : Window
         _ = OpenSymbolAsync(item.Symbol, item.Name);
     }
 
-    private void OnPeriodChanged(object? sender, SelectionChangedEventArgs e)
+    /// <summary>
+    /// 自选列表滚轮切合约：通过 Tunnel 处理，避免被 ListBox 内部
+    /// ScrollViewer 先消费；随后由 SelectionChanged 统一触发图表加载。
+    /// </summary>
+    private void OnWatchlistWheel(object? sender, PointerWheelEventArgs e)
     {
-        var index = Math.Clamp(PeriodBox.SelectedIndex, 0, _periodLabels.Length - 1);
-        _periodLabel = _periodLabels[index];
-        _durationNs = _periodDurations[index];
-        if (_loaded && _bars is not null)
+        if (_watchlist.Count < 2 || e.Delta.Y == 0) return;
+        var current = Watchlist.SelectedIndex;
+        if (current < 0)
         {
-            _ = LoadChartAsync(_symbol, _symbolName, fit: true);
+            current = _watchlist
+                .Select((item, index) => (item, index))
+                .FirstOrDefault(pair => pair.item.Symbol == _symbol)
+                .index;
         }
+        var step = e.Delta.Y < 0 ? 1 : -1;
+        var next = (current + step + _watchlist.Count) % _watchlist.Count;
+        e.Handled = true;
+        if (next == current || _watchlist[next].Symbol == _symbol) return;
+        AppLog.Debug("Watchlist", $"wheel select {_watchlist[next].Symbol}");
+        Watchlist.SelectedIndex = next;
     }
 
+    /// <summary>
+    /// 周期条：所有周期平铺为按钮，不放入二级 ComboBox。
+    /// 周期定义集中在 Periods 数组，新增周期只需改这一处。
+    /// </summary>
     internal async Task<InstrumentSearchResult?> ResolveSymbolAsync(string query)
     {
         if (_catalog is not { IsReady: true } || string.IsNullOrWhiteSpace(query)) return null;
@@ -895,6 +869,7 @@ public partial class MainWindow : Window
         foreach (var row in rows) target.Add(row);
     }
 
+    // ---- 格式化/工具 ------------------------------------------------------
     private static string DirectionText(string? direction) => direction switch
     {
         "BUY" => "买",
@@ -948,32 +923,4 @@ public partial class MainWindow : Window
         value is null || double.IsNaN(value.Value) || double.IsInfinity(value.Value)
             ? "--"
             : value.Value.ToString("N2");
-
-    private static Bar ToBar(KlineBarDto bar) =>
-        new(
-            TqTime.ToMilliseconds(bar.DateTime),
-            bar.Open,
-            bar.High,
-            bar.Low,
-            bar.Close,
-            bar.Volume);
-
-    private static Bar[] GenerateBars(int count)
-    {
-        var bars = new Bar[count];
-        var random = new Random(7);
-        var started = DateTimeOffset.UtcNow.AddMinutes(-count).ToUnixTimeMilliseconds();
-        var previous = 3_800d;
-        for (var index = 0; index < count; index++)
-        {
-            var drift = Math.Sin(index / 90d) * 0.35 + (random.NextDouble() - 0.5) * 2.2;
-            var open = previous;
-            var close = Math.Max(10, open + drift);
-            var high = Math.Max(open, close) + random.NextDouble() * 1.4;
-            var low = Math.Min(open, close) - random.NextDouble() * 1.4;
-            bars[index] = new Bar(started + index * 60_000L, open, high, low, close, 120 + random.NextInt64(0, 7_500));
-            previous = close;
-        }
-        return bars;
-    }
 }

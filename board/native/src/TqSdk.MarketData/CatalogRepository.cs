@@ -20,6 +20,7 @@ public sealed class CatalogRepository
     private readonly TimeProvider _time;
     private readonly SemaphoreSlim _loadGate = new(1, 1);
     private InstrumentSearchIndex? _index;
+    private IReadOnlyList<InstrumentDto> _all = [];
     private Dictionary<string, InstrumentDto> _byId = new(StringComparer.Ordinal);
 
     public CatalogRepository(
@@ -90,6 +91,9 @@ public sealed class CatalogRepository
         return _byId.TryGetValue(instrumentId, out var instrument) ? instrument : null;
     }
 
+    /// <summary>当前活动合约快照；用于合约列表页的首屏枚举。</summary>
+    public IReadOnlyList<InstrumentDto> All => Volatile.Read(ref _all);
+
     private async Task<IReadOnlyList<InstrumentDto>> RefreshFromApiAsync(CancellationToken cancellationToken)
     {
         const int pageSize = 20_000;
@@ -135,6 +139,7 @@ public sealed class CatalogRepository
             byId[instrument.InstrumentId] = instrument;
         }
         _byId = byId;
+        Volatile.Write(ref _all, instruments.ToArray());
         Volatile.Write(ref _index, index);
     }
 }

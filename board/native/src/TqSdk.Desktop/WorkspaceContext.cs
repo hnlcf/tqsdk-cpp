@@ -6,6 +6,10 @@ using TqSdk.MarketData.Client;
 
 namespace TqSdk.Desktop;
 
+/// <summary>
+/// WorkspaceWindow 与主窗口之间的窄接口。工作区组件不直接持有 MainWindow，
+/// 只通过这里提供的回调读写行情/交易/页面动作，便于替换和测试。
+/// </summary>
 internal sealed class WorkspaceContext
 {
     public required TerminalViewModel ViewModel { get; init; }
@@ -18,6 +22,8 @@ internal sealed class WorkspaceContext
     public required Func<AccountSnapshotDto?> AccountProvider { get; init; }
     public required Action<string, string> OpenSymbol { get; init; }
     public required Func<string, Task<InstrumentSearchResult?>> ResolveSymbol { get; init; }
+    public required Action<int> StepPeriod { get; init; }
+    public required Action<IReadOnlyList<double>> ResizeChartPanes { get; init; }
     public required Func<InsertOrderRequestDto, Task<(bool Success, string Message)>> SubmitOrder { get; init; }
     public required Func<InsertOrderRequestDto, Task<PreInsertCheckDto>> PreflightOrder { get; init; }
     public required Func<string, Task<(bool Success, string Message)>> CancelOrder { get; init; }

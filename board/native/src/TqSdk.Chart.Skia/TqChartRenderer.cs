@@ -300,6 +300,7 @@ public sealed class TqChartRenderer
     {
         var title = pane.Pane.Kind == ChartPaneKind.Main
             ? $"{scene.Symbol}  {scene.PeriodLabel}"
+              + (pane.Pane.Title is "" or "主图" ? "" : $"  ·  {pane.Pane.Title}")
             : pane.Pane.Title;
         canvas.DrawText(title, (float)(pane.Plot.X + 5), (float)(pane.Plot.Y + 15), SKTextAlign.Left, font, textPaint);
     }

@@ -93,6 +93,21 @@ public sealed class TqSdkRestClient : IMarketDataApi, IDisposable
             .ConfigureAwait(false);
     }
 
+    public Task<OptionProductsResponseDto> GetOptionProductsAsync(
+        CancellationToken cancellationToken = default) =>
+        GetJsonAsync(
+            "catalog/options/products",
+            ContractsJsonContext.Default.OptionProductsResponseDto,
+            cancellationToken);
+
+    public Task<OptionChainResponseDto> GetOptionChainAsync(
+        string underlying,
+        CancellationToken cancellationToken = default) =>
+        GetJsonAsync(
+            $"catalog/option-chain/{Uri.EscapeDataString(underlying)}",
+            ContractsJsonContext.Default.OptionChainResponseDto,
+            cancellationToken);
+
     private async Task<T> GetJsonAsync<T>(
         string relative,
         JsonTypeInfo<T> typeInfo,

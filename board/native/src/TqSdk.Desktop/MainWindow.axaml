@@ -64,6 +64,24 @@
         <Style Selector="Button:pointerover">
             <Setter Property="Background" Value="{StaticResource TqButtonHover}" />
         </Style>
+        <Style Selector="Button.period">
+            <Setter Property="Height" Value="22" />
+            <Setter Property="MinWidth" Value="38" />
+            <Setter Property="Padding" Value="7,0" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontFamily" Value="monospace" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{StaticResource TqMuted}" />
+            <Setter Property="CornerRadius" Value="2" />
+        </Style>
+        <Style Selector="Button.period:pointerover">
+            <Setter Property="Background" Value="{StaticResource TqButtonHover}" />
+            <Setter Property="Foreground" Value="{StaticResource TqText}" />
+        </Style>
+        <Style Selector="Button.period.active">
+            <Setter Property="Background" Value="{StaticResource TqHeaderActive}" />
+            <Setter Property="Foreground" Value="{StaticResource TqGold}" />
+        </Style>
         <Style Selector="ComboBox">
             <Setter Property="MinHeight" Value="26" />
             <Setter Property="Height" Value="26" />
@@ -115,13 +133,6 @@
                             </DataTemplate>
                         </AutoCompleteBox.ItemTemplate>
                     </AutoCompleteBox>
-                    <ComboBox x:Name="PeriodBox" Width="76" SelectedIndex="0">
-                        <ComboBoxItem Content="1m" />
-                        <ComboBoxItem Content="5m" />
-                        <ComboBoxItem Content="15m" />
-                        <ComboBoxItem Content="1h" />
-                        <ComboBoxItem Content="1d" />
-                    </ComboBox>
                     <Button Content="布局" Click="OnWorkspaceClick" />
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
@@ -143,8 +154,10 @@
             </DockPanel>
         </Border>
 
-        <!-- workspace -->
-        <Grid Grid.Row="1" Margin="6" ColumnDefinitions="250,*,330" RowDefinitions="*,310">
+        <!-- 主标签页：交易 / 合约列表 / 期权 / 自定义布局入口 -->
+        <TabControl x:Name="MainTabs" Grid.Row="1" Margin="6,0,6,0" Padding="0" Background="Transparent">
+        <TabItem Header="交易">
+        <Grid Margin="0,6,0,6" ColumnDefinitions="250,*,330" RowDefinitions="*,310">
             <!-- watchlist -->
             <Border Grid.RowSpan="2" Grid.Column="0" Classes="panel" Margin="0,0,6,0">
                 <Grid RowDefinitions="32,*">
@@ -169,18 +182,25 @@
 
             <!-- chart -->
             <Border Grid.Row="0" Grid.Column="1" Classes="panel">
-                <Grid RowDefinitions="32,*">
+                <Grid RowDefinitions="32,28,*">
                     <Border Padding="10,0" Classes="header">
-                        <DockPanel>
+                        <Grid ColumnDefinitions="*,Auto">
                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                 <TextBlock x:Name="ChartSymbolText" Text="--" FontFamily="monospace" FontSize="15" Foreground="{StaticResource TqText}" />
                                 <TextBlock x:Name="ChartPeriodText" Text="1m" Classes="mono muted" />
+                                <TextBlock x:Name="DataSourceText" Text="离线" FontSize="10" Foreground="{StaticResource TqSubtle}" />
                                 <TextBlock x:Name="ChartQuoteText" Text="" FontFamily="monospace" Foreground="{StaticResource TqGold}" />
                             </StackPanel>
-                            <TextBlock DockPanel.Dock="Right" Text="滚轮缩放 · 拖动平移 · 十字光标" Classes="muted" VerticalAlignment="Center" />
-                        </DockPanel>
+                            <TextBlock Grid.Column="1" Text="Ctrl+滚轮切周期 · 滚轮缩放 · 拖动平移" Classes="muted" VerticalAlignment="Center" Margin="12,0,0,0" />
+                        </Grid>
                     </Border>
-                    <chart:TqChartControl Grid.Row="1" x:Name="Chart" />
+                    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="5,0,5,0">
+                        <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+                            <StackPanel x:Name="PeriodStrip" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" />
+                        </ScrollViewer>
+                        <Button x:Name="PaneMenuButton" Grid.Column="1" Content="指标 / 副图" Height="22" Padding="8,0" FontSize="11" />
+                    </Grid>
+                    <chart:TqChartControl Grid.Row="2" x:Name="Chart" />
                 </Grid>
             </Border>
 
@@ -278,6 +298,79 @@
                 </TabControl>
             </Border>
         </Grid>
+        </TabItem>
+
+        <TabItem Header="合约列表">
+            <Grid Margin="0,6,0,6" RowDefinitions="34,*">
+                <Grid ColumnDefinitions="340,Auto,*" Margin="0,0,0,4">
+                    <TextBox x:Name="ContractSearchBox" PlaceholderText="搜索合约 / 代码 / 中文 / 拼音" TextChanged="OnContractSearchChanged" />
+                    <TextBlock x:Name="ContractCountText" Grid.Column="1" Text="0 个合约" Classes="muted mono" VerticalAlignment="Center" Margin="10,0" />
+                    <TextBlock Grid.Column="2" Text="双击合约打开图表" Classes="muted" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                </Grid>
+                <TableView x:Name="ContractTable" Grid.Row="1" CanUserResizeColumns="True" DoubleTapped="OnContractTableDoubleTapped">
+                    <TableView.Columns>
+                        <TableViewColumn Header="合约" Binding="{Binding InstrumentId}" Width="180" />
+                        <TableViewColumn Header="名称" Binding="{Binding Name}" Width="130" />
+                        <TableViewColumn Header="交易所" Binding="{Binding ExchangeId}" Width="80" />
+                        <TableViewColumn Header="品种" Binding="{Binding ProductName}" Width="120" />
+                        <TableViewColumn Header="类型" Binding="{Binding ClassText}" Width="80" />
+                        <TableViewColumn Header="到期" Binding="{Binding ExpireText}" Width="100" HorizontalContentAlignment="Right" />
+                        <TableViewColumn Header="最新价" Binding="{Binding LastText}" Width="90" HorizontalContentAlignment="Right" />
+                        <TableViewColumn Header="持仓量" Binding="{Binding OpenInterestText}" Width="90" HorizontalContentAlignment="Right" />
+                        <TableViewColumn Header="保证金率" Binding="{Binding MarginRateText}" Width="90" HorizontalContentAlignment="Right" />
+                    </TableView.Columns>
+                </TableView>
+            </Grid>
+        </TabItem>
+
+        <TabItem Header="期权">
+            <Grid Margin="0,6,0,6" RowDefinitions="34,28,*">
+                <Grid ColumnDefinitions="320,Auto,*" Margin="0,0,0,4">
+                    <ComboBox x:Name="OptionProductBox" PlaceholderText="选择期权品种" SelectionChanged="OnOptionProductChanged" />
+                    <TextBlock x:Name="OptionStatusText" Grid.Column="1" Text="选择品种后加载期权链" Classes="muted mono" VerticalAlignment="Center" Margin="10,0" />
+                    <TextBlock Grid.Column="2" Text="双击期权打开图表" Classes="muted" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                </Grid>
+                <Grid Grid.Row="1" ColumnDefinitions="*,10,*" Margin="0,0,0,2">
+                    <TextBlock Text="CALL" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TqUp}" />
+                    <TextBlock Grid.Column="2" Text="PUT" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TqDown}" />
+                </Grid>
+                <Grid Grid.Row="2" ColumnDefinitions="*,10,*">
+                    <TableView x:Name="OptionCallsTable" CanUserResizeColumns="True" DoubleTapped="OnOptionTableDoubleTapped">
+                        <TableView.Columns>
+                            <TableViewColumn Header="行权价" Binding="{Binding Strike}" Width="85" HorizontalContentAlignment="Right" />
+                            <TableViewColumn Header="合约" Binding="{Binding InstrumentId}" Width="180" />
+                            <TableViewColumn Header="最新" Binding="{Binding Last}" Width="70" HorizontalContentAlignment="Right" />
+                            <TableViewColumn Header="买一" Binding="{Binding Bid}" Width="70" HorizontalContentAlignment="Right" />
+                            <TableViewColumn Header="卖一" Binding="{Binding Ask}" Width="70" HorizontalContentAlignment="Right" />
+                            <TableViewColumn Header="成交量" Binding="{Binding Volume}" Width="75" HorizontalContentAlignment="Right" />
+                            <TableViewColumn Header="持仓" Binding="{Binding OpenInterest}" Width="80" HorizontalContentAlignment="Right" />
+                        </TableView.Columns>
+                    </TableView>
+                    <TableView x:Name="OptionPutsTable" Grid.Column="2" CanUserResizeColumns="True" DoubleTapped="OnOptionTableDoubleTapped">
+                        <TableView.Columns>
+                            <TableViewColumn Header="行权价" Binding="{Binding Strike}" Width="85" HorizontalContentAlignment="Right" />
+                            <TableViewColumn Header="合约" Binding="{Binding InstrumentId}" Width="180" />
+                            <TableViewColumn Header="最新" Binding="{Binding Last}" Width="70" HorizontalContentAlignment="Right" />
+                            <TableViewColumn Header="买一" Binding="{Binding Bid}" Width="70" HorizontalContentAlignment="Right" />
+                            <TableViewColumn Header="卖一" Binding="{Binding Ask}" Width="70" HorizontalContentAlignment="Right" />
+                            <TableViewColumn Header="成交量" Binding="{Binding Volume}" Width="75" HorizontalContentAlignment="Right" />
+                            <TableViewColumn Header="持仓" Binding="{Binding OpenInterest}" Width="80" HorizontalContentAlignment="Right" />
+                        </TableView.Columns>
+                    </TableView>
+                </Grid>
+            </Grid>
+        </TabItem>
+
+        <TabItem Header="自定义布局">
+            <Grid Margin="0,6,0,6" ColumnDefinitions="*">
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+                    <TextBlock Text="自定义页面 / Dock 布局" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TqText}" HorizontalAlignment="Center" />
+                    <TextBlock Text="页面、图表、自选、下单板、盘口、分笔和交易表都可以自由拆分/浮动。" Classes="muted" HorizontalAlignment="Center" />
+                    <Button Content="打开布局设计器" Click="OnWorkspaceClick" HorizontalAlignment="Center" />
+                </StackPanel>
+            </Grid>
+        </TabItem>
+        </TabControl>
 
         <!-- footer -->
         <Border Grid.Row="2" Padding="12,3" Background="{StaticResource TqSurface}" BorderBrush="{StaticResource TqBorder}" BorderThickness="0,1,0,0">

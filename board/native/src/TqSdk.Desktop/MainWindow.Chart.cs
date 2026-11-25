@@ -1,0 +1,429 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using TqSdk.Chart.Core;
+using TqSdk.Contracts;
+using TqSdk.Indicators;
+using TqSdk.MarketData.Client;
+
+namespace TqSdk.Desktop;
+
+/// <summary>
+/// 主窗口图表部分：周期、pane 配置、指标场景构建、Ctrl+滚轮/副图高度交互。
+/// 拆成 partial 文件，目的是让 MainWindow.axaml.cs 只保留启动/交易/工作区装配。
+/// 数据流见 board/docs/NATIVE_CODE_MAP.md。
+/// </summary>
+public partial class MainWindow
+{
+    // ---- 图表视图配置（周期/pane/叠加指标） -------------------------------
+    /// <summary>所有可选周期；平铺按钮与 Ctrl+滚轮都从此表取数。</summary>
+    private static readonly (string Label, long DurationNs)[] Periods =
+    [
+        ("1m", 60_000_000_000),
+        ("3m", 180_000_000_000),
+        ("5m", 300_000_000_000),
+        ("10m", 600_000_000_000),
+        ("15m", 900_000_000_000),
+        ("30m", 1_800_000_000_000),
+        ("1h", 3_600_000_000_000),
+        ("2h", 7_200_000_000_000),
+        ("4h", 14_400_000_000_000),
+        ("1d", 86_400_000_000_000),
+        ("1w", 604_800_000_000_000),
+    ];
+    private readonly List<Button> _periodButtons = [];
+    private readonly HashSet<string> _enabledPanes = ["volume", "rsi"];
+    private readonly Dictionary<string, double> _paneWeights = new(StringComparer.Ordinal)
+    {
+        ["main"] = 4.2,
+        ["volume"] = 1.1,
+        ["rsi"] = 1.25,
+        ["macd"] = 1.25,
+        ["atr"] = 1.0,
+    };
+    private bool _emaOverlay = true;
+    private bool _bollOverlay;
+    private int _periodIndex;
+
+    // ---- 图表数据与场景 ---------------------------------------------------
+    private async Task LoadChartAsync(string symbol, string name, bool fit)
+    {
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var generation = Interlocked.Increment(ref _loadGeneration);
+        var targetPeriod = _periodLabel;
+        var targetDuration = _durationNs;
+        if (_marketData is null)
+        {
+            if (_bars is null) ShowScene(_symbol, targetPeriod, [], "offline");
+            return;
+        }
+
+        try
+        {
+            var result = await _marketData.GetKlineAsync(symbol, targetDuration, 2_000, width: 2_000);
+            if (generation != Volatile.Read(ref _loadGeneration)) return;
+            if (result.Bars.Count == 0) throw new InvalidOperationException("node returned zero bars");
+            _symbol = symbol;
+            _symbolName = name;
+            _periodLabel = targetPeriod;
+            _durationNs = targetDuration;
+            ChartSymbolText.Text = symbol;
+            ChartPeriodText.Text = targetPeriod;
+            OrderSymbolText.Text = symbol;
+            ShowScene(
+                symbol,
+                targetPeriod,
+                result.Bars.Select(ToBar).ToArray(),
+                result.FromCache ? "cache" : _source,
+                fit);
+            UpdateStreamSubscription();
+            AppLog.Info(
+                "Chart",
+                $"loaded {symbol} {targetPeriod} bars={result.Bars.Count} "
+                + $"cache={result.FromCache} elapsed={System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1}ms");
+        }
+        catch (Exception exception)
+        {
+            if (generation != Volatile.Read(ref _loadGeneration)) return;
+            if (_bars is null)
+            {
+                ShowScene(symbol, targetPeriod, [], "offline");
+            }
+            StatusText.Text = $"图表加载失败: {exception.Message}";
+            AppLog.Error("Chart", $"load failed {symbol} {targetPeriod}", exception);
+        }
+    }
+
+    /// <summary>
+    /// 将一组 bar 应用到图表。空 bar 表示加载失败/无数据，此时保留空白图，
+    /// 绝不回退到随机合成数据。
+    /// </summary>
+    private void ShowScene(
+        string symbol,
+        string period,
+        IReadOnlyList<Bar> bars,
+        string source,
+        bool fit = true)
+    {
+        if (_source != source) AppLog.Info("Chart", $"data source {_source} -> {source}");
+        _source = source;
+        SetDataSource(source);
+        _bars = bars.ToArray();
+        _lastAppliedPrice = null;
+        _symbol = symbol;
+        var scene = BuildScene(symbol, period, _bars);
+        Chart.SetScene(scene, fit);
+        ChartQuoteText.Text = _bars.Length > 0 ? _bars[^1].Close.ToString("F1") : "";
+        if (!fit || _bars.Length == 0) return;
+        var decimals = _catalog?.Find(symbol)?.PriceDecs ?? 1;
+        PriceBox.FormatString = "F" + Math.Clamp(decimals, 0, 4);
+        PriceBox.Value = (decimal?)_bars[^1].Close;
+    }
+
+    private void SetDataSource(string source)
+    {
+        DataSourceText.Text = source switch
+        {
+            "cache" => "缓存",
+            "offline" => "离线",
+            "initializing" => "连接中",
+            _ => "实时",
+        };
+        DataSourceText.Foreground = source switch
+        {
+            "offline" => AppTheme.Up,
+            "cache" => AppTheme.Gold,
+            "initializing" => AppTheme.Muted,
+            _ => AppTheme.Down,
+        };
+    }
+
+    /// <summary>
+    /// 由 bar 构造不可变 ChartScene：主图叠加 EMA/BOLL，副图按用户选择加入
+    /// 成交量/RSI/MACD/ATR；指标全部在 UI 线程外可复算的纯数组上生成。
+    /// </summary>
+    private ChartScene BuildScene(string symbol, string period, IReadOnlyList<Bar> bars)
+    {
+        var closes = bars.Select(bar => bar.Close).ToArray();
+        var highs = bars.Select(bar => bar.High).ToArray();
+        var lows = bars.Select(bar => bar.Low).ToArray();
+        var series = new List<ChartSeries>();
+        if (_emaOverlay)
+        {
+            series.Add(new ChartSeries(
+                "ema20", "main", "EMA20", ChartSeriesKind.Line,
+                Ema.Calculate(20, closes), AppTheme.EmaFast, 1.2));
+            series.Add(new ChartSeries(
+                "ema60", "main", "EMA60", ChartSeriesKind.Line,
+                Ema.Calculate(60, closes), AppTheme.EmaSlow, 1.2));
+        }
+        if (_bollOverlay)
+        {
+            var bands = Bollinger.Calculate(20, 2.0, closes);
+            series.Add(new ChartSeries(
+                "boll-upper", "main", "BOLL上", ChartSeriesKind.Line,
+                bands.Upper, AppTheme.Band, 1));
+            series.Add(new ChartSeries(
+                "boll-middle", "main", "BOLL中", ChartSeriesKind.Line,
+                bands.Middle, AppTheme.Band, 1));
+            series.Add(new ChartSeries(
+                "boll-lower", "main", "BOLL下", ChartSeriesKind.Line,
+                bands.Lower, AppTheme.Band, 1));
+        }
+        if (_enabledPanes.Contains("rsi"))
+        {
+            series.Add(new ChartSeries(
+                "rsi14", "rsi", "RSI14", ChartSeriesKind.Line,
+                Rsi.Calculate(14, closes), AppTheme.Oscillator, 1.2));
+        }
+        if (_enabledPanes.Contains("macd"))
+        {
+            var macd = Macd.Calculate(12, 26, 9, closes);
+            var histogramUp = macd.Histogram
+                .Select(value => value > 0 ? value : double.NaN)
+                .ToArray();
+            var histogramDown = macd.Histogram
+                .Select(value => value < 0 ? value : double.NaN)
+                .ToArray();
+            series.Add(new ChartSeries(
+                "macd-hist-up", "macd", "MACD柱", ChartSeriesKind.Histogram,
+                histogramUp, AppTheme.Chart.Up, 1));
+            series.Add(new ChartSeries(
+                "macd-hist-down", "macd", "MACD柱", ChartSeriesKind.Histogram,
+                histogramDown, AppTheme.Chart.Down, 1));
+            series.Add(new ChartSeries(
+                "macd-dif", "macd", "DIF", ChartSeriesKind.Line,
+                macd.Dif, AppTheme.MacdDif, 1.1));
+            series.Add(new ChartSeries(
+                "macd-dea", "macd", "DEA", ChartSeriesKind.Line,
+                macd.Dea, AppTheme.MacdDea, 1.1));
+        }
+        if (_enabledPanes.Contains("atr"))
+        {
+            series.Add(new ChartSeries(
+                "atr14", "atr", "ATR14", ChartSeriesKind.Line,
+                Atr.Calculate(14, highs, lows, closes), AppTheme.AtrLine, 1.2));
+        }
+        var decimals = _catalog?.Find(symbol)?.PriceDecs ?? 1;
+        return new ChartScene
+        {
+            Symbol = symbol,
+            PeriodLabel = period,
+            PriceDecimals = Math.Clamp(decimals, 0, 4),
+            Bars = bars,
+            Panes = BuildPanes(),
+            Series = series,
+        };
+    }
+
+    private void ApplyLiveQuote()
+    {
+        if (_stream is null || _bars is null || _bars.Length == 0) return;
+        if (!_stream.Quotes.TryGet(_symbol, out var quote)
+            || quote?.LastPrice is not double last
+            || last <= 0)
+        {
+            return;
+        }
+        if (_lastAppliedPrice is double previous && Math.Abs(previous - last) < 1e-9) return;
+        _lastAppliedPrice = last;
+        var change = quote.PreSettlement is > 0
+            ? (last - quote.PreSettlement.Value) / quote.PreSettlement.Value * 100
+            : (double?)null;
+        SetText(
+            ChartQuoteText,
+            change is null
+                ? last.ToString("F1")
+                : $"{last:F1}  {change:+0.00;-0.00;0.00}%");
+        var bars = (Bar[])_bars.Clone();
+        var lastBar = bars[^1];
+        bars[^1] = lastBar with
+        {
+            Close = last,
+            High = Math.Max(lastBar.High, last),
+            Low = Math.Min(lastBar.Low, last),
+        };
+        _bars = bars;
+        Chart.SetScene(BuildScene(_symbol, _periodLabel, bars), fit: false);
+    }
+
+    /// <summary>
+    /// 供 WorkspaceWindow 的图表组件采样当前场景。工作区每 500ms 调用一次；
+    /// 空数据时返回空场景而不是合成行情。
+    /// </summary>
+    internal ChartScene CreateChartSceneSnapshot() =>
+        BuildScene(_symbol, _periodLabel, _bars ?? []);
+
+    private void BuildPeriodStrip()
+    {
+        PeriodStrip.Children.Clear();
+        _periodButtons.Clear();
+        for (var index = 0; index < Periods.Length; index++)
+        {
+            var button = new Button
+            {
+                Content = Periods[index].Label,
+                Tag = index,
+            };
+            button.Classes.Add("period");
+            button.Click += (_, _) => SetPeriodIndex((int)button.Tag!, load: true);
+            _periodButtons.Add(button);
+            PeriodStrip.Children.Add(button);
+        }
+        SetPeriodIndex(0, load: false);
+    }
+
+    private void SetPeriodIndex(int index, bool load)
+    {
+        index = Math.Clamp(index, 0, Periods.Length - 1);
+        var changed = index != _periodIndex || _periodLabel != Periods[index].Label;
+        _periodIndex = index;
+        _periodLabel = Periods[index].Label;
+        _durationNs = Periods[index].DurationNs;
+        ChartPeriodText.Text = _periodLabel;
+        for (var buttonIndex = 0; buttonIndex < _periodButtons.Count; buttonIndex++)
+        {
+            var button = _periodButtons[buttonIndex];
+            if (buttonIndex == index)
+            {
+                button.Classes.Add("active");
+            }
+            else
+            {
+                button.Classes.Remove("active");
+            }
+        }
+        if (load && changed && _loaded)
+        {
+            AppLog.Info("Chart", $"period switch -> {_periodLabel} ({_durationNs}ns)");
+            _ = LoadChartAsync(_symbol, _symbolName, fit: true);
+        }
+    }
+
+    /// <summary>
+    /// 主图 Ctrl+滚轮调用的周期步进。direction=-1 为更短周期，+1 为更长周期。
+    /// </summary>
+    internal void StepPeriod(int direction) => SetPeriodIndex(_periodIndex + direction, load: true);
+
+    private void BuildPaneMenu()
+    {
+        var panel = new StackPanel { Spacing = 3, MinWidth = 180 };
+        panel.Children.Add(MenuLabel("主图叠加"));
+        AddPaneCheck(panel, "EMA 20 / 60", _emaOverlay, enabled =>
+        {
+            _emaOverlay = enabled;
+            RebuildChartScene();
+        });
+        AddPaneCheck(panel, "BOLL 20 / 2", _bollOverlay, enabled =>
+        {
+            _bollOverlay = enabled;
+            RebuildChartScene();
+        });
+        panel.Children.Add(new Border
+        {
+            Height = 1,
+            Margin = new Thickness(2, 3),
+            Background = AppTheme.Border,
+        });
+        panel.Children.Add(MenuLabel("副图"));
+        AddPaneCheck(panel, "成交量", _enabledPanes.Contains("volume"), enabled => TogglePane("volume", enabled));
+        AddPaneCheck(panel, "RSI 14", _enabledPanes.Contains("rsi"), enabled => TogglePane("rsi", enabled));
+        AddPaneCheck(panel, "MACD 12 / 26 / 9", _enabledPanes.Contains("macd"), enabled => TogglePane("macd", enabled));
+        AddPaneCheck(panel, "ATR 14", _enabledPanes.Contains("atr"), enabled => TogglePane("atr", enabled));
+        PaneMenuButton.Flyout = new Flyout { Content = panel };
+    }
+
+    private static TextBlock MenuLabel(string text) => new()
+    {
+        Text = text,
+        FontSize = 10,
+        Foreground = AppTheme.Muted,
+        Margin = new Thickness(2, 2, 0, 1),
+    };
+
+    private static void AddPaneCheck(
+        StackPanel panel,
+        string label,
+        bool initial,
+        Action<bool> changed)
+    {
+        var check = new CheckBox
+        {
+            Content = label,
+            IsChecked = initial,
+            FontSize = 11,
+            Margin = new Thickness(0),
+        };
+        check.Click += (_, _) => changed(check.IsChecked == true);
+        panel.Children.Add(check);
+    }
+
+    private void TogglePane(string id, bool enabled)
+    {
+        if (enabled) _enabledPanes.Add(id);
+        else _enabledPanes.Remove(id);
+        AppLog.Info("Chart", $"pane '{id}' {(enabled ? "enabled" : "disabled")}");
+        RebuildChartScene();
+    }
+
+    /// <summary>
+    /// 接收图表拖拽分隔条后的像素高度，转成 BuildPanes 中对应 pane 的权重。
+    /// 使用高度作为权重可以保持当前布局比例，再由 layout 引擎归一化。
+    /// </summary>
+    internal void ResizeChartPanes(IReadOnlyList<double> heights)
+    {
+        var panes = BuildPanes();
+        for (var index = 0; index < panes.Count && index < heights.Count; index++)
+        {
+            _paneWeights[panes[index].Id] = Math.Max(0.4, heights[index]);
+        }
+        RebuildChartScene();
+    }
+
+    private void RebuildChartScene()
+    {
+        if (_bars is null) return;
+        Chart.SetScene(BuildScene(_symbol, _periodLabel, _bars), fit: false);
+    }
+
+    /// <summary>
+    /// 按固定顺序生成 pane 列表。顺序必须与 TqChartControl 拖拽分隔条时
+    /// 发出的 heights 下标一致。
+    /// </summary>
+    private List<ChartPane> BuildPanes()
+    {
+        var panes = new List<ChartPane>
+        {
+            new("main", MainPaneTitle(), ChartPaneKind.Main, PaneWeight("main")),
+        };
+        if (_enabledPanes.Contains("volume"))
+            panes.Add(new ChartPane("volume", "成交量", ChartPaneKind.Volume, PaneWeight("volume")));
+        if (_enabledPanes.Contains("rsi"))
+            panes.Add(new ChartPane("rsi", "RSI 14", ChartPaneKind.Sub, PaneWeight("rsi")));
+        if (_enabledPanes.Contains("macd"))
+            panes.Add(new ChartPane("macd", "MACD 12 / 26 / 9", ChartPaneKind.Sub, PaneWeight("macd")));
+        if (_enabledPanes.Contains("atr"))
+            panes.Add(new ChartPane("atr", "ATR 14", ChartPaneKind.Sub, PaneWeight("atr")));
+        return panes;
+    }
+
+    private double PaneWeight(string id) => _paneWeights.TryGetValue(id, out var weight) ? weight : 1;
+
+    private string MainPaneTitle() => (_emaOverlay, _bollOverlay) switch
+    {
+        (true, true) => "EMA 20/60 · BOLL 20/2",
+        (true, false) => "EMA 20/60",
+        (false, true) => "BOLL 20/2",
+        _ => "主图",
+    };
+
+    private static Bar ToBar(KlineBarDto bar) =>
+        new(
+            TqTime.ToMilliseconds(bar.DateTime),
+            bar.Open,
+            bar.High,
+            bar.Low,
+            bar.Close,
+            bar.Volume);
+
+}

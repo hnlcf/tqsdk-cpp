@@ -16,6 +16,12 @@ internal sealed class WorkspacePageInfo
     public long UpdatedAt { get; set; }
 }
 
+/// <summary>
+/// 自定义页面索引与 Dock 布局存储。
+/// 根目录：TQSDK_WORKSPACE_PATH，否则 XDG LocalAppData/tqsdk/board/workspaces。
+/// index.json 记录页面列表；pages/&lt;id&gt;.layout.json 记录每页 Dock 布局。
+/// 损坏 index 会回退默认页并写日志，不会阻止启动。
+/// </summary>
 internal sealed class WorkspacePageStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -54,8 +60,9 @@ internal sealed class WorkspacePageStore
                 _index = JsonSerializer.Deserialize<WorkspaceIndex>(json, JsonOptions) ?? new WorkspaceIndex();
             }
         }
-        catch
+        catch (Exception exception)
         {
+            AppLog.Warn("Workspace", "index.json corrupt, reset to default page", exception);
             _index = new WorkspaceIndex();
         }
 

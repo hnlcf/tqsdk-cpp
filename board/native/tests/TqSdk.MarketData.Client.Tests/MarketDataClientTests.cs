@@ -183,6 +183,53 @@ public sealed class RestClientTests
         Assert.Equal("bad symbol", error.Message);
     }
 
+    [Fact]
+    public async Task LoadsOptionProductsAndChain()
+    {
+        HttpRequestMessage? productsRequest = null;
+        var handler = new StubHandler(request =>
+        {
+            if (request.RequestUri?.AbsolutePath.EndsWith("/catalog/options/products", StringComparison.Ordinal) == true)
+            {
+                productsRequest = request;
+                return JsonResponse(
+                    """
+                    {"products":[{"exchange":"CFFEX","product":"IO","product_name":"沪深300指数期权","underlying_symbol":"CSI.000300","expire_datetime":1797577200,"calls":127,"puts":127}]}
+                    """);
+            }
+            return JsonResponse(
+                """
+                {
+                  "underlying":"CSI.000300",
+                  "expire_datetime":1797577200,
+                  "calls":[{"instrument_id":"CFFEX.IO2612-C-4000","strike_price":4000,"price_decs":1,"quote":{"last_price":88.2,"bid_price1":88.0,"ask_price1":88.4,"volume":12,"open_interest":100}}],
+                  "puts":[{"instrument_id":"CFFEX.IO2612-P-4000","strike_price":4000,"price_decs":1,"quote":{"last_price":70.2}}]
+                }
+                """);
+        });
+        using var http = new HttpClient(handler);
+        using var client = new TqSdkRestClient(
+            new TqSdkConnectionOptions { BaseUri = new Uri("http://localhost:18081") },
+            http);
+
+        var products = await client.GetOptionProductsAsync();
+        var chain = await client.GetOptionChainAsync("CSI.000300");
+
+        Assert.NotNull(productsRequest);
+        Assert.Equal("/catalog/options/products", productsRequest.RequestUri?.PathAndQuery);
+        Assert.Single(products.Products);
+        Assert.Equal("沪深300指数期权", products.Products[0].ProductName);
+        Assert.Single(chain.Calls);
+        Assert.Equal(4000, chain.Calls[0].StrikePrice);
+        Assert.Equal(88.2, chain.Calls[0].Quote?.LastPrice);
+        Assert.Single(chain.Puts);
+    }
+
+    private static HttpResponseMessage JsonResponse(string json) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(json, Encoding.UTF8, "application/json"),
+    };
+
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> response) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(

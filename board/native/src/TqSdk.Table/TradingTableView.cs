@@ -364,9 +364,10 @@ public sealed class TradingTableView<T> : UserControl
         {
             _layouts.Save();
         }
-        catch
+        catch (Exception exception)
         {
-            // 布局文件写失败不应打断行情/交易刷新。
+            // 布局文件写失败不应打断行情/交易刷新，但保留诊断线索。
+            System.Diagnostics.Debug.WriteLine($"[TqSdk.Table] save layout failed: {exception}");
         }
     }
 

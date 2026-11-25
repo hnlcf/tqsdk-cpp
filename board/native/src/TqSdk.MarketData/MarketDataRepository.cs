@@ -34,6 +34,7 @@ public sealed class MarketDataRepository
         string symbol,
         long durationNs,
         int limit = 500,
+        int? width = null,
         CancellationToken cancellationToken = default)
     {
         var cached = await _cache.LoadKlinesAsync(
@@ -52,6 +53,7 @@ public sealed class MarketDataRepository
                 symbol,
                 durationNs,
                 limit,
+                width: width,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             await _cache.UpsertKlinesAsync(
                 symbol,

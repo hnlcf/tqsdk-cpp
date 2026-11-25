@@ -17,6 +17,17 @@ public sealed class TqChartControl : Control
     private ChartRenderMetrics _lastMetrics;
     private Point _dragOrigin;
     private bool _dragging;
+    private bool _resizingPanes;
+    private int _resizePaneIndex;
+    private double _resizeStartY;
+    private double[] _resizeStartHeights = [];
+    private static readonly Cursor ResizeCursor = new(StandardCursorType.SizeNorthSouth);
+
+    /// <summary>用户拖动 pane 分隔条时发出新的 pane 像素高度数组。</summary>
+    public event EventHandler<ChartPaneResizeEventArgs>? PaneResizeRequested;
+
+    /// <summary>图表获得焦点后 Ctrl+滚轮发出 -1（更短周期）或 +1（更长周期）。</summary>
+    public event EventHandler<int>? PeriodStepRequested;
 
     public TqChartControl()
     {
@@ -86,12 +97,33 @@ public sealed class TqChartControl : Control
         var scene = Scene;
         if (scene is null) return;
         var point = e.GetPosition(this);
+        if (_resizingPanes)
+        {
+            var layout = ChartLayoutEngine.Compute(Bounds.Width, Bounds.Height, scene.Panes);
+            if (_resizePaneIndex >= 0 && _resizePaneIndex + 1 < _resizeStartHeights.Length)
+            {
+                var heights = (double[])_resizeStartHeights.Clone();
+                var total = heights[_resizePaneIndex] + heights[_resizePaneIndex + 1];
+                var min = Math.Min(40, total / 2);
+                var upper = Math.Clamp(
+                    heights[_resizePaneIndex] + (point.Y - _resizeStartY),
+                    min,
+                    total - min);
+                heights[_resizePaneIndex] = upper;
+                heights[_resizePaneIndex + 1] = total - upper;
+                PaneResizeRequested?.Invoke(this, new ChartPaneResizeEventArgs(heights));
+            }
+            e.Handled = true;
+            InvalidateVisual();
+            return;
+        }
         if (_dragging)
         {
             var layout = ChartLayoutEngine.Compute(Bounds.Width, Bounds.Height, scene.Panes);
             Viewport.PanPixels(point.X - _dragOrigin.X, layout.PlotArea.Width, scene.Bars.Count);
             _dragOrigin = point;
         }
+        Cursor = HitTestSeparator(scene, point, out _) ? ResizeCursor : Cursor.Default;
         _crosshair = HitTestCrosshair(scene, point);
         InvalidateVisual();
     }
@@ -99,6 +131,7 @@ public sealed class TqChartControl : Control
     protected override void OnPointerExited(PointerEventArgs e)
     {
         base.OnPointerExited(e);
+        if (!_resizingPanes) Cursor = Cursor.Default;
         _crosshair = default;
         InvalidateVisual();
     }
@@ -108,6 +141,19 @@ public sealed class TqChartControl : Control
         base.OnPointerPressed(e);
         var point = e.GetCurrentPoint(this);
         if (!point.Properties.IsLeftButtonPressed) return;
+        Focus();
+        var scene = Scene;
+        if (scene is not null && HitTestSeparator(scene, point.Position, out var separator))
+        {
+            var layout = ChartLayoutEngine.Compute(Bounds.Width, Bounds.Height, scene.Panes);
+            _resizingPanes = true;
+            _resizePaneIndex = separator;
+            _resizeStartY = point.Position.Y;
+            _resizeStartHeights = layout.Panes.Select(pane => pane.Plot.Height).ToArray();
+            e.Pointer.Capture(this);
+            e.Handled = true;
+            return;
+        }
         _dragOrigin = point.Position;
         _dragging = true;
         e.Pointer.Capture(this);
@@ -118,6 +164,8 @@ public sealed class TqChartControl : Control
     {
         base.OnPointerReleased(e);
         _dragging = false;
+        _resizingPanes = false;
+        Cursor = Cursor.Default;
         e.Pointer.Capture(null);
     }
 
@@ -126,6 +174,12 @@ public sealed class TqChartControl : Control
         base.OnPointerWheelChanged(e);
         var scene = Scene;
         if (scene is null) return;
+        if (IsFocused && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            PeriodStepRequested?.Invoke(this, e.Delta.Y > 0 ? -1 : 1);
+            e.Handled = true;
+            return;
+        }
         var layout = ChartLayoutEngine.Compute(Bounds.Width, Bounds.Height, scene.Panes);
         var point = e.GetPosition(this);
         if (!layout.PlotArea.Contains(point.X, point.Y)) return;
@@ -134,6 +188,28 @@ public sealed class TqChartControl : Control
         _crosshair = HitTestCrosshair(scene, point);
         InvalidateVisual();
         e.Handled = true;
+    }
+
+    /// <summary>
+    /// 命中 pane 顶部分隔线（容差 ±4px）。返回的 index 是分隔条上方的 pane，
+    /// 拖拽时同时调整该 pane 与下一个 pane 的高度。
+    /// </summary>
+    private bool HitTestSeparator(ChartScene scene, Point point, out int upperPaneIndex)
+    {
+        upperPaneIndex = -1;
+        if (scene.Panes.Count < 2) return false;
+        var layout = ChartLayoutEngine.Compute(Bounds.Width, Bounds.Height, scene.Panes);
+        if (point.Y > layout.PlotArea.Bottom + 4) return false;
+        for (var index = 1; index < layout.Panes.Count; index++)
+        {
+            var boundary = layout.Panes[index].Plot.Y - ChartLayoutEngine.PaneGap / 2;
+            if (Math.Abs(point.Y - boundary) <= 4)
+            {
+                upperPaneIndex = index - 1;
+                return true;
+            }
+        }
+        return false;
     }
 
     private ChartCrosshairSnapshot HitTestCrosshair(ChartScene scene, Point point)
@@ -213,4 +289,9 @@ public sealed class TqChartControl : Control
             // No unmanaged state owned by the operation.
         }
     }
+}
+
+public sealed class ChartPaneResizeEventArgs(IReadOnlyList<double> heights) : EventArgs
+{
+    public IReadOnlyList<double> Heights { get; } = heights;
 }

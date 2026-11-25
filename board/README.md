@@ -80,7 +80,8 @@ TQSDK_NODE_URL=http://127.0.0.1:18081 dotnet run --project src/TqSdk.Desktop
 架构、边界规则、版本对齐和实测性能见 [native/README.md](native/README.md)；
 v1 数据归属和客户端缓存/搜索见 [docs/NATIVE_ARCHITECTURE.md](docs/NATIVE_ARCHITECTURE.md)；
 自定义页面/组件布局方案见 [docs/NATIVE_WORKSPACE.md](docs/NATIVE_WORKSPACE.md)；
-决策背景见 [../docs/ADR-0001-NATIVE-AVALONIA.md](../docs/ADR-0001-NATIVE-AVALONIA.md)。
+决策背景见 [../docs/ADR-0001-NATIVE-AVALONIA.md](../docs/ADR-0001-NATIVE-AVALONIA.md)；
+代码入口/日志/排查见 [docs/NATIVE_CODE_MAP.md](docs/NATIVE_CODE_MAP.md)。
 
 ## 字体
 

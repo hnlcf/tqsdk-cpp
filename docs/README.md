@@ -87,6 +87,7 @@
 | [../board/docs/NATIVE_ARCHITECTURE.md](../board/docs/NATIVE_ARCHITECTURE.md) | v1 项目边界、客户端缓存/搜索、supervisor、数据归属 |
 | [../board/docs/NATIVE_TABLE_SPIKE.md](../board/docs/NATIVE_TABLE_SPIKE.md) | DataGrid/TableView 虚拟表格验证与选型 |
 | [../board/docs/NATIVE_WORKSPACE.md](../board/docs/NATIVE_WORKSPACE.md) | 自定义页面/组件布局、交易表、双主题、Dock.Avalonia 存储 |
+| [../board/docs/NATIVE_CODE_MAP.md](../board/docs/NATIVE_CODE_MAP.md) | 原生客户端代码地图、关键方法索引、日志与排查指南 |
 | [ADR-0001-NATIVE-AVALONIA.md](ADR-0001-NATIVE-AVALONIA.md) | 原生 Avalonia + 自绘 SkiaSharp + F# 指标决策 |
 | [../board/docs/INDICATORS.md](../board/docs/INDICATORS.md) | WASM 指标 ABI、Manifest、SDK 和 Worker |
 

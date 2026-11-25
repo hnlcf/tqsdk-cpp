@@ -92,6 +92,10 @@ internal static class AppTheme
     public static ChartColor EmaFast => ChartColor.FromHex(IsLight ? "#a76100" : "#f0b90b");
     public static ChartColor EmaSlow => ChartColor.FromHex(IsLight ? "#2563eb" : "#53b7ff");
     public static ChartColor Oscillator => ChartColor.FromHex(IsLight ? "#7c3aed" : "#a78bfa");
+    public static ChartColor Band => ChartColor.FromHex(IsLight ? "#7c8a9a" : "#7f909f");
+    public static ChartColor MacdDif => ChartColor.FromHex(IsLight ? "#a76100" : "#f0b90b");
+    public static ChartColor MacdDea => ChartColor.FromHex(IsLight ? "#2563eb" : "#53b7ff");
+    public static ChartColor AtrLine => ChartColor.FromHex(IsLight ? "#7c3aed" : "#a78bfa");
 
     public static void Initialize(Application application)
     {
@@ -116,6 +120,7 @@ internal static class AppTheme
         if (IsLight == light) return;
         IsLight = light;
         ApplyBrushColors(light);
+        AppLog.Info("Theme", light ? "switched to light" : "switched to dark");
         if (_application is not null)
         {
             _application.RequestedThemeVariant = light ? ThemeVariant.Light : ThemeVariant.Dark;

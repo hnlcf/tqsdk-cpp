@@ -157,6 +157,45 @@ public sealed record StreamEnvelopeDto
     public JsonElement Data { get; init; }
 }
 
+
+public sealed record OptionProductDto
+{
+    public string Exchange { get; init; } = "";
+    public string Product { get; init; } = "";
+    public string ProductName { get; init; } = "";
+    public string UnderlyingSymbol { get; init; } = "";
+    public double? ExpireDatetime { get; init; }
+    public int Calls { get; init; }
+    public int Puts { get; init; }
+
+    public override string ToString() => $"{UnderlyingSymbol} · {ProductName}";
+}
+
+public sealed record OptionProductsResponseDto
+{
+    public IReadOnlyList<OptionProductDto> Products { get; init; } = [];
+}
+
+public sealed record OptionChainItemDto
+{
+    public string InstrumentId { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string OptionClass { get; init; } = "";
+    public double? StrikePrice { get; init; }
+    public double? ExpireDatetime { get; init; }
+    public int? PriceDecs { get; init; }
+    public QuoteDto? Quote { get; init; }
+}
+
+public sealed record OptionChainResponseDto
+{
+    public string Underlying { get; init; } = "";
+    public string ProductName { get; init; } = "";
+    public double? ExpireDatetime { get; init; }
+    public IReadOnlyList<OptionChainItemDto> Calls { get; init; } = [];
+    public IReadOnlyList<OptionChainItemDto> Puts { get; init; } = [];
+}
+
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
@@ -167,6 +206,10 @@ public sealed record StreamEnvelopeDto
 [JsonSerializable(typeof(QuoteDto))]
 [JsonSerializable(typeof(SubscribeRequestDto))]
 [JsonSerializable(typeof(StreamEnvelopeDto))]
+[JsonSerializable(typeof(OptionProductDto))]
+[JsonSerializable(typeof(OptionProductsResponseDto))]
+[JsonSerializable(typeof(OptionChainItemDto))]
+[JsonSerializable(typeof(OptionChainResponseDto))]
 [JsonSerializable(typeof(AccountSnapshotDto))]
 [JsonSerializable(typeof(AccountsResponseDto))]
 [JsonSerializable(typeof(PositionSnapshotDto))]

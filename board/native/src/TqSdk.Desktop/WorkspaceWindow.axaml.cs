@@ -71,6 +71,8 @@ public partial class WorkspaceWindow : Window
         AccountProvider = () => null,
         OpenSymbol = (_, _) => { },
         ResolveSymbol = _ => Task.FromResult<InstrumentSearchResult?>(null),
+        StepPeriod = _ => { },
+        ResizeChartPanes = _ => { },
         SubmitOrder = _ => Task.FromResult((false, "设计模式")),
         PreflightOrder = _ => Task.FromResult(new TqSdk.Contracts.PreInsertCheckDto
         {
@@ -113,6 +115,7 @@ public partial class WorkspaceWindow : Window
         catch (Exception exception)
         {
             StatusText.Text = "布局初始化失败: " + exception.Message;
+            AppLog.Error("Workspace", "layout initialization failed", exception);
         }
         finally
         {
@@ -148,10 +151,12 @@ public partial class WorkspaceWindow : Window
             try
             {
                 layout = _serializer.Deserialize<IDock?>(layoutJson);
+                AppLog.Info("Workspace", $"page '{page.Name}' layout restored ({layoutJson.Length} chars)");
             }
             catch (Exception exception)
             {
                 StatusText.Text = "布局损坏，已恢复默认: " + exception.Message;
+                AppLog.Warn("Workspace", $"page '{page.Name}' layout corrupt, using default", exception);
             }
         }
 
@@ -164,6 +169,7 @@ public partial class WorkspaceWindow : Window
         _factory.InitLayout(layout);
         _factory.RefreshCharts();
         StatusText.Text = $"页面：{page.Name}";
+        AppLog.Info("Workspace", $"page '{page.Name}' activated");
         if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_LAYOUT") is { Length: > 0 } dumpPath)
         {
             var json = _serializer.Serialize(layout);
@@ -180,10 +186,12 @@ public partial class WorkspaceWindow : Window
             var json = _serializer.Serialize(Dock.Layout);
             await _store.SaveLayoutAsync(_currentPage.Id, json);
             StatusText.Text = $"已保存：{_currentPage.Name}";
+            AppLog.Info("Workspace", $"page '{_currentPage.Name}' layout saved ({json.Length} chars)");
         }
         catch (Exception exception)
         {
             StatusText.Text = "保存失败: " + exception.Message;
+            AppLog.Error("Workspace", "layout save failed", exception);
         }
     }
 
@@ -213,6 +221,7 @@ public partial class WorkspaceWindow : Window
         {
             await SaveCurrentAsync();
             var page = await _store.CreatePageAsync($"页面 {_pages.Count + 1}");
+            AppLog.Info("Workspace", $"page created '{page.Name}' id={page.Id}");
             _pages = _store.Pages.ToList();
             RefreshPageBox(page.Id);
             await ApplyPageAsync(page, saveCurrent: false);
@@ -275,12 +284,14 @@ public partial class WorkspaceWindow : Window
     {
         var result = await _context.CancelAllOrders();
         StatusText.Text = result.Message;
+        AppLog.Info("Workspace", "cancel all result: " + result.Message);
     }
 
     private async void OnFlattenClick(object? sender, RoutedEventArgs e)
     {
         var result = await _context.FlattenPositions(_context.SymbolProvider());
         StatusText.Text = result.Message;
+        AppLog.Info("Workspace", "flatten result: " + result.Message);
     }
 
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
@@ -298,6 +309,7 @@ public partial class WorkspaceWindow : Window
     {
         ThemeButton.Content = AppTheme.IsLight ? "深色" : "浅色";
         _factory?.ApplyTheme();
+        AppLog.Info("Theme", $"workspace theme now {(AppTheme.IsLight ? "light" : "dark")}");
     }
 
     private async void OnRollClick(object? sender, RoutedEventArgs e)
@@ -313,6 +325,7 @@ public partial class WorkspaceWindow : Window
         if (request is null) return;
         var result = await _context.RollPosition(request);
         StatusText.Text = result.Message;
+        AppLog.Info("Workspace", "roll result: " + result.Message);
     }
 
     private async void OnSaveLayoutClick(object? sender, RoutedEventArgs e) => await SaveCurrentAsync();

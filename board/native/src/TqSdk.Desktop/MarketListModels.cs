@@ -1,0 +1,110 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using TqSdk.Contracts;
+using TqSdk.MarketData.Client;
+
+namespace TqSdk.Desktop;
+
+/// <summary>合约列表页的一行；把协议字段格式化成 UI 文案，避免在 XAML 里做时间/类型转换。</summary>
+internal sealed record ContractRow(
+    string InstrumentId,
+    string Name,
+    string ExchangeId,
+    string ProductName,
+    string ClassText,
+    string ExpireText,
+    string LastText,
+    string OpenInterestText,
+    string MarginRateText,
+    InstrumentDto Instrument)
+{
+    public static ContractRow From(InstrumentDto instrument, QuoteSnapshot? quote, int decimals)
+    {
+        var last = quote?.LastPrice is > 0
+            ? quote.LastPrice.Value.ToString("F" + Math.Clamp(decimals, 0, 4))
+            : instrument.LastPrice is > 0
+                ? instrument.LastPrice.Value.ToString("F" + Math.Clamp(decimals, 0, 4))
+                : "--";
+        var openInterest = quote?.OpenInterest is > 0
+            ? quote.OpenInterest.Value.ToString("N0")
+            : instrument.OpenInterest is > 0
+                ? instrument.OpenInterest.Value.ToString("N0")
+                : "--";
+        return new ContractRow(
+            instrument.InstrumentId,
+            instrument.Name,
+            instrument.ExchangeId,
+            instrument.ProductName,
+            instrument.ClassName switch
+            {
+                "FUTURE" => "期货",
+                "OPTION" => "期权",
+                "SPREAD" => "套利",
+                _ => instrument.ClassName,
+            },
+            FormatExpire(instrument.ExpireDatetime),
+            last,
+            openInterest,
+            instrument.MarginRate is > 0 ? instrument.MarginRate.Value.ToString("P2") : "--",
+            instrument);
+    }
+
+    internal static string FormatExpire(double? value)
+    {
+        if (value is not > 0) return "--";
+        var seconds = value.Value > 100_000_000_000 ? value.Value / 1000 : value.Value;
+        return DateTimeOffset.FromUnixTimeSeconds((long)seconds)
+            .ToOffset(TimeSpan.FromHours(8))
+            .ToString("yyyy-MM-dd");
+    }
+}
+
+/// <summary>
+/// 期权链行。行情值会随 node WS 更新，因此使用 INotifyPropertyChanged；
+/// 只有选中品种的近期合约会加入订阅，避免一次订阅全部 25k 期权。
+/// </summary>
+internal sealed class OptionRow : INotifyPropertyChanged
+{
+    private string _last = "--";
+    private string _bid = "--";
+    private string _ask = "--";
+    private string _volume = "--";
+    private string _openInterest = "--";
+
+    public OptionRow(string instrumentId, double strike, int decimals)
+    {
+        InstrumentId = instrumentId;
+        Strike = strike;
+        Decimals = Math.Clamp(decimals, 0, 4);
+    }
+
+    public string InstrumentId { get; }
+    public double Strike { get; }
+    public int Decimals { get; }
+    public string Last { get => _last; private set => Set(ref _last, value); }
+    public string Bid { get => _bid; private set => Set(ref _bid, value); }
+    public string Ask { get => _ask; private set => Set(ref _ask, value); }
+    public string Volume { get => _volume; private set => Set(ref _volume, value); }
+    public string OpenInterest { get => _openInterest; private set => Set(ref _openInterest, value); }
+
+    public void Update(QuoteSnapshot? quote)
+    {
+        Last = Format(quote?.LastPrice);
+        Bid = Format(quote?.BidPrice1);
+        Ask = Format(quote?.AskPrice1);
+        Volume = quote?.Volume is > 0 ? quote.Volume.Value.ToString("N0") : "--";
+        OpenInterest = quote?.OpenInterest is > 0 ? quote.OpenInterest.Value.ToString("N0") : "--";
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private string Format(double? value) =>
+        value is > 0 ? value.Value.ToString("F" + Decimals) : "--";
+
+    private void Set(ref string field, string value, [CallerMemberName] string? name = null)
+    {
+        if (field == value) return;
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    }
+}

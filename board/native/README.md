@@ -4,6 +4,7 @@
 > 当前 Web/Tauri Board 继续作为稳定参考实现；本目录只做原生重写验证。
 >
 > 决策记录：[../../docs/ADR-0001-NATIVE-AVALONIA.md](../../docs/ADR-0001-NATIVE-AVALONIA.md)
+> 代码地图/日志/排查：[../docs/NATIVE_CODE_MAP.md](../docs/NATIVE_CODE_MAP.md)
 > PoC 计划与通过标准：[../docs/NATIVE_POC.md](../docs/NATIVE_POC.md)
 
 ## 1. 当前能做什么
@@ -12,10 +13,14 @@
 - 从 node REST `/kline/{symbol}/{duration_ns}` 拉取真实 K 线。
 - 从 node WebSocket `/stream` 订阅行情；逐字段合并 quote diff，UI 定时采样，
   不把每个 tick 直接绑定到控件。
-- SkiaSharp 直接绘制：K 线、成交量、右侧价格轴、底部时间轴、4 个 pane、
+- SkiaSharp 直接绘制：K 线、成交量、右侧价格轴、底部时间轴、可增删的 pane、
   十字光标、鼠标滚轮缩放、左键拖动平移。
 - 实时用最新价更新最后一根 K 线，并展示涨跌幅、WS 状态和渲染耗时。
 - 对齐现有 Web Board 的四区布局：左侧自选、中间图表、右侧下单板、底部持仓/委托/成交；
+- 顶层标签页：交易 / 合约列表 / 期权 / 自定义布局；`Ctrl+1..4` 切换；
+- 平铺周期条：1m/3m/5m/10m/15m/30m/1h/2h/4h/1d/1w；
+- EMA/BOLL 叠加主图；成交量/RSI/MACD/ATR 可增删副图，拖动分隔线调整高度；
+- `Ctrl+滚轮` 在图表上切周期，自选列表滚轮切合约；
 - 顶栏「布局」打开自定义页面窗口：页面新建/重命名/复制/删除、组件添加、Dock 拖拽/拆分/浮动、布局按页保存/恢复；
 - 工作区组件：五档盘口、行情信息、分笔、自选实时涨跌、三键下单、限价/对价/市价/五档价、FAK/FOK、预检、全撤、平当前、反手、移仓；
 - 合约搜索接本地 SQLite catalog，支持代码/中文/拼音/别名/typo；
@@ -23,10 +28,11 @@
 - 窗口拖动缩放时暂停高频 UI 更新并做 150ms debounce，避免 resize 期间布局/绘制抖动；
 - 搜索输入 90ms debounce，catalog 初始化和模糊检索移出 UI 线程；
 - 紧凑深/浅双主题：顶栏按钮或 `Ctrl+T` 实时切换，偏好持久化到 `~/.local/share/tqsdk/board/ui.json`；
+- 关键路径日志：`AppLog` 写 `~/.local/share/tqsdk/board/logs/desktop-YYYYMMDD.log`，覆盖连接/图表/行情流/交易/工作区/主题；
 - 所有 UI/图表/表格颜色集中在 `AppTheme`（UI + 客户端图表调色板）与 `TableTheme` 注入点管理，桌面源码禁止散落色值（有单测守门）；
 - K 线上涨为空心红 K，下跌及成交量在暗色主题使用 `#00F1F1`，亮色主题使用可读的 `#009E9E`；
 - 12px 主字号、29px 表格行、27px 表头、TQ 金色品牌色、虚线十字光标；
-- 若 node 不可达，自动降级为 20,000 根本地合成 K 线。
+- node 不可达时明确显示“离线/加载失败”，**不再生成合成 K 线**；图表数据源角标为 实时/缓存/离线。
 
 本切片验证的结论：
 
@@ -207,7 +213,7 @@ p95 约 17.5ms。升级 .NET runtime 后应重新评估并移除该 workaround�
 | `QuoteBook` 100,000 次稀疏 diff 合并 | 约 37.9ms（约 2.6M 次/秒，不含解析/UI） |
 | 真实 node 28,486 合约刷新 + 索引构建 | 约 2.2s（含 REST/缓存/拼音索引） |
 | 28,486 合约 `lwg2701` 搜索 | 约 9ms，`SHFE.rb2701` 排第一 |
-| 单元/渲染测试 | 77 个全部通过 |
+| 单元/渲染测试 | 80 个全部通过 |
 | 压力测试：下单 + resize + 主题切换（16 轮） | 无崩溃，帧 p95 约 17.5ms |
 
 首帧包含字体/绘制对象初始化；后续帧才是稳态。下一步会补 release 基准、
@@ -215,7 +221,7 @@ p95 约 17.5ms。升级 .NET runtime 后应重新评估并移除该 workaround�
 
 ## 6. 已知限制 / 未实现
 
-- Desktop 已有完整 sim 下单闭环、工作区表格排序/列宽/显隐/排序持久化、盘口/分笔/持仓/委托/成交；仍缺多账户/期权/算法单、表格列顺序拖拽和导出。
+- Desktop 已有 sim 下单闭环、工作区表格排序/列宽/显隐/排序持久化、盘口/分笔/持仓/委托/成交、合约列表/期权链标签页；仍缺把 Dock 自定义页嵌入顶层标签、多账户/算法单、表格列顺序拖拽和导出。
 - C# supervisor 已有独立模块和单测，但还没有接入 sidecar 打包/token UI/窗口布局。
 - F# 指标库已有 EMA/MA/BOLL/MACD/RSI/ATR/Donchian；还没有接入图表和 F# DSL。
 - 客户端缓存/目录搜索已有 headless 模块，但还没有接入 Desktop UI。

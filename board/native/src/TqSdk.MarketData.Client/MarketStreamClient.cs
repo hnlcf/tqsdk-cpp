@@ -12,6 +12,12 @@ public enum MarketStreamStatus
     Online,
 }
 
+/// <summary>
+/// node /stream WebSocket 客户端：后台线程只把收到的 quote/trade diff 合并进
+/// <see cref="QuoteBook"/> 和 TradingBook，不触碰 Avalonia 控件。
+/// UI 通过 250ms 定时器采样，避免每个 tick 触发布局。
+/// 关键状态：Offline/Connecting/Online；断线按指数退避重连。
+/// </summary>
 public sealed class MarketStreamClient : IAsyncDisposable
 {
     private readonly TqSdkConnectionOptions _options;

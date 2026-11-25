@@ -2,6 +2,10 @@ using System.Collections.ObjectModel;
 
 namespace TqSdk.Desktop;
 
+/// <summary>
+/// 主终端和工作区共享的只读行模型。RefreshBlotters 从 TradingBook snapshot
+/// 重新生成记录；表格按内容去重，不把网络事件直接绑定到 ObservableCollection。
+/// </summary>
 public sealed class TerminalViewModel
 {
     public ObservableCollection<PositionRow> Positions { get; } = [];

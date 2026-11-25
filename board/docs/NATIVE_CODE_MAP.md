@@ -1,0 +1,280 @@
+# 原生客户端代码地图与调试指南
+
+> 面向第一次阅读 `board/native` 的开发者。
+> 先读本文，再按“关键方法索引”跳转；不要再从 3,000 行的 MainWindow 逐行猜。
+>
+> 相关文档：
+> [NATIVE_ARCHITECTURE.md](NATIVE_ARCHITECTURE.md)（边界规则）、
+> [NATIVE_WORKSPACE.md](NATIVE_WORKSPACE.md)（Dock 布局）、
+> [NATIVE_POC.md](NATIVE_POC.md)（验收标准）。
+
+## 1. 五分钟看懂项目
+
+```text
+board/native/
+├── src/TqSdk.Contracts/          REST/WS DTO，所有协议类型只在这里定义
+├── src/TqSdk.MarketData.Client/  HTTP + WebSocket + QuoteBook（无 UI 依赖）
+├── src/TqSdk.Trading.Client/     HTTP 交易 + TradingBook（无 UI 依赖）
+├── src/TqSdk.Cache/              SQLite 客户端缓存
+├── src/TqSdk.Catalog/            28k 合约目录 + 中文/拼音/typo 搜索
+├── src/TqSdk.MarketData/         read-through K 线/目录仓库
+├── src/TqSdk.Indicators/         独立 F# 指标库（EMA/MA/BOLL/MACD/RSI/ATR/Donchian）
+├── src/TqSdk.Supervisor/         C# 子进程 supervisor
+├── src/TqSdk.Chart.Core/         纯图表模型/坐标/布局，无 Avalonia/Skia
+├── src/TqSdk.Chart.Skia/         只负责 SKCanvas 绘制
+├── src/TqSdk.Chart.Avalonia/     TqChartControl：输入、视口、CustomDrawOperation
+├── src/TqSdk.Table/              TableView 封装：排序、列宽/显隐/排序持久化、筛选
+└── src/TqSdk.Desktop/            Avalonia 桌面壳：主窗口、工作区、主题、页面
+```
+
+**先看这几个文件：**
+
+1. `App.axaml.cs`：主题资源在 `MainWindow` 创建前初始化；
+2. `MainWindow.axaml.cs`：所有数据流的总装配点（先看 `LoadAsync`）；
+3. `TqChartControl.cs` → `TqChartRenderer.cs`：图表输入与绘制；
+4. `WorkspaceWindow.axaml.cs` + `WorkspaceDockFactory.cs`：自定义页面；
+5. `TradingTableView.cs` + `TableLayoutStore.cs`：交易表；
+6. `AppTheme.cs`：客户端唯一颜色来源。
+
+## 2. 启动流程
+
+```text
+Program.Main
+  ├── AppLog 安装未处理异常/Task 异常钩子
+  └── AppBuilder.StartWithClassicDesktopLifetime
+        └── App.OnFrameworkInitializationCompleted
+              ├── AppTheme.Initialize()
+              │     ├── 注册 Tq* 与 Dock* 共享 SolidColorBrush
+              │     ├── 读取 TQSDK_THEME / ui.json
+              │     └── 设置 Fluent RequestedThemeVariant
+              └── new MainWindow()
+                    └── Opened → LoadAsync()
+                          ├── 创建 TqSdkRestClient / TqSdkTradingClient / LocalMarketCache
+                          ├── CatalogRepository.InitializeAsync()（Task.Run，不阻塞 UI）
+                          ├── LoadTradingAsync()（账户/持仓/委托/成交快照）
+                          ├── LoadChartAsync()（首屏 K 线）
+                          └── StartStream()
+```
+
+关键点：
+
+- **不存在随机合成 K 线兜底**。加载失败时图表留空，`DataSourceText` 显示“离线”，
+  具体异常在 `StatusText` 和日志中；`DataSourceText` 只会是
+  `实时 / 缓存 / 离线 / 连接中`。
+- REST/WS 解析线程只写线程安全状态；UI 定时器（250ms）采样后更新控件。
+- 网络异常不会抛出到 Avalonia 主循环；`LoadChartAsync` 用 generation 丢弃过期结果。
+
+## 3. 数据流
+
+### 3.1 K 线 → 图表
+
+```text
+LoadChartAsync(symbol, period)
+  → MarketDataRepository.GetKlineAsync()
+      → LocalMarketCache（命中且新鲜 → 返回，FromCache=true）
+      → 否则 TqSdkRestClient /kline/{symbol}/{duration_ns}
+  → KlineBarDto[] → ToBar() → Bar[]
+  → BuildScene()（指标、pane 配置、颜色）
+  → TqChartControl.SetScene()
+  → Render() → ICustomDrawOperation.Render()
+  → TqChartRenderer.Render(SKCanvas, scene, viewport, crosshair, theme)
+```
+
+- 只遍历 `VisibleRange`，不重绘 20k 根全量数据。
+- EMA/BOLL 叠加在 `main` pane；成交量/RSI/MACD/ATR 是可按需增删的副图。
+- `BuildPanes()` 的 pane 顺序 = 拖拽分隔条时 heights 的下标，改动时必须同步。
+- 主图周期在 `MainWindow.Periods` 集中定义；Ctrl+滚轮通过
+  `TqChartControl.PeriodStepRequested` 调 `StepPeriod()`。
+
+### 3.2 Quote / 交易增量 → UI
+
+```text
+node WS /stream
+  → MarketStreamClient（后台 read loop）
+      ├── quotes → QuoteBook.Apply（字段级稀疏合并）
+      └── trade topics → TradingDataDto → TradingBook.Apply
+  → MainWindow.OnTick()（250ms，Dispatcher）
+      ├── RefreshQuote/RefreshAccount/RefreshBlotters
+      ├── ViewModel.ObservableCollection 行模型
+      └── WorkspaceDockFactory.RefreshCharts()（500ms，工作区组件）
+```
+
+- `QuoteBook` 不会把每一帧直接绑定到控件。
+- `RefreshBlotters` 从 `TradingBook.Snapshot()` 生成不可变行记录；
+  `TradingTableView.SetRows` 按内容去重，保留滚动位置/选中行。
+
+### 3.3 下单/撤单/反手/移仓
+
+```text
+WorkspaceOrderTicketWidget / MainWindow 按钮
+  → WorkspaceContext.SubmitOrder 等回调
+  → MainWindow.SubmitOrderRequestCoreAsync / CancelOrderCoreAsync / ...
+  → TqSdkTradingClient REST
+  → 重新 GET /account /positions /orders /trades
+  → TradingBook.Apply(snapshot)
+  → 下一帧 RefreshBlotters
+```
+
+所有写操作入口都在 `MainWindow` 的 `*CoreAsync` 方法，工作区只依赖
+`WorkspaceContext` 的回调；不要在组件里直接 new HTTP client。
+
+## 4. 关键方法索引
+
+| 位置 | 方法 | 作用 |
+|---|---|---|
+| `MainWindow.axaml.cs` | `LoadAsync` | 启动装配、连接 node、首屏加载 |
+| `MainWindow.Chart.cs` | `LoadChartAsync` / `BuildScene` / `BuildPanes` | 图表数据、指标、pane 配置 |
+| `MainWindow.MarketTabs.cs` | `RefreshContractList` / `LoadOptionChainAsync` | 合约列表/期权链 |
+| `WorkspaceDockFactory.Tables.cs` | `CreatePositionsTable` 等 | 工作区交易表列与行操作 |
+| 同上 | `LoadChartAsync` | 拉 K 线、generation 防过期、数据源标记 |
+| 同上 | `BuildScene` | 指标计算、pane/序列构造、主题色 |
+| 同上 | `BuildPanes` | 当前启用副图的顺序与权重 |
+| 同上 | `BuildPeriodStrip` / `SetPeriodIndex` / `StepPeriod` | 平铺周期条与 Ctrl+滚轮切周期 |
+| 同上 | `OnWatchlistWheel` | 自选列表滚轮切合约 |
+| 同上 | `ResizeChartPanes` | 副图高度拖拽 → pane 权重 |
+| 同上 | `SubmitOrderRequestCoreAsync` 等 | 交易写操作唯一入口 |
+| 同上 | `RefreshBlotters` | snapshot → 持仓/委托/成交行 |
+| `TqChartControl.cs` | `OnPointerPressed/Moved/Released` | 平移、pane 分隔条拖拽 |
+| 同上 | `OnPointerWheelChanged` | 普通缩放 / Ctrl+周期切换 |
+| 同上 | `HitTestSeparator` | pane 分隔线命中（±4px） |
+| `TqChartRenderer.cs` | `Render` / `DrawCandles` / `DrawSeries` | Skia 绘制；涨 K 空心 |
+| `WorkspaceWindow.axaml.cs` | `ApplyPageAsync` / `SaveCurrentAsync` | Dock 布局加载/保存 |
+| `WorkspaceDockFactory.cs` | `CreateLayout` / `AddWidget` / `RefreshCharts` | 默认布局、组件增删、刷新 |
+| `WorkspacePageStore.cs` | `LoadAsync` / `SaveLayoutAsync` | index/pages 持久化 |
+| `TradingTableView.cs` | `SetRows` / `ApplyView` / `OnHeaderPointerPressed` | 排序、筛选、滚动/选中保持 |
+| `TableLayoutStore.cs` | `SetWidth/GetSort/Save` | 列偏好原子持久化 |
+| `AppTheme.cs` | `Initialize` / `SetLight` | 颜色资源、Fluent/Dock/图表同步切换 |
+
+## 5. 日志
+
+`AppLog` 同时写 stderr 和：
+
+```text
+~/.local/share/tqsdk/board/logs/desktop-YYYYMMDD.log
+```
+
+环境变量：
+
+| 变量 | 作用 |
+|---|---|
+| `TQSDK_LOG_LEVEL=trace/debug/info/warn/error` | 日志级别，默认 info |
+| `TQSDK_LOG_FILE=/path/desktop.log` | 覆盖日志文件 |
+| `TQSDK_LOG_CONSOLE=0` | 不写 stderr |
+
+已覆盖的关键位置（category）：
+
+- `Connect`：node URL、客户端初始化、启动失败；
+- `Catalog`：合约数量、是否来自 API；
+- `Chart`：K 线 symbol/period/bar 数/缓存/耗时、周期切换、加载失败；
+- `MarketStream`：状态迁移、订阅数；
+- `Trading`：快照 count、下单/撤单/全撤/反手/移仓结果与错误；
+- `Workspace`：页面创建/激活/保存/布局损坏；
+- `Theme`：深浅切换；
+- `Process`：未处理异常/Task 异常。
+
+**不要**在每 tick/每帧里打日志；否则会破坏 UI 帧预算。排查交易问题优先 grep：
+
+```bash
+rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
+  ~/.local/share/tqsdk/board/logs/desktop-$(date +%Y%m%d).log
+```
+
+## 6. 常见排查
+
+### 图表显示“离线”，没有 K 线
+
+- `DataSourceText` 为“离线”表示没有成功拿到 bar；
+- 看 `StatusText` 的“图表加载失败/连接失败”；
+- 看 `[Chart]` / `[Connect]` 日志；
+- 确认 `TQSDK_NODE_URL` 指向的 node 有 `/healthz`、`/kline/...` 数据；
+- 不再有“看起来像行情”的随机兜底，空图就是真的没数据。
+
+### 有账户但没有行情/涨跌
+
+- 行情依赖 WS `/stream`；看 `[MarketStream]` 是否 Online、订阅数；
+- 周六/收盘时`last_price` 可能为 null，但 K 线仍可来自缓存，`DataSourceText` 会显示“缓存”。
+
+### 下单失败
+
+- 看 `[Trading] insert ... ok=False msg=...`；
+- 常见原因：node 的交易网关未连接、合约不存在、保证金/可平不足、目标合约无行情（移仓）；
+- 工作区与主窗口走同一个 `*CoreAsync` 入口，日志一致。
+
+### 布局损坏
+
+- `[Workspace] page ... layout corrupt` 会回退默认布局；
+- 布局文件：`TQSDK_WORKSPACE_PATH/index.json`、`pages/<id>.layout.json`；
+- 修改 Dock 组件后如果旧布局不兼容，删除对应 layout 文件即可重建设计。
+
+## 7. 扩展指南
+
+### 新增周期
+
+只改 `MainWindow.Periods`（`(Label, DurationNs)` 数组）；周期条会自动生成。
+若 node 的 K 线缓存不支持该周期，需在 node 侧确认 duration 支持。
+
+### 新增主图叠加指标
+
+1. 在 `AppTheme` 增加 ChartColor；
+2. 在 `BuildScene` 计算数组并 `series.Add(... PaneId="main")`；
+3. 在 `BuildPaneMenu` 增加 CheckBox；
+4. 在 `MainPaneTitle` 中加入名称（可选）。
+
+### 新增副图
+
+1. 在 `_enabledPanes`/`BuildPanes` 增加 pane id/标题/权重；
+2. 在 `BuildScene` 用 F# 指标计算，并指定 `PaneId`；
+3. 在 `BuildPaneMenu` 增加开关；
+4. 保持 `BuildPanes()` 顺序与 `TqChartControl` 发出的 heights 顺序一致。
+
+### 新增工作区组件
+
+1. `WorkspaceDockFactory.CreateContentFor` 识别 id；
+2. 实现 widget（只依赖 `WorkspaceContext`）；
+3. 加入 `AddWidget` 的菜单/计数；
+4. `RefreshCharts` 中调用 widget.Update；
+5. 默认布局加入 `CreateLayout`。
+
+### 新增交易表
+
+1. 定义 `TableColumn<T>`（Key/Header/Width/Value/Format/Foreground/CellFactory）；
+2. 使用 `TradingTableView<T>(tableId, columns, AppTheme.TableLayouts?, rowKey, AppTheme.TableTheme)`；
+3. 行数据来自 ViewModel/snapshot，不要在 cell 里发 HTTP；
+4. 通过 `SetRows` 更新，避免直接操作 TableView.ItemsSource。
+
+### 新增顶层标签页
+
+主窗口已有 `MainTabs`（`交易 / 合约列表 / 期权 / 自定义布局`）：
+
+- `Ctrl+1..4` 切换；Tab 头也可点击；
+- 合约列表数据来自 `CatalogRepository.All` / `Search`，双击打开图表；
+- 期权页调用 `/catalog/options/products` 与 `/catalog/option-chain/{underlying}`，
+  只展示最近到期、距 ATM 最近的 20 档行权价，并把这些合约加入 WS 订阅；
+- 新增静态页：在 `MainWindow.axaml` 增加 TabItem + 控件，数据访问走现有 REST 仓库；
+- **自定义布局页当前仍是“打开独立 Dock 设计器”入口**，尚未把 DockControl 嵌入 TabItem。
+  后续应复用 `WorkspacePageStore` + `WorkspaceDockFactory`，不要复制一套 Dock 逻辑。
+
+## 8. 当前未完成 / 已知问题
+
+- 主终端固定四区布局尚未迁移为 Dock 默认页；
+- 顶层“自定义布局”标签目前只打开独立 Dock 设计器，尚未把 DockControl 嵌入 TabItem；
+- 合约列表/期权表尚未接入列偏好持久化与个股行情订阅（期权仅订阅最近档位）；
+- 交易表列顺序拖拽、导出未实现；10k 行 Release 复测未做；
+- 浮动窗口多显示器 clamp、长稳 2h/内存曲线未做；
+- `TqSdk.Table` 的主题 fallback 只用于独立库测试，客户端实际配色来自 `AppTheme`。
+
+## 9. 环境变量速查
+
+| 变量 | 说明 |
+|---|---|
+| `TQSDK_NODE_URL` | node REST/WS 地址，默认 `http://127.0.0.1:18081` |
+| `TQSDK_NODE_TOKEN` | 可选 Bearer token |
+| `TQSDK_CACHE_PATH` | 本地 K 线/目录缓存 SQLite |
+| `TQSDK_WORKSPACE_PATH` | 页面布局根目录 |
+| `TQSDK_OPEN_WORKSPACE=1` | 启动后打开工作区 |
+| `TQSDK_THEME=light\|dark` | 覆盖启动主题 |
+| `TQSDK_FRAME_LOG=1` | 输出 UI 帧 p50/p95/p99 |
+| `TQSDK_LOG_LEVEL` | 日志级别 |
+| `TQSDK_LOG_FILE` / `TQSDK_LOG_CONSOLE` | 日志输出目标 |
+| `TQSDK_SELFTEST_LAYOUT=<path>` | 工作区启动后序列化布局用于验收 |
+| `TQSDK_BLOTTER=orders\|trades` | 工作区启动默认交易页签（验收截图用） |
