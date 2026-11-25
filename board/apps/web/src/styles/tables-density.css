@@ -241,6 +241,26 @@
   }
 }
 
+.trading-tables .orders-table,
+.trading-tables .trades-table {
+  table-layout: fixed;
+}
+
+.trading-tables .orders-table td.order-status-cell {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trading-tables .orders-table td.order-status-cell .order-status {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
 .virtual-spacer td {
   padding: 0 !important;
   border: 0 !important;

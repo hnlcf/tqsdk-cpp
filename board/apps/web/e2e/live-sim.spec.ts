@@ -391,6 +391,28 @@ test("live market simulation: streaming quotes and real user interactions", asyn
 
   await page.locator(".table-tabs button", { hasText: "委托" }).click();
   expect(await page.locator(".table-scroll tbody tr").count()).toBeLessThan(100);
+  const jitterScroll = page.locator(".trading-tables .table-scroll");
+  const headerGeometry = () =>
+    jitterScroll.evaluate((element) =>
+      [...element.querySelectorAll("th")].map((header) => {
+        const rect = header.getBoundingClientRect();
+        return { x: rect.x, width: rect.width };
+      }),
+    );
+  const headersAtTop = await headerGeometry();
+  await jitterScroll.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect(
+    page.locator(".orders-table .order-status-cell", { hasText: "mock async reject" }),
+  ).toBeVisible();
+  await page.waitForTimeout(100);
+  const headersAtBottom = await headerGeometry();
+  expect(headersAtBottom).toHaveLength(headersAtTop.length);
+  headersAtBottom.forEach((header, index) => {
+    expect(Math.abs(header.x - headersAtTop[index].x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(header.width - headersAtTop[index].width)).toBeLessThanOrEqual(1);
+  });
   await page.locator(".table-tabs button", { hasText: "持仓" }).click();
 
   if ((await page.evaluate(() => document.documentElement.dataset.density)) !== "compact") {

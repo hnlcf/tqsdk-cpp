@@ -11,7 +11,16 @@ interface Props {
 
 export default function TradesTable(props: Props) {
   return (
-    <table>
+    <table class="trades-table">
+      <colgroup>
+        <col style={{ width: "12%" }} />
+        <col style={{ width: "16%" }} />
+        <col style={{ width: "9%" }} />
+        <col style={{ width: "9%" }} />
+        <col style={{ width: "12%" }} />
+        <col style={{ width: "10%" }} />
+        <col style={{ width: "32%" }} />
+      </colgroup>
       <thead>
         <tr>
           <th>成交号</th>

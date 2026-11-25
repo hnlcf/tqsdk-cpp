@@ -12,7 +12,18 @@ interface Props {
 
 export default function OrdersTable(props: Props) {
   return (
-    <table>
+    <table class="orders-table">
+      <colgroup>
+        <col style={{ width: "12%" }} />
+        <col style={{ width: "14%" }} />
+        <col style={{ width: "8%" }} />
+        <col style={{ width: "8%" }} />
+        <col style={{ width: "10%" }} />
+        <col style={{ width: "8%" }} />
+        <col style={{ width: "8%" }} />
+        <col style={{ width: "23%" }} />
+        <col style={{ width: "9%" }} />
+      </colgroup>
       <thead>
         <tr>
           <th>订单号</th>
@@ -44,7 +55,10 @@ export default function OrdersTable(props: Props) {
               <td class="mono">{formatPrice(row().limit_price, 2)}</td>
               <td class="mono">{formatVolume(row().volume_orign)}</td>
               <td class="mono">{formatVolume(row().volume_left)}</td>
-              <td>
+              <td
+                class="order-status-cell"
+                title={row().last_msg || row().status || (row().is_dead ? "FINISHED" : "ALIVE")}
+              >
                 <span class={`order-status ${row().is_dead ? "done" : "alive"}`}>
                   {row().last_msg || row().status || (row().is_dead ? "FINISHED" : "ALIVE")}
                 </span>
