@@ -49,7 +49,7 @@ internal sealed class WorkspaceOrderTicketWidget : UserControl
         _priceType = new ComboBox
         {
             ItemsSource = new[] { "限价", "对价", "市价", "五档价" },
-            SelectedIndex = 0,
+            SelectedIndex = 1,
             Height = 26,
             FontSize = 12,
         };

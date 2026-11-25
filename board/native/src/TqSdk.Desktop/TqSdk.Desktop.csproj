@@ -31,5 +31,6 @@
     <ProjectReference Include="..\TqSdk.Trading.Client\TqSdk.Trading.Client.csproj" />
     <ProjectReference Include="..\TqSdk.Indicators\TqSdk.Indicators.fsproj" />
     <ProjectReference Include="..\TqSdk.Table\TqSdk.Table.csproj" />
+    <ProjectReference Include="..\TqSdk.Layout\TqSdk.Layout.csproj" />
   </ItemGroup>
 </Project>

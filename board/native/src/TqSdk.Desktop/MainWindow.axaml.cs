@@ -54,7 +54,11 @@ public partial class MainWindow : Window
     private string _streamSubscriptionSignature = "";
     private readonly bool _frameLogEnabled;
     private readonly WorkspaceQuoteWidget _tradeQuote = new();
+    private readonly WorkspaceTapeWidget _tradeTape = new();
     private readonly WorkspaceOrderBookWidget _tradeOrderBook;
+    private Window? _floatingTradeWindow;
+    private double _tradePanelHeight = 310;
+    private bool _tradePanelCollapsed;
     private readonly Queue<double> _frameSamples = new();
     private readonly System.Diagnostics.Stopwatch _frameClock = new();
     private TimeSpan? _lastFrameTimestamp;
@@ -84,6 +88,7 @@ public partial class MainWindow : Window
         });
         OptionTQuoteHost.Content = _optionTQuote;
         TradeQuoteHost.Content = _tradeQuote;
+        TradeTapeHost.Content = _tradeTape;
         _tradeOrderBook = new WorkspaceOrderBookWidget((price, side) =>
         {
             if (price <= 0) return;
@@ -91,6 +96,11 @@ public partial class MainWindow : Window
             OrderMessageText.Text = $"已填入{(side == "SELL" ? "卖" : "买")}价 {price:0.0##}";
         });
         TradeOrderBookHost.Content = _tradeOrderBook;
+        AttachPanelMenu(QuoteSection, TradeQuoteHost, "行情信息", 360, 220);
+        AttachPanelMenu(TapeSection, TradeTapeHost, "分笔成交", 360, 320);
+        AttachPanelMenu(BookSection, TradeOrderBookHost, "盘口", 360, 380);
+        AttachPanelMenu(TicketSection, TicketContent, "三键下单", 380, 500);
+        AttachTradePanelMenu();
         _workspaceView = new WorkspaceView(CreateWorkspaceContext());
         WorkspaceHost.Content = _workspaceView;
         foreach (var item in new[]
@@ -110,6 +120,11 @@ public partial class MainWindow : Window
         Chart.PaneResizeRequested += (_, args) => ResizeChartPanes(args.Heights);
         Chart.PeriodStepRequested += (_, direction) => StepPeriod(direction);
         Chart.HistoryRequested += async (_, _) => await LoadOlderBarsAsync();
+        PositionsTable.AddHandler(
+            PointerPressedEvent,
+            OnPositionsPointerPressed,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
         Watchlist.AddHandler(
             InputElement.PointerWheelChangedEvent,
             OnWatchlistWheel,
@@ -367,6 +382,7 @@ public partial class MainWindow : Window
         foreach (var item in _watchlist) item.Update(LookupQuote(item.Symbol));
         var currentQuote = LookupQuote(_symbol);
         _tradeQuote.Update(currentQuote);
+        _tradeTape.Update(currentQuote);
         _tradeOrderBook.Update(currentQuote);
         RefreshBlotters();
         UpdatePositionHint();
@@ -540,18 +556,240 @@ public partial class MainWindow : Window
     private async void OnCloseClick(object? sender, RoutedEventArgs e) =>
         await PlaceCloseAsync();
 
+    private void OnPriceTypeChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (PriceBox is null) return;
+        var market = PriceTypeBox.SelectedIndex == 2;
+        PriceBox.IsEnabled = !market;
+        if (market)
+        {
+            OrderMessageText.Text = "市价单使用对手价/市价指令，价格框仅作参考";
+        }
+    }
+
+    private (string PriceType, double Price)? ResolveTicketPrice(string direction)
+    {
+        var quote = LookupQuote(_symbol);
+        var resolved = OrderTicketPlanner.ResolvePrice(
+            PriceTypeBox.SelectedIndex,
+            direction,
+            quote?.BidPrice1,
+            quote?.AskPrice1,
+            (double)(PriceBox.Value ?? 0));
+        if (resolved is null)
+        {
+            OrderMessageText.Text = PriceTypeBox.SelectedIndex == OrderTicketPlanner.CounterpartyMode
+                ? "盘口没有可用的对价"
+                : "请输入有效价格";
+        }
+        return resolved;
+    }
+
     private async Task PlaceTicketAsync(string direction, string offset, long? overrideVolume = null)
     {
-        var price = (double)(PriceBox.Value ?? 0);
         var volume = overrideVolume ?? (long)(VolumeBox.Value ?? 0);
-        if (price <= 0 || volume <= 0)
+        if (volume <= 0)
         {
-            OrderMessageText.Text = "请输入有效价格和手数";
+            OrderMessageText.Text = "请输入有效手数";
             return;
         }
-        var result = await SubmitOrderCoreAsync(direction, price, volume, offset);
+        var resolved = ResolveTicketPrice(direction);
+        if (resolved is null) return;
+        var result = await SubmitOrderCoreAsync(
+            direction,
+            resolved.Value.Price,
+            volume,
+            offset,
+            resolved.Value.PriceType);
         OrderMessageText.Text = result.Message;
-        AppLog.Info("Trading", $"ticket {direction}/{offset} {_symbol} {volume}@{price}: {result.Message}");
+        AppLog.Info(
+            "Trading",
+            $"ticket {direction}/{offset}/{resolved.Value.PriceType} {_symbol} "
+            + $"{volume}@{resolved.Value.Price}: {result.Message}");
+    }
+
+    private void OnPositionsPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        var source = e.Source as Control;
+        while (source is not null && source.DataContext is not PositionRow)
+        {
+            source = source.Parent as Control;
+        }
+        if (source?.DataContext is not PositionRow row || row.Symbol == _symbol) return;
+        var name = _catalog?.Find(row.Symbol)?.Name ?? row.Symbol;
+        AppLog.Info("Trading", $"position row clicked -> {row.Symbol}");
+        _ = OpenSymbolAsync(row.Symbol, name);
+    }
+
+    private void OnToggleTradePanelClick(object? sender, RoutedEventArgs e) => ToggleTradePanel();
+
+    private void ToggleTradePanel()
+    {
+        if (TradePanelBorder.Parent is null)
+        {
+            AttachTradePanel();
+            return;
+        }
+        if (_tradePanelCollapsed)
+        {
+            _tradePanelCollapsed = false;
+            TradePanelBorder.IsVisible = true;
+            TradeLayoutGrid.RowDefinitions[2].Height = new GridLength(Math.Max(140, _tradePanelHeight));
+            TradePanelToggleButton.Content = "收起";
+            AppLog.Info("Panel", $"trade panel expanded height={_tradePanelHeight:F0}");
+        }
+        else
+        {
+            _tradePanelHeight = Math.Max(140, TradePanelBorder.Bounds.Height);
+            _tradePanelCollapsed = true;
+            TradePanelBorder.IsVisible = false;
+            TradeLayoutGrid.RowDefinitions[2].Height = new GridLength(0);
+            TradePanelToggleButton.Content = "展开";
+            AppLog.Info("Panel", $"trade panel collapsed height={_tradePanelHeight:F0}");
+        }
+    }
+
+    private void OnFloatTradePanelClick(object? sender, RoutedEventArgs e)
+    {
+        if (_floatingTradeWindow is not null)
+        {
+            _floatingTradeWindow.Activate();
+            return;
+        }
+        if (TradePanelBorder.Parent is null) return;
+        if (TradePanelBorder.Parent is Panel parent) parent.Children.Remove(TradePanelBorder);
+        TradeLayoutGrid.RowDefinitions[2].Height = new GridLength(0);
+        _tradePanelCollapsed = true;
+        TradePanelToggleButton.Content = "展开";
+        var window = new Window
+        {
+            Title = "交易面板",
+            Width = 980,
+            Height = 460,
+            Background = AppTheme.Background,
+            Content = TradePanelBorder,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        };
+        window.Closed += (_, _) =>
+        {
+            _floatingTradeWindow = null;
+            window.Content = null;
+            // 关闭浮动窗口即关闭该组件；按空格或顶部按钮重新挂载。
+            AppLog.Info("Trading", "floating trade panel closed");
+        };
+        _floatingTradeWindow = window;
+        window.Show(this);
+        AppLog.Info("Trading", "trade panel floated");
+    }
+
+    private void AttachTradePanel()
+    {
+        if (TradePanelBorder.Parent is not null) return;
+        TradeLayoutGrid.Children.Add(TradePanelBorder);
+        Grid.SetRow(TradePanelBorder, 2);
+        Grid.SetColumn(TradePanelBorder, 1);
+        TradePanelBorder.IsVisible = true;
+        _tradePanelCollapsed = false;
+        TradePanelToggleButton.Content = "收起";
+        TradeLayoutGrid.RowDefinitions[2].Height = new GridLength(Math.Max(140, _tradePanelHeight));
+    }
+
+    private void AttachPanelMenu(Control section, Control content, string title, double width, double height)
+    {
+        ContextMenu CreateMenu()
+        {
+            var menu = new ContextMenu();
+            var floatItem = new MenuItem { Header = "浮动" };
+            floatItem.Click += (_, _) => FloatSection(section, title, width, height);
+            var closeItem = new MenuItem { Header = "关闭" };
+            closeItem.Click += (_, _) => CloseRightSection(section);
+            menu.Items.Add(floatItem);
+            menu.Items.Add(closeItem);
+            return menu;
+        }
+        section.ContextMenu = CreateMenu();
+        content.ContextMenu = CreateMenu();
+    }
+
+    private void AttachTradePanelMenu()
+    {
+        var menu = new ContextMenu();
+        var floatItem = new MenuItem { Header = "浮动" };
+        floatItem.Click += (_, _) => OnFloatTradePanelClick(null, new RoutedEventArgs());
+        var closeItem = new MenuItem { Header = "关闭" };
+        closeItem.Click += (_, _) =>
+        {
+            if (TradePanelBorder.Parent is null) return;
+            _tradePanelHeight = Math.Max(140, TradePanelBorder.Bounds.Height);
+            _tradePanelCollapsed = true;
+            TradePanelBorder.IsVisible = false;
+            TradeLayoutGrid.RowDefinitions[2].Height = new GridLength(0);
+            TradePanelToggleButton.Content = "展开";
+            AppLog.Info("Panel", $"trade panel collapsed height={_tradePanelHeight:F0}");
+        };
+        menu.Items.Add(floatItem);
+        menu.Items.Add(closeItem);
+        TradePanelBorder.ContextMenu = menu;
+    }
+
+    private void CloseRightSection(Control section)
+    {
+        if (section.Parent is Grid rail)
+        {
+            var row = Grid.GetRow(section);
+            if (row >= 0 && row < rail.RowDefinitions.Count)
+            {
+                rail.RowDefinitions[row].Height = new GridLength(0);
+            }
+        }
+        section.IsVisible = false;
+        AppLog.Info("Panel", $"{section.Name} closed");
+    }
+
+    private void OnFloatQuoteClick(object? sender, RoutedEventArgs e) =>
+        FloatSection(QuoteSection, "行情信息", 360, 220);
+
+    private void OnFloatTapeClick(object? sender, RoutedEventArgs e) =>
+        FloatSection(TapeSection, "分笔成交", 360, 320);
+
+    private void OnFloatBookClick(object? sender, RoutedEventArgs e) =>
+        FloatSection(BookSection, "盘口", 360, 380);
+
+    private void OnFloatTicketClick(object? sender, RoutedEventArgs e) =>
+        FloatSection(TicketSection, "三键下单", 380, 500);
+
+    /// <summary>
+    /// 把一个 panel 的内容搬到独立窗口；关闭窗口即销毁该组件（符合自研布局约定）。
+    /// 交易面板例外：保留实例，Space/交易面板按钮可重新挂载。
+    /// </summary>
+    private void FloatSection(Control content, string title, double width, double height)
+    {
+        if (content.Parent is not Panel parent) return;
+        if (parent is Grid grid)
+        {
+            var row = Grid.GetRow(content);
+            if (row >= 0 && row < grid.RowDefinitions.Count)
+            {
+                grid.RowDefinitions[row].Height = new GridLength(0);
+            }
+        }
+        parent.Children.Remove(content);
+        var window = new Window
+        {
+            Title = title,
+            Width = width,
+            Height = height,
+            Background = AppTheme.Background,
+            Content = content,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        };
+        window.Closed += (_, _) =>
+        {
+            window.Content = null;
+            AppLog.Info("Panel", $"{title} floating window closed");
+        };
+        window.Show(this);
+        AppLog.Info("Panel", $"{title} floated");
     }
 
     /// <summary>
@@ -607,7 +845,8 @@ public partial class MainWindow : Window
         string direction,
         double price,
         long volume,
-        string offset)
+        string offset,
+        string priceType = "LIMIT")
     {
         var request = new InsertOrderRequestDto
         {
@@ -615,7 +854,7 @@ public partial class MainWindow : Window
             ExchangeId = _catalog?.Find(_symbol)?.ExchangeId,
             Direction = direction,
             Offset = offset,
-            PriceType = "LIMIT",
+            PriceType = priceType,
             LimitPrice = price,
             Volume = volume,
         };
@@ -634,7 +873,8 @@ public partial class MainWindow : Window
         {
             return (false, "交易未连接");
         }
-        if (request.LimitPrice < 0 || request.Volume <= 0)
+        if (request.Volume <= 0
+            || (request.LimitPrice <= 0 && request.PriceType is not ("ANY" or "FIVELEVEL")))
         {
             return (false, "请输入有效价格和手数");
         }
@@ -809,6 +1049,13 @@ public partial class MainWindow : Window
 
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None)
+        {
+            if (e.Source is TextBox or NumericUpDown or Button or ComboBox) return;
+            ToggleTradePanel();
+            e.Handled = true;
+            return;
+        }
         if (!e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
         if (e.Key == Key.T)
         {

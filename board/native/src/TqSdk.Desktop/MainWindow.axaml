@@ -157,9 +157,9 @@
         <!-- 主标签页：交易 / 合约列表 / 期权 / 自定义布局入口 -->
         <TabControl x:Name="MainTabs" Grid.Row="1" Margin="6,0,6,0" Padding="0" Background="Transparent">
         <TabItem Header="交易">
-        <Grid Margin="0,6,0,6" ColumnDefinitions="250,*,330" RowDefinitions="*,310">
+        <Grid x:Name="TradeLayoutGrid" Margin="0,6,0,6" ColumnDefinitions="250,*,4,330" RowDefinitions="*,4,310">
             <!-- watchlist -->
-            <Border Grid.RowSpan="2" Grid.Column="0" Classes="panel" Margin="0,0,6,0">
+            <Border Grid.RowSpan="3" Grid.Column="0" Classes="panel" Margin="0,0,6,0">
                 <Grid RowDefinitions="32,*">
                     <Border Padding="10,0" Classes="header">
                         <DockPanel>
@@ -206,54 +206,102 @@
                 </Grid>
             </Border>
 
-            <!-- 三键下单 / 行情信息 / 盘口 -->
-            <Border Grid.RowSpan="2" Grid.Column="2" Classes="panel" Margin="6,0,0,0">
-                <Grid RowDefinitions="Auto,168,*">
-                    <ScrollViewer Grid.Row="0" MaxHeight="340" VerticalScrollBarVisibility="Auto">
-                        <StackPanel Spacing="8" Margin="12">
-                            <Grid ColumnDefinitions="*,Auto">
-                                <TextBlock Text="三键下单" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource TqText}" />
-                                <TextBlock x:Name="PositionHintText" Grid.Column="1" Text="持仓 --" Classes="mono muted" FontSize="10" VerticalAlignment="Center" />
-                            </Grid>
-                            <TextBlock x:Name="OrderSymbolText" Text="--" FontFamily="monospace" Foreground="{StaticResource TqAccent}" />
-                            <TextBlock Text="价格" Classes="muted" FontSize="11" />
-                            <NumericUpDown x:Name="PriceBox" Minimum="0" Increment="0.2" FormatString="0.0" />
-                            <TextBlock Text="手数" Classes="muted" FontSize="11" />
-                            <NumericUpDown x:Name="VolumeBox" Minimum="1" Increment="1" Value="1" FormatString="0" />
-                            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
-                                <Button x:Name="BuyOpenButton" Content="买开" Background="{StaticResource TqUp}" Foreground="{StaticResource TqOnAccent}" Click="OnBuyOpenClick" />
-                                <Button Grid.Column="1" x:Name="SellOpenButton" Content="卖开" Background="{StaticResource TqDown}" Foreground="{StaticResource TqOnAccent}" Click="OnSellOpenClick" />
-                                <Button Grid.Column="2" x:Name="CloseButton" Content="平仓" Background="{StaticResource TqButton}" Foreground="{StaticResource TqText}" Click="OnCloseClick" />
-                            </Grid>
-                            <TextBlock Text="平仓自动按净持仓方向与今/昨仓选择 offset" Classes="muted" FontSize="10" TextWrapping="Wrap" />
-                            <TextBlock x:Name="OrderMessageText" Text="" TextWrapping="Wrap" FontSize="11" Foreground="{StaticResource TqMuted}" />
-                            <Separator />
-                            <TextBlock Text="持仓" Classes="section" />
-                            <TextBlock Text="当前合约持仓会在下方表格显示" Classes="muted" FontSize="11" TextWrapping="Wrap" />
-                        </StackPanel>
-                    </ScrollViewer>
+            <!-- 左右分隔条 -->
+            <GridSplitter Grid.Column="2" Grid.RowSpan="3" Width="4"
+                          ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                          Background="{StaticResource TqBorder}" />
 
-                    <Border Grid.Row="1" BorderBrush="{StaticResource TqBorder}" BorderThickness="0,1,0,1">
-                        <Grid RowDefinitions="24,*">
-                            <Border Classes="header" Padding="8,0">
-                                <TextBlock Text="行情信息" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TqMuted}" VerticalAlignment="Center" />
-                            </Border>
-                            <ContentControl x:Name="TradeQuoteHost" Grid.Row="1" />
-                        </Grid>
-                    </Border>
-
-                    <Grid Grid.Row="2" RowDefinitions="24,*">
+            <!-- 右侧：行情 / 分笔 / 盘口 / 三键下单 -->
+            <Border Grid.Column="3" Grid.RowSpan="3" Classes="panel">
+                <Grid RowDefinitions="160,4,120,4,*,4,300">
+                    <Grid x:Name="QuoteSection" Grid.Row="0" RowDefinitions="24,*">
                         <Border Classes="header" Padding="8,0">
-                            <TextBlock Text="盘口" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TqMuted}" VerticalAlignment="Center" />
+                            <DockPanel>
+                                <TextBlock Text="行情信息" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TqMuted}" VerticalAlignment="Center" />
+                                <Button x:Name="QuoteFloatButton" Content="↗" DockPanel.Dock="Right" Width="22" Height="20" Padding="0" FontSize="11" Click="OnFloatQuoteClick" ToolTip.Tip="浮动行情信息" />
+                            </DockPanel>
+                        </Border>
+                        <ContentControl x:Name="TradeQuoteHost" Grid.Row="1" />
+                    </Grid>
+                    <GridSplitter Grid.Row="1" Height="4" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Background="{StaticResource TqBorder}" />
+
+                    <Grid x:Name="TapeSection" Grid.Row="2" RowDefinitions="24,*">
+                        <Border Classes="header" Padding="8,0">
+                            <DockPanel>
+                                <TextBlock Text="分笔成交" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TqMuted}" VerticalAlignment="Center" />
+                                <Button x:Name="TapeFloatButton" Content="↗" DockPanel.Dock="Right" Width="22" Height="20" Padding="0" FontSize="11" Click="OnFloatTapeClick" ToolTip.Tip="浮动分笔成交" />
+                            </DockPanel>
+                        </Border>
+                        <ContentControl x:Name="TradeTapeHost" Grid.Row="1" />
+                    </Grid>
+                    <GridSplitter Grid.Row="3" Height="4" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Background="{StaticResource TqBorder}" />
+
+                    <Grid x:Name="BookSection" Grid.Row="4" RowDefinitions="24,*">
+                        <Border Classes="header" Padding="8,0">
+                            <DockPanel>
+                                <TextBlock Text="盘口" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TqMuted}" VerticalAlignment="Center" />
+                                <Button x:Name="BookFloatButton" Content="↗" DockPanel.Dock="Right" Width="22" Height="20" Padding="0" FontSize="11" Click="OnFloatBookClick" ToolTip.Tip="浮动盘口" />
+                            </DockPanel>
                         </Border>
                         <ContentControl x:Name="TradeOrderBookHost" Grid.Row="1" />
+                    </Grid>
+                    <GridSplitter Grid.Row="5" Height="4" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Background="{StaticResource TqBorder}" />
+
+                    <Grid x:Name="TicketSection" Grid.Row="6" RowDefinitions="24,*">
+                        <Border Classes="header" Padding="8,0">
+                            <DockPanel>
+                                <TextBlock Text="三键下单" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TqMuted}" VerticalAlignment="Center" />
+                                <Button x:Name="TicketFloatButton" Content="↗" DockPanel.Dock="Right" Width="22" Height="20" Padding="0" FontSize="11" Click="OnFloatTicketClick" ToolTip.Tip="浮动下单板" />
+                            </DockPanel>
+                        </Border>
+                        <ScrollViewer x:Name="TicketContent" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                            <StackPanel Spacing="8" Margin="12,8">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock x:Name="OrderSymbolText" Text="--" FontFamily="monospace" Foreground="{StaticResource TqAccent}" />
+                                    <TextBlock x:Name="PositionHintText" Grid.Column="1" Text="持仓 --" Classes="mono muted" FontSize="10" VerticalAlignment="Center" />
+                                </Grid>
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                    <TextBlock Text="价格模式" Classes="muted" FontSize="11" VerticalAlignment="Center" />
+                                    <ComboBox x:Name="PriceTypeBox" Grid.Column="1" Width="100" SelectedIndex="1" SelectionChanged="OnPriceTypeChanged">
+                                        <ComboBoxItem Content="限价" />
+                                        <ComboBoxItem Content="对价" />
+                                        <ComboBoxItem Content="市价" />
+                                    </ComboBox>
+                                </Grid>
+                                <TextBlock Text="价格" Classes="muted" FontSize="11" />
+                                <NumericUpDown x:Name="PriceBox" Minimum="0" Increment="0.2" FormatString="0.0" />
+                                <TextBlock Text="手数" Classes="muted" FontSize="11" />
+                                <NumericUpDown x:Name="VolumeBox" Minimum="1" Increment="1" Value="1" FormatString="0" />
+                                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
+                                    <Button x:Name="BuyOpenButton" Content="买开" Background="{StaticResource TqUp}" Foreground="{StaticResource TqOnAccent}" Click="OnBuyOpenClick" />
+                                    <Button Grid.Column="1" x:Name="SellOpenButton" Content="卖开" Background="{StaticResource TqDown}" Foreground="{StaticResource TqOnAccent}" Click="OnSellOpenClick" />
+                                    <Button Grid.Column="2" x:Name="CloseButton" Content="平仓" Background="{StaticResource TqButton}" Foreground="{StaticResource TqText}" Click="OnCloseClick" />
+                                </Grid>
+                                <TextBlock Text="平仓自动按净持仓方向与今/昨仓选择 offset" Classes="muted" FontSize="10" TextWrapping="Wrap" />
+                                <TextBlock x:Name="OrderMessageText" Text="" TextWrapping="Wrap" FontSize="11" Foreground="{StaticResource TqMuted}" />
+                            </StackPanel>
+                        </ScrollViewer>
                     </Grid>
                 </Grid>
             </Border>
 
+            <!-- 下方交易面板：仅图表下方 -->
+            <GridSplitter Grid.Row="1" Grid.Column="1" Height="4"
+                          ResizeDirection="Rows" ResizeBehavior="PreviousAndNext"
+                          Background="{StaticResource TqBorder}" />
             <!-- bottom blotters -->
-            <Border Grid.Row="1" Grid.Column="1" Classes="panel" Margin="0,6,0,0">
-                <TabControl Padding="0">
+            <Border x:Name="TradePanelBorder" Grid.Row="2" Grid.Column="1" Classes="panel" Margin="0,0,0,0">
+                <Grid RowDefinitions="26,*">
+                    <Border Classes="header" Padding="8,0">
+                        <DockPanel>
+                            <TextBlock Text="交易面板（空格展开/收起）" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TqMuted}" VerticalAlignment="Center" />
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4">
+                                <Button x:Name="TradePanelToggleButton" Content="收起" Height="20" Padding="7,0" FontSize="10" Click="OnToggleTradePanelClick" />
+                                <Button Content="浮动" Height="20" Padding="7,0" FontSize="10" Click="OnFloatTradePanelClick" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                    <TabControl Grid.Row="1" Padding="0">
                     <TabItem Header="持仓">
                         <TableView x:Name="PositionsTable" ItemsSource="{Binding Positions}" CanUserResizeColumns="True">
                             <TableView.Columns>
@@ -308,7 +356,8 @@
                             </TableView.Columns>
                         </TableView>
                     </TabItem>
-                </TabControl>
+                    </TabControl>
+                </Grid>
             </Border>
         </Grid>
         </TabItem>

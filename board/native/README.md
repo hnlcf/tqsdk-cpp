@@ -5,6 +5,7 @@
 >
 > 决策记录：[../../docs/ADR-0001-NATIVE-AVALONIA.md](../../docs/ADR-0001-NATIVE-AVALONIA.md)
 > 代码地图/日志/排查：[../docs/NATIVE_CODE_MAP.md](../docs/NATIVE_CODE_MAP.md)
+> 自研页面布局抽象：[../docs/NATIVE_LAYOUT.md](../docs/NATIVE_LAYOUT.md)
 > PoC 计划与通过标准：[../docs/NATIVE_POC.md](../docs/NATIVE_POC.md)
 
 ## 1. 当前能做什么
@@ -23,7 +24,9 @@
 - EMA/BOLL 叠加主图；成交量/RSI/MACD/ATR 可增删副图，拖动分隔线调整高度；
 - `Ctrl+滚轮` 在图表上切周期，自选列表滚轮切合约；
 - 自选/持仓/期权报价按 WS 实时刷新，持仓浮动盈亏按最新价重算；
-- 交易页右侧常驻行情信息 + 5 档盘口；下单板为「买开 / 卖开 / 平仓」三键；
+- 交易页右侧自上而下：行情信息 / 分笔成交 / 盘口 / 三键下单，四段可拖动调整；
+- 下单板为「买开 / 卖开 / 平仓」三键，支持限价/对价/市价，默认对价；
+- 下方交易面板可拖动高度、空格收起、浮动为独立窗口；
 - K 线向下拖动到最左端自动请求更早历史，并保持当前视口不跳动；
 - 「自定义布局」标签内置 Dock 工作区：页面新建/重命名/复制/删除、组件添加、Dock 拖拽/拆分/浮动、布局按页保存/恢复；
 - 工作区组件：五档盘口、行情信息、分笔、自选实时涨跌、三键下单、限价/对价/市价/五档价、FAK/FOK、预检、全撤、平当前、反手、移仓；
@@ -66,6 +69,7 @@ board/native/
 │   ├── TqSdk.Chart.Core/        # 无 Avalonia/Skia 依赖的纯图表模型与数学
 │   ├── TqSdk.Chart.Skia/        # 只负责 SkiaSharp 绘制
 │   ├── TqSdk.Chart.Avalonia/    # TqChartControl，输入/视口/自定义 draw op
+│   ├── TqSdk.Layout/            # 自研递归 Split/Panel 页面布局模型与视图
 │   ├── TqSdk.Table/             # TableView 封装：排序/列宽/显隐/排序持久化、行操作、筛选
 │   └── TqSdk.Desktop/           # Avalonia 桌面壳、工作区、主题、交易页面
 ├── spikes/
@@ -80,6 +84,7 @@ board/native/
     ├── TqSdk.Catalog.Tests/
     ├── TqSdk.MarketData.Tests/
     ├── TqSdk.Indicators.Tests/
+    ├── TqSdk.Layout.Tests/
     ├── TqSdk.Table.Tests/
     ├── TqSdk.Desktop.Tests/
     └── TqSdk.Supervisor.Tests/
@@ -217,7 +222,7 @@ p95 约 17.5ms。升级 .NET runtime 后应重新评估并移除该 workaround�
 | `QuoteBook` 100,000 次稀疏 diff 合并 | 约 37.9ms（约 2.6M 次/秒，不含解析/UI） |
 | 真实 node 28,486 合约刷新 + 索引构建 | 约 2.2s（含 REST/缓存/拼音索引） |
 | 28,486 合约 `lwg2701` 搜索 | 约 9ms，`SHFE.rb2701` 排第一 |
-| 单元/渲染测试 | 86 个全部通过 |
+| 单元/渲染测试 | 94 个全部通过 |
 | 压力测试：下单 + resize + 主题切换（16 轮） | 无崩溃，帧 p95 约 17.5ms |
 
 首帧包含字体/绘制对象初始化；后续帧才是稳态。下一步会补 release 基准、

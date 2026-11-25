@@ -22,4 +22,36 @@ public sealed class OrderTicketPlannerTests
         Assert.Equal(expectedOffset, plan.Offset);
         Assert.Equal(expectedVolume, plan.Volume);
     }
+
+    [Theory]
+    [InlineData(OrderTicketPlanner.LimitMode, "BUY", 10.0, 11.0, 10.5, "LIMIT", 10.5)]
+    [InlineData(OrderTicketPlanner.CounterpartyMode, "BUY", 10.0, 11.0, 10.5, "LIMIT", 11.0)]
+    [InlineData(OrderTicketPlanner.CounterpartyMode, "SELL", 10.0, 11.0, 10.5, "LIMIT", 10.0)]
+    [InlineData(OrderTicketPlanner.MarketMode, "BUY", 10.0, 11.0, 10.5, "ANY", 0.0)]
+    public void ResolvesPriceMode(
+        int mode,
+        string direction,
+        double? bid,
+        double? ask,
+        double limit,
+        string expectedType,
+        double expectedPrice)
+    {
+        var resolved = OrderTicketPlanner.ResolvePrice(mode, direction, bid, ask, limit);
+
+        Assert.NotNull(resolved);
+        Assert.Equal(expectedType, resolved.Value.PriceType);
+        Assert.Equal(expectedPrice, resolved.Value.Price);
+    }
+
+    [Fact]
+    public void CounterpartyRequiresQuote()
+    {
+        Assert.Null(OrderTicketPlanner.ResolvePrice(
+            OrderTicketPlanner.CounterpartyMode,
+            "BUY",
+            null,
+            null,
+            0));
+    }
 }
