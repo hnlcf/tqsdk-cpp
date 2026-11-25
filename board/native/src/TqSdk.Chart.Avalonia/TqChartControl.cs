@@ -29,6 +29,15 @@ public sealed class TqChartControl : Control
     /// <summary>图表获得焦点后 Ctrl+滚轮发出 -1（更短周期）或 +1（更长周期）。</summary>
     public event EventHandler<int>? PeriodStepRequested;
 
+    /// <summary>
+    /// 拖动已到达最左端时触发；宿主应请求更早的 K 线并调用 SetScene(fit:false)。
+    /// HistoryLoading 为 true 时不会重复触发。
+    /// </summary>
+    public event EventHandler? HistoryRequested;
+
+    /// <summary>宿主设置：正在加载更早历史，避免同一拖动重复请求。</summary>
+    public bool HistoryLoading { get; set; }
+
     public TqChartControl()
     {
         Focusable = true;
@@ -120,8 +129,14 @@ public sealed class TqChartControl : Control
         if (_dragging)
         {
             var layout = ChartLayoutEngine.Compute(Bounds.Width, Bounds.Height, scene.Panes);
-            Viewport.PanPixels(point.X - _dragOrigin.X, layout.PlotArea.Width, scene.Bars.Count);
+            var deltaX = point.X - _dragOrigin.X;
+            Viewport.PanPixels(deltaX, layout.PlotArea.Width, scene.Bars.Count);
             _dragOrigin = point;
+            if (!HistoryLoading && deltaX > 0 && Viewport.StartIndex <= 0.5 && scene.Bars.Count > 0)
+            {
+                HistoryLoading = true;
+                HistoryRequested?.Invoke(this, EventArgs.Empty);
+            }
         }
         Cursor = HitTestSeparator(scene, point, out _) ? ResizeCursor : Cursor.Default;
         _crosshair = HitTestCrosshair(scene, point);

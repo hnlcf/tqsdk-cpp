@@ -35,14 +35,16 @@ public sealed class MarketDataRepository
         long durationNs,
         int limit = 500,
         int? width = null,
+        long? before = null,
         CancellationToken cancellationToken = default)
     {
         var cached = await _cache.LoadKlinesAsync(
             symbol,
             durationNs,
             limit,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (IsFresh(cached, durationNs, limit))
+            before,
+            cancellationToken).ConfigureAwait(false);
+        if (before is null && IsFresh(cached, durationNs, limit))
         {
             return new KlineLoadResult(cached, FromCache: true, IsStale: false);
         }
@@ -53,6 +55,7 @@ public sealed class MarketDataRepository
                 symbol,
                 durationNs,
                 limit,
+                before: before,
                 width: width,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             await _cache.UpsertKlinesAsync(
@@ -64,7 +67,8 @@ public sealed class MarketDataRepository
                 symbol,
                 durationNs,
                 limit,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+                before,
+                cancellationToken).ConfigureAwait(false);
             return new KlineLoadResult(merged, FromCache: false, IsStale: false);
         }
         catch when (cached.Count > 0)

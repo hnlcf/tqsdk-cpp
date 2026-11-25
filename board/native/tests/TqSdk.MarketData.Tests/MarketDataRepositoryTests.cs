@@ -45,6 +45,30 @@ public sealed class MarketDataRepositoryTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task HistoricalKlineForwardsBeforeCursor()
+    {
+        using var temp = new TempDirectory();
+        using var cache = new LocalMarketCache(Path.Combine(temp.Path, "cache.sqlite3"));
+        var now = new DateTimeOffset(2026, 1, 5, 1, 30, 0, TimeSpan.Zero);
+        var api = new FakeMarketDataApi
+        {
+            KlineResponse = new KlineResponseDto { Bars = [Bar(now, 100)] },
+        };
+        var repository = new MarketDataRepository(api, cache, new ManualTimeProvider(now));
+
+        var before = TqTime.ToNanoseconds(now.AddMinutes(1).ToUnixTimeMilliseconds());
+        var result = await repository.GetKlineAsync(
+            "SHFE.rb2701",
+            60_000_000_000,
+            10,
+            before: before);
+
+        Assert.Single(result.Bars);
+        Assert.Equal(before, api.LastBefore);
+        Assert.Equal(1, api.KlineCalls);
+    }
+
+    [Fact]
     public async Task KlineFallsBackToStaleCacheWhenNodeFails()
     {
         using var temp = new TempDirectory();
@@ -212,6 +236,7 @@ public sealed class MarketDataRepositoryTests(ITestOutputHelper output)
     private sealed class FakeMarketDataApi : IMarketDataApi
     {
         public int KlineCalls { get; private set; }
+        public long? LastBefore { get; private set; }
         public int CatalogCalls { get; private set; }
         public bool Fail { get; set; }
         public KlineResponseDto KlineResponse { get; set; } = new();
@@ -226,6 +251,7 @@ public sealed class MarketDataRepositoryTests(ITestOutputHelper output)
             CancellationToken cancellationToken = default)
         {
             KlineCalls++;
+            LastBefore = before;
             if (Fail) throw new InvalidOperationException("node offline");
             return Task.FromResult(KlineResponse);
         }

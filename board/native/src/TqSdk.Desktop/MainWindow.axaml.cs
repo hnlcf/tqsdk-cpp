@@ -53,6 +53,8 @@ public partial class MainWindow : Window
     private int _streamStatusCode = (int)MarketStreamStatus.Offline;
     private string _streamSubscriptionSignature = "";
     private readonly bool _frameLogEnabled;
+    private readonly WorkspaceQuoteWidget _tradeQuote = new();
+    private readonly WorkspaceOrderBookWidget _tradeOrderBook;
     private readonly Queue<double> _frameSamples = new();
     private readonly System.Diagnostics.Stopwatch _frameClock = new();
     private TimeSpan? _lastFrameTimestamp;
@@ -81,6 +83,14 @@ public partial class MainWindow : Window
             _ = OpenSymbolAsync(symbol, symbol);
         });
         OptionTQuoteHost.Content = _optionTQuote;
+        TradeQuoteHost.Content = _tradeQuote;
+        _tradeOrderBook = new WorkspaceOrderBookWidget((price, side) =>
+        {
+            if (price <= 0) return;
+            PriceBox.Value = (decimal)price;
+            OrderMessageText.Text = $"已填入{(side == "SELL" ? "卖" : "买")}价 {price:0.0##}";
+        });
+        TradeOrderBookHost.Content = _tradeOrderBook;
         _workspaceView = new WorkspaceView(CreateWorkspaceContext());
         WorkspaceHost.Content = _workspaceView;
         foreach (var item in new[]
@@ -99,6 +109,7 @@ public partial class MainWindow : Window
         BuildPaneMenu();
         Chart.PaneResizeRequested += (_, args) => ResizeChartPanes(args.Heights);
         Chart.PeriodStepRequested += (_, direction) => StepPeriod(direction);
+        Chart.HistoryRequested += async (_, _) => await LoadOlderBarsAsync();
         Watchlist.AddHandler(
             InputElement.PointerWheelChangedEvent,
             OnWatchlistWheel,
@@ -354,7 +365,11 @@ public partial class MainWindow : Window
         if (!_loaded || _resizeSuspended) return;
         ApplyLiveQuote();
         foreach (var item in _watchlist) item.Update(LookupQuote(item.Symbol));
+        var currentQuote = LookupQuote(_symbol);
+        _tradeQuote.Update(currentQuote);
+        _tradeOrderBook.Update(currentQuote);
         RefreshBlotters();
+        UpdatePositionHint();
         RefreshAccount();
         UpdateOptionQuotes();
         RefreshStreamSubscriptionIfChanged();
@@ -516,27 +531,76 @@ public partial class MainWindow : Window
         RollPosition = RollPositionCoreAsync,
     };
 
-    private async void OnBuyClick(object? sender, RoutedEventArgs e) => await PlaceOrderAsync("BUY");
-    private async void OnSellClick(object? sender, RoutedEventArgs e) => await PlaceOrderAsync("SELL");
+    private async void OnBuyOpenClick(object? sender, RoutedEventArgs e) =>
+        await PlaceTicketAsync("BUY", "OPEN");
 
-    private async Task PlaceOrderAsync(string direction)
+    private async void OnSellOpenClick(object? sender, RoutedEventArgs e) =>
+        await PlaceTicketAsync("SELL", "OPEN");
+
+    private async void OnCloseClick(object? sender, RoutedEventArgs e) =>
+        await PlaceCloseAsync();
+
+    private async Task PlaceTicketAsync(string direction, string offset, long? overrideVolume = null)
     {
         var price = (double)(PriceBox.Value ?? 0);
-        var volume = (long)(VolumeBox.Value ?? 0);
+        var volume = overrideVolume ?? (long)(VolumeBox.Value ?? 0);
         if (price <= 0 || volume <= 0)
         {
             OrderMessageText.Text = "请输入有效价格和手数";
             return;
         }
-        var offset = OffsetBox.SelectedIndex switch
-        {
-            1 => "CLOSE",
-            2 => "CLOSETODAY",
-            3 => "CLOSEYESTERDAY",
-            _ => "OPEN",
-        };
         var result = await SubmitOrderCoreAsync(direction, price, volume, offset);
         OrderMessageText.Text = result.Message;
+        AppLog.Info("Trading", $"ticket {direction}/{offset} {_symbol} {volume}@{price}: {result.Message}");
+    }
+
+    /// <summary>
+    /// 三键下单的“平仓”键：自动选净持仓方向，并按交易所决定平今/平昨。
+    /// 手数超过可用持仓时自动截断，避免误下反向开仓。
+    /// </summary>
+    private async Task PlaceCloseAsync()
+    {
+        var position = CurrentPosition;
+        var longVolume = position?.VolumeLong ?? 0;
+        var shortVolume = position?.VolumeShort ?? 0;
+        if (longVolume <= 0 && shortVolume <= 0)
+        {
+            OrderMessageText.Text = "当前合约没有可平持仓";
+            return;
+        }
+
+        var direction = longVolume >= shortVolume ? "SELL" : "BUY";
+        var requested = Math.Max(1, (long)(VolumeBox.Value ?? 0));
+        var exchange = _catalog?.Find(_symbol)?.ExchangeId ?? "";
+        var isShfe = exchange is "SHFE" or "INE";
+        var today = direction == "SELL"
+            ? position?.VolumeLongToday ?? 0
+            : position?.VolumeShortToday ?? 0;
+        var yesterday = direction == "SELL"
+            ? position?.VolumeLongHis ?? 0
+            : position?.VolumeShortHis ?? 0;
+        var total = direction == "SELL" ? longVolume : shortVolume;
+        var (offset, volume) = OrderTicketPlanner.PlanClose(isShfe, requested, today, yesterday, total);
+        if (volume <= 0)
+        {
+            OrderMessageText.Text = "当前方向没有可平的今/昨仓";
+            return;
+        }
+        if (volume < requested)
+        {
+            OrderMessageText.Text = $"平仓手数按 {offset} 可用持仓调整为 {volume}";
+            VolumeBox.Value = volume;
+        }
+        await PlaceTicketAsync(direction, offset, volume);
+    }
+
+    private void UpdatePositionHint()
+    {
+        var position = CurrentPosition;
+        var longVolume = position?.VolumeLong ?? 0;
+        var shortVolume = position?.VolumeShort ?? 0;
+        PositionHintText.Text = position is null ? "持仓 --" : $"多 {longVolume} / 空 {shortVolume}";
+        CloseButton.IsEnabled = longVolume > 0 || shortVolume > 0;
     }
 
     internal async Task<(bool Success, string Message)> SubmitOrderCoreAsync(

@@ -44,12 +44,16 @@ public partial class MainWindow
     private bool _emaOverlay = true;
     private bool _bollOverlay;
     private int _periodIndex;
+    private bool _historyExhausted;
+    private bool _historySelfTestDone;
 
     // ---- 图表数据与场景 ---------------------------------------------------
     private async Task LoadChartAsync(string symbol, string name, bool fit)
     {
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var generation = Interlocked.Increment(ref _loadGeneration);
+        _historyExhausted = false;
+        Chart.HistoryLoading = false;
         var targetPeriod = _periodLabel;
         var targetDuration = _durationNs;
         if (_marketData is null)
@@ -79,6 +83,7 @@ public partial class MainWindow
             if (result.Bars.Count == 0)
             {
                 ShowScene(symbol, targetPeriod, [], "no-data");
+                _historyExhausted = true;
                 StatusText.Text = $"{symbol} {targetPeriod} 暂无 K 线数据";
                 AppLog.Warn("Chart", $"no bars for {symbol} {targetPeriod} (duration={targetDuration}ns)");
                 return;
@@ -94,6 +99,13 @@ public partial class MainWindow
                 "Chart",
                 $"loaded {symbol} {targetPeriod} bars={result.Bars.Count} "
                 + $"cache={result.FromCache} elapsed={System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1}ms");
+            if (!_historySelfTestDone
+                && Environment.GetEnvironmentVariable("TQSDK_SELFTEST_HISTORY") is { Length: > 0 })
+            {
+                _historySelfTestDone = true;
+                await Task.Delay(300);
+                await LoadOlderBarsAsync();
+            }
         }
         catch (Exception exception)
         {
@@ -435,6 +447,83 @@ public partial class MainWindow
         (false, true) => "BOLL 20/2",
         _ => "主图",
     };
+
+    /// <summary>
+    /// 图表拖到最左端时加载更早一页 K 线。先保留当前视口对应的 bar 索引，
+    /// prepend 后平移 StartIndex，避免画面跳回最新。
+    /// </summary>
+    private async Task LoadOlderBarsAsync()
+    {
+        if (_historyExhausted || _bars is null || _bars.Length == 0 || _marketData is null)
+        {
+            Chart.HistoryLoading = false;
+            return;
+        }
+
+        var symbol = _symbol;
+        var duration = _durationNs;
+        var period = _periodLabel;
+        var generation = Volatile.Read(ref _loadGeneration);
+        var before = TqTime.ToNanoseconds(_bars[0].TimeMs);
+        try
+        {
+            StatusText.Text = "加载更早 K 线...";
+            var result = await _marketData.GetKlineAsync(symbol, duration, 500, before: before);
+            if (generation != Volatile.Read(ref _loadGeneration)
+                || symbol != _symbol
+                || duration != _durationNs)
+            {
+                return;
+            }
+
+            var known = new HashSet<long>(_bars.Select(bar => bar.TimeMs));
+            var older = result.Bars
+                .Select(ToBar)
+                .Where(bar => bar.TimeMs < _bars[0].TimeMs && known.Add(bar.TimeMs))
+                .OrderBy(bar => bar.TimeMs)
+                .ToArray();
+            if (older.Length == 0)
+            {
+                _historyExhausted = true;
+                StatusText.Text = "已到历史起点";
+                AppLog.Info("Chart", $"history exhausted {symbol} {period} before={before}");
+                return;
+            }
+
+            var oldStart = Chart.Viewport.StartIndex;
+            var oldVisible = Chart.Viewport.VisibleCount;
+            var merged = new Bar[older.Length + _bars.Length];
+            older.CopyTo(merged, 0);
+            _bars.CopyTo(merged, older.Length);
+            _bars = merged;
+            Chart.SetScene(BuildScene(symbol, period, _bars), fit: false);
+            var reveal = Math.Min(older.Length, Math.Max(1, oldVisible * 0.25));
+            Chart.Viewport.StartIndex = Math.Max(0, oldStart + older.Length - reveal);
+            Chart.Viewport.VisibleCount = oldVisible;
+            Chart.Viewport.Clamp(_bars.Length);
+            Chart.InvalidateVisual();
+            StatusText.Text = $"已加载 {older.Length} 根更早 K 线 · 共 {_bars.Length} 根";
+            AppLog.Info(
+                "Chart",
+                $"history loaded {symbol} {period} +{older.Length} bars total={_bars.Length} "
+                + $"start={Chart.Viewport.StartIndex:F1} visible={Chart.Viewport.VisibleCount:F1} before={before}");
+        }
+        catch (Exception exception)
+        {
+            if (generation == Volatile.Read(ref _loadGeneration))
+            {
+                StatusText.Text = "加载历史失败: " + exception.Message;
+                AppLog.Warn("Chart", $"history load failed {symbol} {period}", exception);
+            }
+        }
+        finally
+        {
+            if (generation == Volatile.Read(ref _loadGeneration))
+            {
+                Chart.HistoryLoading = false;
+            }
+        }
+    }
 
     private static Bar ToBar(KlineBarDto bar) =>
         new(

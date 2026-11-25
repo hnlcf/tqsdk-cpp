@@ -100,6 +100,10 @@ node WS /stream
 ```
 
 - `QuoteBook` 不会把每一帧直接绑定到控件。
+- 主交易页右侧的 `WorkspaceQuoteWidget` / `WorkspaceOrderBookWidget` 与工作区共用；
+  三键下单走 `PlaceTicketAsync` / `PlaceCloseAsync`，平仓自动选净持仓方向与今/昨仓；
+- K 线拖到最左端由 `TqChartControl.HistoryRequested` 触发 `LoadOlderBarsAsync`，
+  用 `before` 游标分页并把新 bar prepend 后平移 Viewport；
 - `RefreshBlotters` 从 `TradingBook.Snapshot()` 生成不可变行记录；持仓行会叠加
   当前 `QuoteBook` 的最新价并重算浮动盈亏；
 - `StreamSymbols` 自动包含自选、当前合约、持仓合约和期权页最近档位，
@@ -132,6 +136,7 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `WorkspaceDockFactory.Tables.cs` | `CreatePositionsTable` 等 | 工作区交易表列与行操作 |
 | `OptionTQuoteControl.cs` | `SetChain` / `UpdateQuotes` | T 型期权报价自绘布局 |
 | `MarketListModels.cs` | `ContractRow` / `OptionRow` | 合约/期权行格式化与实时更新 |
+| `OrderTicketPlanner.cs` | `PlanClose` | 三键平仓的今/昨仓和手数规划 |
 | 同上 | `LoadChartAsync` | 拉 K 线、generation 防过期、数据源标记 |
 | 同上 | `BuildScene` | 指标计算、pane/序列构造、主题色 |
 | 同上 | `BuildPanes` | 当前启用副图的顺序与权重 |
@@ -191,6 +196,7 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 
 - `DataSourceText` 为“离线”表示没有成功拿到 bar；
 - `no-data` 表示该合约/周期暂时没有 K 线，客户端会做两次 300ms 重试；
+- 历史分页可用 `TQSDK_SELFTEST_HISTORY=1` 在启动后自动请求一页验证；
 - 看 `StatusText` 的“图表加载失败/连接失败”；
 - 看 `[Chart]` / `[Connect]` 日志；
 - 确认 `TQSDK_NODE_URL` 指向的 node 有 `/healthz`、`/kline/...` 数据；
