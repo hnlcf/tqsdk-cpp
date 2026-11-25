@@ -336,6 +336,7 @@ public sealed class TqChartRenderer
             Style = SKPaintStyle.Stroke,
             StrokeWidth = 1,
             Color = ToColor(theme.Crosshair),
+            PathEffect = SKPathEffect.CreateDash([4f, 4f], 0f),
         };
         canvas.DrawLine(x, (float)layout.PlotArea.Y, x, (float)layout.TimeAxis.Bottom, linePaint);
 

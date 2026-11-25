@@ -34,14 +34,14 @@ public sealed record ChartTheme
 {
     public ChartColor Background { get; init; } = ChartColor.FromHex("#0a1118");
     public ChartColor Panel { get; init; } = ChartColor.FromHex("#0d1620");
-    public ChartColor Grid { get; init; } = ChartColor.FromHex("#1b2a38");
-    public ChartColor Border { get; init; } = ChartColor.FromHex("#26384a");
+    public ChartColor Grid { get; init; } = ChartColor.FromHex("#182430");
+    public ChartColor Border { get; init; } = ChartColor.FromHex("#22303d");
     public ChartColor Text { get; init; } = ChartColor.FromHex("#d8e1ea");
     public ChartColor Muted { get; init; } = ChartColor.FromHex("#7f909f");
-    public ChartColor Up { get; init; } = ChartColor.FromHex("#ea3943");
-    public ChartColor Down { get; init; } = ChartColor.FromHex("#16c784");
+    public ChartColor Up { get; init; } = ChartColor.FromHex("#f6465d");
+    public ChartColor Down { get; init; } = ChartColor.FromHex("#0ecb81");
     public ChartColor Crosshair { get; init; } = ChartColor.FromHex("#9fb2c5");
-    public ChartColor CrosshairLabel { get; init; } = ChartColor.FromHex("#30475e");
+    public ChartColor CrosshairLabel { get; init; } = ChartColor.FromHex("#26384a");
     public ChartColor Accent { get; init; } = ChartColor.FromHex("#4f8cff");
 
     public static ChartTheme Dark { get; } = new();

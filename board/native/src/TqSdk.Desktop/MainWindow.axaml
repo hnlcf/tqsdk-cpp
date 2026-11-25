@@ -9,19 +9,39 @@
         MinWidth="1180"
         MinHeight="720"
         Background="#0a1118"
+        FontSize="12"
         RequestedThemeVariant="Dark">
     <Window.Styles>
+        <Style Selector="TableView">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
         <Style Selector="TableViewRow">
-            <Setter Property="Height" Value="30" />
-            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Height" Value="29" />
+            <Setter Property="MinHeight" Value="29" />
+            <Setter Property="Background" Value="#0c141d" />
+        </Style>
+        <Style Selector="TableViewRow:pointerover">
+            <Setter Property="Background" Value="#12202e" />
         </Style>
         <Style Selector="TableViewColumnHeader">
-            <Setter Property="Height" Value="28" />
+            <Setter Property="Height" Value="27" />
+            <Setter Property="Background" Value="#101a24" />
+            <Setter Property="Foreground" Value="#8b98a8" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
         <Style Selector="Border.panel">
-            <Setter Property="Background" Value="#0d1620" />
-            <Setter Property="BorderBrush" Value="#26384a" />
+            <Setter Property="Background" Value="#0c141d" />
+            <Setter Property="BorderBrush" Value="#1b2b3a" />
             <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="4" />
+        </Style>
+        <Style Selector="Border.header">
+            <Setter Property="Background" Value="#101a24" />
+            <Setter Property="BorderBrush" Value="#1b2b3a" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
         </Style>
         <Style Selector="TextBlock.mono">
             <Setter Property="FontFamily" Value="monospace" />
@@ -29,14 +49,54 @@
         <Style Selector="TextBlock.muted">
             <Setter Property="Foreground" Value="#697887" />
         </Style>
+        <Style Selector="TextBlock.section">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="#d8e1ea" />
+        </Style>
+        <Style Selector="Button">
+            <Setter Property="Height" Value="26" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="CornerRadius" Value="3" />
+            <Setter Property="Background" Value="#172432" />
+            <Setter Property="Foreground" Value="#d8e1ea" />
+        </Style>
+        <Style Selector="Button:pointerover">
+            <Setter Property="Background" Value="#213447" />
+        </Style>
+        <Style Selector="ComboBox">
+            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Padding" Value="8,0" />
+        </Style>
+        <Style Selector="NumericUpDown">
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector="TabItem">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="Foreground" Value="#8b98a8" />
+        </Style>
+        <Style Selector="TabItem:selected">
+            <Setter Property="Foreground" Value="#4f8cff" />
+        </Style>
+        <Style Selector="ScrollBar">
+            <Setter Property="Width" Value="8" />
+            <Setter Property="Height" Value="8" />
+        </Style>
     </Window.Styles>
 
     <Grid RowDefinitions="44,*,24">
         <!-- top bar -->
-        <Border Grid.Row="0" Padding="12,7" Background="#0d1620" BorderBrush="#26384a" BorderThickness="0,0,0,1">
+        <Border Grid.Row="0" Padding="12,7" Background="#0d1620" BorderBrush="#1b2b3a" BorderThickness="0,0,0,1">
             <DockPanel LastChildFill="False">
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
-                    <TextBlock Text="TQ" FontWeight="Bold" FontSize="18" Foreground="#4f8cff" />
+                    <TextBlock Text="TQ" FontWeight="Bold" FontSize="18" Foreground="#f0b90b" />
                     <TextBlock Text="原生终端" FontWeight="SemiBold" Foreground="#d8e1ea" />
                     <AutoCompleteBox x:Name="SearchBox"
                                      Width="330"
@@ -87,9 +147,9 @@
             <!-- watchlist -->
             <Border Grid.RowSpan="2" Grid.Column="0" Classes="panel" Margin="0,0,6,0">
                 <Grid RowDefinitions="32,*">
-                    <Border Padding="10,0" BorderBrush="#26384a" BorderThickness="0,0,0,1">
+                    <Border Padding="10,0" Classes="header">
                         <DockPanel>
-                            <TextBlock Text="自选" FontWeight="SemiBold" Foreground="#d8e1ea" VerticalAlignment="Center" />
+                            <TextBlock Text="自选" Classes="section" VerticalAlignment="Center" />
                             <TextBlock x:Name="WatchlistCountText" DockPanel.Dock="Right" Text="0" Classes="mono muted" VerticalAlignment="Center" />
                         </DockPanel>
                     </Border>
@@ -109,7 +169,7 @@
             <!-- chart -->
             <Border Grid.Row="0" Grid.Column="1" Classes="panel">
                 <Grid RowDefinitions="32,*">
-                    <Border Padding="10,0" BorderBrush="#26384a" BorderThickness="0,0,0,1">
+                    <Border Padding="10,0" Classes="header">
                         <DockPanel>
                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                 <TextBlock x:Name="ChartSymbolText" Text="--" FontFamily="monospace" FontSize="15" Foreground="#d8e1ea" />
@@ -127,7 +187,7 @@
             <Border Grid.RowSpan="2" Grid.Column="2" Classes="panel" Margin="6,0,0,0">
                 <ScrollViewer>
                     <StackPanel Spacing="10" Margin="12">
-                        <TextBlock Text="下单" FontSize="16" FontWeight="SemiBold" Foreground="#d8e1ea" />
+                        <TextBlock Text="下单" FontSize="15" FontWeight="SemiBold" Foreground="#d8e1ea" />
                         <TextBlock x:Name="OrderSymbolText" Text="--" FontFamily="monospace" Foreground="#4f8cff" />
                         <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
                             <ComboBox x:Name="DirectionBox" SelectedIndex="0">
@@ -141,18 +201,18 @@
                                 <ComboBoxItem Content="平昨" />
                             </ComboBox>
                         </Grid>
-                        <TextBlock Text="价格" Classes="muted" />
+                        <TextBlock Text="价格" Classes="muted" FontSize="11" />
                         <NumericUpDown x:Name="PriceBox" Minimum="0" Increment="0.2" FormatString="0.0" />
-                        <TextBlock Text="手数" Classes="muted" />
+                        <TextBlock Text="手数" Classes="muted" FontSize="11" />
                         <NumericUpDown x:Name="VolumeBox" Minimum="1" Increment="1" Value="1" FormatString="0" />
                         <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
                             <Button x:Name="BuyButton" Content="买入" Background="#ea3943" Foreground="White" Click="OnBuyClick" />
                             <Button Grid.Column="1" x:Name="SellButton" Content="卖出" Background="#16c784" Foreground="#04120c" Click="OnSellClick" />
                         </Grid>
-                        <TextBlock x:Name="OrderMessageText" Text="" TextWrapping="Wrap" Foreground="#9fb2c5" />
+                        <TextBlock x:Name="OrderMessageText" Text="" TextWrapping="Wrap" FontSize="11" Foreground="#9fb2c5" />
                         <Separator />
-                        <TextBlock Text="持仓" FontWeight="SemiBold" Foreground="#d8e1ea" />
-                        <TextBlock Text="当前合约持仓会在下方表格显示" Classes="muted" TextWrapping="Wrap" />
+                        <TextBlock Text="持仓" Classes="section" />
+                        <TextBlock Text="当前合约持仓会在下方表格显示" Classes="muted" FontSize="11" TextWrapping="Wrap" />
                     </StackPanel>
                 </ScrollViewer>
             </Border>
@@ -212,7 +272,7 @@
         </Grid>
 
         <!-- footer -->
-        <Border Grid.Row="2" Padding="12,3" Background="#0d1620" BorderBrush="#26384a" BorderThickness="0,1,0,0">
+        <Border Grid.Row="2" Padding="12,3" Background="#0d1620" BorderBrush="#1b2b3a" BorderThickness="0,1,0,0">
             <Grid ColumnDefinitions="*,Auto">
                 <TextBlock x:Name="StatusText" Text="初始化..." Foreground="#9fb2c5" FontFamily="monospace" />
                 <TextBlock x:Name="MetricsText" Grid.Column="1" Text="" Foreground="#526577" FontFamily="monospace" />

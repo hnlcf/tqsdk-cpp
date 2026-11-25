@@ -21,6 +21,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<InstrumentSearchResult> _searchResults = [];
     private readonly DispatcherTimer _timer;
     private readonly DispatcherTimer _resizeTimer;
+    private readonly DispatcherTimer _searchTimer;
     private readonly string[] _periodLabels = ["1m", "5m", "15m", "1h", "1d"];
     private readonly long[] _periodDurations =
     [
@@ -55,6 +56,7 @@ public partial class MainWindow : Window
     private bool _suppressWatchSelection;
     private bool _loaded;
     private bool _resizeSuspended;
+    private string _pendingSearchText = "";
     private int _loadGeneration;
 
     public MainWindow()
@@ -92,6 +94,16 @@ public partial class MainWindow : Window
             OnTick();
         };
         _resizeTimer.Stop();
+        _searchTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(90),
+        };
+        _searchTimer.Tick += (_, _) =>
+        {
+            _searchTimer.Stop();
+            RunSearch(_pendingSearchText);
+        };
+        _searchTimer.Stop();
         PeriodBox.SelectionChanged += OnPeriodChanged;
         SizeChanged += (_, _) =>
         {
@@ -113,6 +125,7 @@ public partial class MainWindow : Window
         {
             _timer.Stop();
             _resizeTimer.Stop();
+            _searchTimer.Stop();
             if (_stream is not null) await _stream.DisposeAsync();
             _trading?.Dispose();
             _rest?.Dispose();
@@ -535,8 +548,21 @@ public partial class MainWindow : Window
 
     private void OnSearchTextChanged(object? sender, TextChangedEventArgs e)
     {
+        if (_updatingSearch) return;
+        _pendingSearchText = SearchBox.Text ?? "";
+        _searchTimer.Stop();
+        if (_pendingSearchText.Length == 0)
+        {
+            _searchResults.Clear();
+            return;
+        }
+        _searchTimer.Start();
+    }
+
+    private void RunSearch(string query)
+    {
         if (_updatingSearch || _catalog is not { IsReady: true }) return;
-        var results = _catalog.Search(SearchBox.Text, 20);
+        var results = _catalog.Search(query, 20);
         _updatingSearch = true;
         _searchResults.Clear();
         foreach (var result in results) _searchResults.Add(result);
@@ -546,6 +572,7 @@ public partial class MainWindow : Window
     private void OnSearchSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (_updatingSearch || SearchBox.SelectedItem is not InstrumentSearchResult result) return;
+        _searchTimer.Stop();
         _updatingSearch = true;
         SearchBox.SelectedItem = null;
         SearchBox.Text = "";
