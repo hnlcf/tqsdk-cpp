@@ -61,8 +61,9 @@ ON CONFLICT 的索引删除崩溃。
 
 ### tick Parquet
 
-tick 使用分片的 Parquet 文件，不追加已有文件；查询通过 DuckDB
-`read_parquet(<ticks_dir>/**/*.parquet)` 完成。每个 part 文件包含：
+tick 使用分片的 Parquet 文件，不追加已有文件。目录按
+`exchange=<EX>/year=<YYYY>/month=<MM>/part-<microseconds>-<seq>.parquet`
+分区，每个 part 文件包含：
 
 ```text
 datetime VARCHAR, symbol VARCHAR,
@@ -73,8 +74,23 @@ bid_price1..5, ask_price1..5,
 bid_volume1..5, ask_volume1..5
 ```
 
-后续查询通过 DuckDB 的 `read_parquet('archive/ticks/**/*.parquet')` 视图完成。
-按月压缩和合并由后续 `compact` 命令处理。
+`/v1/ticks` 的“最新 N 条”查询分两步：
+
+1. 先从 symbol 推导交易所，只打开该交易所分区；按文件名倒序取最新 512 个
+   shard（文件名前缀是 flush 微秒时间戳），通常几十毫秒到数百毫秒即可命中
+   活跃合约；
+2. 若最新 shard 内的结果不足 `limit`（例如查询只出现在旧文件中的冷门合约），
+   再回退到该交易所的完整 `read_parquet('.../exchange=XXX/**/*.parquet')`。
+
+查询仍使用 `ORDER BY datetime DESC LIMIT ?` 保证跨 shard 排序正确；快查失败或
+结果不足时不会返回不完整页。按月压缩和合并由后续 `compact` 命令处理。
+
+本机对 6.8 万个 tick shard 的隔离 daemon 实测（2026-11-25）：
+
+- `DCE.m2701 --limit 10`：优化前约 11.3 秒，快查路径约 0.16–0.18 秒；
+- 只存在于旧 shard 的冷门合约会走全交易所回退，约 2.4 秒，但结果完整；
+- 快查窗口固定为最新 512 个 shard；这是活跃合约的常见路径，不是 SLA 承诺。修改
+  实现后需要重启 `tqsdk-archived` 才会生效。
 
 tick flush 先写 `_tick_import` 临时表，再 `COPY ... TO ... (FORMAT PARQUET)`。
 临时表导入必须使用 `duckdb_appender`，不要改回 33 参数 prepared INSERT：

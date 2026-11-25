@@ -158,8 +158,8 @@ C++ 运行时和 Board 分开安装：
 - Board：交易终端、期货列表、期权链、运维页、多窗口/网格、WASM 指标；
 - Board 行情按字段合并稀疏 diff，K 线 WASM pane/图例布局稳定，自选列对齐；
   委托/成交表第一列为完整 datetime，固定列宽且长状态省略；虚拟行高与窗口化常量一致，
-  滚动到底部时不再横向或纵向抖动；持仓表各列可点击排序；
-  选中合约有持仓时在 K 线开仓均价画虚线并在左上角标注手数/浮盈；
+  滚动到底部时不再横向或纵向抖动；持仓/委托/成交表各列可点击排序，排序方向刷新后保持；
+  选中合约有持仓时在 K 线开仓均价画虚线并在左上角标注手数/浮盈，标签节点在 tick 间保持稳定；
   下单提供点击/成功/失败音效与顶部淡出气泡，并提示 CTP 异步拒单；
 - Board K 线左拖历史分页：node 先读 SQLite，缓存不足时经 HistoryRouter
   查询 archive；archive 未覆盖时再经 `md_history` 回退 TQ 历史窗口，主图/网格自动续页并保持可视区；
@@ -171,15 +171,18 @@ C++ 运行时和 Board 分开安装：
 - 独立历史归档：1048 个活跃/主连/指数序列、15 个周期、DuckDB K 线 + Parquet tick；
 - archive job 状态存 SQLite、tick writer 支持轮转/compact，query 与 ingest 独立端口/token；
 - node live tick 可通过 `[tick_sink]` 批量 HTTP/UDS 转发到 archive，archive 也支持独立 TQ tick service；
+- tick `/v1/ticks` 查询先按 symbol 交易所分区和最新 512 个 shard 快查，不足时回退全交易所；
+  本机活跃合约 `--limit 10` 从约 11.3 秒降到 0.16–0.18 秒；
 - systemd/Caddy/nginx/容器/DEB/RPM/TGZ 部署模板。
 
 ## 状态与测试
 
-- C++：438 项无失败（436 通过，2 项 TqMdNetwork 网络测试按环境跳过）；
-- Board：Vitest 85/85，Playwright 15/15（含 1440×900、HiDPI、窄窗口、布局菜单、
-  右栏/交易面板高度拖动、T 型报价逐行对齐、算法弹窗、期权联动、左拖历史分页）；
+- C++：440 项无失败（438 通过，2 项 TqMdNetwork 网络测试按环境跳过）；
+- Board：Vitest 101/101，Playwright 15/15（含 1440×900、HiDPI、窄窗口、布局菜单、
+  右栏/交易面板高度拖动、T 型报价逐行对齐、算法弹窗、期权联动、左拖历史分页、
+  三张交易表排序/排序持久化与固定行高）；
   typecheck/build 通过；
-- sanitizers：ASan/UBSan C++ 438/438 + PythonTests 1/1；TSan C++ 438/438 +
+- sanitizers：ASan/UBSan C++ 440/440 + PythonTests 1/1；TSan C++ 440/440 +
   PythonTests 1/1；`GatewayProcessShutdown` 仍属环境敏感情形，偶发端口 30 秒
   超时时单独重跑可通过；
 - Rust：扩展 host 单测 + clippy；Tauri 单测 + clippy；

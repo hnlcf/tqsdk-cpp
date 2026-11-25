@@ -88,6 +88,144 @@ KlineBar read_bar(DbResult& result, idx_t row) {
     return bar;
 }
 
+std::string exchange_from_symbol(const std::string& symbol) {
+    const auto dot = symbol.find('.');
+    if (dot != std::string::npos && symbol.find('@') == std::string::npos) {
+        return symbol.substr(0, dot);
+    }
+    const auto at = symbol.rfind('@');
+    if (at != std::string::npos) {
+        const auto exchange_dot = symbol.find('.', at + 1);
+        if (exchange_dot != std::string::npos) {
+            return symbol.substr(at + 1, exchange_dot - at - 1);
+        }
+    }
+    return {};
+}
+
+/// Tick parquet files are partitioned by exchange/year/month, not by symbol.
+/// Restricting the glob to the symbol's exchange avoids asking DuckDB to open
+/// every exchange partition (tens of thousands of files) for one small query.
+/// Older archives may not have the exchange partition; fall back to the full
+/// tree so existing data remains readable.
+std::string tick_parquet_glob(const std::filesystem::path& ticks_dir, const std::string& symbol) {
+    const auto exchange = exchange_from_symbol(symbol);
+    if (!exchange.empty()) {
+        const auto partition = ticks_dir / ("exchange=" + exchange);
+        if (std::filesystem::is_directory(partition)) {
+            return (partition / "**" / "*.parquet").string();
+        }
+    }
+    return (ticks_dir / "**" / "*.parquet").string();
+}
+
+/// The monthly partition still contains thousands of small parquet shards.
+/// Names start with `part-<microseconds>-...`, so the newest batches sort
+/// lexicographically. A first query over just the newest shards avoids opening
+/// the whole month for ordinary "latest N ticks" requests.
+std::vector<std::filesystem::path> recent_tick_files(const std::filesystem::path& ticks_dir,
+                                                     const std::string&           symbol,
+                                                     std::size_t                  limit) {
+    const auto exchange = exchange_from_symbol(symbol);
+    if (exchange.empty() || limit == 0) {
+        return {};
+    }
+    const auto partition = ticks_dir / ("exchange=" + exchange);
+    if (!std::filesystem::is_directory(partition)) {
+        return {};
+    }
+
+    std::vector<std::filesystem::path> files;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(partition)) {
+        if (entry.is_regular_file() && entry.path().extension() == ".parquet") {
+            files.push_back(entry.path());
+        }
+    }
+    std::sort(files.begin(), files.end(), [](const auto& left, const auto& right) {
+        return left.filename().string() > right.filename().string();
+    });
+    if (files.size() > limit) {
+        files.resize(limit);
+    }
+    return files;
+}
+
+std::string parquet_list_source(const std::vector<std::filesystem::path>& files) {
+    std::string sql = "read_parquet([";
+    for (std::size_t i = 0; i < files.size(); ++i) {
+        if (i > 0) {
+            sql.push_back(',');
+        }
+        sql += quote_sql_string(files[i].string());
+    }
+    sql += "])";
+    return sql;
+}
+
+std::expected<std::vector<Tick>, std::string> query_ticks(DbConnection&      reader,
+                                                          const std::string& parquet_source,
+                                                          const std::string* glob,
+                                                          const std::string& symbol,
+                                                          int                limit) {
+    DbStatement statement;
+    std::string error;
+    if (!prepare(reader,
+                 "SELECT datetime, symbol, last_price, highest, lowest, open, close, "
+                 "pre_close, pre_settlement, average, turnover, open_interest, volume, "
+                 "bid_price1, bid_price2, bid_price3, bid_price4, bid_price5, "
+                 "ask_price1, ask_price2, ask_price3, ask_price4, ask_price5, "
+                 "bid_volume1, bid_volume2, bid_volume3, bid_volume4, bid_volume5, "
+                 "ask_volume1, ask_volume2, ask_volume3, ask_volume4, ask_volume5 "
+                 "FROM " +
+                     parquet_source + " WHERE symbol=? ORDER BY datetime DESC LIMIT ?",
+                 statement,
+                 error)) {
+        return std::unexpected(error);
+    }
+    idx_t index = 1;
+    if (glob != nullptr && !bind_text(statement, index++, *glob, error)) {
+        return std::unexpected(error);
+    }
+    if (!bind_text(statement, index++, symbol, error) ||
+        !bind_int64(statement, index, static_cast<int64_t>(limit), error)) {
+        return std::unexpected(error);
+    }
+    DbResult    result;
+    std::string execute_error;
+    if (!statement.execute(result, execute_error)) {
+        if (execute_error.find("No files found") != std::string::npos) {
+            return std::vector<Tick>{};
+        }
+        return std::unexpected(execute_error);
+    }
+    std::vector<Tick> out;
+    out.reserve(static_cast<std::size_t>(result.row_count()));
+    for (idx_t row = 0; row < result.row_count(); ++row) {
+        Tick tick;
+        tick.datetime       = value_text(result, 0, row);
+        tick.instrument_id  = value_text(result, 1, row);
+        tick.last_price     = result.f64(2, row);
+        tick.highest        = result.f64(3, row);
+        tick.lowest         = result.f64(4, row);
+        tick.open           = result.f64(5, row);
+        tick.close          = result.f64(6, row);
+        tick.pre_close      = result.f64(7, row);
+        tick.pre_settlement = result.f64(8, row);
+        tick.average        = result.f64(9, row);
+        tick.turnover       = result.f64(10, row);
+        tick.open_interest  = result.f64(11, row);
+        tick.volume         = result.u64(12, row);
+        for (int i = 0; i < 5; ++i) {
+            tick.bid_price[i]  = result.f64(13 + i, row);
+            tick.ask_price[i]  = result.f64(18 + i, row);
+            tick.bid_volume[i] = result.u64(23 + i, row);
+            tick.ask_volume[i] = result.u64(28 + i, row);
+        }
+        out.push_back(std::move(tick));
+    }
+    return out;
+}
+
 } // namespace
 
 struct ArchiveDb::Impl {
@@ -541,57 +679,21 @@ std::expected<std::vector<Tick>, std::string> ArchiveDb::read_ticks(
         return std::unexpected("limit must be positive");
     }
     try {
-        const std::string glob = (ticks_dir / "**" / "*.parquet").string();
-        DbStatement       statement;
-        std::string       error;
-        if (!prepare(impl_->reader,
-                     "SELECT datetime, symbol, last_price, highest, lowest, open, close, "
-                     "pre_close, pre_settlement, average, turnover, open_interest, volume, "
-                     "bid_price1, bid_price2, bid_price3, bid_price4, bid_price5, "
-                     "ask_price1, ask_price2, ask_price3, ask_price4, ask_price5, "
-                     "bid_volume1, bid_volume2, bid_volume3, bid_volume4, bid_volume5, "
-                     "ask_volume1, ask_volume2, ask_volume3, ask_volume4, ask_volume5 "
-                     "FROM read_parquet(?) WHERE symbol=? ORDER BY datetime DESC LIMIT ?",
-                     statement,
-                     error) ||
-            !bind_text(statement, 1, glob, error) || !bind_text(statement, 2, symbol, error) ||
-            !bind_int64(statement, 3, static_cast<int64_t>(limit), error)) {
-            return std::unexpected(error);
-        }
-        DbResult    result;
-        std::string execute_error;
-        if (!statement.execute(result, execute_error)) {
-            if (execute_error.find("No files found") != std::string::npos) {
-                return std::vector<Tick>{};
+        constexpr std::size_t recent_file_window = 512;
+        const auto            files = recent_tick_files(ticks_dir, symbol, recent_file_window);
+        if (!files.empty()) {
+            auto recent =
+                query_ticks(impl_->reader, parquet_list_source(files), nullptr, symbol, limit);
+            if (!recent) {
+                return std::unexpected(recent.error());
             }
-            return std::unexpected(execute_error);
-        }
-        std::vector<Tick> out;
-        out.reserve(static_cast<std::size_t>(result.row_count()));
-        for (idx_t row = 0; row < result.row_count(); ++row) {
-            Tick tick;
-            tick.datetime       = value_text(result, 0, row);
-            tick.instrument_id  = value_text(result, 1, row);
-            tick.last_price     = result.f64(2, row);
-            tick.highest        = result.f64(3, row);
-            tick.lowest         = result.f64(4, row);
-            tick.open           = result.f64(5, row);
-            tick.close          = result.f64(6, row);
-            tick.pre_close      = result.f64(7, row);
-            tick.pre_settlement = result.f64(8, row);
-            tick.average        = result.f64(9, row);
-            tick.turnover       = result.f64(10, row);
-            tick.open_interest  = result.f64(11, row);
-            tick.volume         = result.u64(12, row);
-            for (int i = 0; i < 5; ++i) {
-                tick.bid_price[i]  = result.f64(13 + i, row);
-                tick.ask_price[i]  = result.f64(18 + i, row);
-                tick.bid_volume[i] = result.u64(23 + i, row);
-                tick.ask_volume[i] = result.u64(28 + i, row);
+            if (recent->size() == static_cast<std::size_t>(limit)) {
+                return recent;
             }
-            out.push_back(std::move(tick));
         }
-        return out;
+
+        const std::string glob = tick_parquet_glob(ticks_dir, symbol);
+        return query_ticks(impl_->reader, "read_parquet(?)", &glob, symbol, limit);
     } catch (const std::exception& e) {
         return std::unexpected(e.what());
     }

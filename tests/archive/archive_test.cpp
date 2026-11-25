@@ -221,6 +221,73 @@ TEST(ArchiveDb, WritesTickParquetShard) {
     EXPECT_EQ(ticks->front().last_price, tick.last_price);
 }
 
+TEST(ArchiveDb, TickQueryOnlyReadsTheSymbolExchangePartition) {
+    TempDir                   temp;
+    tqsdk::archive::ArchiveDb db(temp.path() / "archive.duckdb");
+    std::string               error;
+    ASSERT_TRUE(db.open(error)) << error;
+    ASSERT_TRUE(db.initialize(error)) << error;
+
+    tqsdk::Tick tick;
+    tick.instrument_id   = "SHFE.rb2701";
+    tick.datetime        = "2026-11-21 10:00:00.000000";
+    tick.last_price      = 3000;
+    tick.volume          = 10;
+    const auto ticks_dir = temp.path() / "ticks";
+    const auto shfe_dir  = ticks_dir / "exchange=SHFE" / "year=2026" / "month=11";
+    const auto dce_dir   = ticks_dir / "exchange=DCE" / "year=2026" / "month=11";
+    ASSERT_TRUE(db.write_ticks_parquet({tick}, shfe_dir / "part-0.parquet", error)) << error;
+
+    // A corrupt parquet file in another exchange must not be opened when the
+    // query symbol belongs to SHFE. This guards the glob pruning optimization.
+    std::filesystem::create_directories(dce_dir);
+    {
+        std::ofstream corrupt(dce_dir / "corrupt.parquet", std::ios::binary);
+        corrupt << "not a parquet file";
+    }
+    auto loaded = db.read_ticks(ticks_dir, "SHFE.rb2701", 10);
+    ASSERT_TRUE(loaded.has_value()) << loaded.error();
+    ASSERT_EQ(loaded->size(), 1u);
+    EXPECT_EQ(loaded->front().instrument_id, "SHFE.rb2701");
+}
+
+TEST(ArchiveDb, TickQueryFallsBackWhenSymbolIsOutsideRecentShards) {
+    TempDir                   temp;
+    tqsdk::archive::ArchiveDb db(temp.path() / "archive.duckdb");
+    std::string               error;
+    ASSERT_TRUE(db.open(error)) << error;
+    ASSERT_TRUE(db.initialize(error)) << error;
+
+    const auto  ticks_dir = temp.path() / "ticks";
+    const auto  partition = ticks_dir / "exchange=SHFE" / "year=2026" / "month=11";
+    tqsdk::Tick old_tick;
+    old_tick.instrument_id = "SHFE.old";
+    old_tick.datetime      = "2026-11-21 09:00:00.000000";
+    old_tick.last_price    = 3000;
+    ASSERT_TRUE(db.write_ticks_parquet(
+        {old_tick}, partition / "part-0000000000000000-000000.parquet", error))
+        << error;
+
+    tqsdk::Tick recent_tick;
+    recent_tick.instrument_id = "SHFE.recent";
+    recent_tick.datetime      = "2026-11-21 10:00:00.000000";
+    recent_tick.last_price    = 3100;
+    const auto source         = partition / "part-0000000000000001-000000.parquet";
+    ASSERT_TRUE(db.write_ticks_parquet({recent_tick}, source, error)) << error;
+
+    // The fast path only opens the newest 512 shards. Keep the target symbol
+    // solely in the oldest shard so the full-exchange fallback must run.
+    for (int i = 2; i <= 513; ++i) {
+        const auto target = partition / fmt::format("part-{:016d}-000000.parquet", i);
+        ASSERT_TRUE(std::filesystem::copy_file(source, target)) << target;
+    }
+
+    auto loaded = db.read_ticks(ticks_dir, "SHFE.old", 10);
+    ASSERT_TRUE(loaded.has_value()) << loaded.error();
+    ASSERT_EQ(loaded->size(), 1u);
+    EXPECT_EQ(loaded->front().instrument_id, "SHFE.old");
+}
+
 TEST(ArchiveDb, WritesManyTickParquetShardsWithoutExecCrash) {
     TempDir                   temp;
     tqsdk::archive::ArchiveDb db(temp.path() / "archive.duckdb");
