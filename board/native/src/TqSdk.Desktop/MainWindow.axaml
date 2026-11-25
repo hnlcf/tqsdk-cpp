@@ -1,0 +1,32 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:chart="clr-namespace:TqSdk.Chart.Avalonia;assembly=TqSdk.Chart.Avalonia"
+        x:Class="TqSdk.Desktop.MainWindow"
+        Title="TqSdk Native Chart PoC"
+        Width="1500"
+        Height="900"
+        MinWidth="900"
+        MinHeight="560"
+        Background="#0a1118"
+        RequestedThemeVariant="Dark">
+    <Grid RowDefinitions="Auto,*,Auto">
+        <Border Grid.Row="0" Padding="14,9" Background="#0d1620" BorderBrush="#26384a" BorderThickness="0,0,0,1">
+            <DockPanel LastChildFill="False">
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="18" VerticalAlignment="Center">
+                    <TextBlock Text="TQSDK NATIVE" FontWeight="Bold" Foreground="#4f8cff" LetterSpacing="1.4" />
+                    <TextBlock x:Name="SymbolText" Text="SHFE.rb2701" FontFamily="monospace" FontSize="16" Foreground="#d8e1ea" />
+                    <TextBlock x:Name="PeriodText" Text="1m" FontFamily="monospace" Foreground="#7f909f" />
+                    <TextBlock x:Name="QuoteText" Text="" FontFamily="monospace" FontSize="16" Foreground="#f0b90b" />
+                </StackPanel>
+                <TextBlock DockPanel.Dock="Right" Text="滚轮缩放 · 左键拖动平移 · 十字光标" Foreground="#697887" VerticalAlignment="Center" />
+            </DockPanel>
+        </Border>
+        <chart:TqChartControl Grid.Row="1" x:Name="Chart" />
+        <Border Grid.Row="2" Padding="12,6" Background="#0d1620" BorderBrush="#26384a" BorderThickness="0,1,0,0">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock x:Name="StatusText" Foreground="#9fb2c5" FontFamily="monospace" Margin="0,0,24,0" />
+                <TextBlock Grid.Column="1" Text="Avalonia + SkiaSharp / no WebView" Foreground="#526577" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

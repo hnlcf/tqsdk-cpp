@@ -1,0 +1,454 @@
+using System.Diagnostics;
+using SkiaSharp;
+using TqSdk.Chart.Core;
+
+namespace TqSdk.Chart.Skia;
+
+public sealed class TqChartRenderer
+{
+    private static readonly SKTypeface Typeface =
+        SKFontManager.Default.MatchCharacter('中') ?? SKTypeface.Default;
+
+    public ChartRenderMetrics Render(
+        SKCanvas canvas,
+        double width,
+        double height,
+        ChartScene scene,
+        ChartViewportSnapshot viewport,
+        ChartCrosshairSnapshot crosshair,
+        ChartTheme theme)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        var layout = ChartLayoutEngine.Compute(width, height, scene.Panes);
+        canvas.Clear(ToColor(theme.Background));
+
+        using var gridPaint = Paint(theme.Grid, strokeWidth: 1);
+        using var borderPaint = Paint(theme.Border, strokeWidth: 1);
+        using var mutedPaint = Paint(theme.Muted, strokeWidth: 1);
+        using var textPaint = TextPaint(theme.Text);
+        using var mutedTextPaint = TextPaint(theme.Muted);
+        using var labelFont = new SKFont(Typeface, 10.5f, 1, 0);
+        using var titleFont = new SKFont(Typeface, 12.5f, 1, 0);
+
+        DrawTimeGridAndVerticalLines(canvas, scene, viewport, layout, gridPaint);
+
+        foreach (var pane in layout.Panes)
+        {
+            var range = ChartRangeCalculator.ForPane(scene, viewport, pane);
+            var scale = new PriceScale(pane.Plot, range);
+            DrawPaneGrid(canvas, pane, scale, scene, theme, gridPaint, mutedTextPaint, labelFont);
+            var (start, end) = viewport.VisibleRange(scene.Bars.Count, 0);
+
+            canvas.Save();
+            canvas.ClipRect(ToRect(pane.Plot));
+            if (pane.Pane.Kind == ChartPaneKind.Main)
+            {
+                DrawCandles(canvas, scene, viewport, pane.Plot, scale, theme, start, end);
+            }
+            if (pane.Pane.Kind == ChartPaneKind.Volume)
+            {
+                DrawVolume(canvas, scene, viewport, pane.Plot, scale, theme, start, end);
+            }
+            foreach (var series in scene.Series.Where(item => item.PaneId == pane.Pane.Id))
+            {
+                DrawSeries(canvas, scene, viewport, pane.Plot, scale, series, start, end);
+            }
+            canvas.Restore();
+
+            DrawPaneTitle(canvas, pane, scene, theme, titleFont, textPaint);
+            if (pane.Plot.Y > layout.PlotArea.Y + 0.5)
+            {
+                canvas.DrawLine(
+                    (float)pane.Plot.X,
+                    (float)(pane.Plot.Y - ChartLayoutEngine.PaneGap / 2),
+                    (float)pane.Plot.Right,
+                    (float)(pane.Plot.Y - ChartLayoutEngine.PaneGap / 2),
+                    borderPaint);
+            }
+        }
+
+        DrawTimeAxis(canvas, scene, viewport, layout, mutedPaint, mutedTextPaint, labelFont);
+        DrawCrosshair(canvas, scene, viewport, layout, crosshair, theme, labelFont);
+
+        stopwatch.Stop();
+        var (visibleStart, visibleEnd) = viewport.VisibleRange(scene.Bars.Count, 0);
+        return new ChartRenderMetrics(
+            stopwatch.Elapsed.TotalMilliseconds,
+            scene.Bars.Count,
+            Math.Max(0, visibleEnd - visibleStart),
+            scene.Panes.Count);
+    }
+
+    private static void DrawTimeGridAndVerticalLines(
+        SKCanvas canvas,
+        ChartScene scene,
+        ChartViewportSnapshot viewport,
+        ChartLayoutResult layout,
+        SKPaint gridPaint)
+    {
+        if (scene.Bars.Count == 0) return;
+        foreach (var tick in TickMath.BarTicks(scene.Bars, viewport, 7))
+        {
+            var x = (float)viewport.IndexToX(tick.Index, layout.PlotArea.X, layout.PlotArea.Width);
+            canvas.DrawLine(
+                x,
+                (float)layout.PlotArea.Y,
+                x,
+                (float)(layout.PlotArea.Bottom),
+                gridPaint);
+        }
+    }
+
+    private static void DrawPaneGrid(
+        SKCanvas canvas,
+        PaneLayout pane,
+        PriceScale scale,
+        ChartScene scene,
+        ChartTheme theme,
+        SKPaint gridPaint,
+        SKPaint textPaint,
+        SKFont font)
+    {
+        var ticks = TickMath.NiceTicks(scale.Range.Min, scale.Range.Max, pane.Pane.Kind == ChartPaneKind.Main ? 5 : 3);
+        foreach (var tick in ticks)
+        {
+            var y = (float)scale.PriceToY(tick);
+            canvas.DrawLine(
+                (float)pane.Plot.X,
+                y,
+                (float)pane.Plot.Right,
+                y,
+                gridPaint);
+            canvas.DrawLine(
+                (float)pane.Plot.Right,
+                y,
+                (float)pane.Plot.Right + 3,
+                y,
+                gridPaint);
+            var label = pane.Pane.Kind == ChartPaneKind.Volume
+                ? FormatCompact(tick)
+                : tick.ToString($"F{scene.PriceDecimals}");
+            canvas.DrawText(
+                label,
+                (float)(pane.PriceAxis.Right - 4),
+                y + 3.5f,
+                SKTextAlign.Right,
+                font,
+                textPaint);
+        }
+        canvas.DrawLine(
+            (float)pane.Plot.Right,
+            (float)pane.Plot.Y,
+            (float)pane.Plot.Right,
+            (float)pane.Plot.Bottom,
+            gridPaint);
+    }
+
+    private static void DrawCandles(
+        SKCanvas canvas,
+        ChartScene scene,
+        ChartViewportSnapshot viewport,
+        ChartRect plot,
+        PriceScale scale,
+        ChartTheme theme,
+        int start,
+        int end)
+    {
+        if (scene.Bars.Count == 0) return;
+        var barWidth = plot.Width / Math.Max(1, viewport.VisibleCount);
+        var bodyWidth = Math.Max(1, barWidth * 0.64);
+        using var wickPaint = new SKPaint { IsAntialias = true, StrokeWidth = 1, Style = SKPaintStyle.Stroke };
+        using var bodyPaint = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill };
+        for (var index = start; index < end; index++)
+        {
+            var bar = scene.Bars[index];
+            if (!bar.IsValid) continue;
+            var x = (float)viewport.IndexToX(index, plot.X, plot.Width);
+            if (x < plot.X - barWidth || x > plot.Right + barWidth) continue;
+            var color = bar.Close >= bar.Open ? theme.Up : theme.Down;
+            wickPaint.Color = ToColor(color);
+            bodyPaint.Color = ToColor(color);
+            var high = (float)scale.PriceToY(bar.High);
+            var low = (float)scale.PriceToY(bar.Low);
+            var open = (float)scale.PriceToY(bar.Open);
+            var close = (float)scale.PriceToY(bar.Close);
+            canvas.DrawLine(x, high, x, low, wickPaint);
+            var top = Math.Min(open, close);
+            var bottom = Math.Max(open, close);
+            if (bottom - top < 1) bottom = top + 1;
+            canvas.DrawRect(
+                new SKRect(x - (float)bodyWidth / 2, top, x + (float)bodyWidth / 2, bottom),
+                bodyPaint);
+        }
+    }
+
+    private static void DrawVolume(
+        SKCanvas canvas,
+        ChartScene scene,
+        ChartViewportSnapshot viewport,
+        ChartRect plot,
+        PriceScale scale,
+        ChartTheme theme,
+        int start,
+        int end)
+    {
+        var barWidth = plot.Width / Math.Max(1, viewport.VisibleCount);
+        var bodyWidth = Math.Max(1, barWidth * 0.64);
+        var baseline = (float)scale.PriceToY(0);
+        using var paint = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill };
+        for (var index = start; index < end; index++)
+        {
+            var bar = scene.Bars[index];
+            var x = (float)viewport.IndexToX(index, plot.X, plot.Width);
+            if (x < plot.X - barWidth || x > plot.Right + barWidth) continue;
+            paint.Color = ToColor(bar.Close >= bar.Open ? theme.Up : theme.Down);
+            var y = (float)scale.PriceToY(bar.Volume);
+            var top = Math.Min(y, baseline);
+            var bottom = Math.Max(y, baseline);
+            if (bottom - top < 1) bottom = top + 1;
+            canvas.DrawRect(
+                new SKRect(x - (float)bodyWidth / 2, top, x + (float)bodyWidth / 2, bottom),
+                paint);
+        }
+    }
+
+    private static void DrawSeries(
+        SKCanvas canvas,
+        ChartScene scene,
+        ChartViewportSnapshot viewport,
+        ChartRect plot,
+        PriceScale scale,
+        ChartSeries series,
+        int start,
+        int end)
+    {
+        if (series.Kind == ChartSeriesKind.Histogram)
+        {
+            var baseline = (float)scale.PriceToY(0);
+            var barWidth = plot.Width / Math.Max(1, viewport.VisibleCount);
+            var bodyWidth = Math.Max(1, barWidth * 0.64);
+            using var fill = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill, Color = ToColor(series.Color) };
+            for (var index = start; index < end && index < series.Values.Length; index++)
+            {
+                var value = series.Values[index];
+                if (!double.IsFinite(value)) continue;
+                var x = (float)viewport.IndexToX(index, plot.X, plot.Width);
+                var y = (float)scale.PriceToY(value);
+                var top = Math.Min(y, baseline);
+                var bottom = Math.Max(y, baseline);
+                if (bottom - top < 1) bottom = top + 1;
+                canvas.DrawRect(
+                    new SKRect(x - (float)bodyWidth / 2, top, x + (float)bodyWidth / 2, bottom),
+                    fill);
+            }
+            return;
+        }
+
+        using var path = new SKPath();
+        using var stroke = new SKPaint
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = (float)Math.Max(0.75, series.LineWidth),
+            Color = ToColor(series.Color),
+        };
+        var hasPoint = false;
+        var previousIndex = int.MinValue;
+        for (var index = start; index < end && index < series.Values.Length; index++)
+        {
+            var value = series.Values[index];
+            if (!double.IsFinite(value))
+            {
+                hasPoint = false;
+                continue;
+            }
+            var x = (float)viewport.IndexToX(index, plot.X, plot.Width);
+            var y = (float)scale.PriceToY(value);
+            if (!hasPoint || index != previousIndex + 1)
+            {
+                path.MoveTo(x, y);
+            }
+            else
+            {
+                path.LineTo(x, y);
+            }
+            hasPoint = true;
+            previousIndex = index;
+        }
+        canvas.DrawPath(path, stroke);
+    }
+
+    private static void DrawPaneTitle(
+        SKCanvas canvas,
+        PaneLayout pane,
+        ChartScene scene,
+        ChartTheme theme,
+        SKFont font,
+        SKPaint textPaint)
+    {
+        var title = pane.Pane.Kind == ChartPaneKind.Main
+            ? $"{scene.Symbol}  {scene.PeriodLabel}"
+            : pane.Pane.Title;
+        canvas.DrawText(title, (float)(pane.Plot.X + 5), (float)(pane.Plot.Y + 15), SKTextAlign.Left, font, textPaint);
+    }
+
+    private static void DrawTimeAxis(
+        SKCanvas canvas,
+        ChartScene scene,
+        ChartViewportSnapshot viewport,
+        ChartLayoutResult layout,
+        SKPaint mutedPaint,
+        SKPaint textPaint,
+        SKFont font)
+    {
+        if (scene.Bars.Count == 0) return;
+        canvas.DrawLine(
+            (float)layout.TimeAxis.X,
+            (float)layout.TimeAxis.Y,
+            (float)layout.TimeAxis.Right,
+            (float)layout.TimeAxis.Y,
+            mutedPaint);
+        foreach (var tick in TickMath.BarTicks(scene.Bars, viewport, 7))
+        {
+            var x = (float)viewport.IndexToX(tick.Index, layout.TimeAxis.X, layout.TimeAxis.Width);
+            canvas.DrawLine(x, (float)layout.TimeAxis.Y, x, (float)layout.TimeAxis.Y + 3, mutedPaint);
+            var text = ChartTimeText.Time(tick.TimeMs);
+            var measured = font.MeasureText(text, textPaint);
+            var left = Math.Clamp(x - measured / 2, (float)layout.TimeAxis.X, (float)(layout.TimeAxis.Right - measured));
+            canvas.DrawText(text, left, (float)layout.TimeAxis.Y + 17, SKTextAlign.Left, font, textPaint);
+        }
+    }
+
+    private static void DrawCrosshair(
+        SKCanvas canvas,
+        ChartScene scene,
+        ChartViewportSnapshot viewport,
+        ChartLayoutResult layout,
+        ChartCrosshairSnapshot crosshair,
+        ChartTheme theme,
+        SKFont font)
+    {
+        if (!crosshair.Visible) return;
+        var x = (float)Math.Clamp(crosshair.X, layout.PlotArea.X, layout.PlotArea.Right);
+        using var linePaint = new SKPaint
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = 1,
+            Color = ToColor(theme.Crosshair),
+        };
+        canvas.DrawLine(x, (float)layout.PlotArea.Y, x, (float)layout.TimeAxis.Bottom, linePaint);
+
+        var pane = layout.Panes.FirstOrDefault(item =>
+            crosshair.Y >= item.Plot.Y && crosshair.Y <= item.Plot.Bottom);
+        if (pane.Pane is not null)
+        {
+            var y = (float)crosshair.Y;
+            canvas.DrawLine((float)pane.Plot.X, y, (float)pane.Plot.Right, y, linePaint);
+            DrawLabel(
+                canvas,
+                crosshair.Price.ToString($"F{scene.PriceDecimals}"),
+                (float)pane.PriceAxis.X,
+                (float)pane.PriceAxis.Y,
+                (float)pane.PriceAxis.Width,
+                y - 9,
+                theme,
+                font);
+        }
+
+        if (crosshair.BarIndex >= 0 && crosshair.BarIndex < scene.Bars.Count)
+        {
+            var text = ChartTimeText.DateTime(scene.Bars[crosshair.BarIndex].TimeMs);
+            DrawTimeLabelAt(canvas, text, x, layout.TimeAxis, theme, font);
+        }
+    }
+
+    private static void DrawTimeLabelAt(
+        SKCanvas canvas,
+        string text,
+        float centerX,
+        ChartRect area,
+        ChartTheme theme,
+        SKFont font)
+    {
+        using var textPaint = TextPaint(theme.Text);
+        var width = MathF.Min((float)area.Width - 2, font.MeasureText(text, textPaint) + 10);
+        var left = MathF.Max(
+            (float)area.X + 1,
+            MathF.Min(centerX - width / 2, (float)area.Right - width - 1));
+        var top = (float)area.Y + 2;
+        using var background = new SKPaint
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Fill,
+            Color = ToColor(theme.CrosshairLabel),
+        };
+        canvas.DrawRoundRect(new SKRect(left, top, left + width, top + 17), 3, 3, background);
+        canvas.DrawText(
+            text,
+            left + width / 2,
+            top + 12,
+            SKTextAlign.Center,
+            font,
+            textPaint);
+    }
+
+    private static void DrawLabel(
+        SKCanvas canvas,
+        string text,
+        float areaX,
+        float areaY,
+        float areaWidth,
+        float y,
+        ChartTheme theme,
+        SKFont font,
+        bool alignRight = true)
+    {
+        var padding = 4f;
+        using var textPaint = TextPaint(theme.Text);
+        var width = Math.Min(areaWidth - padding * 2, font.MeasureText(text, textPaint) + padding * 2);
+        var x = alignRight ? areaX + areaWidth - width - 1 : areaX + 1;
+        var top = Math.Max(areaY + 1, y);
+        using var background = new SKPaint
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Fill,
+            Color = ToColor(theme.CrosshairLabel),
+        };
+        canvas.DrawRoundRect(new SKRect(x, top, x + width, top + 17), 3, 3, background);
+        var textX = alignRight ? x + width - padding : x + padding;
+        canvas.DrawText(text, textX, top + 12, alignRight ? SKTextAlign.Right : SKTextAlign.Left, font, textPaint);
+    }
+
+    private static string FormatCompact(double value)
+    {
+        var absolute = Math.Abs(value);
+        return absolute switch
+        {
+            >= 1_000_000_000 => $"{value / 1_000_000_000:0.#}B",
+            >= 1_000_000 => $"{value / 1_000_000:0.#}M",
+            >= 1_000 => $"{value / 1_000:0.#}K",
+            _ => value.ToString("0.#"),
+        };
+    }
+
+    private static SKPaint Paint(ChartColor color, float strokeWidth) => new()
+    {
+        IsAntialias = true,
+        Style = SKPaintStyle.Stroke,
+        StrokeWidth = strokeWidth,
+        Color = ToColor(color),
+    };
+
+    private static SKPaint TextPaint(ChartColor color) => new()
+    {
+        IsAntialias = true,
+        Style = SKPaintStyle.Fill,
+        Color = ToColor(color),
+    };
+
+    private static SKColor ToColor(ChartColor color) => new(color.R, color.G, color.B, color.A);
+
+    private static SKRect ToRect(ChartRect rect) =>
+        new((float)rect.X, (float)rect.Y, (float)rect.Right, (float)rect.Bottom);
+}

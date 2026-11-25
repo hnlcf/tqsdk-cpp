@@ -83,6 +83,8 @@
 | [../board/docs/DATA_FLOW.md](../board/docs/DATA_FLOW.md) | 浏览器/桌面/远端 node 数据流（含图） |
 | [../board/docs/DESKTOP.md](../board/docs/DESKTOP.md) | Tauri、sidecar、token/CORS、桌面打包 |
 | [../board/docs/EXTENSIONS.md](../board/docs/EXTENSIONS.md) | TQW1/TQW2、manifest、wasmtime 沙箱、签名 |
+| [../board/docs/NATIVE_POC.md](../board/docs/NATIVE_POC.md) | Avalonia 原生重写 PoC 计划、通过标准、实测 |
+| [ADR-0001-NATIVE-AVALONIA.md](ADR-0001-NATIVE-AVALONIA.md) | 原生 Avalonia + 自绘 SkiaSharp + F# 指标决策 |
 | [../board/docs/INDICATORS.md](../board/docs/INDICATORS.md) | WASM 指标 ABI、Manifest、SDK 和 Worker |
 
 ## 策略、回测与 Python

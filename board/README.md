@@ -15,13 +15,15 @@ board/
 │   ├── indicator-sdk/        # 浏览器 TQW1 指标 SDK
 │   ├── plugins/              # 11 个内置指标插件
 │   └── host/                 # Rust wasmtime host / CLI / strategy SDK
+├── native/                   # Avalonia + SkiaSharp 原生前端实验线
 ├── scripts/                  # 插件构建、字体生成、真实 UI 验收
 ├── docs/
 │   ├── FRONTEND.md            # 功能、构建、配置
 │   ├── DATA_FLOW.md           # REST/WS/Rust bridge 数据路径（含图）
 │   ├── DESKTOP.md             # 桌面壳和本地/远端 node
 │   ├── INDICATORS.md          # 自定义指标 ABI
-│   └── EXTENSIONS.md          # TQW1/TQW2、wasmtime 沙箱
+│   ├── EXTENSIONS.md          # TQW1/TQW2、wasmtime 沙箱
+│   └── NATIVE_POC.md          # 原生重写 PoC 计划与通过标准
 ├── package.json               # pnpm workspace 根
 └── pnpm-workspace.yaml
 ```
@@ -60,6 +62,23 @@ pnpm --dir board desktop:dev
 桌面 `connection.json` 并重启运行时。浏览器模式则把配置保存到当前浏览器
 `localStorage`。
 
+## 原生实验线（Avalonia）
+
+`board/native/` 是纯原生 Avalonia + SkiaSharp 重写实验，不使用 WebView。
+当前已完成第一段垂直切片：真实 node REST K 线、WS 行情、4 pane 自绘图表、
+缩放/平移/十字光标和实时最后一根 K 线更新。它**还不是默认前端**，通过标准
+见 [docs/NATIVE_POC.md](docs/NATIVE_POC.md)。
+
+```bash
+cd board/native
+dotnet build TqSdk.Board.Native.slnx
+dotnet test  TqSdk.Board.Native.slnx
+TQSDK_NODE_URL=http://127.0.0.1:18081 dotnet run --project src/TqSdk.Desktop
+```
+
+架构、边界规则、版本对齐和实测性能见 [native/README.md](native/README.md)；
+决策背景见 [../docs/ADR-0001-NATIVE-AVALONIA.md](../docs/ADR-0001-NATIVE-AVALONIA.md)。
+
 ## 字体
 
 UI 使用 Roboto（Apache-2.0）+ SimSun 子集。SimSun 是专有字体，详见
@@ -76,4 +95,6 @@ TQSDK_SIMSUN_SOURCE=/path/to/simsun.ttc ./board/scripts/prepare-fonts.sh
 - [docs/DESKTOP.md](docs/DESKTOP.md)
 - [docs/INDICATORS.md](docs/INDICATORS.md)
 - [docs/EXTENSIONS.md](docs/EXTENSIONS.md)
+- [docs/NATIVE_POC.md](docs/NATIVE_POC.md)
+- [原生 Avalonia ADR](../docs/ADR-0001-NATIVE-AVALONIA.md)
 - 系统级快速开始：[../docs/START_HERE.md](../docs/START_HERE.md)

@@ -1,0 +1,185 @@
+using System.Diagnostics;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Xunit.Abstractions;
+using TqSdk.Contracts;
+using TqSdk.MarketData.Client;
+
+namespace TqSdk.MarketData.Client.Tests;
+
+public sealed class QuoteBookTests
+{
+    [Fact]
+    public void SparseDiffsPreservePreviousEffectiveFields()
+    {
+        var book = new QuoteBook();
+        book.Apply("SHFE.rb2701", new QuoteDto
+        {
+            LastPrice = 3_800,
+            Open = 3_790,
+            PreSettlement = 3_700,
+            Volume = 10,
+        });
+        book.Apply("SHFE.rb2701", new QuoteDto
+        {
+            LastPrice = null,
+            Open = 3_791,
+            Volume = 12,
+        });
+
+        Assert.True(book.TryGet("SHFE.rb2701", out var snapshot));
+        Assert.NotNull(snapshot);
+        Assert.Equal(3_800, snapshot.LastPrice);
+        Assert.Equal(3_791, snapshot.Open);
+        Assert.Equal(3_700, snapshot.PreSettlement);
+        Assert.Equal(12, snapshot.Volume);
+    }
+}
+
+public sealed class MarketStreamProtocolTests
+{
+    [Fact]
+    public void ParsesQuoteMapFromSnapshotPayload()
+    {
+        using var document = JsonDocument.Parse(
+            """
+            {
+              "quotes": {
+                "SHFE.rb2701": {"last_price": 3800, "volume": 12},
+                "DCE.m2701": {"last_price": 3100, "open_interest": 1000}
+              },
+              "account": {"balance": 1000000}
+            }
+            """);
+
+        var quotes = MarketStreamProtocol.ParseQuotes(document.RootElement);
+
+        Assert.Equal(2, quotes.Count);
+        Assert.Equal(3_800, quotes["SHFE.rb2701"].LastPrice);
+        Assert.Equal(1_000, quotes["DCE.m2701"].OpenInterest);
+    }
+
+    [Fact]
+    public void MissingQuotesProducesEmptyMap()
+    {
+        using var document = JsonDocument.Parse("""{"account":{"balance":1}}""");
+        Assert.Empty(MarketStreamProtocol.ParseQuotes(document.RootElement));
+    }
+}
+
+public sealed class ConnectionOptionsTests
+{
+    [Fact]
+    public void BuildsWebSocketUriWithAccountAndToken()
+    {
+        var options = new TqSdkConnectionOptions
+        {
+            BaseUri = new Uri("http://192.168.3.10:18081"),
+            Account = "default",
+            Token = "token value",
+        };
+
+        Assert.Equal(
+            "ws://192.168.3.10:18081/stream?account=default&encoding=json&token=token%20value",
+            options.BuildWebSocketUri().AbsoluteUri);
+    }
+}
+
+public sealed class RestClientTests
+{
+    [Fact]
+    public async Task ParsesKlineResponseAndSendsAuthHeader()
+    {
+        HttpRequestMessage? captured = null;
+        var handler = new StubHandler(request =>
+        {
+            captured = request;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """
+                    {
+                      "symbol": "SHFE.rb2701",
+                      "duration_ns": 60000000000,
+                      "bars": [{"datetime": 1760000000000000000, "open": 1, "high": 2, "low": 0.5, "close": 1.5, "volume": 10}],
+                      "has_more": true,
+                      "next_before": 1760000000000000000
+                    }
+                    """,
+                    Encoding.UTF8,
+                    "application/json"),
+            };
+        });
+        using var http = new HttpClient(handler);
+        using var client = new TqSdkRestClient(
+            new TqSdkConnectionOptions { BaseUri = new Uri("http://localhost:18081"), Token = "secret" },
+            http);
+
+        var response = await client.GetKlineAsync("SHFE.rb2701", 60_000_000_000, 500, width: 600);
+
+        Assert.NotNull(captured);
+        Assert.Equal("Bearer", captured.Headers.Authorization?.Scheme);
+        Assert.Equal("secret", captured.Headers.Authorization?.Parameter);
+        Assert.Equal("/kline/SHFE.rb2701/60000000000?limit=500&width=600", captured.RequestUri?.PathAndQuery);
+        Assert.Single(response.Bars);
+        Assert.Equal(1.5, response.Bars[0].Close);
+        Assert.True(response.HasMore);
+    }
+
+    [Fact]
+    public async Task SurfacesServerError()
+    {
+        var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent("""{"error":"bad symbol"}""", Encoding.UTF8, "application/json"),
+        });
+        using var http = new HttpClient(handler);
+        using var client = new TqSdkRestClient(
+            new TqSdkConnectionOptions { BaseUri = new Uri("http://localhost:18081") },
+            http);
+
+        var error = await Assert.ThrowsAsync<TqSdkHttpException>(() =>
+            client.GetKlineAsync("bad", 60_000_000_000));
+
+        Assert.Equal(HttpStatusCode.BadRequest, error.StatusCode);
+        Assert.Equal("bad symbol", error.Message);
+    }
+
+    private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> response) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(response(request));
+    }
+}
+
+
+public sealed class QuoteBookThroughputTests(ITestOutputHelper output)
+{
+    [Fact]
+    public void AppliesOneHundredThousandSparseDiffs()
+    {
+        var book = new QuoteBook();
+        var stopwatch = Stopwatch.StartNew();
+        for (var index = 0; index < 100_000; index++)
+        {
+            book.Apply(
+                "SHFE.rb2701",
+                new QuoteDto
+                {
+                    LastPrice = 3_800 + index % 20,
+                    Volume = index,
+                    BidPrice1 = index % 3 == 0 ? null : 3_799,
+                });
+        }
+        stopwatch.Stop();
+        output.WriteLine($"100k sparse diffs: {stopwatch.Elapsed.TotalMilliseconds:F1} ms");
+
+        Assert.True(book.TryGet("SHFE.rb2701", out var snapshot));
+        Assert.NotNull(snapshot);
+        Assert.Equal(99_999, snapshot.Volume);
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(5));
+    }
+}

@@ -1,0 +1,60 @@
+namespace TqSdk.Chart.Core;
+
+public enum ChartPaneKind
+{
+    Main,
+    Volume,
+    Sub,
+}
+
+public enum ChartSeriesKind
+{
+    Line,
+    Histogram,
+}
+
+public sealed record ChartPane(
+    string Id,
+    string Title,
+    ChartPaneKind Kind = ChartPaneKind.Sub,
+    double Weight = 1);
+
+public sealed record ChartSeries(
+    string Id,
+    string PaneId,
+    string Title,
+    ChartSeriesKind Kind,
+    double[] Values,
+    ChartColor Color,
+    double LineWidth = 1,
+    bool Fill = false);
+
+public sealed class ChartScene
+{
+    public string Symbol { get; init; } = "";
+    public string PeriodLabel { get; init; } = "";
+    public int PriceDecimals { get; init; } = 2;
+    public IReadOnlyList<Bar> Bars { get; init; } = [];
+    public IReadOnlyList<ChartPane> Panes { get; init; } =
+    [
+        new ChartPane("main", "主图", ChartPaneKind.Main, 3),
+        new ChartPane("volume", "成交量", ChartPaneKind.Volume, 1),
+    ];
+    public IReadOnlyList<ChartSeries> Series { get; init; } = [];
+
+    public ChartPane? FindPane(string id) =>
+        Panes.FirstOrDefault(pane => string.Equals(pane.Id, id, StringComparison.Ordinal));
+}
+
+public readonly record struct ChartCrosshairSnapshot(
+    bool Visible,
+    int BarIndex,
+    double Price,
+    double X,
+    double Y);
+
+public readonly record struct ChartRenderMetrics(
+    double FrameMilliseconds,
+    int TotalBars,
+    int VisibleBars,
+    int PaneCount);

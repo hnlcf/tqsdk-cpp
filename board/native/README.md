@@ -1,0 +1,175 @@
+# TQSDK Native Board（Avalonia 实验线）
+
+> 状态：**阶段 1 垂直切片已跑通，仍是 PoC，不是生产前端**。
+> 当前 Web/Tauri Board 继续作为稳定参考实现；本目录只做原生重写验证。
+>
+> 决策记录：[../../docs/ADR-0001-NATIVE-AVALONIA.md](../../docs/ADR-0001-NATIVE-AVALONIA.md)
+> PoC 计划与通过标准：[../docs/NATIVE_POC.md](../docs/NATIVE_POC.md)
+
+## 1. 当前能做什么
+
+- 纯原生 Avalonia 窗口，不使用 WebView，不加载 Web 前端。
+- 从 node REST `/kline/{symbol}/{duration_ns}` 拉取真实 K 线。
+- 从 node WebSocket `/stream` 订阅行情；逐字段合并 quote diff，UI 定时采样，
+  不把每个 tick 直接绑定到控件。
+- SkiaSharp 直接绘制：K 线、成交量、右侧价格轴、底部时间轴、4 个 pane、
+  十字光标、鼠标滚轮缩放、左键拖动平移。
+- 实时用最新价更新最后一根 K 线，并展示涨跌幅、WS 状态和渲染耗时。
+- 若 node 不可达，自动降级为 20,000 根本地合成 K 线。
+
+本切片验证的结论：
+
+1. Avalonia 12.2.0 + `ICustomDrawOperation` + SkiaSharp 可以在 Fedora/Wayland
+   上直接启动并绘制。
+2. 自绘 K 线不需要每帧经过高层 `DrawingContext`；只绘制可见 bar。
+3. 4 pane、2,000 根可见 K 线的渲染耗时在调试构建下低于 16ms 预算，
+   留有继续做指标、叠加层和交互的空间。
+4. REST/WS 数据模型可以先独立于 UI 演进，后续可直接接到持仓/委托/成交表格。
+
+## 2. 解决方案结构
+
+```text
+board/native/
+├── TqSdk.Board.Native.slnx
+├── Directory.Build.props        # nullable、warnings-as-errors、确定性构建
+├── global.json                  # .NET 10 feature band
+├── src/
+│   ├── TqSdk.Contracts/         # REST/WS DTO + System.Text.Json source gen
+│   ├── TqSdk.MarketData.Client/ # REST、WS、QuoteBook、重连/心跳、diff 合并
+│   ├── TqSdk.Chart.Core/        # 无 Avalonia/Skia 依赖的纯图表模型与数学
+│   ├── TqSdk.Chart.Skia/        # 只负责 SkiaSharp 绘制
+│   ├── TqSdk.Chart.Avalonia/    # TqChartControl，输入/视口/自定义 draw op
+│   └── TqSdk.Desktop/           # Avalonia 桌面壳和 PoC 页面
+└── tests/
+    ├── TqSdk.Chart.Core.Tests/
+    ├── TqSdk.Chart.Skia.Tests/
+    └── TqSdk.MarketData.Client.Tests/
+```
+
+### 边界规则
+
+- `Chart.Core` **禁止**引用 Avalonia、SkiaSharp 或网络库；保证可 headless 单测。
+- `Chart.Skia` **禁止**处理输入、窗口、HTTP/WS；只接收不可变绘制状态。
+- `Chart.Avalonia` **禁止**包含业务数据请求；只做控件、事件和屏幕坐标转换。
+- `MarketData.Client` **禁止**引用任何 UI 程序集。
+- `Desktop` 负责组合、生命周期和 UI 线程调度；网络线程不得直接操作控件。
+- 所有 REST/WS DTO 放在 `TqSdk.Contracts`，避免各层重复定义协议。
+- 后续指标/策略不得直接访问渲染器或 UI；输入是 bar/序列，输出是序列或信号。
+
+### 渲染路径
+
+```text
+Avalonia Render(DrawingContext)
+  └─ context.Custom(ICustomDrawOperation)
+       └─ TryGetFeature<ISkiaSharpApiLeaseFeature>().Lease().SkCanvas
+            └─ TqChartRenderer.Render(...)
+                 ├─ ChartLayoutEngine（pane/坐标轴布局）
+                 ├─ ChartRangeCalculator（每个 pane 的可见价格范围）
+                 ├─ 只遍历可见 bar 画蜡烛/成交量/线
+                 └─ 十字光标和轴标签最后绘制
+```
+
+当前没有做 `SKPicture` / bitmap 缓存：可见 bar 数量本身有限，先把正确性和
+交互跑通。后续把静态层缓存为 `SKPicture`，动态层只画十字光标和选中状态。
+
+## 3. 构建、测试、运行
+
+环境要求：
+
+- .NET SDK 10.0.x（`net10.0`；Avalonia 12 模板默认 `net11.0` 会报 NETSDK1045）
+- Linux 桌面（Fedora/Wayland 已验证）；需要系统字体支持中文
+- node 已启动，REST 和 WS 使用同一个端口
+
+```bash
+cd board/native
+
+dotnet build TqSdk.Board.Native.slnx
+dotnet test  TqSdk.Board.Native.slnx
+
+# 真实 node；默认 http://127.0.0.1:18081
+TQSDK_NODE_URL=http://127.0.0.1:18091 \
+  dotnet run --project src/TqSdk.Desktop
+```
+
+如果需要 token：
+
+```bash
+TQSDK_NODE_URL=http://127.0.0.1:18081 \
+TQSDK_NODE_TOKEN='<token>' \
+  dotnet run --project src/TqSdk.Desktop
+```
+
+### 版本对齐（重要）
+
+Avalonia 12.2.0 的 `Avalonia.Skia` 依赖 **SkiaSharp 3.119.4**。本 PoC 显式使用
+同一版本，并加入 `SkiaSharp.NativeAssets.Linux`。如果把 `SkiaSharp` 升到 4.x，
+运行时会报：
+
+```text
+The version of the native libSkiaSharp library (119.0) is incompatible
+with this version of SkiaSharp. Supported versions are in the range [157.0, 158.0).
+```
+
+因此升级 Avalonia/SkiaSharp 必须成对验证原生资产，不能只改 managed 包。
+
+## 4. 当前实现细节
+
+### 数据
+
+- REST：`GET /kline/{symbol}/{duration_ns}?limit=...&width=...`
+- WS：`/stream?account=...&encoding=json&token=...`
+- 订阅帧：`{"op":"subscribe","symbols":[...],"klines":[...],"topics":[...]}`
+- snapshot/diff 的 `data.quotes` 是**字段级稀疏 diff**；`QuoteBook` 对显式 null
+  也保留旧有效值，与 Web 端 `mergeQuote` 的行为一致。
+- WS 客户端有 20s ping、指数退避重连和 release 订阅；当前 PoC 只订阅一个合约。
+- 刷新策略：后台线程只更新 `QuoteBook`；UI 每 250ms 采样一次并更新最后一根
+  K 线，避免每 tick 触发 Avalonia 布局/绘制。
+
+### 图表
+
+- `ChartViewport`：`StartIndex + VisibleCount` 的逻辑坐标，滚轮缩放的锚点索引
+  保持不变；平移后 clamp 在数据范围内。
+- `ChartLayoutEngine`：按 pane 权重分配高度，预留 66px 价格轴、24px 时间轴。
+- `PriceScale` / `TickMath`：价格到 y 的映射和 nice-number 刻度。
+- `ChartRangeCalculator`：主图取 high/low，成交量取 0..max(volume)，子图取序列
+  有限值；所有 pane 都加 6% padding。
+- `TqChartRenderer`：只遍历 `VisibleRange`，用 `SKPaint`/`SKFont` 直接画；
+  当前每帧创建绘制对象，后续做缓存。
+- 价格轴固定显示在右侧；时间标签固定按 UTC+8 格式化（中国期货没有 DST，
+  暂时用 fixed offset，后续接入交易日历）。
+
+## 5. 实测性能
+
+测试环境：Fedora 44 / Wayland，.NET 10 Debug 构建，1600×900 逻辑像素，
+4 个 pane。数值来自 `dotnet test` 的 `TqSdk.Chart.Skia.Tests`，不是 release
+基准，也不是跨机器 SLA。
+
+| 场景 | 结果 |
+|---|---|
+| 20,000 根总数据、180 根可见、4 pane | 首帧约 32ms，预热后 0.92–3.3ms |
+| 20,000 根总数据、2,000 根可见、4 pane | 首帧约 36ms，预热后约 5.0ms |
+| 真实 node：600 根、180 根可见、4 pane | UI 实测 1.62–3.29ms |
+| `QuoteBook` 100,000 次稀疏 diff 合并 | 约 37.9ms（约 2.6M 次/秒，不含解析/UI） |
+| 单元/渲染测试 | 17 个全部通过（7 Core + 7 Client + 3 Skia） |
+
+首帧包含字体/绘制对象初始化；后续帧才是稳态。下一步会补 release 基准、
+10k 行虚拟表格、1,000 ticks/s 压测和长时间内存曲线。
+
+## 6. 已知限制 / 未实现
+
+- 还没有持仓、委托、成交、下单、期权链、虚拟表格；当前只有单合约图表。
+- 没有 Tauri sidecar supervisor、token UI、插件宿主、窗口布局持久化。
+- 指标是 PoC 里的 C# 临时 EMA/RSI；还没有 F# 指标库或 F# DSL。
+- WS 只支持 JSON，不支持 msgpack；重连/批量策略只做了基础版。
+- 十字光标价格标签固定在 pane 右侧；还没有拖动价格轴、锁定/隐藏指标等高级交互。
+- 没有 pixel-perfect 复刻 Web CSS；这是有意为之：原生控件 + 自绘图表优先。
+- 当前 Web/Tauri 仍是稳定可用版本；原生线在达到通过标准前不替换它。
+
+## 7. 下一阶段
+
+1. 把虚拟表格（10k 行、稳定 DOM/视口、排序持久化）抽成 `TqSdk.Table` + 原生控件。
+2. 接入持仓/委托/成交/账户 REST + WS，完成下单闭环。
+3. 建立 F# 指标库：EMA/MA/BOLL/MACD/RSI/ATR/Donchian，先编译进主程序。
+4. 评估受限 F# DSL → IR（`lag/rolling/ema/cross/shift`），不在 UI 线程执行脚本。
+5. 把静态图层缓存为 `SKPicture`，做 release 基准和长时间 soak。
+6. 只有第三方插件生态确有必要时，才引入 Wasmtime .NET + TQW1 WASM。

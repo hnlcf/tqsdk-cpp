@@ -5,6 +5,9 @@ build-*/
 **/target/
 **/node_modules/
 
+**/bin/
+**/obj/
+
 vcpkg_installed/
 
 CMakeUserPresets.json
@@ -100,3 +103,8 @@ logs/
 /archive/
 *.duckdb
 *.duckdb.wal
+
+# .NET native board local state (bin/obj already covered above)
+board/native/.vs/
+board/native/**/*.user
+board/native/**/TestResults/

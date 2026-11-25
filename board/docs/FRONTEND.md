@@ -1,6 +1,8 @@
 # TQSDK Board Web 前端
 
-> 状态：当前唯一前端；Qt UI 代码已删除。
+> 状态：当前默认/稳定前端；Qt UI 代码已删除。
+> 纯原生 Avalonia 重写实验见 [NATIVE_POC.md](NATIVE_POC.md) 和
+> [../native/README.md](../native/README.md)，PoC 通过前不作为默认发行版。
 > 目录：`board/apps/web/`；包名：`tqsdk-board`。数据路径见 [DATA_FLOW.md](DATA_FLOW.md)。
 
 ## 1. 技术栈

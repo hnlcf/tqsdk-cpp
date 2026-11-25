@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TqSdk.Chart.Avalonia/TqSdk.Chart.Avalonia.csproj" />
+    <Project Path="src/TqSdk.Chart.Core/TqSdk.Chart.Core.csproj" />
+    <Project Path="src/TqSdk.Chart.Skia/TqSdk.Chart.Skia.csproj" />
+    <Project Path="src/TqSdk.Contracts/TqSdk.Contracts.csproj" />
+    <Project Path="src/TqSdk.Desktop/TqSdk.Desktop.csproj" />
+    <Project Path="src/TqSdk.MarketData.Client/TqSdk.MarketData.Client.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TqSdk.Chart.Core.Tests/TqSdk.Chart.Core.Tests.csproj" />
+    <Project Path="tests/TqSdk.Chart.Skia.Tests/TqSdk.Chart.Skia.Tests.csproj" />
+    <Project Path="tests/TqSdk.MarketData.Client.Tests/TqSdk.MarketData.Client.Tests.csproj" />
+  </Folder>
+</Solution>
