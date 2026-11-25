@@ -86,6 +86,7 @@
 | [../board/docs/NATIVE_POC.md](../board/docs/NATIVE_POC.md) | Avalonia 原生重写 PoC 计划、通过标准、实测 |
 | [../board/docs/NATIVE_ARCHITECTURE.md](../board/docs/NATIVE_ARCHITECTURE.md) | v1 项目边界、客户端缓存/搜索、supervisor、数据归属 |
 | [../board/docs/NATIVE_TABLE_SPIKE.md](../board/docs/NATIVE_TABLE_SPIKE.md) | DataGrid/TableView 虚拟表格验证与选型 |
+| [../board/docs/NATIVE_WORKSPACE.md](../board/docs/NATIVE_WORKSPACE.md) | 自定义页面/组件布局、Dock.Avalonia 方案与存储 |
 | [ADR-0001-NATIVE-AVALONIA.md](ADR-0001-NATIVE-AVALONIA.md) | 原生 Avalonia + 自绘 SkiaSharp + F# 指标决策 |
 | [../board/docs/INDICATORS.md](../board/docs/INDICATORS.md) | WASM 指标 ABI、Manifest、SDK 和 Worker |
 

@@ -196,8 +196,10 @@ with this version of SkiaSharp. Supported versions are in the range [157.0, 158.
 1. 把虚拟表格（10k 行、固定行高、排序/列偏好持久化）抽成 `TqSdk.Table`；
    DataGrid Spike 结论是改用内置 `TableView`，见
    [../docs/NATIVE_TABLE_SPIKE.md](../docs/NATIVE_TABLE_SPIKE.md)。
-2. 完成 `TqSdk.Table` 生产封装（排序、列宽/顺序/显隐持久化、行操作）并接入订单簿/成交明细。
-3. 把 F# 指标库参数化接入图表（目前使用固定 EMA/RSI）并持久化指标参数。
-4. 评估受限 F# DSL → IR（`lag/rolling/ema/cross/shift`），不在 UI 线程执行脚本。
-5. 把静态图层缓存为 `SKPicture`，做 release 基准和长时间 soak。
-6. 只有第三方插件生态确有必要时，才引入 Wasmtime .NET + TQW1 WASM。
+2. 用 Dock.Avalonia 实现自定义页面/组件布局（拖拽、拆分、保存/恢复），方案见
+   [../docs/NATIVE_WORKSPACE.md](../docs/NATIVE_WORKSPACE.md)。
+3. 完成 `TqSdk.Table` 生产封装（排序、列宽/顺序/显隐持久化、行操作）并接入订单簿/成交明细。
+4. 把 F# 指标库参数化接入图表（目前使用固定 EMA/RSI）并持久化指标参数。
+5. 评估受限 F# DSL → IR（`lag/rolling/ema/cross/shift`），不在 UI 线程执行脚本。
+6. 把静态图层缓存为 `SKPicture`，做 release 基准和长时间 soak。
+7. 只有第三方插件生态确有必要时，才引入 Wasmtime .NET + TQW1 WASM。

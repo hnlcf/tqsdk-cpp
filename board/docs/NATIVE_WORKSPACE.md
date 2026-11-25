@@ -1,0 +1,201 @@
+# 原生自定义页面与组件布局
+
+> 状态：方案确定，待实现。
+> 目标：复刻快期 3 一类的“自定义页面 + 添加组件 + 拖拽布局 + 保存/恢复”能力。
+
+## 1. 结论
+
+**可以实现，而且原生客户端比 Web 更适合做这种工作区。**
+
+建议直接采用 `Dock.Avalonia 12.2.0` 系列，而不是自研停靠/拖拽引擎：
+
+- `Dock.Avalonia`：停靠容器、拖拽、分割、标签页、浮动窗口；
+- `Dock.Model.Mvvm`：RootDock / ProportionalDock / ToolDock / DocumentDock / Tool / Document 模型；
+- `Dock.Serializer.SystemTextJson`：布局 JSON 持久化；
+- `Dock.Avalonia.Themes.Fluent`：与当前 Fluent2 主题配套；
+- MIT 许可，版本线与 Avalonia 12.2.0 对齐。
+
+自研只保留业务布局规则、页面管理、组件注册和存储，不再自己实现拖拽停靠。
+
+## 2. 产品模型
+
+### 页面
+
+用户可以：
+
+- 新建/重命名/复制/删除页面；
+- 在页面之间切换；
+- 每个页面有独立的组件布局和停靠状态；
+- 页面可以恢复默认布局；
+- 页面布局 JSON 带 schema 版本。
+
+页面不是工作区里的 Dock 标签页，而是**更高一层的 workspace 页面**：
+
+```text
+Workspace
+├── activePageId
+├── pages[]
+│   ├── id
+│   ├── name
+│   ├── layoutJson
+│   └── updatedAt
+└── schemaVersion
+```
+
+存储位置：
+
+```text
+~/.local/share/tqsdk/board/workspaces/
+├── index.json
+└── pages/
+    ├── <page-id>.layout.json
+    └── ...
+```
+
+`index.json` 损坏时回退到默认页面；单个页面布局损坏时只回退该页面，不阻塞整个客户端。
+
+### 组件
+
+第一版可添加组件：
+
+| WidgetId | 内容 |
+|---|---|
+| `chart` | K 线 + 指标 + 十字光标 |
+| `watchlist` | 自选/搜索 |
+| `order-ticket` | 下单板 |
+| `positions` | 持仓表 |
+| `orders` | 委托表 |
+| `trades` | 成交表 |
+| `order-book` | 五档/十档（后续） |
+| `trade-tape` | 成交明细（后续） |
+| `account` | 权益/可用/保证金摘要 |
+
+每个组件必须：
+
+- 有稳定 `WidgetId`；
+- 由 `IWidgetViewFactory` 创建 View；
+- 不直接持有全局单例；
+- 使用共享的数据服务（缓存、行情、交易状态）；
+- 页面切换/布局重排时不重建业务数据，只重建视图。
+
+## 3. Dock 布局结构
+
+默认布局贴近当前 Web Board：
+
+```text
+RootDock
+└── ProportionalDock (Horizontal)
+    ├── ToolDock (left)  -> Watchlist
+    ├── ProportionalDock (Vertical)
+    │   ├── DocumentDock -> Chart
+    │   └── DocumentDock -> Positions / Orders / Trades tabs
+    └── ToolDock (right) -> OrderTicket
+```
+
+用户可以：
+
+- 拖组件到左/右/上/下/中央；
+- 拆分为左右/上下；
+- 合并为标签页；
+- 拖出为浮动窗口；
+- 调整 split 比例；
+- 关闭组件；
+- 从组件面板重新添加。
+
+## 4. 布局持久化
+
+- 使用 `Dock.Serializer.SystemTextJson` 序列化 `IRootDock`。
+- 写入前保存 version、pageId、updatedAt。
+- 读取时：
+  1. 解析 index；
+  2. 校验 schema；
+  3. 反序列化 Dock layout；
+  4. `factory.InitLayout(layout)`；
+  5. 对缺失/未知 widget 使用占位组件，不抛到 UI；
+  6. 失败则加载该页面默认布局。
+- 页面复制直接复制 layout JSON，不共享可变 dock 对象。
+- 浮动窗口位置要按显示器工作区 clamp，防止换显示器后窗口不可见。
+
+## 5. 组件添加 UI
+
+- 顶栏「布局」菜单：
+  - 添加组件
+  - 保存布局
+  - 恢复默认
+  - 页面管理
+- 「添加组件」是组件面板（类似 VS Code 命令面板/快期 3 组件库），不是简单下拉：
+  - 分类：图表、交易、行情、账户；
+  - 显示组件名称、说明、当前是否已存在；
+  - 点击后添加到当前活动 Dock 区域，或拖到目标区域。
+- 页面栏：
+  - 页面标签；
+  - `+` 新建；
+  - 右键重命名/复制/删除/恢复默认；
+  - 拖动页面标签排序。
+- 自定义布局默认是“固定布局 + 编辑模式”，避免普通用户误拖乱：
+  - 顶栏「自定义布局」进入编辑模式；
+  - 编辑时显示拖拽手柄/关闭按钮/添加组件；
+  - 完成后保存/取消。
+
+## 6. 性能约束
+
+- 非活动页面只保留 layout JSON，不保留整棵 Avalonia 视觉树。
+- 页面切换时只实例化当前页面的视图。
+- 图表组件数量限制（默认每页最多 1 个主图表；未来可允许多图表但限制 4 个）。
+- 页面总组件数限制，默认 16。
+- 使用 Dock 的 deferred content / content caching，避免标签切换重建昂贵控件。
+- 组件视图使用共享的 `MarketDataRepository`、`TradingBook`、`QuoteBook`，不复制网络连接。
+- 布局拖拽/浮动窗口期间暂停行情更新合并到 UI 的刷新，结束后一次刷新。
+
+## 7. 实现阶段
+
+### 阶段 A：Dock Spike
+
+- 新建 `spikes/TqSdk.WorkspaceSpike`；
+- 验证 DockControl + Fluent2 + JSON save/load + 浮动窗口；
+- 评估与当前 Skia 图表控件的兼容性；
+- 记录性能/内存/拖拽手感。
+
+### 阶段 B：页面与组件注册
+
+- `TqSdk.Workspace`（或 `TqSdk.Desktop.Workspace`）：
+  - `WorkspacePage`、`WorkspaceIndex`、`WorkspaceStore`；
+  - `WidgetCatalog`、`WidgetDescriptor`；
+  - `IWidgetViewFactory`；
+  - schema 校验与迁移。
+- 单元测试覆盖：
+  - 页面增删改查；
+  - 页面复制；
+  - 布局 JSON 损坏回退；
+  - 缺失 widget 回退；
+  - 路径/版本迁移。
+
+### 阶段 C：接入主终端
+
+- 用 Dock 替换当前固定四区布局；
+- 默认布局保持：
+  - 左侧自选；
+  - 中央图表；
+  - 右侧下单板；
+  - 底部持仓/委托/成交；
+- 保留当前顶栏/页脚；
+- 「自定义布局」编辑模式、组件面板、页面标签。
+
+### 阶段 D：验收
+
+- 页面切换不重连 node；
+- 布局保存/恢复准确；
+- 浮动窗口/多显示器正常；
+- 2 个页面、每页 8 个组件、10k 表格滚动仍可用；
+- 拖拽/缩放时不再出现此前的严重卡顿。
+
+## 8. 风险与对策
+
+| 风险 | 对策 |
+|---|---|
+| Dock 布局更新导致图表/表格控件销毁重建 | 稳定 widget 缓存 + deferred content；布局提交时只重排视图，不重建数据服务 |
+| Dock 库版本与 Avalonia 12.2 不匹配 | 锁定 Dock 12.2.0；加入启动冒烟和 NuGet 版本校验 |
+| 用户把布局拖坏 | 每页默认布局可恢复；index/layout 双份损坏回退默认；版本迁移 |
+| 浮动窗口跨屏丢失 | 恢复时按当前屏幕工作区 clamp 几何 |
+| 多页面内存增长 | 非活动页面只保留 JSON；组件视图按页面懒加载 |
+| 过度自由度影响交易效率 | 默认固定布局 + 明确进入编辑模式；提供布局模板 |
