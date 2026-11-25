@@ -134,6 +134,46 @@ public sealed class TqSdkTradingClientTests
     }
 
     [Fact]
+    public async Task ReversePositionPostsSymbol()
+    {
+        string? body = null;
+        HttpRequestMessage? captured = null;
+        var handler = new StubHandler(request =>
+        {
+            captured = request;
+            body = request.Content?.ReadAsStringAsync().GetAwaiter().GetResult();
+            return JsonResponse("""{"success":true,"order_ids":["O4"],"errors":[]}""");
+        });
+        using var http = new HttpClient(handler);
+        using var client = new TqSdkTradingClient(Options(), http);
+
+        var result = await client.ReversePositionAsync("SHFE.rb2701", "default");
+
+        Assert.True(result.Success);
+        Assert.Equal("/positions/reverse?account=default", captured?.RequestUri?.PathAndQuery);
+        Assert.Contains("\"symbol\":\"SHFE.rb2701\"", body);
+    }
+
+    [Fact]
+    public async Task RollPositionPostsFromToAndVolume()
+    {
+        string? body = null;
+        var handler = new StubHandler(request =>
+        {
+            body = request.Content?.ReadAsStringAsync().GetAwaiter().GetResult();
+            return JsonResponse("""{"success":true,"order_ids":["O5"],"errors":[]}""");
+        });
+        using var http = new HttpClient(handler);
+        using var client = new TqSdkTradingClient(Options(), http);
+
+        await client.RollPositionAsync("SHFE.rb2701", "SHFE.rb2705", 2, "default");
+
+        Assert.Contains("\"from_symbol\":\"SHFE.rb2701\"", body);
+        Assert.Contains("\"to_symbol\":\"SHFE.rb2705\"", body);
+        Assert.Contains("\"volume\":2", body);
+    }
+
+    [Fact]
     public void TradingBookReplacesSnapshotsAndMergesDiffs()
     {
         var book = new TradingBook();

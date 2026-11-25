@@ -383,6 +383,47 @@ internal sealed class WorkspaceDockFactory : Factory
         AddColumn(table, "最新价", "LastPrice", 80, HorizontalAlignment.Right, "F1");
         AddColumn(table, "保证金", "Margin", 85, HorizontalAlignment.Right, "F0");
         AddColumn(table, "浮动盈亏", "FloatProfit", 90, HorizontalAlignment.Right, "F2");
+        table.Columns.Add(new TableViewColumn
+        {
+            Header = "操作",
+            Width = new GridLength(92),
+            CellTemplate = new FuncDataTemplate<PositionRow>((row, _) =>
+            {
+                var reverse = new Button
+                {
+                    Content = "反手",
+                    FontSize = 10,
+                    Height = 22,
+                    Padding = new Thickness(5, 0),
+                };
+                reverse.Click += async (_, _) =>
+                {
+                    var result = await _context.ReversePosition(row.Symbol);
+                    reverse.Content = result.Success ? "已提交" : "失败";
+                    reverse.IsEnabled = false;
+                };
+                var flatten = new Button
+                {
+                    Content = "平",
+                    FontSize = 10,
+                    Height = 22,
+                    Padding = new Thickness(5, 0),
+                    Margin = new Thickness(4, 0, 0, 0),
+                };
+                flatten.Click += async (_, _) =>
+                {
+                    var result = await _context.FlattenPositions(row.Symbol);
+                    flatten.Content = result.Success ? "已提交" : "失败";
+                    flatten.IsEnabled = false;
+                };
+                return new StackPanel
+                {
+                    Orientation = Avalonia.Layout.Orientation.Horizontal,
+                    Spacing = 4,
+                    Children = { reverse, flatten },
+                };
+            }, supportsRecycling: true),
+        });
         return table;
     }
 

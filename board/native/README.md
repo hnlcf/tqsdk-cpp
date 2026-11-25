@@ -180,7 +180,7 @@ with this version of SkiaSharp. Supported versions are in the range [157.0, 158.
 | `QuoteBook` 100,000 次稀疏 diff 合并 | 约 37.9ms（约 2.6M 次/秒，不含解析/UI） |
 | 真实 node 28,486 合约刷新 + 索引构建 | 约 2.2s（含 REST/缓存/拼音索引） |
 | 28,486 合约 `lwg2701` 搜索 | 约 9ms，`SHFE.rb2701` 排第一 |
-| 单元/渲染测试 | 60 个全部通过 |
+| 单元/渲染测试 | 62 个全部通过 |
 
 首帧包含字体/绘制对象初始化；后续帧才是稳态。下一步会补 release 基准、
 接入 TableView 生产封装、1,000 ticks/s 端到端压测和长时间内存曲线。

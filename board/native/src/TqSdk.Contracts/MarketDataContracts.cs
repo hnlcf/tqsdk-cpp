@@ -177,4 +177,6 @@ public sealed record StreamEnvelopeDto
 [JsonSerializable(typeof(TradingCommandResponseDto))]
 [JsonSerializable(typeof(PreInsertCheckDto))]
 [JsonSerializable(typeof(FlattenRequestDto))]
+[JsonSerializable(typeof(ReversePositionRequestDto))]
+[JsonSerializable(typeof(RollPositionRequestDto))]
 public partial class ContractsJsonContext : JsonSerializerContext;

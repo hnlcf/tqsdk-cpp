@@ -536,6 +536,7 @@ public partial class MainWindow : Window
             CancelOrder = CancelOrderCoreAsync,
             CancelAllOrders = CancelAllOrdersCoreAsync,
             FlattenPositions = FlattenPositionsCoreAsync,
+            ReversePosition = ReversePositionCoreAsync,
         });
         _workspaceWindow.Closed += (_, _) => _workspaceWindow = null;
         _workspaceWindow.Show();
@@ -678,6 +679,25 @@ public partial class MainWindow : Window
         catch (Exception exception)
         {
             return (false, "全撤失败: " + exception.Message);
+        }
+    }
+
+    internal async Task<(bool Success, string Message)> ReversePositionCoreAsync(string symbol)
+    {
+        if (_trading is null) return (false, "交易未连接");
+        try
+        {
+            var result = await _trading.ReversePositionAsync(symbol, _account);
+            var snapshot = await _trading.GetTradingSnapshotAsync(_account);
+            _tradingBook.Apply(snapshot, snapshot: true);
+            return (result.Success == true,
+                result.Success == true
+                    ? $"已提交反手：{symbol}"
+                    : result.Errors?.FirstOrDefault() ?? result.Error ?? "反手失败");
+        }
+        catch (Exception exception)
+        {
+            return (false, "反手失败: " + exception.Message);
         }
     }
 

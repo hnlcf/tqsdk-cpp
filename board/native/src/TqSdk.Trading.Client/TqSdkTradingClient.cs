@@ -106,6 +106,35 @@ public sealed class TqSdkTradingClient : IDisposable
             ContractsJsonContext.Default.TradingCommandResponseDto,
             cancellationToken);
 
+    public Task<TradingCommandResponseDto> ReversePositionAsync(
+        string symbol,
+        string? account = null,
+        CancellationToken cancellationToken = default) =>
+        PostJsonAsync(
+            AccountPath("/positions/reverse", account),
+            new ReversePositionRequestDto { Symbol = symbol },
+            ContractsJsonContext.Default.ReversePositionRequestDto,
+            ContractsJsonContext.Default.TradingCommandResponseDto,
+            cancellationToken);
+
+    public Task<TradingCommandResponseDto> RollPositionAsync(
+        string fromSymbol,
+        string toSymbol,
+        long volume,
+        string? account = null,
+        CancellationToken cancellationToken = default) =>
+        PostJsonAsync(
+            AccountPath("/positions/roll", account),
+            new RollPositionRequestDto
+            {
+                FromSymbol = fromSymbol,
+                ToSymbol = toSymbol,
+                Volume = volume,
+            },
+            ContractsJsonContext.Default.RollPositionRequestDto,
+            ContractsJsonContext.Default.TradingCommandResponseDto,
+            cancellationToken);
+
     public async Task<TradingCommandResponseDto> CancelOrderAsync(
         string orderId,
         string? account = null,

@@ -21,4 +21,5 @@ internal sealed class WorkspaceContext
     public required Func<string, Task<(bool Success, string Message)>> CancelOrder { get; init; }
     public required Func<Task<(bool Success, string Message)>> CancelAllOrders { get; init; }
     public required Func<string?, Task<(bool Success, string Message)>> FlattenPositions { get; init; }
+    public required Func<string, Task<(bool Success, string Message)>> ReversePosition { get; init; }
 }

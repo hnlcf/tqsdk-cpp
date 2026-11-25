@@ -70,6 +70,7 @@ public partial class WorkspaceWindow : Window
         CancelOrder = _ => Task.FromResult((false, "设计模式")),
         CancelAllOrders = () => Task.FromResult((false, "设计模式")),
         FlattenPositions = _ => Task.FromResult((false, "设计模式")),
+        ReversePosition = _ => Task.FromResult((false, "设计模式")),
     };
 
     private void RefreshAll()

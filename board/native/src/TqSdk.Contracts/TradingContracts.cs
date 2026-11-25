@@ -144,6 +144,18 @@ public sealed record FlattenRequestDto
     public string? Symbol { get; init; }
 }
 
+public sealed record ReversePositionRequestDto
+{
+    public string Symbol { get; init; } = "";
+}
+
+public sealed record RollPositionRequestDto
+{
+    public string FromSymbol { get; init; } = "";
+    public string ToSymbol { get; init; } = "";
+    public long Volume { get; init; }
+}
+
 public sealed record PreInsertCheckDto
 {
     public bool Ok { get; init; }
