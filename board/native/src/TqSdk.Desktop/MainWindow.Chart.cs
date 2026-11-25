@@ -61,8 +61,14 @@ public partial class MainWindow
         try
         {
             var result = await _marketData.GetKlineAsync(symbol, targetDuration, 2_000, width: 2_000);
+            for (var attempt = 0; result.Bars.Count == 0 && attempt < 2; attempt++)
+            {
+                // node 的 kline stream 可能刚收到订阅，首帧为空；短重试避免误报无数据。
+                await Task.Delay(300);
+                if (generation != Volatile.Read(ref _loadGeneration)) return;
+                result = await _marketData.GetKlineAsync(symbol, targetDuration, 2_000, width: 2_000);
+            }
             if (generation != Volatile.Read(ref _loadGeneration)) return;
-            if (result.Bars.Count == 0) throw new InvalidOperationException("node returned zero bars");
             _symbol = symbol;
             _symbolName = name;
             _periodLabel = targetPeriod;
@@ -70,6 +76,13 @@ public partial class MainWindow
             ChartSymbolText.Text = symbol;
             ChartPeriodText.Text = targetPeriod;
             OrderSymbolText.Text = symbol;
+            if (result.Bars.Count == 0)
+            {
+                ShowScene(symbol, targetPeriod, [], "no-data");
+                StatusText.Text = $"{symbol} {targetPeriod} 暂无 K 线数据";
+                AppLog.Warn("Chart", $"no bars for {symbol} {targetPeriod} (duration={targetDuration}ns)");
+                return;
+            }
             ShowScene(
                 symbol,
                 targetPeriod,
@@ -126,12 +139,14 @@ public partial class MainWindow
         {
             "cache" => "缓存",
             "offline" => "离线",
+            "no-data" => "无数据",
             "initializing" => "连接中",
             _ => "实时",
         };
         DataSourceText.Foreground = source switch
         {
             "offline" => AppTheme.Up,
+            "no-data" => AppTheme.Muted,
             "cache" => AppTheme.Gold,
             "initializing" => AppTheme.Muted,
             _ => AppTheme.Down,
@@ -227,6 +242,10 @@ public partial class MainWindow
         }
         if (_lastAppliedPrice is double previous && Math.Abs(previous - last) < 1e-9) return;
         _lastAppliedPrice = last;
+        if (_liveQuoteLogged.Add(_symbol))
+        {
+            AppLog.Info("Chart", $"first live quote {_symbol} last={last}");
+        }
         var change = quote.PreSettlement is > 0
             ? (last - quote.PreSettlement.Value) / quote.PreSettlement.Value * 100
             : (double?)null;

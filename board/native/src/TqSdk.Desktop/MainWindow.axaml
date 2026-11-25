@@ -170,9 +170,11 @@
                     <ListBox Grid.Row="1" x:Name="Watchlist" Background="Transparent" SelectionChanged="OnWatchlistSelectionChanged">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <Grid ColumnDefinitions="*,Auto" Margin="6,3">
+                                <Grid ColumnDefinitions="*,Auto,70,62" Margin="6,3">
                                     <TextBlock Text="{Binding Symbol}" FontFamily="monospace" Foreground="{StaticResource TqText}" />
                                     <TextBlock Grid.Column="1" Text="{Binding Name}" Foreground="{StaticResource TqSubtle}" Margin="8,0,0,0" />
+                                    <TextBlock Grid.Column="2" Text="{Binding Last}" FontFamily="monospace" Foreground="{Binding Tone}" HorizontalAlignment="Right" />
+                                    <TextBlock Grid.Column="3" Text="{Binding Change}" FontFamily="monospace" FontSize="10" Foreground="{Binding Tone}" HorizontalAlignment="Right" />
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
@@ -324,40 +326,13 @@
         </TabItem>
 
         <TabItem Header="期权">
-            <Grid Margin="0,6,0,6" RowDefinitions="34,28,*">
+            <Grid Margin="0,6,0,6" RowDefinitions="34,*">
                 <Grid ColumnDefinitions="320,Auto,*" Margin="0,0,0,4">
                     <ComboBox x:Name="OptionProductBox" PlaceholderText="选择期权品种" SelectionChanged="OnOptionProductChanged" />
                     <TextBlock x:Name="OptionStatusText" Grid.Column="1" Text="选择品种后加载期权链" Classes="muted mono" VerticalAlignment="Center" Margin="10,0" />
-                    <TextBlock Grid.Column="2" Text="双击期权打开图表" Classes="muted" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                    <TextBlock Grid.Column="2" Text="点击 CALL/PUT 行打开图表" Classes="muted" VerticalAlignment="Center" HorizontalAlignment="Right" />
                 </Grid>
-                <Grid Grid.Row="1" ColumnDefinitions="*,10,*" Margin="0,0,0,2">
-                    <TextBlock Text="CALL" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TqUp}" />
-                    <TextBlock Grid.Column="2" Text="PUT" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TqDown}" />
-                </Grid>
-                <Grid Grid.Row="2" ColumnDefinitions="*,10,*">
-                    <TableView x:Name="OptionCallsTable" CanUserResizeColumns="True" DoubleTapped="OnOptionTableDoubleTapped">
-                        <TableView.Columns>
-                            <TableViewColumn Header="行权价" Binding="{Binding Strike}" Width="85" HorizontalContentAlignment="Right" />
-                            <TableViewColumn Header="合约" Binding="{Binding InstrumentId}" Width="180" />
-                            <TableViewColumn Header="最新" Binding="{Binding Last}" Width="70" HorizontalContentAlignment="Right" />
-                            <TableViewColumn Header="买一" Binding="{Binding Bid}" Width="70" HorizontalContentAlignment="Right" />
-                            <TableViewColumn Header="卖一" Binding="{Binding Ask}" Width="70" HorizontalContentAlignment="Right" />
-                            <TableViewColumn Header="成交量" Binding="{Binding Volume}" Width="75" HorizontalContentAlignment="Right" />
-                            <TableViewColumn Header="持仓" Binding="{Binding OpenInterest}" Width="80" HorizontalContentAlignment="Right" />
-                        </TableView.Columns>
-                    </TableView>
-                    <TableView x:Name="OptionPutsTable" Grid.Column="2" CanUserResizeColumns="True" DoubleTapped="OnOptionTableDoubleTapped">
-                        <TableView.Columns>
-                            <TableViewColumn Header="行权价" Binding="{Binding Strike}" Width="85" HorizontalContentAlignment="Right" />
-                            <TableViewColumn Header="合约" Binding="{Binding InstrumentId}" Width="180" />
-                            <TableViewColumn Header="最新" Binding="{Binding Last}" Width="70" HorizontalContentAlignment="Right" />
-                            <TableViewColumn Header="买一" Binding="{Binding Bid}" Width="70" HorizontalContentAlignment="Right" />
-                            <TableViewColumn Header="卖一" Binding="{Binding Ask}" Width="70" HorizontalContentAlignment="Right" />
-                            <TableViewColumn Header="成交量" Binding="{Binding Volume}" Width="75" HorizontalContentAlignment="Right" />
-                            <TableViewColumn Header="持仓" Binding="{Binding OpenInterest}" Width="80" HorizontalContentAlignment="Right" />
-                        </TableView.Columns>
-                    </TableView>
-                </Grid>
+                <ContentControl x:Name="OptionTQuoteHost" Grid.Row="1" />
             </Grid>
         </TabItem>
 

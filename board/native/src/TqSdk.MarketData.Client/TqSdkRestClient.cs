@@ -108,6 +108,18 @@ public sealed class TqSdkRestClient : IMarketDataApi, IDisposable
             ContractsJsonContext.Default.OptionChainResponseDto,
             cancellationToken);
 
+    public Task<OptionAnalyticsResponseDto> GetOptionAnalyticsAsync(
+        string underlying,
+        double? spot = null,
+        CancellationToken cancellationToken = default)
+    {
+        var query = spot is > 0 ? $"&spot={spot.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}" : "";
+        return GetJsonAsync(
+            $"option/analytics/{Uri.EscapeDataString(underlying)}?steps=40{query}",
+            ContractsJsonContext.Default.OptionAnalyticsResponseDto,
+            cancellationToken);
+    }
+
     private async Task<T> GetJsonAsync<T>(
         string relative,
         JsonTypeInfo<T> typeInfo,

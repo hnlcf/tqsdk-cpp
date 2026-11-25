@@ -192,8 +192,35 @@ public sealed record OptionChainResponseDto
     public string Underlying { get; init; } = "";
     public string ProductName { get; init; } = "";
     public double? ExpireDatetime { get; init; }
+    public QuoteDto? UnderlyingQuote { get; init; }
     public IReadOnlyList<OptionChainItemDto> Calls { get; init; } = [];
     public IReadOnlyList<OptionChainItemDto> Puts { get; init; } = [];
+}
+
+public sealed record OptionGreeksDto
+{
+    public double? Delta { get; init; }
+    public double? Gamma { get; init; }
+    public double? Theta { get; init; }
+    public double? Vega { get; init; }
+    public double? Rho { get; init; }
+}
+
+public sealed record OptionAnalyticsRowDto
+{
+    public string InstrumentId { get; init; } = "";
+    public string Right { get; init; } = "";
+    public double? Strike { get; init; }
+    public double? ImpliedVolatility { get; init; }
+    public OptionGreeksDto? Greeks { get; init; }
+}
+
+public sealed record OptionAnalyticsResponseDto
+{
+    public string Underlying { get; init; } = "";
+    public double? Spot { get; init; }
+    public double? AtmStrike { get; init; }
+    public IReadOnlyList<OptionAnalyticsRowDto> Rows { get; init; } = [];
 }
 
 [JsonSourceGenerationOptions(
@@ -210,6 +237,9 @@ public sealed record OptionChainResponseDto
 [JsonSerializable(typeof(OptionProductsResponseDto))]
 [JsonSerializable(typeof(OptionChainItemDto))]
 [JsonSerializable(typeof(OptionChainResponseDto))]
+[JsonSerializable(typeof(OptionGreeksDto))]
+[JsonSerializable(typeof(OptionAnalyticsRowDto))]
+[JsonSerializable(typeof(OptionAnalyticsResponseDto))]
 [JsonSerializable(typeof(AccountSnapshotDto))]
 [JsonSerializable(typeof(AccountsResponseDto))]
 [JsonSerializable(typeof(PositionSnapshotDto))]

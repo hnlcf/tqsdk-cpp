@@ -16,6 +16,7 @@ public partial class MainWindow
     private readonly ObservableCollection<ContractRow> _contractRows = [];
     private readonly ObservableCollection<OptionRow> _callRows = [];
     private readonly ObservableCollection<OptionRow> _putRows = [];
+    private readonly OptionTQuoteControl _optionTQuote;
     private readonly HashSet<string> _optionSymbols = new(StringComparer.Ordinal);
     private readonly DispatcherTimer _contractSearchTimer = new()
     {
@@ -52,14 +53,6 @@ public partial class MainWindow
         _ = OpenSymbolAsync(row.InstrumentId, row.Name);
     }
 
-    private void OnOptionTableDoubleTapped(object? sender, TappedEventArgs e)
-    {
-        var table = sender as TableView;
-        if (table?.SelectedItem is not OptionRow row) return;
-        MainTabs.SelectedIndex = 0;
-        _ = OpenSymbolAsync(row.InstrumentId, row.InstrumentId);
-    }
-
     private async void OnOptionProductChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (OptionProductBox.SelectedItem is not OptionProductDto product) return;
@@ -91,6 +84,14 @@ public partial class MainWindow
         try
         {
             var chain = await _rest.GetOptionChainAsync(underlying);
+            if (_stream is not null)
+            {
+                var seed = chain.Calls.Concat(chain.Puts)
+                    .Where(item => item.Quote is not null)
+                    .GroupBy(item => item.InstrumentId)
+                    .ToDictionary(group => group.Key, group => group.First().Quote!);
+                _stream.Quotes.Apply(seed);
+            }
             var expiry = chain.Calls.Concat(chain.Puts)
                 .Select(item => item.ExpireDatetime)
                 .Where(value => value is > 0)
@@ -112,7 +113,10 @@ public partial class MainWindow
                 .Distinct()
                 .OrderBy(value => value)
                 .ToList();
-            var center = strikes.Count == 0 ? 0 : strikes[strikes.Count / 2];
+            var spot = chain.UnderlyingQuote?.LastPrice;
+            var center = spot is > 0
+                ? spot.Value
+                : strikes.Count == 0 ? 0 : strikes[strikes.Count / 2];
             var selectedStrikes = strikes
                 .OrderBy(value => Math.Abs(value - center))
                 .Take(20)
@@ -126,11 +130,31 @@ public partial class MainWindow
             foreach (var item in puts) _putRows.Add(ToOptionRow(item));
             _optionSymbols.Clear();
             foreach (var item in calls.Concat(puts)) _optionSymbols.Add(item.InstrumentId);
+            if (spot is > 0)
+            {
+                try
+                {
+                    var analytics = await _rest.GetOptionAnalyticsAsync(underlying, spot);
+                    var byId = analytics.Rows
+                        .GroupBy(row => row.InstrumentId)
+                        .ToDictionary(group => group.Key, group => group.First());
+                    foreach (var row in _callRows.Concat(_putRows))
+                    {
+                        row.SetAnalytics(byId.GetValueOrDefault(row.InstrumentId));
+                    }
+                }
+                catch (Exception analyticsException)
+                {
+                    AppLog.Warn("Options", $"analytics {underlying} unavailable", analyticsException);
+                }
+            }
+            _optionTQuote.SetChain(_callRows, _putRows);
             UpdateStreamSubscription();
             UpdateOptionQuotes();
             OptionStatusText.Text =
                 $"{underlying} · CALL {_callRows.Count} / PUT {_putRows.Count} · "
-                + $"到期 {ContractRow.FormatExpire(expiry)} · 最近 {selectedStrikes.Count} 档行权价";
+                + $"到期 {ContractRow.FormatExpire(expiry)} · 最近 {selectedStrikes.Count} 档行权价"
+                + (spot is > 0 ? $" · 标的 {spot.Value:F2}" : "");
             AppLog.Info(
                 "Options",
                 $"chain {underlying} calls={_callRows.Count} puts={_putRows.Count} "
@@ -157,8 +181,7 @@ public partial class MainWindow
 
     private void UpdateOptionQuotes()
     {
-        foreach (var row in _callRows) row.Update(LookupQuote(row.InstrumentId));
-        foreach (var row in _putRows) row.Update(LookupQuote(row.InstrumentId));
+        _optionTQuote.UpdateQuotes(LookupQuote);
     }
 
 }

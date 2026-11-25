@@ -241,7 +241,7 @@ internal sealed class WorkspaceWatchlistWidget : UserControl
             }
             else if (existing.Name.Length == 0 && name.Length > 0)
             {
-                _context.Watchlist[_context.Watchlist.IndexOf(existing)] = existing with { Name = name };
+                existing.Name = name;
                 SyncRows();
             }
             _entry.Text = "";

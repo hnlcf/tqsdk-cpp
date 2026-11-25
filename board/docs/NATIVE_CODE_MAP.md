@@ -100,8 +100,11 @@ node WS /stream
 ```
 
 - `QuoteBook` 不会把每一帧直接绑定到控件。
-- `RefreshBlotters` 从 `TradingBook.Snapshot()` 生成不可变行记录；
-  `TradingTableView.SetRows` 按内容去重，保留滚动位置/选中行。
+- `RefreshBlotters` 从 `TradingBook.Snapshot()` 生成不可变行记录；持仓行会叠加
+  当前 `QuoteBook` 的最新价并重算浮动盈亏；
+- `StreamSymbols` 自动包含自选、当前合约、持仓合约和期权页最近档位，
+  变更后在下一 UI tick 增量更新 WS 订阅；
+- `TradingTableView.SetRows` 按内容去重，保留滚动位置/选中行。
 
 ### 3.3 下单/撤单/反手/移仓
 
@@ -126,6 +129,8 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `MainWindow.Chart.cs` | `LoadChartAsync` / `BuildScene` / `BuildPanes` | 图表数据、指标、pane 配置 |
 | `MainWindow.MarketTabs.cs` | `RefreshContractList` / `LoadOptionChainAsync` | 合约列表/期权链 |
 | `WorkspaceDockFactory.Tables.cs` | `CreatePositionsTable` 等 | 工作区交易表列与行操作 |
+| `OptionTQuoteControl.cs` | `SetChain` / `UpdateQuotes` | T 型期权报价自绘布局 |
+| `MarketListModels.cs` | `ContractRow` / `OptionRow` | 合约/期权行格式化与实时更新 |
 | 同上 | `LoadChartAsync` | 拉 K 线、generation 防过期、数据源标记 |
 | 同上 | `BuildScene` | 指标计算、pane/序列构造、主题色 |
 | 同上 | `BuildPanes` | 当前启用副图的顺序与权重 |
@@ -184,6 +189,7 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 ### 图表显示“离线”，没有 K 线
 
 - `DataSourceText` 为“离线”表示没有成功拿到 bar；
+- `no-data` 表示该合约/周期暂时没有 K 线，客户端会做两次 300ms 重试；
 - 看 `StatusText` 的“图表加载失败/连接失败”；
 - 看 `[Chart]` / `[Connect]` 日志；
 - 确认 `TQSDK_NODE_URL` 指向的 node 有 `/healthz`、`/kline/...` 数据；
@@ -248,8 +254,9 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 
 - `Ctrl+1..4` 切换；Tab 头也可点击；
 - 合约列表数据来自 `CatalogRepository.All` / `Search`，双击打开图表；
-- 期权页调用 `/catalog/options/products` 与 `/catalog/option-chain/{underlying}`，
-  只展示最近到期、距 ATM 最近的 20 档行权价，并把这些合约加入 WS 订阅；
+- 期权页调用 `/catalog/options/products`、`/catalog/option-chain/{underlying}` 和
+  `/option/analytics/{underlying}`；T 型报价由 `OptionTQuoteControl` 自绘（CALL 左/PUT 右/行权价居中），
+  只展示最近到期、距标的最近的 20 档行权价，并把这些合约加入 WS 订阅；
 - 新增静态页：在 `MainWindow.axaml` 增加 TabItem + 控件，数据访问走现有 REST 仓库；
 - **自定义布局页当前仍是“打开独立 Dock 设计器”入口**，尚未把 DockControl 嵌入 TabItem。
   后续应复用 `WorkspacePageStore` + `WorkspaceDockFactory`，不要复制一套 Dock 逻辑。

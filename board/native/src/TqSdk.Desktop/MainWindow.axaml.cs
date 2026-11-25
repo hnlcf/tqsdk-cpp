@@ -49,7 +49,9 @@ public partial class MainWindow : Window
     private string? _account;
     private string _source = "initializing";
     private double? _lastAppliedPrice;
+    private readonly HashSet<string> _liveQuoteLogged = new(StringComparer.Ordinal);
     private int _streamStatusCode = (int)MarketStreamStatus.Offline;
+    private string _streamSubscriptionSignature = "";
     private readonly bool _frameLogEnabled;
     private readonly Queue<double> _frameSamples = new();
     private readonly System.Diagnostics.Stopwatch _frameClock = new();
@@ -73,8 +75,12 @@ public partial class MainWindow : Window
         SearchBox.ItemsSource = _searchResults;
         Watchlist.ItemsSource = _watchlist;
         ContractTable.ItemsSource = _contractRows;
-        OptionCallsTable.ItemsSource = _callRows;
-        OptionPutsTable.ItemsSource = _putRows;
+        _optionTQuote = new OptionTQuoteControl(symbol =>
+        {
+            MainTabs.SelectedIndex = 0;
+            _ = OpenSymbolAsync(symbol, symbol);
+        });
+        OptionTQuoteHost.Content = _optionTQuote;
         foreach (var item in new[]
                  {
                      new WatchItem("SHFE.rb2701", "螺纹"),
@@ -262,7 +268,17 @@ public partial class MainWindow : Window
                 AppLog.Info("MarketStream", $"status {previous} -> {(int)status} ({status})");
             }
         };
-        _stream.TradeDataReceived += (data, snapshot) => _tradingBook.Apply(data, snapshot);
+        _stream.TradeDataReceived += (data, snapshot) =>
+        {
+            _tradingBook.Apply(data, snapshot);
+            if (AppLog.IsEnabled(LogLevel.Debug))
+            {
+                AppLog.Debug(
+                    "Trading",
+                    $"stream update snapshot={snapshot} positions={data.Positions?.Count ?? 0} "
+                    + $"orders={data.Orders?.Count ?? 0} trades={data.Trades?.Count ?? 0}");
+            }
+        };
         _stream.SetSubscription(
             StreamSymbols(),
             topics: ["account", "orders", "trades", "positions"]);
@@ -281,8 +297,22 @@ public partial class MainWindow : Window
         _watchlist.Select(item => item.Symbol)
             .Append(_symbol)
             .Concat(_optionSymbols)
+            .Concat(_tradingBook.Snapshot().Positions?.Keys ?? Enumerable.Empty<string>())
             .Distinct(StringComparer.Ordinal)
             .ToArray();
+
+    /// <summary>
+    /// 持仓/期权列表变化后增量同步 WS 订阅，避免每次 OnTick 都发订阅帧。
+    /// </summary>
+    private void RefreshStreamSubscriptionIfChanged()
+    {
+        var symbols = StreamSymbols();
+        var signature = string.Join('|', symbols.OrderBy(value => value, StringComparer.Ordinal));
+        if (signature == _streamSubscriptionSignature) return;
+        _streamSubscriptionSignature = signature;
+        UpdateStreamSubscription();
+        AppLog.Info("MarketStream", $"subscription updated symbols={symbols.Length}");
+    }
 
     private void OnAnimationFrame(TimeSpan timestamp)
     {
@@ -321,9 +351,11 @@ public partial class MainWindow : Window
     {
         if (!_loaded || _resizeSuspended) return;
         ApplyLiveQuote();
+        foreach (var item in _watchlist) item.Update(LookupQuote(item.Symbol));
         RefreshBlotters();
         RefreshAccount();
         UpdateOptionQuotes();
+        RefreshStreamSubscriptionIfChanged();
         var stream = (MarketStreamStatus)Volatile.Read(ref _streamStatusCode);
         var metrics = Chart.LastMetrics;
         SetText(ConnectionText, stream switch
@@ -348,32 +380,43 @@ public partial class MainWindow : Window
                      ? Enumerable.Empty<PositionSnapshotDto>()
                      : snapshot.Positions.Values)
         {
+            var quote = LookupQuote(position.InstrumentId);
+            var lastPrice = quote?.LastPrice ?? position.LastPrice ?? 0;
+            var volumeMultiple = position.VolumeMultiple ?? 1;
             if (position.VolumeLong is > 0)
             {
+                var open = position.OpenPriceLong ?? 0;
+                var profit = lastPrice > 0 && open > 0
+                    ? (lastPrice - open) * position.VolumeLong.Value * volumeMultiple
+                    : position.FloatProfitLong ?? 0;
                 positions.Add(new PositionRow(
                     position.InstrumentId,
                     "多",
                     position.VolumeLong.Value,
                     position.VolumeLongToday ?? 0,
                     position.VolumeLongHis ?? 0,
-                    position.OpenPriceLong ?? 0,
-                    position.LastPrice ?? 0,
+                    open,
+                    lastPrice,
                     position.MarginLong ?? 0,
-                    position.FloatProfitLong ?? 0,
+                    profit,
                     position.PositionProfit ?? 0));
             }
             if (position.VolumeShort is > 0)
             {
+                var open = position.OpenPriceShort ?? 0;
+                var profit = lastPrice > 0 && open > 0
+                    ? (open - lastPrice) * position.VolumeShort.Value * volumeMultiple
+                    : position.FloatProfitShort ?? 0;
                 positions.Add(new PositionRow(
                     position.InstrumentId,
                     "空",
                     position.VolumeShort.Value,
                     position.VolumeShortToday ?? 0,
                     position.VolumeShortHis ?? 0,
-                    position.OpenPriceShort ?? 0,
-                    position.LastPrice ?? 0,
+                    open,
+                    lastPrice,
                     position.MarginShort ?? 0,
-                    position.FloatProfitShort ?? 0,
+                    profit,
                     position.PositionProfit ?? 0));
             }
         }

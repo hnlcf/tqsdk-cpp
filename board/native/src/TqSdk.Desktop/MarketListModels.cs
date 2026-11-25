@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using Avalonia.Media;
 using TqSdk.Contracts;
 using TqSdk.MarketData.Client;
 
@@ -68,8 +69,12 @@ internal sealed class OptionRow : INotifyPropertyChanged
     private string _last = "--";
     private string _bid = "--";
     private string _ask = "--";
+    private string _change = "";
     private string _volume = "--";
     private string _openInterest = "--";
+    private string _iv = "--";
+    private string _delta = "--";
+    private IBrush _tone = AppTheme.Muted;
 
     public OptionRow(string instrumentId, double strike, int decimals)
     {
@@ -84,8 +89,12 @@ internal sealed class OptionRow : INotifyPropertyChanged
     public string Last { get => _last; private set => Set(ref _last, value); }
     public string Bid { get => _bid; private set => Set(ref _bid, value); }
     public string Ask { get => _ask; private set => Set(ref _ask, value); }
+    public string Change { get => _change; private set => Set(ref _change, value); }
     public string Volume { get => _volume; private set => Set(ref _volume, value); }
     public string OpenInterest { get => _openInterest; private set => Set(ref _openInterest, value); }
+    public string Iv { get => _iv; private set => Set(ref _iv, value); }
+    public string Delta { get => _delta; private set => Set(ref _delta, value); }
+    public IBrush Tone { get => _tone; private set => Set(ref _tone, value); }
 
     public void Update(QuoteSnapshot? quote)
     {
@@ -94,6 +103,33 @@ internal sealed class OptionRow : INotifyPropertyChanged
         Ask = Format(quote?.AskPrice1);
         Volume = quote?.Volume is > 0 ? quote.Volume.Value.ToString("N0") : "--";
         OpenInterest = quote?.OpenInterest is > 0 ? quote.OpenInterest.Value.ToString("N0") : "--";
+        var previous = quote?.PreSettlement ?? quote?.PreClose;
+        if (quote?.LastPrice is > 0 && previous is > 0)
+        {
+            var delta = quote.LastPrice.Value - previous.Value;
+            Change = $"{delta / previous.Value * 100:+0.00;-0.00;0.00}%";
+            Tone = delta switch
+            {
+                > 0 => AppTheme.Up,
+                < 0 => AppTheme.Down,
+                _ => AppTheme.Muted,
+            };
+        }
+        else
+        {
+            Change = "";
+            Tone = AppTheme.Muted;
+        }
+    }
+
+    public void SetAnalytics(OptionAnalyticsRowDto? analytics)
+    {
+        Iv = analytics?.ImpliedVolatility is > 0
+            ? analytics.ImpliedVolatility.Value.ToString("P2")
+            : "--";
+        Delta = analytics?.Greeks?.Delta is { } delta
+            ? delta.ToString("0.000")
+            : "--";
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -101,9 +137,9 @@ internal sealed class OptionRow : INotifyPropertyChanged
     private string Format(double? value) =>
         value is > 0 ? value.Value.ToString("F" + Decimals) : "--";
 
-    private void Set(ref string field, string value, [CallerMemberName] string? name = null)
+    private void Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
     {
-        if (field == value) return;
+        if (EqualityComparer<T>.Default.Equals(field, value)) return;
         field = value;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     }
