@@ -85,7 +85,7 @@ async function mockRest(page: Page, shouldFailOrder: () => boolean = () => false
               is_dead: false,
               volume_orign: 1,
               volume_left: 1,
-              limit_price: 3800,
+              limit_price: 3800 + (index % 3),
               insert_date_time: 1_760_000_000_000_000_000 + index * 1_000_000_000,
             },
           ]),
@@ -107,6 +107,15 @@ async function mockRest(page: Page, shouldFailOrder: () => boolean = () => false
             offset: "CLOSE",
             price: 3810,
             volume: 1,
+            trade_date_time: 1_760_000_060_000_000_000,
+          },
+          "trade-3": {
+            trade_id: "trade-3",
+            instrument_id: "DCE.m2705",
+            direction: "BUY",
+            offset: "OPEN",
+            price: 3790,
+            volume: 3,
             trade_date_time: 1_760_000_120_000_000_000,
           },
         },
@@ -334,6 +343,31 @@ test("live market simulation: streaming quotes and real user interactions", asyn
   expect(positionLineBox).not.toBeNull();
   expect(positionLineBox!.x - chartStageBox!.x).toBeLessThan(80);
 
+  // Quote ticks replace the position-line data array. The tag node must stay
+  // mounted (Index, not a keyed For over freshly-created objects) so hovering
+  // and measurements do not race a transient DOM replacement.
+  await page.evaluate(() => {
+    (window as typeof window & { __positionLineNode?: Element | null }).__positionLineNode =
+      document.querySelector(".chart-position-line.long");
+  });
+  const quoteBeforeTagUpdate = await page.locator(".quote-block strong").textContent();
+  await expect
+    .poll(() => page.locator(".quote-block strong").textContent(), { timeout: 3000 })
+    .not.toBe(quoteBeforeTagUpdate);
+  expect(
+    await page.evaluate(() => {
+      const original = (window as typeof window & { __positionLineNode?: Element | null })
+        .__positionLineNode;
+      const current = document.querySelector(".chart-position-line.long");
+      return Boolean(
+        original &&
+          original === current &&
+          original.isConnected &&
+          original.getBoundingClientRect().width > 0,
+      );
+    }),
+  ).toBe(true);
+
   const paneLegend = page.locator(".pane-legend").first();
   await expect(paneLegend).toBeVisible({ timeout: 5000 });
   const paneTopBefore = (await paneLegend.boundingBox())?.y ?? 0;
@@ -425,7 +459,7 @@ test("live market simulation: streaming quotes and real user interactions", asyn
 
   await page.locator(".table-tabs button", { hasText: "委托" }).click();
   expect(await page.locator(".table-scroll tbody tr").count()).toBeLessThan(100);
-  await expect(page.locator(".orders-table th").first()).toHaveText("datetime");
+  await expect(page.locator(".orders-table th").first()).toContainText("datetime");
   await expect(
     page.locator(".orders-table tbody tr").first().locator("td").first(),
   ).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/);
@@ -471,11 +505,34 @@ test("live market simulation: streaming quotes and real user interactions", asyn
     expect(Math.abs(height - expectedOrderRowHeight)).toBeLessThanOrEqual(0.6);
   });
 
+  await jitterScroll.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  await page.waitForTimeout(100);
+  const orderPriceHeader = page.locator(".orders-table th", { hasText: "价格" });
+  await expect(orderPriceHeader).toHaveAttribute("aria-sort", "none");
+  const orderPriceSort = page.locator(".orders-table .table-sort", { hasText: "价格" });
+  await orderPriceSort.click();
+  await expect(orderPriceHeader).toHaveAttribute("aria-sort", "descending");
+  await expect(page.locator(".orders-table tbody tr").first()).toContainText("3,802");
+  await orderPriceSort.click();
+  await expect(orderPriceHeader).toHaveAttribute("aria-sort", "ascending");
+  await expect(page.locator(".orders-table tbody tr").first()).toContainText("3,800");
+
   await page.locator(".table-tabs button", { hasText: "成交" }).click();
-  await expect(page.locator(".trades-table th").first()).toHaveText("datetime");
+  await expect(page.locator(".trades-table th").first()).toContainText("datetime");
   await expect(
     page.locator(".trades-table tbody tr").first().locator("td").first(),
   ).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/);
+  const tradePriceHeader = page.locator(".trades-table th", { hasText: "价格" });
+  await expect(tradePriceHeader).toHaveAttribute("aria-sort", "none");
+  const tradePriceSort = page.locator(".trades-table .table-sort", { hasText: "价格" });
+  await tradePriceSort.click();
+  await expect(tradePriceHeader).toHaveAttribute("aria-sort", "descending");
+  await expect(page.locator(".trades-table tbody tr").first()).toContainText("3,810");
+  await tradePriceSort.click();
+  await expect(tradePriceHeader).toHaveAttribute("aria-sort", "ascending");
+  await expect(page.locator(".trades-table tbody tr").first()).toContainText("3,790");
 
   await page.locator(".table-tabs button", { hasText: "持仓" }).click();
   const positionDataRows = page.locator(".positions-table tbody tr:not(.virtual-spacer)");
@@ -490,13 +547,20 @@ test("live market simulation: streaming quotes and real user interactions", asyn
   });
   const totalHeader = page.locator(".positions-table th", { hasText: "持仓数" });
   await expect(totalHeader).toHaveAttribute("aria-sort", "none");
-  const totalSort = page.locator(".positions-table .position-sort", { hasText: "持仓数" });
+  const totalSort = page.locator(".positions-table .table-sort", { hasText: "持仓数" });
   await totalSort.click();
   await expect(totalHeader).toHaveAttribute("aria-sort", "descending");
   await expect(positionDataRows.first()).toContainText("SHFE.rb2701");
   await totalSort.click();
   await expect(totalHeader).toHaveAttribute("aria-sort", "ascending");
   await expect(positionDataRows.first()).toContainText("DCE.m2705");
+  await totalSort.click();
+  await expect(totalHeader).toHaveAttribute("aria-sort", "descending");
+  await page.reload();
+  await expect(page.locator(".symbol-title h1")).toHaveText("SHFE.rb2701");
+  await page.locator(".table-tabs button", { hasText: "持仓" }).click();
+  await expect(totalHeader).toHaveAttribute("aria-sort", "descending");
+  await expect(positionDataRows.first()).toContainText("SHFE.rb2701");
 
   if ((await page.evaluate(() => document.documentElement.dataset.density)) !== "compact") {
     await page.locator(".layout-menu-trigger").click();

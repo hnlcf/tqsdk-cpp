@@ -1,11 +1,7 @@
 import { For, Show } from "solid-js";
-import type { OptionSurfaceRow } from "../../api/client";
+import type { SurfaceRow } from "./optionData";
 
-export interface SurfaceRow extends OptionSurfaceRow {
-  expire: number;
-  expiryTime: number;
-  atmStrike?: number;
-}
+export type { SurfaceRow } from "./optionData";
 
 interface Props {
   rows: SurfaceRow[];

@@ -8,15 +8,31 @@ import type {
 } from "../api/client";
 import { formatMoney } from "../lib/format";
 import {
+  readOrderSort,
   readPositionColumns,
+  readPositionSort,
+  readTradeSort,
   resetPositionColumns,
+  saveOrderSort,
   savePositionColumns,
+  savePositionSort,
+  saveTradeSort,
+  type OrderSort,
+  type OrderSortKey,
   type PositionColumnId,
   type PositionColumnPreference,
+  type TradeSort,
+  type TradeSortKey,
 } from "../lib/tablePreferences";
 import { virtualWindow } from "../lib/virtual";
 import PositionColumnSettings from "./PositionColumnSettings";
 import TradingOperationDialog, { type TradingOperation } from "./TradingOperationDialog";
+import {
+  defaultOrderSortDirection,
+  defaultTradeSortDirection,
+  sortOrderRows,
+  sortTradeRows,
+} from "./trading/blotterSort";
 import OrdersTable from "./trading/OrdersTable";
 import PositionsTable from "./trading/PositionsTable";
 import TradesTable from "./trading/TradesTable";
@@ -57,10 +73,9 @@ export default function TradingTables(props: Props) {
   const blotterRowHeight = () => (props.density === "compact" ? 23 : 30);
   const [operation, setOperation] = createSignal<TradingOperation>();
   const [positionColumns, setPositionColumns] = createSignal<PositionColumnPreference[]>(readPositionColumns());
-  const [positionSort, setPositionSort] = createSignal<PositionSort>({
-    id: "symbol",
-    direction: "asc",
-  });
+  const [positionSort, setPositionSort] = createSignal<PositionSort>(readPositionSort());
+  const [orderSort, setOrderSort] = createSignal<OrderSort>(readOrderSort());
+  const [tradeSort, setTradeSort] = createSignal<TradeSort>(readTradeSort());
   const [columnsOpen, setColumnsOpen] = createSignal(false);
   const [scrollState, setScrollState] = createSignal<
     Record<Tab, { top: number; height: number }>
@@ -71,6 +86,9 @@ export default function TradingTables(props: Props) {
   });
 
   createEffect(() => savePositionColumns(positionColumns()));
+  createEffect(() => savePositionSort(positionSort()));
+  createEffect(() => saveOrderSort(orderSort()));
+  createEffect(() => saveTradeSort(tradeSort()));
   const visiblePositionColumns = createMemo(() => positionColumns().filter((column) => column.visible));
   const positionColSpan = createMemo(() => visiblePositionColumns().length + 1);
   const positionTableWidth = createMemo(
@@ -95,6 +113,22 @@ export default function TradingTables(props: Props) {
       current.id === id
         ? { id, direction: current.direction === "asc" ? "desc" : "asc" }
         : { id, direction: defaultPositionSortDirection(id) },
+    );
+  }
+
+  function toggleOrderSort(id: OrderSortKey) {
+    setOrderSort((current) =>
+      current.id === id
+        ? { id, direction: current.direction === "asc" ? "desc" : "asc" }
+        : { id, direction: defaultOrderSortDirection(id) },
+    );
+  }
+
+  function toggleTradeSort(id: TradeSortKey) {
+    setTradeSort((current) =>
+      current.id === id
+        ? { id, direction: current.direction === "asc" ? "desc" : "asc" }
+        : { id, direction: defaultTradeSortDirection(id) },
     );
   }
 
@@ -133,14 +167,10 @@ export default function TradingTables(props: Props) {
     );
   });
   const orderRows = createMemo(() =>
-    Object.values(props.orders).sort(
-      (a, b) => (b.insert_date_time ?? 0) - (a.insert_date_time ?? 0),
-    ),
+    sortOrderRows(Object.values(props.orders), orderSort()),
   );
   const tradeRows = createMemo(() =>
-    Object.values(props.trades).sort(
-      (a, b) => (b.trade_date_time ?? 0) - (a.trade_date_time ?? 0),
-    ),
+    sortTradeRows(Object.values(props.trades), tradeSort()),
   );
   const activeOrders = createMemo(() => orderRows().filter((row) => !row.is_dead).length);
 
@@ -333,6 +363,8 @@ export default function TradingTables(props: Props) {
             <OrdersTable
               rows={visibleOrders()}
               windowing={orderWindow()}
+              sort={orderSort()}
+              onSort={toggleOrderSort}
               onCancel={(orderId) => void props.onCancel(orderId)}
             />
             <Show when={orderRows().length === 0}>
@@ -343,7 +375,12 @@ export default function TradingTables(props: Props) {
 
         <Show when={tab() === "trades"}>
           <div class="table-scroll" onScroll={(event) => updateScroll("trades", event)}>
-            <TradesTable rows={visibleTrades()} windowing={tradeWindow()} />
+            <TradesTable
+              rows={visibleTrades()}
+              windowing={tradeWindow()}
+              sort={tradeSort()}
+              onSort={toggleTradeSort}
+            />
             <Show when={tradeRows().length === 0}>
               <div class="empty-state">当前没有成交</div>
             </Show>

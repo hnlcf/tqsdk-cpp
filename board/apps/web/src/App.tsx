@@ -7,60 +7,40 @@ import {
   createSignal,
   onCleanup,
   onMount,
-  untrack,
 } from "solid-js";
-import { getInstruments, type KlineAdjust, type Quote } from "./api/client";
+import { getInstruments, type Quote } from "./api/client";
+import ChartGrid from "./components/ChartGrid";
+import ChartPanel, { type PeriodOption } from "./components/ChartPanel";
+import ConnectionSettings from "./components/ConnectionSettings";
 import Topbar from "./components/Topbar";
 import WatchlistPanel from "./components/WatchlistPanel";
-import ChartPanel, { type PeriodOption } from "./components/ChartPanel";
-import ChartGrid from "./components/ChartGrid";
-import OrderTicketPanel from "./components/OrderTicketPanel";
-import OrderBookPanel from "./components/OrderBookPanel";
-import QuoteSnapshotPanel from "./components/QuoteSnapshotPanel";
-import TradeTapePanel, { type TapeRow } from "./components/TradeTapePanel";
-import TradingTables from "./components/TradingTables";
+import AppFooter from "./components/terminal/AppFooter";
+import BottomDesk from "./components/terminal/BottomDesk";
+import RightRail from "./components/terminal/RightRail";
+import { useChartData } from "./hooks/useChartData";
+import { useMarketStream } from "./hooks/useMarketStream";
+import { useTapeFeed } from "./hooks/useTapeFeed";
+import { useTerminalPreferences } from "./hooks/useTerminalPreferences";
+import { useTradingSession } from "./hooks/useTradingSession";
+import { useWasmIndicators } from "./hooks/useWasmIndicators";
+import { useWatchlists } from "./hooks/useWatchlists";
+import { useWorkspaceLayout } from "./hooks/useWorkspaceLayout";
+import { displayAccount as computeDisplayAccount } from "./lib/accountValuation";
+import { currentConnection } from "./lib/connection";
+import { playFeedbackSound } from "./lib/feedback";
+import { finite, priceDecimals } from "./lib/format";
+import { instrumentName, searchFallbackInstruments } from "./lib/instruments";
+import { buildPositionLines } from "./lib/positionLines";
+import { mergeQuoteMap } from "./lib/quotes";
+import {
+  readBottomPanelOpen,
+  readGridSymbols,
+  saveBottomPanelOpen,
+  saveGridSymbols,
+} from "./lib/storage";
 import FuturesPage from "./pages/FuturesPage";
 import OptionsPage from "./pages/OptionsPage";
 import OpsPage from "./pages/OpsPage";
-import ConnectionSettings from "./components/ConnectionSettings";
-import { useWasmIndicators } from "./hooks/useWasmIndicators";
-import { finite, formatMoney, priceDecimals } from "./lib/format";
-import { mergeQuoteMap } from "./lib/quotes";
-import { buildPositionLines } from "./lib/positionLines";
-import { playFeedbackSound } from "./lib/feedback";
-import { currentConnection } from "./lib/connection";
-import { useWorkspaceLayout } from "./hooks/useWorkspaceLayout";
-import { useMarketStream } from "./hooks/useMarketStream";
-import { useChartData } from "./hooks/useChartData";
-import { useTradingSession } from "./hooks/useTradingSession";
-import { useWatchlists } from "./hooks/useWatchlists";
-import {
-  readBottomPanelOpen,
-  readChartGrid,
-  readChartMode,
-  readDensity,
-  readFocusMode,
-  readGridSymbols,
-  readPeriod,
-  readSelected,
-  readTheme,
-  saveBottomPanelOpen,
-  saveChartGrid,
-  saveChartMode,
-  saveDensity,
-  saveFocusMode,
-  saveGridSymbols,
-  savePeriod,
-  saveSelected,
-  saveTheme,
-  type Theme,
-  type View,
-} from "./lib/storage";
-import {
-  fallbackVolumeMultiple,
-  instrumentName,
-  searchFallbackInstruments,
-} from "./lib/instruments";
 
 const PERIODS: PeriodOption[] = [
   { id: "1m", label: "1m", durationNs: 60_000_000_000 },
@@ -75,24 +55,60 @@ const PERIODS: PeriodOption[] = [
   { id: "1w", label: "1w", durationNs: 604_800_000_000_000 },
 ];
 const TRADING_TOPICS = ["account", "orders", "trades", "positions"];
-
-function initialView(): View {
-  const query = new URLSearchParams(window.location.search).get("view");
-  return query === "futures" || query === "options" || query === "ops" ? query : "terminal";
-}
+const GRID_CELLS = 8;
 
 export default function App() {
-  const [view, setView] = createSignal<View>(initialView());
-  const [theme, setTheme] = createSignal<Theme>(readTheme());
-  const [density, setDensity] = createSignal<"standard" | "compact">(readDensity());
-  const [focusMode, setFocusMode] = createSignal(readFocusMode());
-  const [chartGrid, setChartGrid] = createSignal<"1x1" | "2x2" | "2x4">(readChartGrid());
+  const {
+    view,
+    setView,
+    theme,
+    setTheme,
+    density,
+    setDensity,
+    focusMode,
+    setFocusMode,
+    chartGrid,
+    setChartGrid,
+    selected,
+    setSelected,
+    period,
+    setPeriod,
+    chartMode,
+    setChartMode,
+    adjustMode,
+    setAdjustMode,
+  } = useTerminalPreferences();
   const { layout, preset, presets, applyPreset, startResize, startRailResize } =
     useWorkspaceLayout();
-  const [selected, setSelected] = createSignal(readSelected());
-  const [period, setPeriod] = createSignal(readPeriod());
-  const [chartMode, setChartMode] = createSignal<"kline" | "time">(readChartMode());
-  const [adjustMode, setAdjustMode] = createSignal<KlineAdjust>("none");
+
+  const [quotes, setQuotes] = createSignal<Record<string, Quote>>({});
+  const [selectedAccount, setSelectedAccount] = createSignal("default");
+  const [streamStatus, setStreamStatus] =
+    createSignal<"connecting" | "online" | "offline">("connecting");
+  const [streamReady, setStreamReady] = createSignal(false);
+  const [toast, setToast] = createSignal<{
+    id: number;
+    message: string;
+    tone: "info" | "success" | "error";
+  }>();
+  const [connectionOpen, setConnectionOpen] = createSignal(false);
+  const [bottomPanelOpen, setBottomPanelOpen] = createSignal(readBottomPanelOpen());
+
+  let toastSequence = 0;
+  let toastTimer: number | undefined;
+  function notify(
+    message: string,
+    tone: "info" | "success" | "error" = "info",
+  ) {
+    if (!message) return;
+    window.clearTimeout(toastTimer);
+    const id = ++toastSequence;
+    setToast({ id, message, tone });
+    toastTimer = window.setTimeout(() => {
+      setToast((current) => (current?.id === id ? undefined : current));
+    }, 4200);
+  }
+  onCleanup(() => window.clearTimeout(toastTimer));
 
   const {
     groups: watchlistGroups,
@@ -108,29 +124,6 @@ export default function App() {
     removeGroup: removeWatchlistGroup,
   } = useWatchlists({ selected, onSelect: selectSymbol, notify });
 
-  const [quotes, setQuotes] = createSignal<Record<string, Quote>>({});
-  const [selectedAccount, setSelectedAccount] = createSignal("default");
-  const [streamStatus, setStreamStatus] =
-    createSignal<"connecting" | "online" | "offline">("connecting");
-  const [streamReady, setStreamReady] = createSignal(false);
-  const [tape, setTape] = createSignal<TapeRow[]>([]);
-  const [ticketPrice, setTicketPrice] = createSignal(0);
-  const [ticketSideHint, setTicketSideHint] = createSignal<"BUY" | "SELL" | "">("");
-  const [toast, setToast] = createSignal<{
-    id: number;
-    message: string;
-    tone: "info" | "success" | "error";
-  }>();
-  const [connectionOpen, setConnectionOpen] = createSignal(false);
-  const [bottomPanelOpen, setBottomPanelOpen] = createSignal(readBottomPanelOpen());
-
-  let loadGeneration = 0;
-  let tapeSequence = 0;
-  let priceSymbol = "";
-  let rightRailRef: HTMLDivElement | undefined;
-  const lastVolume = new Map<string, number>();
-  const lastPrice = new Map<string, number>();
-
   const selectedQuote = createMemo(() => quotes()[selected()]);
   const decimals = createMemo(() => priceDecimals(selectedQuote(), 2));
   const periodDuration = createMemo(
@@ -139,8 +132,10 @@ export default function App() {
   const activeDuration = createMemo(() =>
     chartMode() === "time" ? 60_000_000_000 : periodDuration(),
   );
-  const chartAdjust = createMemo<KlineAdjust>(() => {
-    if (chartMode() !== "kline" || period() !== "1d" || !selected().startsWith("KQ.m@")) return "none";
+  const chartAdjust = createMemo(() => {
+    if (chartMode() !== "kline" || period() !== "1d" || !selected().startsWith("KQ.m@")) {
+      return "none";
+    }
     return adjustMode();
   });
   const chartData = useChartData({
@@ -155,9 +150,10 @@ export default function App() {
   const loadOlderKline = chartData.loadOlder;
   const loadingOlderKline = chartData.loadingOlder;
   const hasOlderKline = chartData.hasOlderHistory;
-  const GRID_CELLS = 8;
   const [gridSymbols, setGridSymbols] = createSignal<string[]>(readGridSymbols());
-  const gridCellCount = createMemo(() => (chartGrid() === "2x4" ? 8 : chartGrid() === "2x2" ? 4 : 1));
+  const gridCellCount = createMemo(() =>
+    chartGrid() === "2x4" ? 8 : chartGrid() === "2x2" ? 4 : 1,
+  );
   const gridCellSymbols = createMemo(() => {
     const saved = gridSymbols();
     const fallback = watchlist();
@@ -194,6 +190,7 @@ export default function App() {
     });
     setSelected(symbol);
   }
+
   const trading = useTradingSession({
     account: selectedAccount,
     setAccount: setSelectedAccount,
@@ -222,6 +219,7 @@ export default function App() {
     reversePosition,
     rollPosition,
   } = trading;
+
   const selectedPosition = createMemo(() => positions()[selected()]);
   const chartPositionLines = createMemo(() => {
     const quote = selectedQuote();
@@ -244,80 +242,10 @@ export default function App() {
     setEnabled: setWasmEnabled,
     updateOutput: updateWasmOutput,
   } = useWasmIndicators(chartBars, () => `${selected()}|${activeDuration()}`);
-  const liveFloatProfit = createMemo(() => {
-    let total = 0;
-    for (const row of Object.values(positions())) {
-      const quote = quotes()[row.instrument_id];
-      const last = finite(quote?.last_price) ? quote.last_price : row.last_price;
-      const long = row.volume_long ?? 0;
-      const short = row.volume_short ?? 0;
-      const longOpen = row.open_price_long ?? row.position_price_long;
-      const shortOpen = row.open_price_short ?? row.position_price_short;
-      const multiplier =
-        (finite(row.volume_multiple) && row.volume_multiple > 0
-          ? row.volume_multiple
-          : finite(quote?.volume_multiple) && quote.volume_multiple > 0
-            ? quote.volume_multiple
-            : fallbackVolumeMultiple(row.instrument_id)) || 1;
-      if (finite(last) && (long === 0 || finite(longOpen)) && (short === 0 || finite(shortOpen))) {
-        total += finite(longOpen) ? (last - longOpen) * long * multiplier : 0;
-        total += finite(shortOpen) ? (shortOpen - last) * short * multiplier : 0;
-      } else {
-        total +=
-          (row.float_profit_long ?? 0) + (row.float_profit_short ?? 0) || row.float_profit || 0;
-      }
-    }
-    return total;
-  });
-  const displayAccount = createMemo(() => {
-    const current = account();
-    if (!current) return current;
-    const hasPositions = Object.keys(positions()).length > 0;
-    if (!hasPositions) return current;
-    const floatProfit = liveFloatProfit();
-    const equity =
-      finite(current.balance) && finite(current.float_profit)
-        ? current.balance - current.float_profit + floatProfit
-        : current.balance;
-    return { ...current, balance: equity, float_profit: floatProfit };
-  });
 
-  let toastSequence = 0;
-  let toastTimer: number | undefined;
-  function notify(
-    message: string,
-    tone: "info" | "success" | "error" = "info",
-  ) {
-    if (!message) return;
-    window.clearTimeout(toastTimer);
-    const id = ++toastSequence;
-    setToast({ id, message, tone });
-    toastTimer = window.setTimeout(() => {
-      setToast((current) => (current?.id === id ? undefined : current));
-    }, 4200);
-  }
-  onCleanup(() => window.clearTimeout(toastTimer));
-
-  function recordTape(symbol: string, quote: Quote) {
-    const previousVolume = lastVolume.get(symbol);
-    const previousPrice = lastPrice.get(symbol);
-    if (finite(quote.volume)) lastVolume.set(symbol, quote.volume);
-    if (finite(quote.last_price)) lastPrice.set(symbol, quote.last_price);
-    if (symbol !== selected() || !finite(quote.volume) || !finite(quote.last_price)) return;
-    if (previousVolume === undefined || quote.volume <= previousVolume || quote.last_price <= 0) {
-      return;
-    }
-    const side: "BUY" | "SELL" =
-      previousPrice === undefined || quote.last_price >= previousPrice ? "BUY" : "SELL";
-    const row: TapeRow = {
-      id: ++tapeSequence,
-      time: new Date().toLocaleTimeString("zh-CN", { hour12: false }),
-      price: quote.last_price,
-      volume: quote.volume - previousVolume,
-      side,
-    };
-    setTape((previous) => [row, ...previous].slice(0, 80));
-  }
+  const displayAccount = createMemo(() =>
+    computeDisplayAccount(account(), positions(), quotes()),
+  );
 
   function popoutTerminal() {
     const url = new URL(window.location.href);
@@ -357,6 +285,8 @@ export default function App() {
     return searchFallbackInstruments(value);
   }
 
+  const tapeFeed = useTapeFeed(selected, quotes);
+
   const marketStream = useMarketStream({
     enabled: streamReady,
     account: selectedAccount,
@@ -365,7 +295,7 @@ export default function App() {
     },
     onQuote: (next) => {
       setQuotes((previous) => mergeQuoteMap(previous, next));
-      for (const [symbol, quote] of Object.entries(next)) recordTape(symbol, quote);
+      for (const [symbol, quote] of Object.entries(next)) tapeFeed.recordTape(symbol, quote);
     },
     onTradeData: (data, snapshot, account) => {
       if (account !== selectedAccount()) return;
@@ -379,27 +309,6 @@ export default function App() {
 
   onMount(() => {
     setStreamReady(true);
-  });
-
-  onMount(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!event.altKey || event.ctrlKey || event.metaKey) return;
-      const target = event.target as HTMLElement | null;
-      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
-      const key = event.key.toLowerCase();
-      if (key === "d") {
-        event.preventDefault();
-        setDensity((value) => (value === "compact" ? "standard" : "compact"));
-      } else if (key === "f") {
-        event.preventDefault();
-        setFocusMode((value) => !value);
-      } else if (key === "g") {
-        event.preventDefault();
-        setChartGrid((value) => (value === "1x1" ? "2x2" : value === "2x2" ? "2x4" : "1x1"));
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    onCleanup(() => window.removeEventListener("keydown", onKeyDown));
   });
 
   createEffect(() => {
@@ -420,63 +329,7 @@ export default function App() {
   });
 
   createEffect(() => {
-    const symbol = selected();
-    const duration = activeDuration();
-    untrack(() => {
-      setTape([]);
-      lastVolume.clear();
-      lastPrice.clear();
-    });
-  });
-
-  createEffect(() => {
-    const symbol = selected();
-    const quote = quotes()[symbol];
-    if (priceSymbol !== symbol) {
-      priceSymbol = symbol;
-      setTicketPrice(finite(quote?.last_price) ? quote.last_price : 0);
-    } else if (!(untrack(() => ticketPrice()) > 0) && finite(quote?.last_price)) {
-      setTicketPrice(quote.last_price);
-    }
-  });
-
-  createEffect(() => {
-    selected();
-    setTicketSideHint("");
-  });
-
-  createEffect(() => {
-    document.documentElement.dataset.theme = theme();
-    document.documentElement.dataset.density = density();
-    saveTheme(theme());
-    saveDensity(density());
-    saveFocusMode(focusMode());
-    saveChartGrid(chartGrid());
-  });
-
-  createEffect(() => {
-    saveSelected(selected());
-  });
-
-  createEffect(() => {
     saveGridSymbols(gridSymbols());
-  });
-
-  createEffect(() => {
-    savePeriod(period());
-  });
-
-  createEffect(() => {
-    saveChartMode(chartMode());
-  });
-
-  createEffect(() => {
-    const url = new URL(window.location.href);
-    if (view() === "terminal") url.searchParams.delete("view");
-    else url.searchParams.set("view", view());
-    if (theme() === "dark") url.searchParams.delete("theme");
-    else url.searchParams.set("theme", theme());
-    window.history.replaceState(null, "", url);
   });
 
   return (
@@ -490,10 +343,10 @@ export default function App() {
         focusMode={focusMode()}
         chartGrid={chartGrid()}
         layoutPreset={preset()}
-        layoutPresets={Object.entries(presets).map(([value, preset]) => ({
+        layoutPresets={Object.entries(presets).map(([value, item]) => ({
           value,
-          label: preset.label,
-          description: preset.description,
+          label: item.label,
+          description: item.description,
         }))}
         connectionHost={currentConnection().host}
         onConnection={() => setConnectionOpen(true)}
@@ -600,108 +453,51 @@ export default function App() {
               title="拖动调整右侧栏宽度"
               onPointerDown={(event) => startResize("rightRail", event)}
             />
-            <div
-              class="right-rail"
-              ref={rightRailRef}
-              style={
-                `--rail-quote-weight:${layout().rightRailWeights[0]};` +
-                `--rail-tape-weight:${layout().rightRailWeights[1]};` +
-                `--rail-depth-weight:${layout().rightRailWeights[2]}`
-              }
-            >
-              <QuoteSnapshotPanel quote={selectedQuote()} decimals={decimals()} />
-              <div
-                class="panel-resizer horizontal rail-resizer"
-                title="拖动调整行情信息高度"
-                onPointerDown={(event) =>
-                  startRailResize(0, event, rightRailRef?.clientHeight ?? 0)
-                }
-              />
-              <TradeTapePanel rows={tape()} decimals={decimals()} />
-              <div
-                class="panel-resizer horizontal rail-resizer"
-                title="拖动调整分笔成交高度"
-                onPointerDown={(event) =>
-                  startRailResize(1, event, rightRailRef?.clientHeight ?? 0)
-                }
-              />
-              <OrderBookPanel
-                quote={selectedQuote()}
-                decimals={decimals()}
-                onPrice={(price, side) => {
-                  setTicketPrice(price);
-                  setTicketSideHint(side);
-                }}
-              />
-            </div>
+            <RightRail
+              quote={selectedQuote()}
+              decimals={decimals()}
+              tape={tapeFeed.tape()}
+              weights={layout().rightRailWeights}
+              onResize={startRailResize}
+              onPrice={(price, side) => {
+                tapeFeed.setTicketPrice(price);
+                tapeFeed.setTicketSideHint(side);
+              }}
+            />
           </main>
 
-          <section
-            class={`bottom-desk ${bottomPanelOpen() ? "" : "collapsed"}`}
-            style={`--trade-desk-height:${layout().tradeDeskHeight}px`}
-          >
-            <Show when={bottomPanelOpen()}>
-              <div
-                class="panel-resizer horizontal trade-desk-resizer"
-                title="拖动调整交易面板高度"
-                onPointerDown={(event) => startResize("tradeDesk", event)}
-              />
-            </Show>
-            <div class="bottom-desk-head">
-              <button
-                type="button"
-                class="bottom-desk-toggle"
-                aria-expanded={bottomPanelOpen()}
-                onClick={toggleBottomPanel}
-              >
-                <span class={`panel-caret ${bottomPanelOpen() ? "open" : ""}`} />
-                <strong>交易面板</strong>
-                <span>{bottomPanelOpen() ? "收起" : "展开"}</span>
-              </button>
-              <span class="bottom-desk-meta">
-                权益 {formatMoney(displayAccount()?.balance)}
-              </span>
-            </div>
-            <Show when={bottomPanelOpen()}>
-              <div class="trade-desk-body">
-                <div class="trading-area">
-                  <TradingTables
-                    account={displayAccount()}
-                    positions={positions()}
-                    quotes={quotes()}
-                    orders={orders()}
-                    trades={trades()}
-                    selected={selected()}
-                    ready={tradingReady()}
-                    density={density()}
-                    onCancel={cancelLiveOrder}
-                    onCancelAll={cancelAllOrders}
-                    onFlatten={flattenPositions}
-                    onReverse={reversePosition}
-                    onRoll={rollPosition}
-                    onSelect={selectSymbol}
-                  />
-                </div>
-                <div class="trade-desk-ticket">
-                  <OrderTicketPanel
-                    symbol={selected()}
-                    quote={selectedQuote()}
-                    account={account()}
-                    accountId={selectedAccount()}
-                    position={positions()[selected()]}
-                    ready={tradingReady()}
-                    decimals={decimals()}
-                    price={ticketPrice()}
-                    onPriceChange={setTicketPrice}
-                    sideHint={ticketSideHint()}
-                    onSubmit={submitTicket}
-                    onPreflight={preflightTicket}
-                    onFeedback={notify}
-                  />
-                </div>
-              </div>
-            </Show>
-          </section>
+          <BottomDesk
+            open={bottomPanelOpen()}
+            height={layout().tradeDeskHeight}
+            account={displayAccount()}
+            positions={positions()}
+            quotes={quotes()}
+            orders={orders()}
+            trades={trades()}
+            selected={selected()}
+            density={density()}
+            ready={tradingReady()}
+            ticketSymbol={selected()}
+            ticketQuote={selectedQuote()}
+            ticketAccount={account()}
+            ticketAccountId={selectedAccount()}
+            ticketPosition={positions()[selected()]}
+            ticketDecimals={decimals()}
+            ticketPrice={tapeFeed.ticketPrice()}
+            ticketSideHint={tapeFeed.ticketSideHint()}
+            onToggle={toggleBottomPanel}
+            onResize={(event) => startResize("tradeDesk", event)}
+            onSelect={selectSymbol}
+            onCancel={cancelLiveOrder}
+            onCancelAll={cancelAllOrders}
+            onFlatten={flattenPositions}
+            onReverse={reversePosition}
+            onRoll={rollPosition}
+            onPriceChange={tapeFeed.setTicketPrice}
+            onSubmit={submitTicket}
+            onPreflight={preflightTicket}
+            onFeedback={notify}
+          />
         </Match>
         <Match when={view() === "futures"}>
           <FuturesPage onSelect={addSymbol} />
@@ -724,55 +520,11 @@ export default function App() {
         )}
       </Show>
 
-      <footer class="footer">
-        <div class="footer-status">
-          <span class={`status-dot ${streamStatus() === "online" ? "live" : "offline"}`} />
-          <span>
-            {streamStatus() === "online"
-              ? "行情在线"
-              : streamStatus() === "connecting"
-                ? "连接中"
-                : "已断开"}
-          </span>
-          <Show when={streamStatus() !== "online"}>
-            <span class="stream-reconnect" role="status" aria-live="polite">
-              {streamStatus() === "connecting"
-                ? "正在连接行情…"
-                : "行情已断开，自动重连中…"}
-            </span>
-          </Show>
-          <span class="footer-divider" />
-          <span>TD {ready()?.td?.phase ?? "unknown"}</span>
-          <Show when={ready()?.td?.expected_disconnect}>
-            <span class="warning-pill">结算预期断线</span>
-          </Show>
-          <span
-            class={`source-badge ${
-              Boolean(ready()?.ready) && streamStatus() === "online" ? "live" : ""
-            }`}
-          >
-            {Boolean(ready()?.ready) && streamStatus() === "online" ? "LIVE" : "READONLY"}
-          </span>
-        </div>
-        <div class="footer-account">
-          <span>
-            <small>权益</small>
-            <strong>{formatMoney(displayAccount()?.balance)}</strong>
-          </span>
-          <span>
-            <small>可用</small>
-            <strong>{formatMoney(displayAccount()?.available)}</strong>
-          </span>
-          <span>
-            <small>保证金</small>
-            <strong>{formatMoney(displayAccount()?.margin)}</strong>
-          </span>
-          <span class={(displayAccount()?.float_profit ?? 0) >= 0 ? "positive" : "negative"}>
-            <small>浮动盈亏</small>
-            <strong>{formatMoney(displayAccount()?.float_profit)}</strong>
-          </span>
-        </div>
-      </footer>
+      <AppFooter
+        streamStatus={streamStatus()}
+        ready={ready()}
+        account={displayAccount()}
+      />
     </div>
   );
 }

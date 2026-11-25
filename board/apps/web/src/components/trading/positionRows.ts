@@ -1,7 +1,9 @@
 import type { AccountSnapshot, PositionSnapshot, Quote } from "../../api/client";
 import { finite, priceDecimals } from "../../lib/format";
 import { fallbackVolumeMultiple, instrumentName } from "../../lib/instruments";
-import type { PositionColumnId } from "../../lib/tablePreferences";
+import type { PositionColumnId, PositionSort, SortDirection } from "../../lib/tablePreferences";
+
+export type { PositionSort } from "../../lib/tablePreferences";
 
 export interface PositionRow {
   symbol: string;
@@ -19,12 +21,7 @@ export interface PositionRow {
 }
 
 export type PositionSortKey = PositionColumnId;
-export type PositionSortDirection = "asc" | "desc";
-
-export interface PositionSort {
-  id: PositionSortKey;
-  direction: PositionSortDirection;
-}
+export type PositionSortDirection = SortDirection;
 
 const NUMERIC_SORT_KEYS = new Set<PositionSortKey>([
   "total",

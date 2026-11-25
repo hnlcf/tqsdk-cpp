@@ -1,9 +1,7 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import {
   AreaSeries,
   CandlestickSeries,
-  ColorType,
-  CrosshairMode,
   HistogramSeries,
   LineSeries,
   LineStyle,
@@ -18,16 +16,23 @@ import {
   type SeriesType,
   type Time,
   type UTCTimestamp,
-  TickMarkType,
 } from "lightweight-charts";
 import type { OHLCV } from "../indicators/indicators";
 import { chartColors, type Theme } from "./theme";
 import type { WasmSeries } from "../indicators/wasm/types";
 import type { ChartPositionLine } from "../lib/positionLines";
 import { drawingLine, type ChartDrawing, type DrawMode, type NewChartDrawing } from "./drawings";
-import { chinaDateTime, chinaTickMark } from "./time";
-import { computePaneHeights, wasmSeriesLayoutKey } from "./indicatorLayout";
-import { formatLegendPrice, toCandlestick, toLineData, toLineStyle, toVolumeData } from "./seriesMapping";
+import { wasmSeriesLayoutKey } from "./indicatorLayout";
+import { toCandlestick, toLineData, toLineStyle, toVolumeData } from "./seriesMapping";
+import KLineOverlay, { type PaneLegend } from "./kline/KLineOverlay";
+import {
+  applyChartTheme,
+  createCandleOptions,
+  createChartOptions,
+  createVolumeOptions,
+} from "./kline/chartOptions";
+import { histogramData } from "./kline/seriesData";
+import { useKlinePaneLayout } from "./kline/useKlinePaneLayout";
 
 interface Props {
   bars: OHLCV[];
@@ -62,8 +67,6 @@ export default function KLineChart(props: Props) {
   let dataKey = "";
   let appliedResetKey = "";
   let appliedWasmLayoutKey = "";
-  let paneLayoutSignature = "";
-  let paneLayoutForce = false;
   let fitPending = true;
   let lastBarCount = 0;
   let lastFirstTime = 0;
@@ -76,14 +79,16 @@ export default function KLineChart(props: Props) {
   let pendingTrend: { t1: number; price1: number } | undefined;
   let externalSync = false;
   let resizeObserver: ResizeObserver | undefined;
-  let paneResizeObserver: ResizeObserver | undefined;
-  let paneFrame = 0;
-  let legendFrame = 0;
   const [ready, setReady] = createSignal(false);
   const [hover, setHover] = createSignal<OHLCV | undefined>();
-  const [paneLegends, setPaneLegends] = createSignal<
-    Array<{ pane: number; top: number; items: WasmSeries[] }>
-  >([]);
+  const [paneLegends, setPaneLegends] = createSignal<PaneLegend[]>([]);
+  const paneLayout = useKlinePaneLayout({
+    getChart: () => chart,
+    getContainer: () => container,
+    getWasmSeries: () => props.wasmSeries,
+    wasmPaneIndex,
+    setPaneLegends: (legends) => setPaneLegends(legends),
+  });
 
   const colors = createMemo(() => chartColors(props.theme));
   const decimals = () => Math.max(0, Math.min(6, props.priceDecimals ?? 2));
@@ -92,130 +97,6 @@ export default function KLineChart(props: Props) {
     const time = legendBar()?.time;
     return time === undefined ? -1 : props.bars.findIndex((bar) => bar.time === time);
   });
-
-  function indicatorValue(item: WasmSeries): number | undefined {
-    const index = legendIndex();
-    const value = index >= 0 ? item.values[index] : item.values.at(-1);
-    return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-  }
-
-  function formatIndicatorValue(value: number | undefined): string {
-    if (value === undefined) return "—";
-    const absolute = Math.abs(value);
-    if (absolute >= 1000) return value.toFixed(1);
-    if (absolute >= 1) return value.toFixed(2);
-    return value.toFixed(4);
-  }
-
-  function histogramData(bars: OHLCV[], values: Float64Array) {
-    const finite = Array.from(values).filter((value) => Number.isFinite(value));
-    const maxAbsolute = Math.max(1e-9, ...finite.map((value) => Math.abs(value)));
-    return bars.map((bar, index) => {
-      const value = values[index];
-      if (!Number.isFinite(value)) return { time: bar.time as UTCTimestamp };
-      const strength = Math.min(1, Math.abs(value) / maxAbsolute);
-      const alpha = (0.35 + strength * 0.65).toFixed(3);
-      const color =
-        value >= 0 ? `rgba(234, 57, 67, ${alpha})` : `rgba(22, 199, 132, ${alpha})`;
-      return { time: bar.time as UTCTimestamp, value, color };
-    });
-  }
-
-  function measuredTimeAxisHeight(): number {
-    if (!container) return 30;
-    const table = container.querySelector<HTMLTableElement>(".tv-lightweight-charts table");
-    const lastRow = table?.rows.item(table.rows.length - 1);
-    const measured = lastRow?.getBoundingClientRect().height ?? 0;
-    return measured > 0 && measured < 100 ? measured : 30;
-  }
-
-  function scheduleLegendRefresh() {
-    // Lightweight Charts applies pane height changes on its next layout pass;
-    // defer the legend geometry read until that pass has completed.
-    window.cancelAnimationFrame(legendFrame);
-    legendFrame = window.requestAnimationFrame(() => {
-      legendFrame = window.requestAnimationFrame(refreshPaneLegends);
-    });
-  }
-
-  function scheduleImmediateLegendRefresh() {
-    window.cancelAnimationFrame(legendFrame);
-    legendFrame = window.requestAnimationFrame(refreshPaneLegends);
-  }
-
-  function observePaneGeometry() {
-    if (!chart || !paneResizeObserver) return;
-    paneResizeObserver.disconnect();
-    for (const pane of chart.panes()) {
-      const element = pane.getHTMLElement();
-      if (element) paneResizeObserver.observe(element);
-    }
-  }
-
-  function updatePaneLayout(force: boolean) {
-    if (!chart || !container) return;
-    const panes = chart.panes();
-    const signature = `${panes.length}:${container.clientWidth}x${container.clientHeight}`;
-    if (!force && signature === paneLayoutSignature) {
-      scheduleLegendRefresh();
-      return;
-    }
-    paneLayoutSignature = signature;
-
-    if (panes.length > 1) {
-      const heights = computePaneHeights(
-        container.clientHeight,
-        panes.length,
-        measuredTimeAxisHeight(),
-      );
-      if (heights) {
-        if (Math.abs(panes[0].getHeight() - heights.main) > 1) {
-          panes[0].setHeight(heights.main);
-        }
-        for (let index = 1; index < panes.length; index++) {
-          if (Math.abs(panes[index].getHeight() - heights.sub) > 1) {
-            panes[index].setHeight(heights.sub);
-          }
-        }
-      }
-    }
-    observePaneGeometry();
-    scheduleLegendRefresh();
-  }
-
-  function refreshPaneLegends() {
-    if (!chart || !container) return;
-    const grouped = new Map<number, WasmSeries[]>();
-    for (const item of props.wasmSeries ?? []) {
-      if (item.pane === "main") continue;
-      const pane = wasmPaneIndex.get(item.pane);
-      if (pane === undefined) continue;
-      const list = grouped.get(pane) ?? [];
-      list.push(item);
-      grouped.set(pane, list);
-    }
-    const hostTop = container.getBoundingClientRect().top;
-    const next = [...grouped.entries()]
-      .sort(([left], [right]) => left - right)
-      .map(([pane, items]) => {
-        const paneElement = chart?.panes()[pane]?.getHTMLElement();
-        const paneTop = paneElement
-          ? Math.max(0, Math.round(paneElement.getBoundingClientRect().top - hostTop))
-          : 0;
-        return { pane, top: paneTop + 3, items };
-      });
-    setPaneLegends(next);
-  }
-
-  function schedulePaneLayout(force = false) {
-    if (force) paneLayoutForce = true;
-    window.cancelAnimationFrame(paneFrame);
-    paneFrame = window.requestAnimationFrame(() => {
-      const runForced = paneLayoutForce;
-      paneLayoutForce = false;
-      updatePaneLayout(runForced);
-    });
-  }
 
   function ensurePane(index: number) {
     if (!chart) return;
@@ -337,7 +218,7 @@ export default function KLineChart(props: Props) {
     clearIndicators();
     addWasmSeries();
     updateWasmIndicators(props.bars);
-    schedulePaneLayout(true);
+    paneLayout.schedulePaneLayout(true);
   }
 
   function clearDrawings() {
@@ -527,63 +408,9 @@ export default function KLineChart(props: Props) {
 
   onMount(() => {
     if (!container) return;
-    const theme = colors();
-    chart = createChart(container, {
-      autoSize: true,
-      layout: {
-        background: { type: ColorType.Solid, color: theme.background },
-        textColor: theme.text,
-        fontFamily: "Inter, SFMono-Regular, Menlo, monospace",
-        fontSize: 13,
-        attributionLogo: true,
-      },
-      grid: {
-        vertLines: { color: theme.grid },
-        horzLines: { color: theme.grid },
-      },
-      crosshair: {
-        mode: CrosshairMode.Normal,
-        vertLine: { color: theme.crosshair, labelBackgroundColor: theme.crosshairLabel },
-        horzLine: { color: theme.crosshair, labelBackgroundColor: theme.crosshairLabel },
-      },
-      rightPriceScale: {
-        borderColor: theme.border,
-        scaleMargins: { top: 0.06, bottom: 0.24 },
-      },
-      timeScale: {
-        borderColor: theme.border,
-        timeVisible: true,
-        secondsVisible: false,
-        rightOffset: 8,
-        barSpacing: 7,
-        tickMarkFormatter: (time: Time, type: TickMarkType) => chinaTickMark(time, type),
-      },
-      localization: {
-        locale: "zh-CN",
-        priceFormatter: (price: number) => price.toFixed(decimals()),
-        timeFormatter: (time: Time) =>
-          typeof time === "number" ? chinaDateTime(time) : "",
-      },
-    });
-
-    candle = chart.addSeries(CandlestickSeries, {
-      upColor: theme.up,
-      downColor: theme.down,
-      borderVisible: true,
-      borderUpColor: theme.up,
-      borderDownColor: theme.down,
-      wickUpColor: theme.up,
-      wickDownColor: theme.down,
-      priceLineVisible: true,
-      lastValueVisible: true,
-    });
-    volume = chart.addSeries(HistogramSeries, {
-      priceFormat: { type: "volume" },
-      priceScaleId: "",
-      color: theme.volumeDown,
-      lastValueVisible: false,
-      priceLineVisible: false,
-    });
+    chart = createChart(container, createChartOptions(props.theme, decimals()));
+    candle = chart.addSeries(CandlestickSeries, createCandleOptions(props.theme));
+    volume = chart.addSeries(HistogramSeries, createVolumeOptions(props.theme));
     chart.priceScale("").applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
 
     chart.subscribeClick((param) => {
@@ -671,21 +498,14 @@ export default function KLineChart(props: Props) {
     syncDrawings();
 
     if (typeof ResizeObserver !== "undefined") {
-      resizeObserver = new ResizeObserver(() => schedulePaneLayout());
+      resizeObserver = new ResizeObserver(() => paneLayout.schedulePaneLayout());
       resizeObserver.observe(container);
-      // The container size does not change when the user drags the separator
-      // between the main chart and an indicator pane. Observe each pane as
-      // well so its absolutely-positioned legend follows that drag.
-      paneResizeObserver = new ResizeObserver(() => scheduleImmediateLegendRefresh());
     }
 
     onCleanup(() => {
       resizeObserver?.disconnect();
       resizeObserver = undefined;
-      paneResizeObserver?.disconnect();
-      paneResizeObserver = undefined;
-      window.cancelAnimationFrame(paneFrame);
-      window.cancelAnimationFrame(legendFrame);
+      paneLayout.dispose();
       if (chart && visibleRangeHandler) {
         chart.timeScale().unsubscribeVisibleLogicalRangeChange(visibleRangeHandler);
       }
@@ -702,38 +522,7 @@ export default function KLineChart(props: Props) {
 
   createEffect(() => {
     if (!ready() || !chart || !candle || !volume) return;
-    const theme = colors();
-    chart.applyOptions({
-      layout: {
-        background: { type: ColorType.Solid, color: theme.background },
-        textColor: theme.text,
-      },
-      grid: { vertLines: { color: theme.grid }, horzLines: { color: theme.grid } },
-      crosshair: {
-        mode: CrosshairMode.Normal,
-        vertLine: { color: theme.crosshair, labelBackgroundColor: theme.crosshairLabel },
-        horzLine: { color: theme.crosshair, labelBackgroundColor: theme.crosshairLabel },
-      },
-      rightPriceScale: { borderColor: theme.border },
-      timeScale: {
-        borderColor: theme.border,
-        tickMarkFormatter: (time: Time, type: TickMarkType) => chinaTickMark(time, type),
-      },
-      localization: {
-        priceFormatter: (price: number) => price.toFixed(decimals()),
-        timeFormatter: (time: Time) =>
-          typeof time === "number" ? chinaDateTime(time) : "",
-      },
-    });
-    candle.applyOptions({
-      upColor: theme.up,
-      downColor: theme.down,
-      borderUpColor: theme.up,
-      borderDownColor: theme.down,
-      wickUpColor: theme.up,
-      wickDownColor: theme.down,
-    });
-    volume.applyOptions({ color: theme.volumeDown });
+    applyChartTheme(chart, candle, volume, props.theme, decimals());
   });
 
   createEffect(() => {
@@ -821,61 +610,17 @@ export default function KLineChart(props: Props) {
 
   return (
     <div class="chart-stage" data-bar-count={props.bars.length}>
-      <div class="chart-legend">
-        <span class="chart-symbol">{props.symbol}</span>
-        <span>
-          O {formatLegendPrice(legendBar()?.open, decimals())} H{" "}
-          {formatLegendPrice(legendBar()?.high, decimals())} L{" "}
-          {formatLegendPrice(legendBar()?.low, decimals())} C{" "}
-          {formatLegendPrice(legendBar()?.close, decimals())}
-        </span>
-        <span>VOL {legendBar()?.volume?.toLocaleString("zh-CN") ?? "—"}</span>
-        <For each={(props.wasmSeries ?? []).filter((item) => item.pane === "main")}>
-          {(item) => (
-            <span class="chart-wasm" title="WASM indicator" style={{ color: item.color }}>
-              <span class="chart-wasm-name">{item.title}</span>{" "}
-              <span class="chart-wasm-value">{formatIndicatorValue(indicatorValue(item))}</span>
-            </span>
-          )}
-        </For>
-        <span class="chart-credit">TradingView Lightweight Charts</span>
-      </div>
-      <Show when={(props.positionLines?.length ?? 0) > 0}>
-        <div class="chart-position-lines" aria-label="当前合约持仓">
-          <For each={props.positionLines ?? []}>
-            {(line) => (
-              <span
-                class={`chart-position-line ${line.side.toLowerCase()}`}
-                data-position-side={line.side}
-              >
-                {line.label}
-              </span>
-            )}
-          </For>
-        </div>
-      </Show>
-      <For each={paneLegends()}>
-        {(legend) => (
-          <div class="pane-legend" style={{ top: `${legend.top}px` }}>
-            <For each={legend.items}>
-              {(item) => (
-                <span class="pane-legend-entry" style={{ color: item.color }}>
-                  <span class="pane-legend-name">{item.title}</span>{" "}
-                  <span class="pane-legend-value">
-                    {formatIndicatorValue(indicatorValue(item))}
-                  </span>
-                </span>
-              )}
-            </For>
-          </div>
-        )}
-      </For>
+      <KLineOverlay
+        symbol={props.symbol}
+        legendBar={legendBar()}
+        legendIndex={legendIndex()}
+        decimals={decimals()}
+        wasmSeries={props.wasmSeries}
+        paneLegends={paneLegends()}
+        positionLines={props.positionLines}
+        loadingOlder={props.loadingOlder}
+      />
       <div ref={container} class="chart-canvas" aria-label={`${props.symbol} K线图`} />
-      <Show when={props.loadingOlder}>
-        <div class="chart-history-loading" role="status">
-          加载更早 K 线…
-        </div>
-      </Show>
     </div>
   );
 }

@@ -3,6 +3,9 @@ import type { OptionChainItem } from "../../api/client";
 import type { PayoffLeg } from "../../components/PayoffChart";
 import PayoffChart from "../../components/PayoffChart";
 import type { VirtualWindow } from "../../lib/virtual";
+import type { OptionChainRow } from "./optionData";
+
+export type { OptionChainRow } from "./optionData";
 import {
   CALL_COLUMNS,
   WING_COLUMNS,
@@ -11,12 +14,6 @@ import {
   WING_TABLE_WIDTH,
   type WingColumn,
 } from "./optionChainLayout";
-
-export interface OptionChainRow {
-  strike: number;
-  call?: OptionChainItem;
-  put?: OptionChainItem;
-}
 
 interface Props {
   rows: OptionChainRow[];

@@ -402,11 +402,11 @@ html[data-theme="light"] .indicator-block {
   font-variant-numeric: tabular-nums;
 }
 
-.trading-tables .positions-table th.sorted {
+.trading-tables th.sorted {
   color: var(--text);
 }
 
-.trading-tables .positions-table .position-sort {
+.trading-tables .table-sort {
   display: block;
   width: 100%;
   padding: 0;
@@ -419,13 +419,13 @@ html[data-theme="light"] .indicator-block {
   cursor: pointer;
 }
 
-.trading-tables .positions-table .position-sort-arrow {
+.trading-tables .table-sort-arrow {
   margin-left: 4px;
   color: var(--muted);
   font-size: 9.5px;
 }
 
-.trading-tables .positions-table th.sorted .position-sort-arrow {
+.trading-tables th.sorted .table-sort-arrow {
   color: var(--blue);
 }
 /* ---- account selector ---- */

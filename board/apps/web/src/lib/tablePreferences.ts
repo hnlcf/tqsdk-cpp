@@ -17,7 +17,74 @@ export interface PositionColumnPreference {
   width: number;
 }
 
+export type SortDirection = "asc" | "desc";
+
+export interface TableSort<K extends string> {
+  id: K;
+  direction: SortDirection;
+}
+
+export type PositionSort = TableSort<PositionColumnId>;
+
+export type OrderSortKey =
+  | "insert_date_time"
+  | "order_id"
+  | "instrument_id"
+  | "direction"
+  | "offset"
+  | "limit_price"
+  | "volume_orign"
+  | "volume_left"
+  | "status";
+
+export type TradeSortKey =
+  | "trade_date_time"
+  | "trade_id"
+  | "instrument_id"
+  | "direction"
+  | "offset"
+  | "price"
+  | "volume";
+
+export type OrderSort = TableSort<OrderSortKey>;
+export type TradeSort = TableSort<TradeSortKey>;
+
 const KEY_POSITION_COLUMNS = "tqsdk.table.positions.columns.v1";
+const KEY_POSITION_SORT = "tqsdk.table.positions.sort.v1";
+const KEY_ORDER_SORT = "tqsdk.table.orders.sort.v1";
+const KEY_TRADE_SORT = "tqsdk.table.trades.sort.v1";
+
+export const DEFAULT_POSITION_SORT: PositionSort = { id: "symbol", direction: "asc" };
+export const DEFAULT_ORDER_SORT: OrderSort = {
+  id: "insert_date_time",
+  direction: "desc",
+};
+export const DEFAULT_TRADE_SORT: TradeSort = {
+  id: "trade_date_time",
+  direction: "desc",
+};
+
+const ORDER_SORT_KEYS: OrderSortKey[] = [
+  "insert_date_time",
+  "order_id",
+  "instrument_id",
+  "direction",
+  "offset",
+  "limit_price",
+  "volume_orign",
+  "volume_left",
+  "status",
+];
+
+const TRADE_SORT_KEYS: TradeSortKey[] = [
+  "trade_date_time",
+  "trade_id",
+  "instrument_id",
+  "direction",
+  "offset",
+  "price",
+  "volume",
+];
 
 const DEFAULT_WIDTHS: Record<PositionColumnId, number> = {
   symbol: 136,
@@ -119,4 +186,64 @@ export function savePositionColumns(columns: PositionColumnPreference[]): void {
 
 export function resetPositionColumns(): PositionColumnPreference[] {
   return DEFAULT_POSITION_COLUMNS.map((item) => ({ ...item }));
+}
+
+function sanitizeSort<K extends string>(
+  value: unknown,
+  ids: readonly K[],
+  fallback: TableSort<K>,
+): TableSort<K> {
+  if (!value || typeof value !== "object") return { ...fallback };
+  const row = value as Record<string, unknown>;
+  if (typeof row.id !== "string" || !ids.includes(row.id as K)) return { ...fallback };
+  return {
+    id: row.id as K,
+    direction:
+      row.direction === "asc" || row.direction === "desc" ? row.direction : fallback.direction,
+  };
+}
+
+function readSort<K extends string>(
+  key: string,
+  ids: readonly K[],
+  fallback: TableSort<K>,
+): TableSort<K> {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? sanitizeSort(JSON.parse(raw), ids, fallback) : { ...fallback };
+  } catch {
+    return { ...fallback };
+  }
+}
+
+function saveSort<K extends string>(key: string, sort: TableSort<K>): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(sort));
+  } catch {
+    // private mode / quota: keep the in-memory sort.
+  }
+}
+
+export function readPositionSort(): PositionSort {
+  return readSort(KEY_POSITION_SORT, ORDER, DEFAULT_POSITION_SORT);
+}
+
+export function savePositionSort(sort: PositionSort): void {
+  saveSort(KEY_POSITION_SORT, sort);
+}
+
+export function readOrderSort(): OrderSort {
+  return readSort(KEY_ORDER_SORT, ORDER_SORT_KEYS, DEFAULT_ORDER_SORT);
+}
+
+export function saveOrderSort(sort: OrderSort): void {
+  saveSort(KEY_ORDER_SORT, sort);
+}
+
+export function readTradeSort(): TradeSort {
+  return readSort(KEY_TRADE_SORT, TRADE_SORT_KEYS, DEFAULT_TRADE_SORT);
+}
+
+export function saveTradeSort(sort: TradeSort): void {
+  saveSort(KEY_TRADE_SORT, sort);
 }

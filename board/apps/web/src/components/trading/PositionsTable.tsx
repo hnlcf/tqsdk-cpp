@@ -8,6 +8,7 @@ import {
 import type { VirtualWindow } from "../../lib/virtual";
 import { ratioText } from "./labels";
 import type { PositionRow, PositionSort } from "./positionRows";
+import SortHeader from "./SortHeader";
 
 interface Props {
   rows: PositionRow[];
@@ -83,32 +84,12 @@ export default function PositionsTable(props: Props) {
         <tr>
           <For each={props.columns}>
             {(column) => (
-              <th
-                class={props.sort.id === column.id ? "sorted" : ""}
-                aria-sort={
-                  props.sort.id !== column.id
-                    ? "none"
-                    : props.sort.direction === "asc"
-                      ? "ascending"
-                      : "descending"
-                }
-              >
-                <button
-                  type="button"
-                  class="position-sort"
-                  title={`按${POSITION_COLUMN_LABELS[column.id]}排序`}
-                  onClick={() => props.onSort(column.id)}
-                >
-                  {POSITION_COLUMN_LABELS[column.id]}
-                  <span class="position-sort-arrow" aria-hidden="true">
-                    {props.sort.id === column.id
-                      ? props.sort.direction === "asc"
-                        ? "↑"
-                        : "↓"
-                      : "↕"}
-                  </span>
-                </button>
-              </th>
+              <SortHeader
+                label={POSITION_COLUMN_LABELS[column.id]}
+                active={props.sort.id === column.id}
+                direction={props.sort.direction}
+                onClick={() => props.onSort(column.id)}
+              />
             )}
           </For>
           <th>操作</th>

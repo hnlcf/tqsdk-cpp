@@ -130,10 +130,13 @@ node；bridge 只接受当前注册的 node origin。配置字段和时序图见
 - 持仓/委托/成交表使用固定行高的窗口化渲染，只挂载可视区附近的行；
 - 委托/成交表第一列为完整 `datetime`（Asia/Shanghai，精确到毫秒），固定列宽；
   长状态文本省略号显示并保留 title，滚动到长拒单/报错行时不再改变整张表的列宽；
-- 持仓表所有数据列表头可点击排序（再次点击反转）；数值列首次降序、文本列首次升序，
-  空值始终置底，排序相同时按合约代码稳定排序；
+- 持仓、委托、成交表所有数据列表头均可点击排序（再次点击反转）；数值列首次降序、
+  文本列首次升序，空值始终置底，排序相同时按稳定键排序；三张表的排序方向分别
+  持久化到 localStorage，刷新后恢复；
 - 虚拟表 DOM 行高与 `virtualWindow()` 常量严格一致（标准 32/30px、紧凑 24/23px），
   避免滚动时虚拟窗口与实际行高错位造成上下抖动；
+- 持仓线标签使用稳定 DOM 节点，行情 tick 仅更新标签文本，不替换节点，避免标签
+  几何测量、悬停和 E2E 断言与瞬时重绘竞争；
 - 下单板支持 Alt+B（买开）、Alt+S（卖开）、Alt+1–3（三键）和 Alt+Q（预检）；
 - 「算法下单」打开居中弹窗，支持冰山、高效冰山、定时拆单及参数校验/撤销；
   后端 `AlgoOrderTask` 执行真实限价子单，详见 `docs/ALGO_ORDERS.md`；
@@ -300,9 +303,12 @@ TradingView **Advanced Charts / Charting Library** 提供完整指标和画线�
 board/apps/web/src/
   api/http.ts                  REST base/token/request、WS URL
   api/marketStream.ts          WS 快照/增量、重连、订阅 release
-  api/client.ts                REST 接口 + 公共类型（re-export http/marketStream）
+  api/types.ts                 REST/WS 公共类型
+  api/client.ts                REST 接口 facade（re-export http/marketStream/types）
   hooks/useWatchlists.ts       自选分组/增删改排序 + localStorage
   hooks/useWorkspaceLayout.ts  布局拖动 + localStorage
+  hooks/useTerminalPreferences.ts 主题/密度/周期/选中合约/URL 持久化与快捷键
+  hooks/useTapeFeed.ts         分笔成交 + 下单板价格/方向提示
   hooks/useWasmIndicators.ts   WASM 生命周期 + 计算缓存
   hooks/useMarketStream.ts     WS 账户连接/重连
   hooks/useChartData.ts        K 线 REST + 左拖历史分页 + live bar 合并
@@ -311,14 +317,22 @@ board/apps/web/src/
   chart/seriesMapping.ts       纯 candle/line/volume 映射
   chart/drawings.ts            画线类型/校验/序列点
   chart/indicatorLayout.ts     pane 高度/结构签名
-  chart/KLineChart.tsx         K线 + WASM 指标 + panes + 画线 + 持仓线
+  chart/KLineChart.tsx         K线图表生命周期与 series 编排
+  chart/kline/chartOptions.ts  图表/蜡烛/成交量主题选项
+  chart/kline/seriesData.ts    指标数值/直方图数据
+  chart/kline/KLineOverlay.tsx 图例、pane 图例、持仓线标签（稳定 DOM）
+  chart/kline/useKlinePaneLayout.ts pane 高度/图例几何/ResizeObserver
   chart/IntradayChart.tsx      分时
   chart/theme.ts               图表主题
-  components/trading/          PositionsTable/OrdersTable/TradesTable + 纯行模型
+  components/trading/          PositionsTable/OrdersTable/TradesTable + 排序/行模型
+  components/terminal/         RightRail/BottomDesk/AppFooter
   components/                  自选/下单/盘口/分笔/交易表/顶栏
-  pages/options/               OptionChainPanel/OptionSurfacePanel/OptionKlineSection
+  pages/options/               OptionChainPanel/OptionSurfacePanel/OptionKlineSection/
+                               optionData/optionCells/OptionToolbar/useOptionWings
   pages/                       期货/期权
   lib/positionLines.ts         持仓价/浮盈标签纯函数
+  lib/accountValuation.ts      实时浮盈/权益纯函数
+  lib/tablePreferences.ts      列配置 + 三张表排序持久化
   lib/                         storage/format/trade merge
   styles/base.css ...          10 个按原顺序 @import 的 CSS partial
   styles/global.css            仅保留 @import 入口
@@ -332,7 +346,7 @@ pnpm --dir board typecheck
 pnpm --dir board build
 ```
 
-当前 Vitest 覆盖（85 项，含字段级行情合并、K 线 pane 布局、下单提示音、虚拟窗口、列配置、期权焦点缓存和算法任务 API）；Playwright E2E（15 项）：
+当前 Vitest 覆盖（101 项，含字段级行情合并、K 线 pane 布局、下单提示音、虚拟窗口、列配置、持仓/委托/成交排序与持久化、实时权益、期权链数据模型、期权焦点缓存和算法任务 API）；Playwright E2E（15 项）：
 
 - 自选搜索 `ao` 后目录返回的合约代码保持大写，不因输入小写而改写；
 - 通过 1m/5m 周期切换、分时切换、图表缩放；
@@ -347,6 +361,8 @@ pnpm --dir board build
 - 底部「交易面板」可收起/展开；顶部拖动条改变整体高度，下单板宽约 23%
   （介于 1/5 与 1/4 之间）；持仓表填满左侧剩余高度，底部无灰色空白；
   自选合约行高约 32px，可拖动排序；
+- 委托/成交表列头可排序，价格升/降序会改变首行数据；持仓表排序刷新后仍保持，
+  委托/成交/持仓表在标准与紧凑密度下实际行高分别匹配窗口化常量；
 - 期权 T 型报价为 10+1+10 分栏，Greeks 使用 Delta/Gamma/Theta/Vega 列头，
   两翼滑块同步展开、复选框 sticky 靠内，ATM 居中；Call/行权价/Put 三张表的
   逐行 top/height 严格一致（E2E 实测偏差 ≤1px）；点击期权后下方 K 线切换合约，
@@ -364,6 +380,7 @@ pnpm --dir board build
 - 分时 session、bar 合并、series 映射、layout、trade diff、画线序列有纯函数单测；
 - 稀疏 WS quote diff 下今开/最高/最低/昨结/买卖一仍保持显示，验证字段级合并；
 - 实时 quote 更新期间持仓行 DOM 保持同一节点，验证 `:hover` 不闪；
+- 实时 quote 更新期间持仓线标签 DOM 节点保持同一节点且持续可见；
 - 主图/副图图例在行情更新时 y 坐标稳定，拖动 pane 分隔线后图例同步移动；
 - 下单点击/成功/失败均触发合成提示音，成功和失败分别显示顶部气泡；
   CTP 异步拒单会以 `报单失败 ...` 替换成功提示；
@@ -480,9 +497,16 @@ artifacts/web_ui_live_20261120_184617/
   清空快照字段；`createMarketStream()` 在 animation frame 内也按 symbol 合并多个
   diff 的字段；
 - `TradingTables` 的持仓/委托/成交行使用 `<Index>` 保持行 DOM 稳定；行情每 tick
-  只更新单元格内容，不会重建 `<tr>` 导致 `:hover` 高亮闪烁；
+  只更新单元格内容，不会重建 `<tr>` 导致 `:hover` 高亮闪烁；排序后的单元格通过
+  keyed `<Show>` 跟随新行对象更新；
+- 持仓、委托、成交三张表的排序状态分别持久化到 localStorage；表格列头共用
+  `SortHeader`，行排序纯函数与组件解耦；
 - `KLineChart` 用 WASM series 的结构 key 决定是否重建 pane；数值数组变化只
-  `setData()`，pane 高度按时间轴/分隔条扣除后计算并缓存布局签名；
+  `setData()`；pane 高度、图例几何和 ResizeObserver 移到
+  `chart/kline/useKlinePaneLayout.ts`，图表选项/主题更新移到
+  `chart/kline/chartOptions.ts`；
+- 持仓线标签由 `KLineOverlay` 用 `<Index>` 维持稳定节点，行情 tick 只更新文本，
+  不再替换标签 DOM；
 - `mergeTradeData()` 对“只包含行情键”的 snapshot 保留上一份交易实体，
   避免行情快照把持仓/委托清空；
 - `useTradingSession()` 在 WS 在线时不再用较旧的 REST snapshot 覆盖实时交易状态；
@@ -491,10 +515,14 @@ artifacts/web_ui_live_20261120_184617/
   `components/trading/`；`TradingOperationDialog`、`PositionColumnSettings` 独立，
   交易操作/列设置状态不再阻塞表格热路径；
 - `OptionsPage` 的 T 型链、波动率曲面、联动 K 线拆到 `pages/options/`，列顺序/
-  列宽/标签集中在 `optionChainLayout.ts`；
-- 自选分组状态和 localStorage 同步移到 `useWatchlists()`，`App` 只协调选中合约
-  和导航；行情连接配置/WS 流从 `client.ts` 拆到 `http.ts` / `marketStream.ts`，
-  `client.ts` 继续作为兼容 facade；
+  列宽/标签集中在 `optionChainLayout.ts`；期权数据推导、单元格渲染、工具条和
+  双翼滚动分别拆到 `optionData.ts`、`optionCells.tsx`、`OptionToolbar.tsx`、
+  `useOptionWings.ts`；
+- 自选分组状态和 localStorage 同步移到 `useWatchlists()`；主题/密度/周期/选中
+  合约/URL 持久化与快捷键移到 `useTerminalPreferences()`；分笔成交和下单价格
+  提示移到 `useTapeFeed()`；右栏/交易面板/页脚拆到 `components/terminal/`；
+- 行情连接配置/WS 流从 `client.ts` 拆到 `http.ts` / `marketStream.ts`，公共类型
+  移到 `api/types.ts`，`client.ts` 继续作为兼容 facade；
 - `styles/global.css` 拆为 10 个按原顺序 `@import` 的 partial，cascade 行为不变；
 - 持仓线价格/方向/手数/浮盈标签由 `lib/positionLines.ts` 纯函数生成，
   `KLineChart` 只负责 price line 与左上角 overlay 同步；
