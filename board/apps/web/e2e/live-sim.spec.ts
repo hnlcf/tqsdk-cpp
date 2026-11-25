@@ -291,6 +291,15 @@ test("live market simulation: streaming quotes and real user interactions", asyn
     await expect(page.locator(".quote-cell", { hasText: label }).locator("strong")).not.toHaveText("—");
   }
 
+  const positionLine = page.locator(".chart-position-line.long");
+  await expect(positionLine).toContainText("多 2手 @3,750");
+  await expect(positionLine).toContainText("浮盈 +");
+  const chartStageBox = await page.locator(".chart-stage").first().boundingBox();
+  const positionLineBox = await positionLine.boundingBox();
+  expect(chartStageBox).not.toBeNull();
+  expect(positionLineBox).not.toBeNull();
+  expect(positionLineBox!.x - chartStageBox!.x).toBeLessThan(80);
+
   const paneLegend = page.locator(".pane-legend").first();
   await expect(paneLegend).toBeVisible({ timeout: 5000 });
   const paneTopBefore = (await paneLegend.boundingBox())?.y ?? 0;

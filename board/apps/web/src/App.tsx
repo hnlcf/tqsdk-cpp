@@ -26,14 +26,15 @@ import ConnectionSettings from "./components/ConnectionSettings";
 import { useWasmIndicators } from "./hooks/useWasmIndicators";
 import { finite, formatMoney, priceDecimals } from "./lib/format";
 import { mergeQuoteMap } from "./lib/quotes";
+import { buildPositionLines } from "./lib/positionLines";
 import { playFeedbackSound } from "./lib/feedback";
 import { currentConnection } from "./lib/connection";
 import { useWorkspaceLayout } from "./hooks/useWorkspaceLayout";
 import { useMarketStream } from "./hooks/useMarketStream";
 import { useChartData } from "./hooks/useChartData";
 import { useTradingSession } from "./hooks/useTradingSession";
+import { useWatchlists } from "./hooks/useWatchlists";
 import {
-  createWatchlistGroup,
   readBottomPanelOpen,
   readChartGrid,
   readChartMode,
@@ -43,7 +44,6 @@ import {
   readPeriod,
   readSelected,
   readTheme,
-  readWatchlists,
   saveBottomPanelOpen,
   saveChartGrid,
   saveChartMode,
@@ -53,15 +53,12 @@ import {
   savePeriod,
   saveSelected,
   saveTheme,
-  saveWatchlists,
   type Theme,
   type View,
-  type WatchlistGroup,
 } from "./lib/storage";
 import {
   fallbackVolumeMultiple,
   instrumentName,
-  normalizeInstrumentId,
   searchFallbackInstruments,
 } from "./lib/instruments";
 
@@ -85,7 +82,6 @@ function initialView(): View {
 }
 
 export default function App() {
-  const initialWatchlists = readWatchlists();
   const [view, setView] = createSignal<View>(initialView());
   const [theme, setTheme] = createSignal<Theme>(readTheme());
   const [density, setDensity] = createSignal<"standard" | "compact">(readDensity());
@@ -93,14 +89,24 @@ export default function App() {
   const [chartGrid, setChartGrid] = createSignal<"1x1" | "2x2" | "2x4">(readChartGrid());
   const { layout, preset, presets, applyPreset, startResize, startRailResize } =
     useWorkspaceLayout();
-  const [watchlistGroups, setWatchlistGroups] = createSignal<WatchlistGroup[]>(
-    initialWatchlists.groups,
-  );
-  const [activeListId, setActiveListId] = createSignal(initialWatchlists.activeId);
   const [selected, setSelected] = createSignal(readSelected());
   const [period, setPeriod] = createSignal(readPeriod());
   const [chartMode, setChartMode] = createSignal<"kline" | "time">(readChartMode());
   const [adjustMode, setAdjustMode] = createSignal<KlineAdjust>("none");
+
+  const {
+    groups: watchlistGroups,
+    activeId: activeListId,
+    symbols: watchlist,
+    addSymbol,
+    removeSymbol,
+    moveSymbol,
+    reorderSymbol,
+    selectGroup: selectWatchlistGroup,
+    addGroup: addWatchlistGroup,
+    renameGroup: renameWatchlistGroup,
+    removeGroup: removeWatchlistGroup,
+  } = useWatchlists({ selected, onSelect: selectSymbol, notify });
 
   const [quotes, setQuotes] = createSignal<Record<string, Quote>>({});
   const [selectedAccount, setSelectedAccount] = createSignal("default");
@@ -125,10 +131,6 @@ export default function App() {
   const lastVolume = new Map<string, number>();
   const lastPrice = new Map<string, number>();
 
-  const activeGroup = createMemo(
-    () => watchlistGroups().find((group) => group.id === activeListId()) ?? watchlistGroups()[0],
-  );
-  const watchlist = createMemo(() => activeGroup()?.symbols ?? []);
   const selectedQuote = createMemo(() => quotes()[selected()]);
   const decimals = createMemo(() => priceDecimals(selectedQuote(), 2));
   const periodDuration = createMemo(
@@ -220,6 +222,21 @@ export default function App() {
     reversePosition,
     rollPosition,
   } = trading;
+  const selectedPosition = createMemo(() => positions()[selected()]);
+  const chartPositionLines = createMemo(() => {
+    const quote = selectedQuote();
+    const markPrice =
+      finite(quote?.last_price) && quote.last_price > 0
+        ? quote.last_price
+        : chartBars().at(-1)?.close;
+    return buildPositionLines({
+      position: selectedPosition(),
+      markPrice,
+      volumeMultiple:
+        quote?.volume_multiple ?? selectedPosition()?.volume_multiple ?? undefined,
+      decimals: decimals(),
+    });
+  });
   const {
     series: wasmSeries,
     plugins: wasmPlugins,
@@ -311,99 +328,15 @@ export default function App() {
     window.open(url.toString(), "_blank", "noopener,noreferrer,width=1280,height=900");
   }
 
-  function selectSymbol(symbol: string) {
+  function selectSymbol(symbol: string, navigate = true) {
     setSelected(symbol);
-    setView("terminal");
-  }
-
-  function updateActiveGroup(updater: (symbols: string[]) => string[]) {
-    setWatchlistGroups((groups) =>
-      groups.map((group) =>
-        group.id === activeListId() ? { ...group, symbols: updater(group.symbols) } : group,
-      ),
-    );
-  }
-
-  function addSymbol(input: string) {
-    const symbol = normalizeInstrumentId(input);
-    if (!symbol) return;
-    if (!symbol.includes(".")) {
-      notify("请输入带交易所的合约，例如 SHFE.rb2701");
-      return;
-    }
-    updateActiveGroup((symbols) => (symbols.includes(symbol) ? symbols : [...symbols, symbol]));
-    selectSymbol(symbol);
-  }
-
-  function removeSymbol(symbol: string) {
-    const current = watchlist();
-    if (current.length <= 1) {
-      notify("自选列表至少保留一个合约");
-      return;
-    }
-    updateActiveGroup((symbols) => symbols.filter((item) => item !== symbol));
-    if (symbol === selected()) setSelected(current.find((item) => item !== symbol) ?? current[0]);
-  }
-
-  function moveSymbol(symbol: string, direction: -1 | 1) {
-    updateActiveGroup((symbols) => {
-      const index = symbols.indexOf(symbol);
-      const target = index + direction;
-      if (index < 0 || target < 0 || target >= symbols.length) return symbols;
-      const next = symbols.slice();
-      [next[index], next[target]] = [next[target], next[index]];
-      return next;
-    });
-  }
-
-  function reorderSymbol(source: string, target: string) {
-    if (source === target) return;
-    updateActiveGroup((symbols) => {
-      const from = symbols.indexOf(source);
-      const to = symbols.indexOf(target);
-      if (from < 0 || to < 0) return symbols;
-      const next = symbols.slice();
-      const [moved] = next.splice(from, 1);
-      next.splice(to, 0, moved);
-      return next;
-    });
+    if (navigate) setView("terminal");
   }
 
   function toggleBottomPanel() {
     const next = !bottomPanelOpen();
     setBottomPanelOpen(next);
     saveBottomPanelOpen(next);
-  }
-
-  function selectWatchlistGroup(id: string) {
-    setActiveListId(id);
-    const next = watchlistGroups().find((group) => group.id === id);
-    if (next?.symbols.length) setSelected(next.symbols[0]);
-  }
-
-  function addWatchlistGroup(name: string) {
-    const group = createWatchlistGroup(name);
-    setWatchlistGroups((groups) => [...groups, group]);
-    setActiveListId(group.id);
-  }
-
-  function renameWatchlistGroup(id: string, name: string) {
-    const nextName = name.trim();
-    if (!nextName) return;
-    setWatchlistGroups((groups) =>
-      groups.map((group) => (group.id === id ? { ...group, name: nextName } : group)),
-    );
-  }
-
-  function removeWatchlistGroup(id: string) {
-    const groups = watchlistGroups();
-    if (groups.length <= 1) {
-      notify("至少保留一个自选列表");
-      return;
-    }
-    const next = groups.filter((group) => group.id !== id);
-    setWatchlistGroups(next);
-    if (activeListId() === id) setActiveListId(next[0].id);
   }
 
   async function searchInstruments(query: string) {
@@ -522,10 +455,6 @@ export default function App() {
   });
 
   createEffect(() => {
-    saveWatchlists(watchlistGroups(), activeListId());
-  });
-
-  createEffect(() => {
     saveSelected(selected());
   });
 
@@ -640,6 +569,7 @@ export default function App() {
               <ChartPanel
                 symbol={selected()}
                 quote={selectedQuote()}
+                positionLines={chartPositionLines()}
                 bars={chartBars()}
                 period={period()}
                 periods={PERIODS}

@@ -1,4 +1,4 @@
-import { For, Index, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type {
   AccountSnapshot,
   OrderSnapshot,
@@ -6,10 +6,8 @@ import type {
   Quote,
   TradeSnapshot,
 } from "../api/client";
-import { finite, formatMoney, formatPrice, formatVolume, priceDecimals } from "../lib/format";
-import { fallbackVolumeMultiple, instrumentName } from "../lib/instruments";
+import { formatMoney } from "../lib/format";
 import {
-  POSITION_COLUMN_LABELS,
   readPositionColumns,
   resetPositionColumns,
   savePositionColumns,
@@ -19,6 +17,13 @@ import {
 import { virtualWindow } from "../lib/virtual";
 import PositionColumnSettings from "./PositionColumnSettings";
 import TradingOperationDialog, { type TradingOperation } from "./TradingOperationDialog";
+import OrdersTable from "./trading/OrdersTable";
+import PositionsTable from "./trading/PositionsTable";
+import TradesTable from "./trading/TradesTable";
+import { buildPositionRows, type PositionRow } from "./trading/positionRows";
+
+export { buildPositionRows } from "./trading/positionRows";
+export type { PositionRow } from "./trading/positionRows";
 
 type Tab = "positions" | "orders" | "trades";
 
@@ -37,128 +42,6 @@ interface Props {
   onReverse?: (symbol: string) => Promise<void>;
   onRoll?: (fromSymbol: string, toSymbol: string, volume: number) => Promise<void>;
   onSelect: (symbol: string) => void;
-}
-
-export interface PositionRow {
-  symbol: string;
-  name: string;
-  direction: string;
-  total: number;
-  openAverage: number | null;
-  lastPrice: number | null;
-  margin: number;
-  profit: number;
-  profitRatio: number | null;
-  marketValue: number | null;
-  capitalRatio: number | null;
-  decimals: number;
-}
-
-const DIRECTION_LABEL: Record<string, string> = {
-  BUY: "买",
-  SELL: "卖",
-};
-
-const OFFSET_LABEL: Record<string, string> = {
-  OPEN: "开",
-  CLOSE: "平",
-  CLOSETODAY: "平今",
-  CLOSEYESTERDAY: "平昨",
-};
-
-function tradeTime(value?: number): string {
-  if (!value) return "—";
-  const milliseconds = value > 1e15 ? Math.floor(value / 1e6) : value;
-  return new Date(milliseconds).toLocaleTimeString("zh-CN", { hour12: false });
-}
-
-function ratioText(value: number | null): string {
-  return value === null || !Number.isFinite(value) ? "—" : `${(value * 100).toFixed(2)}%`;
-}
-
-function weightedOpen(
-  longVolume: number,
-  shortVolume: number,
-  longPrice: number | null | undefined,
-  shortPrice: number | null | undefined,
-): number | null {
-  const parts: Array<{ volume: number; price: number }> = [];
-  if (longVolume > 0 && finite(longPrice)) parts.push({ volume: longVolume, price: longPrice });
-  if (shortVolume > 0 && finite(shortPrice)) parts.push({ volume: shortVolume, price: shortPrice });
-  if (parts.length === 0) return null;
-  const volume = parts.reduce((sum, part) => sum + part.volume, 0);
-  return parts.reduce((sum, part) => sum + part.price * part.volume, 0) / volume;
-}
-
-/**
- * One row per contract: long/short are merged into total volume and one
- * weighted open price. Latest price and P&L are recomputed from live quotes
- * so the table does not wait for a new CTP position query.
- */
-export function buildPositionRows(
-  positions: Record<string, PositionSnapshot>,
-  quotes: Record<string, Quote>,
-  account: AccountSnapshot | undefined,
-): PositionRow[] {
-  return Object.values(positions)
-    .map((row) => {
-      const symbol = row.instrument_id;
-      const quote = quotes[symbol];
-      const long = row.volume_long ?? 0;
-      const short = row.volume_short ?? 0;
-      const total = long + short;
-      if (total <= 0) return null;
-
-      const decimals = finite(row.price_decs)
-        ? Math.max(0, Math.min(6, row.price_decs))
-        : priceDecimals(quote, 2);
-      const lastPrice = finite(quote?.last_price)
-        ? quote.last_price
-        : finite(row.last_price)
-          ? row.last_price
-          : null;
-      const longOpen = row.open_price_long ?? row.position_price_long;
-      const shortOpen = row.open_price_short ?? row.position_price_short;
-      const openAverage = weightedOpen(long, short, longOpen, shortOpen);
-      const multiplier =
-        (finite(row.volume_multiple) && row.volume_multiple > 0
-          ? row.volume_multiple
-          : finite(quote?.volume_multiple) && quote.volume_multiple > 0
-            ? quote.volume_multiple
-            : fallbackVolumeMultiple(symbol)) || 1;
-
-      const canRecompute =
-        lastPrice !== null &&
-        (long === 0 || finite(longOpen)) &&
-        (short === 0 || finite(shortOpen));
-      const longProfit = finite(longOpen) ? (lastPrice! - longOpen) * long * multiplier : 0;
-      const shortProfit = finite(shortOpen) ? (shortOpen - lastPrice!) * short * multiplier : 0;
-      const profit = canRecompute
-        ? longProfit + shortProfit
-        : (row.float_profit_long ?? 0) + (row.float_profit_short ?? 0) || row.float_profit || 0;
-      const margin = row.margin ?? (row.margin_long ?? 0) + (row.margin_short ?? 0);
-      const marketValue = lastPrice === null ? null : total * lastPrice * multiplier;
-      const capitalRatio =
-        account?.balance && account.balance > 0 ? margin / account.balance : null;
-      const profitRatio = margin > 0 ? profit / margin : null;
-
-      return {
-        symbol,
-        name: row.instrument_name || quote?.instrument_name || instrumentName(symbol),
-        direction: long > 0 && short > 0 ? "双向" : long > 0 ? "多" : "空",
-        total,
-        openAverage,
-        lastPrice,
-        margin,
-        profit,
-        profitRatio,
-        marketValue,
-        capitalRatio,
-        decimals,
-      };
-    })
-    .filter((row): row is PositionRow => row !== null)
-    .sort((a, b) => a.symbol.localeCompare(b.symbol));
 }
 
 export default function TradingTables(props: Props) {
@@ -214,49 +97,6 @@ export default function TradingTables(props: Props) {
         column.id === id ? { ...column, width: Math.max(48, Math.min(320, Math.round(width))) } : column,
       ),
     );
-  }
-
-  function renderPositionCell(column: PositionColumnPreference, row: PositionRow) {
-    const style = { width: `${column.width}px` };
-    switch (column.id) {
-      case "symbol":
-        return <td class="mono strong" style={style}>{row.symbol}</td>;
-      case "name":
-        return <td style={style}>{row.name}</td>;
-      case "direction":
-        return (
-          <td
-            style={style}
-            class={row.direction === "多" ? "positive" : row.direction === "空" ? "negative" : ""}
-          >
-            {row.direction}
-          </td>
-        );
-      case "total":
-        return <td class="mono strong" style={style}>{formatVolume(row.total)}</td>;
-      case "openAverage":
-        return <td class="mono" style={style}>{formatPrice(row.openAverage, row.decimals)}</td>;
-      case "lastPrice":
-        return <td class="mono" style={style}>{formatPrice(row.lastPrice, row.decimals)}</td>;
-      case "margin":
-        return <td class="mono" style={style}>{formatMoney(row.margin)}</td>;
-      case "profit":
-        return (
-          <td style={style} class={row.profit >= 0 ? "positive" : "negative"}>
-            {formatMoney(row.profit)}
-          </td>
-        );
-      case "profitRatio":
-        return (
-          <td style={style} class={row.profit >= 0 ? "positive" : "negative"}>
-            {ratioText(row.profitRatio)}
-          </td>
-        );
-      case "marketValue":
-        return <td class="mono" style={style}>{formatMoney(row.marketValue)}</td>;
-      case "capitalRatio":
-        return <td class="mono" style={style}>{ratioText(row.capitalRatio)}</td>;
-    }
   }
 
   // Keep the merged table tied to quote changes explicitly. Without this
@@ -447,78 +287,18 @@ export default function TradingTables(props: Props) {
 
         <Show when={tab() === "positions"}>
           <div class="table-scroll" onScroll={(event) => updateScroll("positions", event)}>
-            <table class="positions-table" style={{ "min-width": `${positionTableWidth()}px` }}>
-              <colgroup>
-                <For each={visiblePositionColumns()}>
-                  {(column) => <col style={{ width: `${column.width}px` }} />}
-                </For>
-                <col style={{ width: "120px" }} />
-              </colgroup>
-              <thead>
-                <tr>
-                  <For each={visiblePositionColumns()}>
-                    {(column) => (
-                      <th title={POSITION_COLUMN_LABELS[column.id]}>
-                        {POSITION_COLUMN_LABELS[column.id]}
-                      </th>
-                    )}
-                  </For>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                <Show when={positionWindow().paddingTop > 0}>
-                  <tr class="virtual-spacer" style={{ height: `${positionWindow().paddingTop}px` }}>
-                    <td colSpan={positionColSpan()} />
-                  </tr>
-                </Show>
-                <Index each={visiblePositions()}>
-                  {(row) => (
-                    <tr
-                      class={props.selected === row().symbol ? "selected" : ""}
-                      onClick={() => props.onSelect(row().symbol)}
-                    >
-                      <For each={visiblePositionColumns()}>
-                        {(column) => renderPositionCell(column, row())}
-                      </For>
-                      <td class="row-actions">
-                        <Show when={props.onReverse}>
-                          <button
-                            type="button"
-                            class="table-action"
-                            disabled={!props.ready}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              if (props.ready) openReverse(row());
-                            }}
-                          >
-                            反手
-                          </button>
-                        </Show>
-                        <Show when={props.onRoll}>
-                          <button
-                            type="button"
-                            class="table-action"
-                            disabled={!props.ready}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              if (props.ready) openRoll(row());
-                            }}
-                          >
-                            移仓
-                          </button>
-                        </Show>
-                      </td>
-                    </tr>
-                  )}
-                </Index>
-                <Show when={positionWindow().paddingBottom > 0}>
-                  <tr class="virtual-spacer" style={{ height: `${positionWindow().paddingBottom}px` }}>
-                    <td colSpan={positionColSpan()} />
-                  </tr>
-                </Show>
-              </tbody>
-            </table>
+            <PositionsTable
+              rows={visiblePositions()}
+              columns={visiblePositionColumns()}
+              colSpan={positionColSpan()}
+              tableWidth={positionTableWidth()}
+              windowing={positionWindow()}
+              selected={props.selected}
+              ready={props.ready}
+              onSelect={props.onSelect}
+              onReverse={props.onReverse ? openReverse : undefined}
+              onRoll={props.onRoll ? openRoll : undefined}
+            />
             <Show when={positionRows().length === 0}>
               <div class="empty-state">当前没有持仓</div>
             </Show>
@@ -527,69 +307,11 @@ export default function TradingTables(props: Props) {
 
         <Show when={tab() === "orders"}>
           <div class="table-scroll" onScroll={(event) => updateScroll("orders", event)}>
-            <table>
-              <thead>
-                <tr>
-                  <th>订单号</th>
-                  <th>合约</th>
-                  <th>方向</th>
-                  <th>开平</th>
-                  <th>价格</th>
-                  <th>手数</th>
-                  <th>剩余</th>
-                  <th>状态</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                <Show when={orderWindow().paddingTop > 0}>
-                  <tr class="virtual-spacer" style={{ height: `${orderWindow().paddingTop}px` }}>
-                    <td colSpan={9} />
-                  </tr>
-                </Show>
-                <Index each={visibleOrders()}>
-                  {(row) => (
-                    <tr>
-                      <td class="mono">{row().order_id}</td>
-                      <td>{row().instrument_id}</td>
-                      <td class={row().direction === "BUY" ? "positive" : "negative"}>
-                        {DIRECTION_LABEL[row().direction ?? ""] ?? row().direction ?? "—"}
-                      </td>
-                      <td>{OFFSET_LABEL[row().offset ?? ""] ?? row().offset ?? "—"}</td>
-                      <td class="mono">{formatPrice(row().limit_price, 2)}</td>
-                      <td class="mono">{formatVolume(row().volume_orign)}</td>
-                      <td class="mono">{formatVolume(row().volume_left)}</td>
-                      <td>
-                        <span class={`order-status ${row().is_dead ? "done" : "alive"}`}>
-                          {row().last_msg ||
-                            row().status ||
-                            (row().is_dead ? "FINISHED" : "ALIVE")}
-                        </span>
-                      </td>
-                      <td>
-                        <Show when={!row().is_dead}>
-                          <button
-                            type="button"
-                            class="table-action"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              void props.onCancel(row().order_id);
-                            }}
-                          >
-                            撤单
-                          </button>
-                        </Show>
-                      </td>
-                    </tr>
-                  )}
-                </Index>
-                <Show when={orderWindow().paddingBottom > 0}>
-                  <tr class="virtual-spacer" style={{ height: `${orderWindow().paddingBottom}px` }}>
-                    <td colSpan={9} />
-                  </tr>
-                </Show>
-              </tbody>
-            </table>
+            <OrdersTable
+              rows={visibleOrders()}
+              windowing={orderWindow()}
+              onCancel={(orderId) => void props.onCancel(orderId)}
+            />
             <Show when={orderRows().length === 0}>
               <div class="empty-state">当前没有委托</div>
             </Show>
@@ -598,46 +320,7 @@ export default function TradingTables(props: Props) {
 
         <Show when={tab() === "trades"}>
           <div class="table-scroll" onScroll={(event) => updateScroll("trades", event)}>
-            <table>
-              <thead>
-                <tr>
-                  <th>成交号</th>
-                  <th>合约</th>
-                  <th>方向</th>
-                  <th>开平</th>
-                  <th>价格</th>
-                  <th>手数</th>
-                  <th>时间</th>
-                </tr>
-              </thead>
-              <tbody>
-                <Show when={tradeWindow().paddingTop > 0}>
-                  <tr class="virtual-spacer" style={{ height: `${tradeWindow().paddingTop}px` }}>
-                    <td colSpan={7} />
-                  </tr>
-                </Show>
-                <Index each={visibleTrades()}>
-                  {(row) => (
-                    <tr>
-                      <td class="mono">{row().trade_id}</td>
-                      <td>{row().instrument_id}</td>
-                      <td class={row().direction === "BUY" ? "positive" : "negative"}>
-                        {DIRECTION_LABEL[row().direction ?? ""] ?? row().direction ?? "—"}
-                      </td>
-                      <td>{OFFSET_LABEL[row().offset ?? ""] ?? row().offset ?? "—"}</td>
-                      <td class="mono">{formatPrice(row().price, 2)}</td>
-                      <td class="mono">{formatVolume(row().volume)}</td>
-                      <td class="mono">{tradeTime(row().trade_date_time)}</td>
-                    </tr>
-                  )}
-                </Index>
-                <Show when={tradeWindow().paddingBottom > 0}>
-                  <tr class="virtual-spacer" style={{ height: `${tradeWindow().paddingBottom}px` }}>
-                    <td colSpan={7} />
-                  </tr>
-                </Show>
-              </tbody>
-            </table>
+            <TradesTable rows={visibleTrades()} windowing={tradeWindow()} />
             <Show when={tradeRows().length === 0}>
               <div class="empty-state">当前没有成交</div>
             </Show>

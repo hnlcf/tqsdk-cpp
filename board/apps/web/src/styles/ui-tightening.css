@@ -1,0 +1,905 @@
+/* -------------------------------------------------------------------------- */
+/* 2026-11 UI tightening: flat surfaces, separator lines, compact topbar      */
+/* -------------------------------------------------------------------------- */
+:root {
+  --control-bg: #0a1118;
+}
+
+html[data-theme="light"] {
+  --control-bg: #ffffff;
+}
+
+.terminal {
+  padding: 6px 8px 3px;
+  gap: 5px;
+}
+
+.topbar {
+  min-height: 44px;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.brand {
+  min-width: 0;
+  gap: 0;
+}
+
+.brand-mark {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border-radius: 0;
+  font-size: 15px;
+}
+
+.topbar-spacer {
+  flex: 1 1 auto;
+  min-width: 8px;
+}
+
+.main-nav {
+  padding: 0;
+  gap: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.main-nav button {
+  border-radius: 0;
+  padding: 6px 9px;
+  font-size: 12.5px;
+}
+
+.main-nav button.active {
+  box-shadow: none;
+  border-bottom: 2px solid var(--blue);
+}
+
+.node-switch,
+.theme-toggle,
+.account-select select,
+.layout-menu-trigger {
+  height: 28px;
+  border-radius: 0;
+  border-color: var(--line-strong);
+  background: var(--control-bg);
+  color: var(--text);
+}
+
+.node-switch {
+  padding: 3px 7px;
+  font-size: 11.5px;
+}
+
+.node-switch-host {
+  max-width: 130px;
+}
+
+.theme-toggle {
+  min-width: 46px;
+  font-size: 12px;
+}
+
+.account-select {
+  gap: 0;
+  min-width: 104px;
+}
+
+.account-select small {
+  display: none;
+}
+
+.account-select select {
+  font-size: 12px;
+}
+
+.layout-menu {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.layout-menu-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12px;
+  line-height: 26px;
+}
+
+.layout-menu-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.layout-menu-trigger::after {
+  content: "▾";
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.layout-menu[open] .layout-menu-trigger {
+  border-color: var(--blue);
+}
+
+.layout-menu-panel {
+  position: absolute;
+  z-index: 60;
+  top: calc(100% + 4px);
+  right: 0;
+  width: 258px;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+}
+
+.layout-menu-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 1px 2px 6px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+}
+
+.layout-menu-head span {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.layout-menu-row {
+  display: grid;
+  gap: 4px;
+  padding: 7px 2px 2px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.layout-menu-row select {
+  width: 100%;
+  height: 27px;
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  padding: 0 5px;
+  background: var(--control-bg);
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.layout-menu-grid-row {
+  grid-template-columns: 58px minmax(0, 1fr);
+  align-items: center;
+}
+
+.layout-menu-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 7px 2px 2px;
+}
+
+.layout-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  padding: 5px 7px;
+  background: var(--control-bg);
+  color: var(--text);
+  text-align: left;
+}
+
+.layout-choice span {
+  font-size: 11.5px;
+}
+
+.layout-choice small {
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.layout-choice.active {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.layout-segment {
+  display: flex;
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+}
+
+.layout-segment button {
+  flex: 1;
+  height: 26px;
+  border: 0;
+  border-right: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--control-bg);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.layout-segment button:last-child {
+  border-right: 0;
+}
+
+.layout-segment button.active {
+  background: color-mix(in srgb, var(--blue) 16%, var(--control-bg));
+  color: var(--text);
+}
+
+.workspace {
+  gap: 0;
+}
+
+.workspace > .panel-resizer.vertical {
+  width: 5px;
+  background: linear-gradient(
+    to right,
+    transparent 0,
+    transparent 2px,
+    var(--line) 2px,
+    var(--line) 3px,
+    transparent 3px
+  );
+}
+
+.workspace > .panel-resizer.vertical:hover {
+  background: linear-gradient(
+    to right,
+    transparent 0,
+    transparent 2px,
+    var(--blue) 2px,
+    var(--blue) 3px,
+    transparent 3px
+  );
+}
+
+.right-rail {
+  gap: 0;
+}
+
+.right-rail > .panel {
+  border-left: 0;
+  border-right: 0;
+  border-top: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.right-rail > .panel:last-child {
+  border-bottom: 0;
+}
+
+.panel {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.center-column {
+  border-radius: 0;
+}
+
+.panel-heading {
+  gap: 7px;
+  padding: 6px 9px 5px;
+}
+
+.panel-heading h2 {
+  margin-top: 1px;
+  font-size: 14px;
+}
+
+.eyebrow {
+  font-size: 10px;
+}
+
+.chart-header {
+  min-height: 48px;
+  gap: 10px;
+  padding: 5px 9px;
+}
+
+.symbol-title {
+  min-width: 155px;
+  gap: 6px;
+}
+
+.symbol-title h1 {
+  font-size: 16px;
+}
+
+.quote-block {
+  gap: 2px;
+  min-width: 112px;
+}
+
+.quote-block strong {
+  font-size: 22px;
+}
+
+.quote-stats {
+  gap: 12px;
+}
+
+.quote-stats > div {
+  min-width: 50px;
+}
+
+.chart-toolbar {
+  gap: 4px 8px;
+  padding: 3px 8px;
+}
+
+.period-tabs button,
+.tool-button {
+  padding: 3px 6px;
+  border-radius: 0;
+  font-size: 11.5px;
+}
+
+.chart-legend {
+  top: 4px;
+  left: 8px;
+  right: 8px;
+  gap: 8px;
+  font-size: 10.5px;
+}
+
+.chart-credit {
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.pane-legend {
+  position: absolute;
+  z-index: 4;
+  left: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 1px 4px;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.3;
+  pointer-events: none;
+}
+
+.bottom-desk {
+  flex: 0 0 auto;
+  min-width: 0;
+  border-top: 1px solid var(--line);
+}
+
+.bottom-desk-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 22px;
+  padding: 0 8px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.bottom-desk-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+.bottom-desk-toggle strong {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.bottom-desk-toggle > span:last-child {
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.panel-caret {
+  width: 0;
+  height: 0;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 5px solid var(--muted);
+  transform: rotate(90deg);
+  transition: transform 120ms ease;
+}
+
+.panel-caret.open {
+  transform: rotate(180deg);
+}
+
+.bottom-desk-meta {
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.bottom-desk .panel-resizer.horizontal {
+  height: 3px;
+  flex-basis: 3px;
+  background: var(--line);
+}
+
+.account-cards {
+  gap: 0;
+  border-top: 1px solid var(--line);
+}
+
+.account-card {
+  border: 0;
+  border-right: 1px solid var(--line);
+  border-radius: 0;
+  padding: 4px 8px;
+  background: transparent;
+}
+
+.account-cards .account-card:last-child {
+  border-right: 0;
+}
+
+.account-card small {
+  font-size: 9.5px;
+}
+
+.account-card strong {
+  margin-top: 2px;
+  font-size: 13px;
+}
+
+.trading-tables {
+  border-radius: 0;
+}
+
+.table-tabs {
+  gap: 1px;
+  padding: 4px 8px 0;
+}
+
+.table-tabs button {
+  border-radius: 0;
+  padding: 5px 9px;
+  font-size: 11.5px;
+}
+
+.table-scroll table {
+  font-size: 11.5px;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 22px;
+  padding: 2px 8px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.footer-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.footer-divider {
+  width: 1px;
+  height: 11px;
+  background: var(--line-strong);
+}
+
+.footer .status-dot {
+  width: 5px;
+  height: 5px;
+  box-shadow: none;
+}
+
+.footer .source-badge,
+.footer .warning-pill,
+.footer .stream-reconnect {
+  padding: 0 4px;
+  border-radius: 0;
+  font-size: 9px;
+}
+
+.footer .stream-reconnect {
+  border: 0;
+  color: var(--amber);
+}
+
+.footer-account {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-family: var(--mono);
+  white-space: nowrap;
+}
+
+.footer-account > span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.footer-account small {
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: 9.5px;
+}
+
+.footer-account strong {
+  color: var(--text);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+/* Flat controls: remove rounded surfaces from interactive chrome and panels. */
+.panel,
+.topbar,
+.center-column,
+.account-card,
+.trading-tables,
+.data-panel,
+.page-heading,
+.filter-bar,
+.option-toolbar,
+.layout-menu-panel,
+.layout-menu-trigger,
+.layout-choice,
+.layout-segment,
+.node-switch,
+.theme-toggle,
+.main-nav,
+.main-nav button,
+.watchlist-groups select,
+.watchlist-groups button,
+.watch-add input,
+.watch-add button,
+.icon-button,
+.field input,
+.field select,
+.input-with-step button,
+.side-switch,
+.side-switch button,
+.quick-order,
+.tool-button,
+.period-tabs button,
+.table-tabs button,
+.option-selectors select,
+.option-model input,
+.option-model select,
+.option-table input[type="checkbox"],
+.connection-dialog,
+.connection-card,
+.ghost-button,
+.submit-order,
+button,
+input,
+select {
+  border-radius: 0 !important;
+}
+
+.page-view {
+  gap: 6px;
+}
+
+.page-heading {
+  padding: 6px 8px;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.option-toolbar {
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 0;
+}
+
+.exchange-tabs button {
+  padding: 5px 9px;
+  border-radius: 0;
+  font-size: 11.5px;
+}
+
+.option-model {
+  gap: 6px;
+}
+
+.option-summary {
+  gap: 8px 12px;
+  font-size: 10.5px;
+}
+
+.option-selectors {
+  gap: 6px;
+}
+
+.option-selectors label span,
+.expiry-chip span {
+  font-size: 9.5px;
+}
+
+.option-selectors select {
+  height: 26px;
+  font-size: 11.5px;
+}
+
+.expiry-chip {
+  padding: 3px 7px;
+}
+
+.expiry-chip strong {
+  font-size: 12px;
+}
+
+.option-chain-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
+  gap: 1px;
+  min-width: 0;
+}
+
+.option-chain-layout .option-panel,
+.option-chain-layout .payoff-panel {
+  height: clamp(420px, 54vh, 640px);
+  min-height: 0;
+  max-height: none;
+  border-radius: 0;
+}
+
+.option-chain-layout .option-panel {
+  overflow: auto;
+}
+
+.option-chain-layout .option-table {
+  min-width: 900px;
+  table-layout: auto;
+}
+
+.option-chain-layout .option-table th,
+.option-chain-layout .option-table td {
+  padding: 1px 3px;
+  font-size: 10px;
+}
+
+.option-chain-layout .option-table th:nth-child(10),
+.option-chain-layout .option-table td:nth-child(10),
+.option-chain-layout .option-table th:nth-child(12),
+.option-chain-layout .option-table td:nth-child(12) {
+  width: 22px;
+  padding: 0 1px;
+  text-align: center;
+}
+
+.option-chain-layout .option-table th:nth-child(11),
+.option-chain-layout .option-table td:nth-child(11) {
+  width: 58px;
+  text-align: center;
+}
+
+.greek-cell {
+  min-width: 34px;
+  padding-left: 2px !important;
+  padding-right: 2px !important;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1.1;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.option-select-cell {
+  width: 22px;
+  padding: 0 1px !important;
+  text-align: center;
+}
+
+.option-select-cell input {
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  vertical-align: middle;
+}
+
+.option-focused-row td {
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+}
+
+.option-focused-row .strike-cell {
+  color: var(--blue);
+  box-shadow: inset 2px 0 0 var(--blue);
+}
+
+.payoff-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.payoff-panel .payoff-chart {
+  flex: 1;
+  min-height: 0;
+  padding: 0 8px 6px;
+}
+
+.payoff-panel .payoff-chart svg {
+  flex: 1;
+  width: 100%;
+  min-height: 220px;
+}
+
+.option-kline-section {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-top: 1px solid var(--line);
+}
+
+.option-kline-toolbar {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.option-kline-toolbar > div:first-child {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.option-kline-toolbar strong {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.option-period-tabs button {
+  padding: 2px 6px;
+  border-radius: 0;
+  font-size: 10.5px;
+}
+
+.option-kline-toolbar > .muted {
+  margin-left: auto;
+}
+
+.option-kline-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px;
+  min-width: 0;
+}
+
+.option-kline-grid .selected-chart {
+  height: clamp(420px, 46vh, 560px);
+  min-height: 0;
+  border-radius: 0;
+}
+
+.option-kline-grid .panel-heading {
+  padding: 5px 8px 3px;
+}
+
+.option-kline-chart {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+}
+
+.option-kline-chart .chart-stage {
+  inset: 0;
+}
+
+html[data-theme="light"] .layout-menu-trigger,
+html[data-theme="light"] .layout-menu-panel,
+html[data-theme="light"] .layout-choice,
+html[data-theme="light"] .layout-segment button,
+html[data-theme="light"] .node-switch,
+html[data-theme="light"] .theme-toggle,
+html[data-theme="light"] .main-nav,
+html[data-theme="light"] .watchlist-groups select,
+html[data-theme="light"] .watchlist-groups button,
+html[data-theme="light"] .watch-add input,
+html[data-theme="light"] .watch-add button {
+  background: var(--control-bg);
+  color: var(--text);
+}
+
+html[data-theme="light"] .main-nav button.active {
+  background: #eef4fb;
+}
+
+@media (max-width: 1180px) {
+  .option-chain-layout,
+  .option-kline-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .option-chain-layout .option-panel,
+  .option-chain-layout .payoff-panel {
+    height: 420px;
+  }
+
+  .footer {
+    flex-wrap: wrap;
+  }
+}
+
+/* Keep virtualized option rows at exactly the height used by virtualWindow(). */
+.option-chain-layout .option-table {
+  min-width: 900px;
+}
+
+.option-chain-layout .option-table tbody tr:not(.option-spacer) {
+  height: 30px;
+}
+
+.option-chain-layout .option-table tbody td {
+  height: 30px;
+  padding: 1px 3px;
+  line-height: 1.1;
+}
+
+.option-chain-layout .option-table tbody tr:not(.option-spacer) .greek-cell {
+  min-width: 34px;
+  font-size: 9px;
+  line-height: 1.1;
+}
+
+[data-density="compact"] .option-chain-layout .option-table tbody tr:not(.option-spacer) {
+  height: 26px;
+}
+
+[data-density="compact"] .option-chain-layout .option-table tbody td {
+  height: 26px;
+  padding: 0 4px;
+}
+
+/* Legacy <=1320px rules let the payoff panel span the full row; keep it in
+   the right column whenever the two-column T-quote layout is active. */
+.option-chain-layout > .payoff-panel {
+  grid-column: auto;
+}
+
+.option-chain-layout .option-table {
+  min-width: 840px;
+}
+
+/* `strike-head` is translucent for body cells; sticky headers must be opaque
+   so scrolled rows cannot show through the row-spanning strike column. */
+.option-chain-layout .option-table thead .strike-head {
+  background: #0c141e;
+}
+
+html[data-theme="light"] .option-chain-layout .option-table thead .strike-head {
+  background: #f3f6fa;
+}
+

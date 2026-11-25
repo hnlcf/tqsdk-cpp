@@ -10,6 +10,7 @@ import IndicatorSettings from "./IndicatorSettings";
 import type { Theme } from "../chart/theme";
 import type { KlineAdjust } from "../api/client";
 import type { ChartDrawing, DrawMode, NewChartDrawing } from "../chart/drawings";
+import type { ChartPositionLine } from "../lib/positionLines";
 import { readChartDrawings, saveChartDrawings } from "../lib/storage";
 
 export interface PeriodOption {
@@ -21,6 +22,7 @@ export interface PeriodOption {
 interface Props {
   symbol: string;
   quote?: Quote;
+  positionLines?: ChartPositionLine[];
   bars: OHLCV[];
   period: string;
   periods: PeriodOption[];
@@ -209,6 +211,7 @@ export default function ChartPanel(props: Props) {
             theme={props.theme}
             priceDecimals={props.decimals}
             wasmSeries={props.wasmSeries}
+            positionLines={props.positionLines}
             drawings={drawings()}
             drawMode={drawMode()}
             onDrawing={addDrawing}

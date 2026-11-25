@@ -1,0 +1,482 @@
+.algo-scrim {
+  position: fixed;
+  z-index: 60;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(2, 7, 13, 0.76);
+  backdrop-filter: blur(4px);
+  overflow-y: auto;
+}
+
+.algo-dialog {
+  width: min(760px, 100%);
+  max-height: calc(100vh - 36px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  background: var(--panel);
+  box-shadow: 0 24px 90px rgba(0, 0, 0, 0.55);
+}
+
+.algo-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.algo-heading h3 {
+  margin: 2px 0 0;
+  font-size: 20px;
+}
+
+.algo-heading p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.algo-symbol-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.018);
+  font-size: 11px;
+}
+
+.algo-symbol-line strong {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.algo-form {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.algo-form-detail {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.014);
+}
+
+.algo-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 9.8px;
+}
+
+.algo-field > span {
+  white-space: nowrap;
+}
+
+.algo-field input {
+  width: 100%;
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  background: var(--control-bg, #0b131c);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.algo-segment {
+  display: flex;
+  gap: 3px;
+}
+
+.algo-segment button {
+  flex: 1;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  color: var(--muted);
+  background: var(--control-bg, #0b131c);
+  font-size: 10.5px;
+}
+
+.algo-segment button.active {
+  border-color: rgba(79, 140, 255, 0.65);
+  color: var(--text);
+  background: rgba(79, 140, 255, 0.15);
+}
+
+.algo-segment button.active.buy {
+  border-color: rgba(22, 199, 132, 0.55);
+  color: var(--green);
+  background: rgba(22, 199, 132, 0.12);
+}
+
+.algo-segment button.active.sell {
+  border-color: rgba(234, 57, 67, 0.55);
+  color: var(--red);
+  background: rgba(234, 57, 67, 0.12);
+}
+
+.algo-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.algo-option {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.018);
+  text-align: left;
+}
+
+.algo-option strong {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.algo-option span {
+  font-size: 9.5px;
+  line-height: 1.45;
+}
+
+.algo-option.active {
+  border-color: rgba(79, 140, 255, 0.65);
+  background: rgba(79, 140, 255, 0.1);
+}
+
+.algo-estimate {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.algo-estimate strong {
+  color: var(--text);
+  font-family: var(--mono);
+  font-weight: 500;
+}
+
+.algo-error {
+  padding: 6px 8px;
+  border: 1px solid rgba(234, 57, 67, 0.35);
+  color: var(--red);
+  background: rgba(234, 57, 67, 0.08);
+  font-size: 11px;
+}
+
+.algo-result {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 7px 9px;
+  border: 1px solid rgba(79, 140, 255, 0.35);
+  color: var(--muted);
+  background: rgba(79, 140, 255, 0.07);
+  font-size: 10.5px;
+}
+
+.algo-result strong {
+  color: var(--text);
+  font-family: var(--mono);
+}
+
+.algo-result.completed {
+  border-color: rgba(22, 199, 132, 0.35);
+  background: rgba(22, 199, 132, 0.07);
+}
+
+.algo-result.failed {
+  border-color: rgba(234, 57, 67, 0.35);
+  background: rgba(234, 57, 67, 0.07);
+}
+
+.algo-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.algo-actions .submit-order {
+  width: auto;
+  min-width: 116px;
+  height: 31px;
+  padding: 0 14px;
+  border-radius: 0;
+}
+
+.algo-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+}
+
+.algo-task-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.algo-task-head strong {
+  color: var(--text);
+  font-size: 11px;
+}
+
+.algo-task-head .ghost-button {
+  height: 23px;
+  padding: 0 8px;
+  font-size: 9.5px;
+}
+
+.algo-task-empty {
+  padding: 10px;
+  color: var(--muted);
+  font-size: 10.5px;
+  text-align: center;
+}
+
+.algo-task-row {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr) 56px auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  font-size: 10px;
+}
+
+.algo-task-id {
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--mono);
+  text-overflow: ellipsis;
+}
+
+.algo-task-status {
+  color: var(--amber);
+  white-space: nowrap;
+}
+
+.algo-task-row.completed .algo-task-status {
+  color: var(--green);
+}
+
+.algo-task-row.failed .algo-task-status {
+  color: var(--red);
+}
+
+.algo-task-row .ghost-button {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 9.5px;
+}
+
+html[data-theme="light"] .algo-dialog {
+  background: #ffffff;
+}
+
+html[data-theme="light"] .algo-option,
+html[data-theme="light"] .algo-form-detail,
+html[data-theme="light"] .algo-symbol-line {
+  background: #f7f9fc;
+}
+
+html[data-theme="light"] .quote-cell {
+  border-bottom-color: rgba(20, 40, 70, 0.08);
+}
+
+@media (max-width: 760px) {
+  .algo-form,
+  .algo-form-detail,
+  .algo-picker {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Keep the selection checkbox adjacent to the strike while the wings expand. */
+.option-chain-layout .option-wing-call .option-select-cell {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  background: #0c141e;
+  box-shadow: -1px 0 0 var(--line);
+}
+
+.option-chain-layout .option-wing-put .option-select-cell {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: #0c141e;
+  box-shadow: 1px 0 0 var(--line);
+}
+
+.option-chain-layout .option-atm-row .option-select-cell,
+.option-chain-layout .option-focused-row .option-select-cell {
+  background: #0d1824;
+}
+
+html[data-theme="light"] .option-chain-layout .option-wing-call .option-select-cell,
+html[data-theme="light"] .option-chain-layout .option-wing-put .option-select-cell {
+  background: #f3f6fa;
+}
+
+html[data-theme="light"] .option-chain-layout .option-atm-row .option-select-cell,
+html[data-theme="light"] .option-chain-layout .option-focused-row .option-select-cell {
+  background: #eaf1fa;
+}
+
+/* Keep the selection checkbox pinned at the strike edge while expanding. */
+.option-chain-layout .option-wing-call .option-select-cell {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  background: #0c141e;
+  box-shadow: -1px 0 0 var(--line);
+}
+
+.option-chain-layout .option-wing-put .option-select-cell {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: #0c141e;
+  box-shadow: 1px 0 0 var(--line);
+}
+
+.option-chain-layout .option-atm-row .option-select-cell,
+.option-chain-layout .option-focused-row .option-select-cell {
+  background: #0d1824;
+}
+
+html[data-theme="light"] .option-chain-layout .option-wing-call .option-select-cell,
+html[data-theme="light"] .option-chain-layout .option-wing-put .option-select-cell {
+  background: #f3f6fa;
+}
+
+html[data-theme="light"] .option-chain-layout .option-atm-row .option-select-cell,
+html[data-theme="light"] .option-chain-layout .option-focused-row .option-select-cell {
+  background: #eaf1fa;
+}
+
+/* Header must pin the selection column at the same edge as the body. */
+.option-head-table th.col-select {
+  position: sticky;
+  z-index: 3;
+  background: #0c141e;
+}
+
+.option-head-call th.col-select {
+  right: 0;
+}
+
+.option-head-put th.col-select {
+  left: 0;
+}
+
+html[data-theme="light"] .option-head-table th.col-select {
+  background: #f3f6fa;
+}
+
+.algo-actions .submit-order:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+/* ==== 2026-11 layout pass: trade desk ticket and right-rail consistency ==== */
+.trade-desk-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 23%);
+  align-items: stretch;
+  min-width: 0;
+}
+
+.trade-desk-ticket {
+  min-width: 0;
+}
+
+.trade-desk-ticket .ticket {
+  height: 100%;
+  border: 0;
+  border-left: 1px solid var(--line);
+}
+
+.right-rail {
+  gap: 5px;
+}
+
+.right-rail > .panel,
+.right-rail > .panel:last-child {
+  border: 1px solid var(--line);
+  border-radius: 0;
+}
+
+.right-rail > .panel {
+  background: var(--panel);
+}
+
+.right-rail .quote-panel,
+.right-rail .tape-panel,
+.right-rail .depth-panel {
+  flex: 0 0 auto;
+}
+
+.right-rail .tape-panel {
+  height: 220px;
+}
+
+.right-rail .depth-panel {
+  min-height: 280px;
+}
+
+.right-rail .tape-rows,
+.right-rail .depth-rows {
+  padding-bottom: 3px;
+}
+
+/* If a wing is wider than its fixed-width table, keep the call table against
+   the strike column instead of leaving a blank strip in the middle. */
+.option-wing-call .option-wing-table,
+.option-head-table.option-head-call {
+  margin-left: auto;
+}
+
+/* Keep the watchlist usable when the trade desk is expanded: adding a symbol
+   can exceed the available column height, so the panel must scroll itself. */
+.watchlist {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.watchlist-items {
+  flex: 0 0 auto;
+}
+
+.watchlist > .watch-suggestions {
+  flex: 0 0 auto;
+}
+

@@ -70,7 +70,7 @@ artifacts/ubsan/ubsan.log
 - Board：typecheck/build 通过；Playwright E2E 15 项（含实时行情模拟、HiDPI、窄窗口、
   布局菜单、右栏/交易面板高度拖动持久化、T 型报价逐行对齐、算法下单弹窗、期权联动回归、
   左拖历史分页并断言 200→500 根与 `before/limit` 请求、稀疏行情字段合并、
-  K 线 pane/图例拖动、下单音效/异步拒单气泡）；Vitest 69 项；
+  K 线 pane/图例拖动、下单音效/异步拒单气泡）；Vitest 78 项；
 - Rust：`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`；
 - Desktop：`./scripts/check_desktop.sh`（扩展 host/Tauri 单测、clippy、Board typecheck、字体）；有 WebKitGTK 的 runner 可执行 `package_desktop.sh` 生成 DEB/RPM/AppImage；
 - 本地 Clang 与 GCC 构建均通过；

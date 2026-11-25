@@ -1,0 +1,803 @@
+/* ==== 2026-11 T-quote: split wings with synchronized outward expansion ==== */
+.option-chain-layout .option-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.option-head {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 66px minmax(0, 1fr);
+  border-bottom: 1px solid var(--line-strong);
+  background: #0c141e;
+}
+
+.option-head-wing,
+.option-head-strike {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.option-head-label {
+  height: 21px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 21px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.option-head-label.positive {
+  color: var(--green);
+}
+
+.option-head-label.negative {
+  color: var(--red);
+}
+
+.option-head-viewport {
+  height: 29px;
+  overflow: hidden;
+}
+
+.option-head > .option-head-wing:first-child .option-head-viewport {
+  mask-image: linear-gradient(to right, transparent 0, #000 12px);
+}
+
+.option-head > .option-head-wing:last-child .option-head-viewport {
+  mask-image: linear-gradient(to left, transparent 0, #000 12px);
+}
+
+.option-head-table {
+  height: 29px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  will-change: transform;
+}
+
+.option-head-table th {
+  height: 29px;
+  padding: 0 4px;
+  border: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 29px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.option-head-table th.col-select {
+  text-align: center;
+}
+
+.option-head-strike-cell {
+  height: 29px;
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  color: var(--amber);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 29px;
+  text-align: center;
+}
+
+.option-head-strike .option-head-label {
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+}
+
+.option-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.option-body-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 66px minmax(0, 1fr);
+  align-items: start;
+  min-height: 100%;
+}
+
+.option-wing {
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.option-wing::-webkit-scrollbar {
+  display: none;
+}
+
+.option-wing-call {
+  mask-image: linear-gradient(to right, transparent 0, #000 14px);
+}
+
+.option-wing-put {
+  mask-image: linear-gradient(to left, transparent 0, #000 14px);
+}
+
+.option-chain-layout .option-wing-table,
+.option-chain-layout .option-strike-table {
+  min-width: 0;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.option-chain-layout .option-wing-table td,
+.option-chain-layout .option-strike-table td {
+  height: 36px;
+  padding: 0 4px;
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.035);
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 1.1;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.option-chain-layout .option-strike-table td {
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  text-align: center;
+}
+
+.option-chain-layout .option-wing-table tbody tr:not(.option-spacer) {
+  height: 36px;
+}
+
+.option-chain-layout .option-wing-table .option-select-cell {
+  width: 30px;
+  padding: 0 2px;
+  text-align: center;
+}
+
+.option-chain-layout .option-wing-table .option-select-cell input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  vertical-align: middle;
+}
+
+.option-chain-layout .option-wing-table .greek-cell {
+  min-width: 0;
+  padding: 0 4px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.1;
+  opacity: 0.88;
+  text-align: right;
+}
+
+.option-hover-row td {
+  box-shadow: inset 0 0 0 999px rgba(79, 140, 255, 0.06);
+}
+
+.option-chain-layout .option-wing-table .option-atm-row td,
+.option-chain-layout .option-strike-table .option-atm-row td {
+  border-top: 1px solid rgba(79, 140, 255, 0.35);
+  border-bottom: 1px solid rgba(79, 140, 255, 0.35);
+  background-color: rgba(79, 140, 255, 0.08);
+}
+
+.option-chain-layout .option-wing-table .option-focused-row td,
+.option-chain-layout .option-strike-table .option-focused-row td {
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
+}
+
+.option-chain-layout .option-spacer td {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.option-chain-layout .option-strike-table .strike-cell {
+  color: var(--amber);
+  font-family: var(--mono);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.option-empty {
+  position: absolute;
+  inset: 50px 0 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.option-wing-scrollbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 9px 3px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  background: rgba(9, 16, 24, 0.7);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+}
+
+.option-wing-scrollbar span {
+  flex: 0 0 auto;
+}
+
+.option-wing-scrollbar input[type="range"] {
+  flex: 1 1 auto;
+  height: 8px;
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: ew-resize;
+}
+
+.option-wing-scrollbar input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 0;
+  background: linear-gradient(90deg, rgba(79, 140, 255, 0.18), rgba(79, 140, 255, 0.5));
+}
+
+.option-wing-scrollbar input[type="range"]::-webkit-slider-thumb {
+  width: 34px;
+  height: 8px;
+  margin-top: -2px;
+  border: 1px solid rgba(139, 180, 255, 0.8);
+  border-radius: 1px;
+  appearance: none;
+  -webkit-appearance: none;
+  background: #2f6fdc;
+}
+
+.option-wing-scrollbar input[type="range"]::-moz-range-track {
+  height: 4px;
+  background: rgba(79, 140, 255, 0.35);
+}
+
+.option-wing-scrollbar input[type="range"]::-moz-range-thumb {
+  width: 34px;
+  height: 8px;
+  border: 1px solid rgba(139, 180, 255, 0.8);
+  border-radius: 1px;
+  background: #2f6fdc;
+}
+
+[data-density="compact"] .option-chain-layout .option-wing-table td,
+[data-density="compact"] .option-chain-layout .option-strike-table td {
+  height: 32px;
+  font-size: 12.5px;
+}
+
+[data-density="compact"] .option-chain-layout .option-wing-table tbody tr:not(.option-spacer) {
+  height: 32px;
+}
+
+[data-density="compact"] .option-chain-layout .option-wing-table .greek-cell {
+  font-size: 12px;
+}
+
+html[data-theme="light"] .option-head {
+  background: #f3f6fa;
+}
+
+html[data-theme="light"] .option-wing-scrollbar {
+  background: #f3f6fa;
+}
+
+html[data-theme="light"] .option-chain-layout .option-wing-table td,
+html[data-theme="light"] .option-chain-layout .option-strike-table td {
+  border-bottom-color: rgba(20, 40, 70, 0.07);
+}
+
+/* ==== 2026-11 payoff chart: axes, crosshair and scenario controls ==== */
+.payoff-panel .payoff-pro {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 2px 8px 6px;
+  gap: 4px;
+}
+
+.payoff-controls {
+  display: flex;
+  gap: 6px;
+  padding: 2px 0 3px;
+}
+
+.payoff-controls label {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.payoff-controls input {
+  width: 100%;
+  height: 25px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  color: var(--text);
+  background: var(--control-bg, #0b131c);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.payoff-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 1px 0 2px;
+  color: var(--muted);
+  font-size: 9.8px;
+}
+
+.payoff-summary strong {
+  color: var(--text);
+  font-family: var(--mono);
+  font-weight: 500;
+}
+
+.payoff-summary-note {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.payoff-chart-canvas {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 230px;
+}
+
+.payoff-chart-canvas svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: visible;
+}
+
+.payoff-axis-text {
+  fill: var(--muted);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+
+.payoff-axis-y {
+  text-anchor: end;
+}
+
+.payoff-axis-x {
+  text-anchor: middle;
+}
+
+.payoff-grid {
+  stroke: rgba(255, 255, 255, 0.055);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.payoff-grid-vertical {
+  stroke: rgba(255, 255, 255, 0.035);
+}
+
+.payoff-panel .axis-zero {
+  stroke: rgba(255, 255, 255, 0.32);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.payoff-zero-label {
+  fill: var(--muted);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+
+.payoff-spot-line {
+  stroke: rgba(231, 179, 90, 0.55);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.payoff-spot-label {
+  fill: var(--amber);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+
+.payoff-panel .payoff-line {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: none;
+  vector-effect: non-scaling-stroke;
+}
+
+.payoff-panel .payoff-line.expiry {
+  stroke: var(--blue);
+  stroke-width: 1.8;
+}
+
+.payoff-panel .payoff-line.current {
+  stroke: var(--amber);
+  stroke-width: 1.35;
+  stroke-dasharray: 5 3;
+  opacity: 0.9;
+}
+
+.payoff-area {
+  fill: rgba(79, 140, 255, 0.075);
+  stroke: none;
+}
+
+.payoff-breakeven-dot {
+  fill: var(--blue);
+  stroke: var(--panel);
+  stroke-width: 1;
+}
+
+.payoff-breakeven-label {
+  fill: var(--blue);
+  font-family: var(--mono);
+  font-size: 8.5px;
+}
+
+.payoff-hit {
+  fill: transparent;
+  pointer-events: all;
+  cursor: crosshair;
+}
+
+.payoff-crosshair {
+  stroke: rgba(255, 255, 255, 0.28);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  pointer-events: none;
+  vector-effect: non-scaling-stroke;
+}
+
+.payoff-crosshair-soft {
+  opacity: 0.55;
+}
+
+.payoff-hover-dot {
+  fill: var(--blue);
+  stroke: var(--panel);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.payoff-hover-dot.current {
+  fill: var(--amber);
+}
+
+.payoff-tooltip-bg {
+  fill: #0c1620;
+  stroke: rgba(139, 180, 255, 0.4);
+  stroke-width: 1;
+}
+
+.payoff-tooltip-text {
+  fill: var(--text);
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+
+.payoff-tooltip-text.muted {
+  fill: var(--muted);
+}
+
+.payoff-legend-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 0 1px;
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.payoff-curve-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.payoff-curve-key::before {
+  content: "";
+  width: 16px;
+  height: 2px;
+  background: var(--blue);
+}
+
+.payoff-curve-key.current::before {
+  height: 1px;
+  background: repeating-linear-gradient(
+    to right,
+    var(--amber) 0,
+    var(--amber) 3px,
+    transparent 3px,
+    transparent 5px
+  );
+}
+
+.payoff-legend-hint {
+  margin-left: auto;
+}
+
+.payoff-panel .payoff-legend {
+  max-height: 44px;
+  overflow-y: auto;
+  padding-top: 0;
+}
+
+.payoff-panel .payoff-legend button {
+  font-size: 9px;
+}
+
+html[data-theme="light"] .payoff-tooltip-bg {
+  fill: #ffffff;
+  stroke: rgba(27, 70, 140, 0.3);
+}
+
+html[data-theme="light"] .payoff-grid {
+  stroke: rgba(20, 40, 70, 0.08);
+}
+
+html[data-theme="light"] .payoff-grid-vertical {
+  stroke: rgba(20, 40, 70, 0.05);
+}
+
+html[data-theme="light"] .payoff-panel .axis-zero {
+  stroke: rgba(20, 40, 70, 0.35);
+}
+
+@media (max-width: 1180px) {
+  .payoff-chart-canvas {
+    min-height: 210px;
+  }
+}
+
+/* ==== 2026-11 right rail: quote snapshot, simplified ticket, algo dialog ==== */
+.right-rail .quote-panel {
+  flex: 0 0 auto;
+}
+
+.quote-hero {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 2px 12px 5px;
+}
+
+.quote-hero > strong {
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 27px;
+  font-weight: 650;
+  line-height: 1;
+}
+
+.quote-hero > span {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.quote-hero em {
+  font-size: 10px;
+  font-style: normal;
+  opacity: 0.85;
+}
+
+.quote-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 10px;
+  padding: 0 11px 8px;
+}
+
+.quote-cell {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+  font-size: 10px;
+}
+
+.quote-cell small {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.quote-cell strong {
+  overflow: hidden;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 10.8px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quote-cell.positive strong {
+  color: var(--green);
+}
+
+.quote-cell.negative strong {
+  color: var(--red);
+}
+
+.ticket-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  padding: 0 12px 5px;
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.ticket-meta > span {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ticket-meta small {
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.ticket-meta strong {
+  overflow: hidden;
+  max-width: 158px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ticket .ticket-simple-form {
+  gap: 6px;
+  padding: 2px 12px 0;
+}
+
+.ticket-number-row,
+.ticket-options-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+}
+
+.ticket-number-row .field {
+  min-width: 0;
+}
+
+.ticket-option-group {
+  min-width: 0;
+}
+
+.ticket-option-group > span {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.ticket-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  min-height: 24px;
+}
+
+.ticket-chip {
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  color: var(--muted);
+  background: var(--control-bg, #0b131c);
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+
+.ticket-chip.active {
+  border-color: rgba(79, 140, 255, 0.65);
+  color: var(--text);
+  background: rgba(79, 140, 255, 0.14);
+}
+
+.ticket-min-volume {
+  width: 42px !important;
+  height: 22px !important;
+  padding: 0 3px !important;
+  border: 1px solid var(--line) !important;
+  background: var(--control-bg, #0b131c) !important;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.ticket .quick-orders.three-key {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 7px 12px 4px;
+}
+
+.ticket .quick-order {
+  min-width: 0;
+  padding: 6px 7px;
+}
+
+.ticket .quick-order strong {
+  font-size: 12.5px;
+}
+
+.ticket .quick-order small {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 8.8px;
+}
+
+.ticket-footer-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px 12px 4px;
+}
+
+.ticket-footer-actions .ghost-button {
+  height: 27px;
+  padding: 0 6px;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.ticket-footer-actions .algo-entry-button {
+  border-color: rgba(79, 140, 255, 0.45);
+  color: var(--blue);
+}
+
+.ticket .preflight-result {
+  margin: 0 12px 2px;
+}
+
+.ticket .ticket-message {
+  margin: 2px 12px 0;
+}
+
+.ticket .hotkey-hint {
+  padding: 1px 12px 5px;
+}
+
+/* algorithm dialog */

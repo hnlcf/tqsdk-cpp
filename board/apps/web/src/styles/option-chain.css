@@ -1,0 +1,699 @@
+/* ---- dense Q7-like option chain ---- */
+.option-chain-strip {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 10.7px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+
+.option-chain-strip .option-chain-note {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-align: right;
+}
+
+.option-table {
+  min-width: 1080px;
+  table-layout: auto;
+}
+
+.option-table th,
+.option-table td {
+  padding: 3px 5px;
+  font-size: 11.9px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.option-table .option-group-head th {
+  padding: 3px 5px;
+  border-bottom: 1px solid var(--line-strong);
+  font-size: 10.7px;
+  letter-spacing: 0.1em;
+  text-align: center;
+}
+
+.option-table th:nth-child(1),
+.option-table td:nth-child(1),
+.option-table th:nth-child(13),
+.option-table td:nth-child(13) {
+  width: 30px;
+  text-align: center;
+}
+
+.option-table th:nth-child(7),
+.option-table td:nth-child(7) {
+  width: 78px;
+}
+
+.option-table tbody tr:hover td {
+  box-shadow: inset 0 0 0 999px rgba(79, 140, 255, 0.035);
+}
+
+.option-table .option-atm-row td {
+  border-top: 1px solid rgba(79, 140, 255, 0.35);
+  border-bottom: 1px solid rgba(79, 140, 255, 0.35);
+  background-color: rgba(79, 140, 255, 0.08);
+  font-weight: 600;
+}
+
+.option-panel {
+  max-height: 460px;
+}
+
+@media (max-width: 1180px) {
+  .option-chain-strip {
+    grid-template-columns: 1fr 1fr 1fr;
+  }
+
+  .option-chain-strip .option-chain-note {
+    display: none;
+  }
+}
+
+[data-density="compact"] .option-table th,
+[data-density="compact"] .option-table td {
+  padding: 2px 4px;
+  font-size: 10.7px;
+}
+
+[data-density="compact"] .option-chain-strip {
+  padding: 3px 7px;
+}
+
+.option-table tbody tr {
+  height: 24px;
+}
+
+.option-table .option-spacer td {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+[data-density="compact"] .option-table tbody tr {
+  height: 20px;
+}
+
+[data-density="compact"] .page-view {
+  gap: 5px;
+}
+
+[data-density="compact"] .page-heading {
+  padding: 4px 7px;
+}
+
+[data-density="compact"] .page-heading h1 {
+  font-size: 19px;
+}
+
+[data-density="compact"] .market-table th,
+[data-density="compact"] .market-table td {
+  padding: 3px 7px;
+  font-size: 11.9px;
+}
+
+[data-density="compact"] .market-table thead th {
+  height: 24px;
+}
+
+[data-density="compact"] .filter-bar {
+  padding: 3px 6px;
+  gap: 6px;
+}
+
+[data-density="compact"] .filter-bar input,
+[data-density="compact"] .filter-bar button {
+  height: 24px;
+  font-size: 10.7px;
+}
+
+[data-density="compact"] .option-toolbar {
+  padding: 3px 7px;
+  gap: 8px;
+  border-radius: 4px;
+}
+
+[data-density="compact"] .option-selectors select,
+[data-density="compact"] .option-model select,
+[data-density="compact"] .option-model input {
+  height: 23px;
+  font-size: 10.7px;
+}
+
+[data-density="compact"] .greek-strip {
+  gap: 4px;
+}
+
+[data-density="compact"] .greek-strip > div {
+  padding: 3px 6px;
+}
+
+[data-density="compact"] .greek-strip strong {
+  font-size: 11.9px;
+}
+
+@media (min-width: 1181px) and (max-width: 1280px) {
+  [data-density="compact"] .account-strip {
+    display: flex;
+    gap: 5px;
+    margin-left: 0;
+  }
+
+  [data-density="compact"] .account-strip > div {
+    min-width: 52px;
+    padding-left: 5px;
+  }
+
+  [data-density="compact"] .account-strip small {
+    font-size: 8.3px;
+  }
+
+  [data-density="compact"] .account-strip strong {
+    font-size: 10.7px;
+  }
+}
+
+.trading-tables thead th,
+.option-table thead th,
+.market-table thead th {
+  position: sticky;
+  z-index: 3;
+  top: 0;
+  background: #0c141e;
+}
+
+html[data-theme="light"] .trading-tables thead th,
+html[data-theme="light"] .option-table thead th,
+html[data-theme="light"] .market-table thead th {
+  background: #f3f6fa;
+}
+
+.option-table thead th {
+  position: sticky;
+  top: 0;
+}
+
+.option-table thead tr:nth-child(1) th {
+  z-index: 4;
+  height: 18px;
+}
+
+.option-table thead tr:nth-child(2) th {
+  top: 18px;
+}
+
+.chart-grid-shell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.grid-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 24px;
+  padding: 2px 5px;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 4px 4px 0 0;
+  background: #0c141e;
+}
+
+.grid-toolbar button {
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 2px 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10.7px;
+}
+
+.grid-toolbar button:hover,
+.grid-toolbar button.active {
+  border-color: rgba(79, 140, 255, 0.35);
+  color: #9fc0ff;
+  background: rgba(79, 140, 255, 0.08);
+}
+
+.grid-toolbar-hint {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.chart-grid-shell .chart-grid {
+  flex: 1;
+}
+
+/* ---- Tauri desktop extension manager ---- */
+.desktop-extensions {
+  margin-top: 10px;
+  padding: 12px;
+}
+
+.desktop-extensions-copy {
+  margin: 4px 0 8px;
+  color: var(--muted);
+  font-size: 11.9px;
+  line-height: 1.5;
+}
+
+.desktop-extension-install {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.desktop-extension-install input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 0 7px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11.9px;
+}
+
+.desktop-extension-message {
+  padding: 5px 7px;
+  color: var(--amber);
+  font-size: 11.9px;
+}
+
+.desktop-extension-list {
+  border-top: 1px solid var(--line);
+}
+
+.desktop-extension-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.4fr) 80px 130px 120px;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 11.9px;
+}
+
+.desktop-extension-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.desktop-extension-row small {
+  color: var(--muted);
+  font-size: 10.7px;
+}
+
+@media (max-width: 900px) {
+  .desktop-extension-row {
+    grid-template-columns: minmax(120px, 1fr) 60px 90px;
+  }
+
+  .desktop-extension-row > :last-child {
+    display: none;
+  }
+}
+/* ---- node connection settings ---- */
+.node-switch {
+  display: inline-flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(7, 12, 18, 0.55);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 13.1px;
+}
+
+.node-switch:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+.node-switch-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 8px rgba(22, 199, 132, 0.55);
+}
+
+.node-switch-host {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.node-switch-label {
+  display: none;
+}
+
+.connection-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(2, 5, 8, 0.72);
+  backdrop-filter: blur(6px);
+}
+
+.connection-dialog {
+  width: min(620px, 96vw);
+  max-height: 90vh;
+  overflow: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  padding: 20px;
+  background: linear-gradient(160deg, rgba(16, 26, 38, 0.99), rgba(8, 13, 20, 0.99));
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.55);
+}
+
+.connection-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.connection-head h2 {
+  margin: 3px 0 0;
+  font-size: 23.8px;
+}
+
+.connection-current {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 18px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(7, 12, 18, 0.48);
+}
+
+.connection-current strong,
+.connection-current small {
+  display: block;
+}
+
+.connection-current strong {
+  font-family: var(--mono);
+  font-size: 15.4px;
+}
+
+.connection-current small {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 14.3px;
+}
+
+.connection-modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.connection-modes label {
+  display: flex;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+  background: rgba(7, 12, 18, 0.32);
+}
+
+.connection-modes label.active {
+  border-color: rgba(79, 140, 255, 0.65);
+  background: rgba(79, 140, 255, 0.09);
+}
+
+.connection-modes input {
+  margin-top: 3px;
+  accent-color: var(--blue);
+}
+
+.connection-modes strong,
+.connection-modes small {
+  display: block;
+}
+
+.connection-modes strong {
+  font-size: 15.4px;
+}
+
+.connection-modes small {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 14.3px;
+  line-height: 1.45;
+}
+
+.connection-field {
+  display: grid;
+  gap: 5px;
+  margin-top: 12px;
+}
+
+.connection-field > span {
+  color: var(--muted);
+  font-size: 14.3px;
+}
+
+.connection-field input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  outline: none;
+  background: rgba(4, 8, 12, 0.8);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 15.4px;
+}
+
+.connection-field input:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(79, 140, 255, 0.14);
+}
+
+.connection-note {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 14.3px;
+  line-height: 1.55;
+}
+
+.connection-status {
+  margin: 12px 0 0;
+  font-family: var(--mono);
+  font-size: 14.3px;
+}
+
+.connection-status.ok {
+  color: var(--green);
+}
+
+.connection-status.error {
+  color: var(--red);
+}
+
+.connection-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.connection-hint {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 13.1px;
+}
+
+html[data-theme="light"] .connection-dialog {
+  background: #fbfdff;
+  border-color: #c9d6e3;
+}
+
+html[data-theme="light"] .connection-current,
+html[data-theme="light"] .connection-modes label,
+html[data-theme="light"] .connection-field input {
+  background: #f3f7fb;
+  color: #172330;
+}
+
+html[data-theme="light"] .node-switch {
+  background: #f3f7fb;
+}
+
+@media (max-width: 1180px) {
+  .node-switch {
+    max-width: 88px;
+  }
+
+  .node-switch-host {
+    display: none;
+  }
+
+  .node-switch-label {
+    display: inline;
+  }
+}
+
+@media (max-width: 900px) {
+  .connection-modes {
+    grid-template-columns: 1fr;
+  }
+
+  .node-switch {
+    display: none;
+  }
+}
+
+/* ---- desktop bootstrap error ---- */
+.boot-error {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 32px;
+}
+
+.boot-error-card {
+  width: min(680px, 96vw);
+  padding: 28px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: linear-gradient(160deg, rgba(16, 26, 38, 0.99), rgba(8, 13, 20, 0.99));
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.55);
+}
+
+.boot-error-card h1 {
+  margin: 8px 0 12px;
+  font-size: 25.9px;
+}
+
+.boot-error-card p {
+  color: var(--red);
+  font-family: var(--mono);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.boot-error-card ul {
+  color: var(--muted);
+  line-height: 1.7;
+  padding-left: 20px;
+}
+
+.boot-error-card code {
+  color: var(--text);
+  font-family: var(--mono);
+}
+
+.boot-error-card button {
+  margin-top: 12px;
+  padding: 9px 18px;
+  border: 1px solid var(--blue);
+  border-radius: 8px;
+  background: rgba(79, 140, 255, 0.15);
+  color: var(--text);
+}
+
+
+/* Generic secondary buttons used by settings/dialogs. */
+.ghost-button {
+  padding: 7px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: rgba(10, 18, 27, 0.88);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+.ghost-button:hover {
+  border-color: var(--blue);
+  color: #8db4ff;
+}
+
+.ghost-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.connection-foot .submit-order {
+  margin-top: 0;
+  padding: 8px 14px;
+  border: 1px solid rgba(79, 140, 255, 0.55);
+  background: linear-gradient(135deg, #5d9bff, #3f74e8);
+  color: #06101f;
+  font-size: 13px;
+}
+
+.connection-foot .submit-order:hover {
+  filter: brightness(1.08);
+}
+
+.connection-foot .ghost-button,
+.connection-head .ghost-button {
+  min-width: 64px;
+}
+
+html[data-theme="light"] .ghost-button {
+  background: #eef4fa;
+  color: #172330;
+  border-color: #c9d6e3;
+}
+
+html[data-theme="light"] .connection-foot .submit-order {
+  color: #fff;
+}
+
+
+/* Keep the dense topbar inside the viewport at 1440/1500-class windows. */
+@media (max-width: 1560px) {
+  .topbar {
+    gap: 14px;
+  }
+
+  .account-strip {
+    gap: 14px;
+  }
+
+  .account-strip > div {
+    min-width: 82px;
+    padding-left: 10px;
+  }
+}
+

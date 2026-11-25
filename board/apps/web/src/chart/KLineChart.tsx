@@ -23,6 +23,7 @@ import {
 import type { OHLCV } from "../indicators/indicators";
 import { chartColors, type Theme } from "./theme";
 import type { WasmSeries } from "../indicators/wasm/types";
+import type { ChartPositionLine } from "../lib/positionLines";
 import { drawingLine, type ChartDrawing, type DrawMode, type NewChartDrawing } from "./drawings";
 import { chinaDateTime, chinaTickMark } from "./time";
 import { computePaneHeights, wasmSeriesLayoutKey } from "./indicatorLayout";
@@ -37,6 +38,7 @@ interface Props {
   theme: Theme;
   priceDecimals?: number;
   wasmSeries?: WasmSeries[];
+  positionLines?: ChartPositionLine[];
   drawings?: ChartDrawing[];
   drawMode?: DrawMode;
   onDrawing?: (drawing: NewChartDrawing) => void;
@@ -56,6 +58,7 @@ export default function KLineChart(props: Props) {
   let candle: ISeriesApi<"Candlestick"> | undefined;
   let volume: ISeriesApi<"Histogram"> | undefined;
   let priceLine: IPriceLine | undefined;
+  const positionPriceLines = new Map<ChartPositionLine["side"], IPriceLine>();
   let dataKey = "";
   let appliedResetKey = "";
   let appliedWasmLayoutKey = "";
@@ -415,6 +418,35 @@ export default function KLineChart(props: Props) {
     }
   }
 
+  function syncPositionLines() {
+    if (!candle) return;
+    const desired = new Map<ChartPositionLine["side"], ChartPositionLine>();
+    for (const line of props.positionLines ?? []) desired.set(line.side, line);
+
+    for (const [side, line] of positionPriceLines) {
+      if (desired.has(side)) continue;
+      candle.removePriceLine(line);
+      positionPriceLines.delete(side);
+    }
+
+    for (const [side, line] of desired) {
+      const options = {
+        price: line.price,
+        color: side === "LONG" ? colors().up : colors().down,
+        lineWidth: 1 as const,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: line.label,
+      };
+      const existing = positionPriceLines.get(side);
+      if (existing) {
+        existing.applyOptions(options);
+      } else {
+        positionPriceLines.set(side, candle.createPriceLine(options));
+      }
+    }
+  }
+
   function updateSeriesData(forceFit: boolean) {
     if (!chart || !candle || !volume) return;
     const resetKey = `${props.symbol}|${props.resetKey ?? ""}`;
@@ -490,6 +522,7 @@ export default function KLineChart(props: Props) {
     } else {
       priceLine.applyOptions({ price: last.close });
     }
+    syncPositionLines();
   }
 
   onMount(() => {
@@ -662,6 +695,7 @@ export default function KLineChart(props: Props) {
       candle = undefined;
       volume = undefined;
       priceLine = undefined;
+      positionPriceLines.clear();
       drawingSeries.clear();
     });
   });
@@ -756,6 +790,11 @@ export default function KLineChart(props: Props) {
   });
 
   createEffect(() => {
+    if (!ready() || !candle) return;
+    syncPositionLines();
+  });
+
+  createEffect(() => {
     const hasMore = props.hasOlderHistory;
     const loading = props.loadingOlder;
     props.bars.length;
@@ -801,6 +840,20 @@ export default function KLineChart(props: Props) {
         </For>
         <span class="chart-credit">TradingView Lightweight Charts</span>
       </div>
+      <Show when={(props.positionLines?.length ?? 0) > 0}>
+        <div class="chart-position-lines" aria-label="当前合约持仓">
+          <For each={props.positionLines ?? []}>
+            {(line) => (
+              <span
+                class={`chart-position-line ${line.side.toLowerCase()}`}
+                data-position-side={line.side}
+              >
+                {line.label}
+              </span>
+            )}
+          </For>
+        </div>
+      </Show>
       <For each={paneLegends()}>
         {(legend) => (
           <div class="pane-legend" style={{ top: `${legend.top}px` }}>

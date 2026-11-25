@@ -119,6 +119,9 @@ node；bridge 只接受当前注册的 node origin。配置字段和时序图见
 - 持仓/委托/成交：REST + WS 合并；持仓多空合并为一行，
   显示合约名、最新价、开仓均价、保证金、浮动盈亏、浮盈比例、持仓市值、资金占比；
 - 持仓实时性：quote 更新时前端重算浮动盈亏/市值，交易快照 5s 兜底对账；
+- K 线持仓线：选中合约有持仓时，按开仓均价绘制虚线（多红空绿），并在图表左上角
+  标签显示方向/手数/开仓价/浮动盈亏；mark price 优先取实时 `last_price`，
+  无行情时回退最后一根 K 线收盘价，浮盈随 tick 重算；
 - 账户权益：权益/可用/保证金/浮盈/风险度；权益按实时持仓浮盈修正，
   WS 快照与 5s REST 对账同步；页脚只保留紧凑的权益/可用/保证金/浮动盈亏四项；
 - `/readyz` 或 WS 未就绪时禁用报单；
@@ -289,7 +292,10 @@ TradingView **Advanced Charts / Charting Library** 提供完整指标和画线�
 
 ```text
 board/apps/web/src/
-  api/client.ts            REST/WS、重连、订阅 release
+  api/http.ts                  REST base/token/request、WS URL
+  api/marketStream.ts          WS 快照/增量、重连、订阅 release
+  api/client.ts                REST 接口 + 公共类型（re-export http/marketStream）
+  hooks/useWatchlists.ts       自选分组/增删改排序 + localStorage
   hooks/useWorkspaceLayout.ts  布局拖动 + localStorage
   hooks/useWasmIndicators.ts   WASM 生命周期 + 计算缓存
   hooks/useMarketStream.ts     WS 账户连接/重连
@@ -298,14 +304,18 @@ board/apps/web/src/
   chart/data.ts                OHLCV 转换 + bar 合并纯函数
   chart/seriesMapping.ts       纯 candle/line/volume 映射
   chart/drawings.ts            画线类型/校验/序列点
-  chart/KLineChart.tsx         K线 + WASM 指标 + panes + 画线
+  chart/indicatorLayout.ts     pane 高度/结构签名
+  chart/KLineChart.tsx         K线 + WASM 指标 + panes + 画线 + 持仓线
   chart/IntradayChart.tsx      分时
   chart/theme.ts               图表主题
-  indicators/indicators.ts     分时/session 工具（旧指标计算已删除）
+  components/trading/          PositionsTable/OrdersTable/TradesTable + 纯行模型
   components/                  自选/下单/盘口/分笔/交易表/顶栏
+  pages/options/               OptionChainPanel/OptionSurfacePanel/OptionKlineSection
   pages/                       期货/期权
+  lib/positionLines.ts         持仓价/浮盈标签纯函数
   lib/                         storage/format/trade merge
-  styles/global.css
+  styles/base.css ...          10 个按原顺序 @import 的 CSS partial
+  styles/global.css            仅保留 @import 入口
 ```
 
 ## 9. 测试
@@ -316,7 +326,7 @@ pnpm --dir board typecheck
 pnpm --dir board build
 ```
 
-当前 Vitest 覆盖（69 项，含字段级行情合并、K 线 pane 布局、下单提示音、虚拟窗口、列配置、期权焦点缓存和算法任务 API）；Playwright E2E（15 项）：
+当前 Vitest 覆盖（78 项，含字段级行情合并、K 线 pane 布局、下单提示音、虚拟窗口、列配置、期权焦点缓存和算法任务 API）；Playwright E2E（15 项）：
 
 - 自选搜索 `ao` 后目录返回的合约代码保持大写，不因输入小写而改写；
 - 通过 1m/5m 周期切换、分时切换、图表缩放；
@@ -471,8 +481,17 @@ artifacts/web_ui_live_20261120_184617/
   避免行情快照把持仓/委托清空；
 - `useTradingSession()` 在 WS 在线时不再用较旧的 REST snapshot 覆盖实时交易状态；
 - 持仓/委托/成交使用 `virtualWindow()` 固定行高窗口化；
-- `TradingTables` 已拆出 `TradingOperationDialog` 和
-  `PositionColumnSettings`，交易操作/列设置的状态不再阻塞表格热路径；
+- `TradingTables` 只保留 tab/工具栏/列设置，行模型与三张表拆到
+  `components/trading/`；`TradingOperationDialog`、`PositionColumnSettings` 独立，
+  交易操作/列设置状态不再阻塞表格热路径；
+- `OptionsPage` 的 T 型链、波动率曲面、联动 K 线拆到 `pages/options/`，列顺序/
+  列宽/标签集中在 `optionChainLayout.ts`；
+- 自选分组状态和 localStorage 同步移到 `useWatchlists()`，`App` 只协调选中合约
+  和导航；行情连接配置/WS 流从 `client.ts` 拆到 `http.ts` / `marketStream.ts`，
+  `client.ts` 继续作为兼容 facade；
+- `styles/global.css` 拆为 10 个按原顺序 `@import` 的 partial，cascade 行为不变；
+- 持仓线价格/方向/手数/浮盈标签由 `lib/positionLines.ts` 纯函数生成，
+  `KLineChart` 只负责 price line 与左上角 overlay 同步；
 - 期权曲面只在打开对应 tab 时请求；
 - 期权链和持仓/委托/成交表都使用虚拟行；
 - 默认进入专业紧凑模式，减少首屏空白和无效卡片。

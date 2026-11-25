@@ -42,7 +42,7 @@
 - 生产化入口：token 认证、日志脱敏、JSONL 审计、systemd、TLS 反向代理模板；
 - K 线左拖历史分页：SQLite `load_before` → `md_history` IPC → TQ 独立历史窗口，
   主图/网格自动续页并保持可视区；原始价支持跨页，复权首屏保留；
-- Board 回归：Vitest 69、Playwright 15（含账户切换、断线、视觉基线、HiDPI/字体、
+- Board 回归：Vitest 78、Playwright 15（含账户切换、断线、视觉基线、HiDPI/字体、
   窄窗口工具栏、布局菜单、右栏/交易面板拖动持久化、T 型报价逐行对齐、
   算法下单弹窗、期权联动、左拖历史分页、稀疏行情合并、K 线 pane/图例拖动、
   下单提示音/顶部气泡）；

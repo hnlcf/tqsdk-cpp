@@ -1,0 +1,351 @@
+/* ==== 2026-11 round 5: fill the desk/rail, resizable heights, row rhythm ==== */
+
+/* The trade desk is now a self-contained flex column. Its height is persisted
+   by useWorkspaceLayout; the tables grow into all leftover space instead of
+   stopping at the old fixed 260px scroll box and exposing a grey strip. */
+.bottom-desk {
+  display: flex;
+  flex-direction: column;
+  height: var(--trade-desk-height, 430px);
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Keep at least a usable chart/right-rail region on short laptop screens even
+   if the persisted trade-desk height was dragged very tall on a bigger one. */
+.bottom-desk:not(.collapsed) {
+  max-height: max(280px, calc(100dvh - 400px));
+}
+
+.bottom-desk.collapsed {
+  height: auto;
+  overflow: visible;
+}
+
+.bottom-desk > .bottom-desk-head {
+  flex: 0 0 auto;
+}
+
+.bottom-desk .trade-desk-resizer {
+  flex: 0 0 4px;
+  height: 4px;
+  background: var(--line);
+}
+
+.bottom-desk .trade-desk-resizer:hover,
+.bottom-desk .trade-desk-resizer:active {
+  background: var(--blue);
+}
+
+.bottom-desk .trade-desk-resizer::after,
+.right-rail > .rail-resizer::after {
+  content: "";
+  display: block;
+  width: 42px;
+  height: 2px;
+  margin: 1px auto;
+  border-radius: 1px;
+  background: var(--muted);
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.right-rail > .rail-resizer::after {
+  width: 26px;
+}
+
+.trade-desk-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.trading-area {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.trading-area > .trading-section {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
+
+.trading-section > .trading-tables {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.trading-tables > .table-tabs {
+  flex: 0 0 auto;
+}
+
+.trading-tables > .table-scroll,
+.trading-area .trading-tables > .table-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow: auto;
+}
+
+.trade-desk-ticket,
+.trade-desk-ticket .ticket {
+  min-height: 0;
+}
+
+.trade-desk-ticket {
+  overflow: hidden;
+}
+
+.trade-desk-ticket .ticket {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+/* Three right-rail panels share the full workspace height. Flex weights come
+   from drag handles and are persisted; content inside each panel scrolls so
+   the outer rail never needs a scrollbar of its own. */
+.right-rail {
+  gap: 2px;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  padding-right: 0;
+}
+
+[data-density="compact"] .right-rail {
+  gap: 2px;
+}
+
+.right-rail > .panel {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.right-rail > .quote-panel {
+  flex: var(--rail-quote-weight, 1.2) 1 0;
+  min-height: 150px;
+}
+
+.right-rail > .tape-panel {
+  flex: var(--rail-tape-weight, 0.9) 1 0;
+  height: auto;
+  min-height: 56px;
+}
+
+.right-rail > .depth-panel {
+  flex: var(--rail-depth-weight, 1.1) 1 0;
+  min-height: 86px;
+}
+
+.right-rail > .rail-resizer {
+  flex: 0 0 4px;
+  width: 100%;
+  height: 4px;
+  border-radius: 0;
+  background: var(--line);
+}
+
+.right-rail > .rail-resizer:hover,
+.right-rail > .rail-resizer:active {
+  background: var(--blue);
+}
+
+.right-rail .quote-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.right-rail .quote-panel > .panel-heading,
+.right-rail .quote-hero {
+  flex: 0 0 auto;
+}
+
+.right-rail .quote-grid {
+  flex: 1 1 auto;
+  align-content: start;
+  gap: 0 12px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 10px 9px;
+  scrollbar-width: thin;
+}
+
+.right-rail .quote-hero {
+  padding: 2px 10px 5px;
+}
+
+.right-rail .quote-cell {
+  padding: 3px 0;
+  font-size: 11.5px;
+}
+
+.right-rail .quote-cell small {
+  font-size: 11.5px;
+}
+
+.right-rail .quote-cell strong {
+  font-size: 12.5px;
+}
+
+.right-rail .tape-panel,
+.right-rail .depth-panel {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.right-rail .tape-rows,
+.right-rail .depth-rows {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding-bottom: 4px;
+}
+
+/* The compact heading class had horizontal padding 0, which made the title
+   and values visibly touch the panel border. */
+.right-rail .panel-heading {
+  flex: 0 0 auto;
+  padding: 7px 10px 6px;
+}
+
+.right-rail .depth-head,
+.right-rail .tape-head {
+  flex: 0 0 auto;
+  padding: 3px 10px;
+}
+
+.right-rail .depth-row,
+.right-rail .tape-row {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+/* The previous row line-height inherited from the terminal's relaxed body
+   leading, making a two-line contract row almost 45px tall. */
+.watchlist-items {
+  gap: 2px;
+  padding: 0 7px;
+}
+
+.watch-row {
+  padding: 3px 58px 3px 8px;
+  line-height: 1.15;
+}
+
+.watch-main,
+.watch-price {
+  gap: 0;
+  line-height: 1.15;
+}
+
+.watch-main strong,
+.watch-main small,
+.watch-price strong,
+.watch-price small {
+  line-height: 1.15;
+}
+
+[data-density="compact"] .watch-row {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+/* Keep the two watchlist columns on exactly the same x positions for every
+   contract: names are left-aligned, prices/percentages are right-aligned. */
+.watch-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px;
+  align-items: center;
+  column-gap: 8px;
+  padding-left: 8px;
+  padding-right: 46px;
+}
+
+.watch-main {
+  min-width: 0;
+  align-items: flex-start;
+  text-align: left;
+}
+
+.watch-main strong,
+.watch-main small {
+  max-width: 100%;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.watch-price {
+  min-width: 0;
+  width: 100%;
+  align-items: flex-end;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.watch-price strong,
+.watch-price small {
+  width: 100%;
+  text-align: right;
+}
+
+/* T-quote wings and the strike column are three independent tables. The old
+   compact rules set the wing rows to 32px but the strike rows to 26px, which
+   shifted every row by 6px after the first. Keep all three row rhythms equal
+   to the value consumed by virtualWindow(). */
+.option-chain-layout {
+  --option-row-height: 36px;
+}
+
+[data-density="compact"] .option-chain-layout {
+  --option-row-height: 32px;
+}
+
+.option-chain-layout .option-wing-table tbody tr:not(.option-spacer),
+.option-chain-layout .option-strike-table tbody tr:not(.option-spacer) {
+  height: var(--option-row-height);
+}
+
+.option-chain-layout .option-wing-table tbody td,
+.option-chain-layout .option-strike-table tbody td {
+  height: var(--option-row-height);
+  min-height: var(--option-row-height);
+  box-sizing: border-box;
+  line-height: 1.1;
+}
+
+[data-density="compact"] .option-chain-layout .option-wing-table tbody tr:not(.option-spacer),
+[data-density="compact"] .option-chain-layout .option-strike-table tbody tr:not(.option-spacer) {
+  height: 32px;
+}
+
+[data-density="compact"] .option-chain-layout .option-wing-table tbody td,
+[data-density="compact"] .option-chain-layout .option-strike-table tbody td {
+  height: 32px;
+  min-height: 32px;
+}
+
+.chart-history-loading {
+  position: absolute;
+  z-index: 7;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 10px;
+  border: 1px solid rgba(79, 140, 255, 0.45);
+  background: var(--panel);
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  color: var(--blue);
+  font-size: 11.5px;
+  white-space: nowrap;
+  pointer-events: none;
+}
