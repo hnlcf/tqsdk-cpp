@@ -1,6 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:dock="clr-namespace:Dock.Avalonia.Controls;assembly=Dock.Avalonia"
         x:Class="TqSdk.Desktop.WorkspaceWindow"
         x:CompileBindings="False"
         Title="TQSDK 自定义页面"
@@ -10,84 +9,5 @@
         MinHeight="680"
         Background="{StaticResource TqBackground}"
         FontSize="12">
-
-    <Window.Styles>
-        <Style Selector="TableView">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="BorderThickness" Value="0" />
-        </Style>
-        <Style Selector="TableViewRow">
-            <Setter Property="Height" Value="28" />
-            <Setter Property="MinHeight" Value="28" />
-        </Style>
-        <Style Selector="TableViewColumnHeader">
-            <Setter Property="Height" Value="26" />
-            <Setter Property="Background" Value="{StaticResource TqHeader}" />
-            <Setter Property="Foreground" Value="{StaticResource TqMuted}" />
-            <Setter Property="FontSize" Value="11" />
-        </Style>
-        <Style Selector="Button">
-            <Setter Property="Height" Value="26" />
-            <Setter Property="Padding" Value="9,0" />
-            <Setter Property="FontSize" Value="12" />
-        </Style>
-        <Style Selector="ComboBox">
-            <Setter Property="Height" Value="26" />
-            <Setter Property="FontSize" Value="12" />
-        </Style>
-        <Style Selector="TextBox">
-            <Setter Property="FontSize" Value="12" />
-        </Style>
-    </Window.Styles>
-
-    <Grid RowDefinitions="44,*">
-        <Border Background="{StaticResource TqSurface}" BorderBrush="{StaticResource TqBorder}" BorderThickness="0,0,0,1">
-            <DockPanel LastChildFill="False" Margin="10,0">
-                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <TextBlock Text="TQ" FontSize="18" FontWeight="Bold" Foreground="{StaticResource TqGold}" />
-                    <TextBlock Text="自定义页面" FontSize="13" Foreground="{StaticResource TqText}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                    <ComboBox x:Name="PageBox" Width="150" SelectionChanged="OnPageChanged" />
-                    <Button Content="+ 页面" Click="OnNewPageClick" />
-                    <Button Content="重命名" Click="OnRenamePageClick" />
-                    <Button Content="复制" Click="OnDuplicatePageClick" />
-                    <Button Content="删除" Click="OnDeletePageClick" />
-                </StackPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                    <Button x:Name="ThemeButton" Content="浅色" Click="OnThemeClick" />
-                    <StackPanel Orientation="Horizontal" Spacing="5">
-                        <TextBlock Text="权益" FontSize="11" Foreground="{StaticResource TqMuted}" />
-                        <TextBlock x:Name="WorkspaceBalanceText" Text="--" FontFamily="monospace" FontSize="11" Foreground="{StaticResource TqText}" />
-                        <TextBlock Text="可用" FontSize="11" Foreground="{StaticResource TqMuted}" />
-                        <TextBlock x:Name="WorkspaceAvailableText" Text="--" FontFamily="monospace" FontSize="11" Foreground="{StaticResource TqMuted}" />
-                        <TextBlock Text="浮盈" FontSize="11" Foreground="{StaticResource TqMuted}" />
-                        <TextBlock x:Name="WorkspaceProfitText" Text="--" FontFamily="monospace" FontSize="11" Foreground="{StaticResource TqGold}" />
-                    </StackPanel>
-                    <Button Content="添加组件">
-                        <Button.Flyout>
-                            <MenuFlyout>
-                                <MenuItem Header="图表" Click="OnAddChartClick" />
-                                <MenuItem Header="自选" Click="OnAddWatchlistClick" />
-                                <MenuItem Header="下单板" Click="OnAddTicketClick" />
-                                <MenuItem Header="行情信息" Click="OnAddQuoteClick" />
-                                <MenuItem Header="盘口" Click="OnAddBookClick" />
-                                <MenuItem Header="分笔成交" Click="OnAddTapeClick" />
-                                <Separator />
-                                <MenuItem Header="持仓" Click="OnAddPositionsClick" />
-                                <MenuItem Header="委托" Click="OnAddOrdersClick" />
-                                <MenuItem Header="成交" Click="OnAddTradesClick" />
-                            </MenuFlyout>
-                        </Button.Flyout>
-                    </Button>
-                    <Button Content="全撤" Click="OnCancelAllClick" />
-                    <Button Content="平当前" Click="OnFlattenClick" />
-                    <Button Content="移仓" Click="OnRollClick" />
-                    <Button Content="保存布局" Click="OnSaveLayoutClick" />
-                    <Button Content="恢复默认" Click="OnResetLayoutClick" />
-                    <TextBlock x:Name="StatusText" Text="" FontSize="11" Foreground="{StaticResource TqSubtle}" VerticalAlignment="Center" Margin="8,0,0,0" />
-                </StackPanel>
-            </DockPanel>
-        </Border>
-        <dock:DockControl x:Name="Dock" Grid.Row="1" />
-    </Grid>
+    <ContentControl x:Name="Host" />
 </Window>

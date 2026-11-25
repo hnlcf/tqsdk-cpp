@@ -59,7 +59,7 @@ public partial class MainWindow : Window
     private bool _updatingSearch;
     private bool _suppressWatchSelection;
     private bool _loaded;
-    private WorkspaceWindow? _workspaceWindow;
+    private WorkspaceView? _workspaceView;
     private bool _resizeSuspended;
     private string _pendingSearchText = "";
     private int _searchGeneration;
@@ -81,6 +81,8 @@ public partial class MainWindow : Window
             _ = OpenSymbolAsync(symbol, symbol);
         });
         OptionTQuoteHost.Content = _optionTQuote;
+        _workspaceView = new WorkspaceView(CreateWorkspaceContext());
+        WorkspaceHost.Content = _workspaceView;
         foreach (var item in new[]
                  {
                      new WatchItem("SHFE.rb2701", "螺纹"),
@@ -157,7 +159,7 @@ public partial class MainWindow : Window
             _timer.Stop();
             _resizeTimer.Stop();
             _searchTimer.Stop();
-            _workspaceWindow?.Close();
+            if (_workspaceView is not null) await _workspaceView.SaveNowAsync();
             if (_stream is not null) await _stream.DisposeAsync();
             _trading?.Dispose();
             _rest?.Dispose();
@@ -484,37 +486,35 @@ public partial class MainWindow : Window
 
     private void OpenWorkspace()
     {
-        if (_workspaceWindow is { IsVisible: true })
-        {
-            _workspaceWindow.Activate();
-            return;
-        }
-        _workspaceWindow = new WorkspaceWindow(new WorkspaceContext
-        {
-            ViewModel = _viewModel,
-            Watchlist = _watchlist,
-            SceneProvider = CreateChartSceneSnapshot,
-            SymbolProvider = () => _symbol,
-            QuoteProvider = () => CurrentQuote,
-            QuoteLookup = LookupQuote,
-            PositionProvider = () => CurrentPosition,
-            AccountProvider = () => CurrentAccount,
-            OpenSymbol = (symbol, name) => _ = OpenSymbolAsync(symbol, name),
-            ResolveSymbol = ResolveSymbolAsync,
-            StepPeriod = StepPeriod,
-            ResizeChartPanes = ResizeChartPanes,
-            SubmitOrder = SubmitOrderRequestCoreAsync,
-            PreflightOrder = PreflightOrderCoreAsync,
-            CancelOrder = CancelOrderCoreAsync,
-            CancelAllOrders = CancelAllOrdersCoreAsync,
-            FlattenPositions = FlattenPositionsCoreAsync,
-            ReversePosition = ReversePositionCoreAsync,
-            RollPosition = RollPositionCoreAsync,
-        });
-        _workspaceWindow.Closed += (_, _) => _workspaceWindow = null;
-        _workspaceWindow.Show();
-        AppLog.Info("Workspace", "workspace window opened");
+        MainTabs.SelectedIndex = 3;
+        AppLog.Info("Workspace", "workspace tab selected");
     }
+
+    /// <summary>
+    /// 工作区组件需要的只读/交易回调集合；主窗口标签和独立窗口共用。
+    /// </summary>
+    internal WorkspaceContext CreateWorkspaceContext() => new()
+    {
+        ViewModel = _viewModel,
+        Watchlist = _watchlist,
+        SceneProvider = CreateChartSceneSnapshot,
+        SymbolProvider = () => _symbol,
+        QuoteProvider = () => CurrentQuote,
+        QuoteLookup = LookupQuote,
+        PositionProvider = () => CurrentPosition,
+        AccountProvider = () => CurrentAccount,
+        OpenSymbol = (symbol, name) => _ = OpenSymbolAsync(symbol, name),
+        ResolveSymbol = ResolveSymbolAsync,
+        StepPeriod = StepPeriod,
+        ResizeChartPanes = ResizeChartPanes,
+        SubmitOrder = SubmitOrderRequestCoreAsync,
+        PreflightOrder = PreflightOrderCoreAsync,
+        CancelOrder = CancelOrderCoreAsync,
+        CancelAllOrders = CancelAllOrdersCoreAsync,
+        FlattenPositions = FlattenPositionsCoreAsync,
+        ReversePosition = ReversePositionCoreAsync,
+        RollPosition = RollPositionCoreAsync,
+    };
 
     private async void OnBuyClick(object? sender, RoutedEventArgs e) => await PlaceOrderAsync("BUY");
     private async void OnSellClick(object? sender, RoutedEventArgs e) => await PlaceOrderAsync("SELL");

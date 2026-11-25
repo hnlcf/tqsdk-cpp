@@ -337,13 +337,7 @@
         </TabItem>
 
         <TabItem Header="自定义布局">
-            <Grid Margin="0,6,0,6" ColumnDefinitions="*">
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
-                    <TextBlock Text="自定义页面 / Dock 布局" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TqText}" HorizontalAlignment="Center" />
-                    <TextBlock Text="页面、图表、自选、下单板、盘口、分笔和交易表都可以自由拆分/浮动。" Classes="muted" HorizontalAlignment="Center" />
-                    <Button Content="打开布局设计器" Click="OnWorkspaceClick" HorizontalAlignment="Center" />
-                </StackPanel>
-            </Grid>
+            <ContentControl x:Name="WorkspaceHost" />
         </TabItem>
         </TabControl>
 
