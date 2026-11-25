@@ -222,3 +222,20 @@ workspace_selftest_ok widgets=13 bytes=13696
 - 生产实现优先使用 `Dock.Model.Mvvm` + `ContextLocator` + DataTemplate，业务组件只序列化稳定 widget id/context，不序列化控件树。
 
 生产接入仍需完成：页面管理、组件面板、默认布局迁移、浮动窗口边界、真实交易数据绑定。
+
+
+## 10. 生产工作区窗口
+
+Desktop 已新增「布局」入口，打开独立 `WorkspaceWindow`：
+
+- `DockControl` + Fluent Dock 主题；
+- 自选/图表/下单/持仓/委托/成交作为真实组件（共享主窗口的行情、交易和状态数据）；
+- 页面下拉、新建/重命名/复制/删除；
+- 添加组件菜单；
+- 保存布局、恢复默认；
+- 每页布局保存到 `$XDG_DATA_HOME/tqsdk/board/workspaces/pages/<page-id>.layout.json`；
+- 页面索引保存到同目录 `index.json`；
+- 关闭窗口时自动保存；
+- `WorkspacePageStore` 有 6 个单测覆盖默认页、保存/加载、增删、重命名、损坏索引回退、缺失布局。
+
+仍待做：主终端默认布局直接由 Dock 承载、浮动窗口多显示器 clamp、组件数量限制、组件标题/样式进一步对齐快期 3。

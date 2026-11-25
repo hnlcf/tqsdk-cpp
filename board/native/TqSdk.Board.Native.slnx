@@ -19,6 +19,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/TqSdk.Cache.Tests/TqSdk.Cache.Tests.csproj" />
+    <Project Path="tests/TqSdk.Desktop.Tests/TqSdk.Desktop.Tests.csproj" />
     <Project Path="tests/TqSdk.Catalog.Tests/TqSdk.Catalog.Tests.csproj" />
     <Project Path="tests/TqSdk.Chart.Core.Tests/TqSdk.Chart.Core.Tests.csproj" />
     <Project Path="tests/TqSdk.Chart.Skia.Tests/TqSdk.Chart.Skia.Tests.csproj" />

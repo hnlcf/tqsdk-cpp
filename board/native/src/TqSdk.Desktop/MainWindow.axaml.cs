@@ -55,6 +55,7 @@ public partial class MainWindow : Window
     private bool _updatingSearch;
     private bool _suppressWatchSelection;
     private bool _loaded;
+    private WorkspaceWindow? _workspaceWindow;
     private bool _resizeSuspended;
     private string _pendingSearchText = "";
     private int _searchGeneration;
@@ -127,6 +128,7 @@ public partial class MainWindow : Window
             _timer.Stop();
             _resizeTimer.Stop();
             _searchTimer.Stop();
+            _workspaceWindow?.Close();
             if (_stream is not null) await _stream.DisposeAsync();
             _trading?.Dispose();
             _rest?.Dispose();
@@ -162,6 +164,10 @@ public partial class MainWindow : Window
             await LoadChartAsync(_symbol, _symbolName, fit: true);
             SelectWatchlist(_symbol);
             StartStream();
+            if (Environment.GetEnvironmentVariable("TQSDK_OPEN_WORKSPACE") == "1")
+            {
+                OpenWorkspace();
+            }
             try
             {
                 var catalog = await catalogTask;
@@ -477,16 +483,44 @@ public partial class MainWindow : Window
         SetText(AccountProfitText, FormatMoney(account?.FloatProfit));
     }
 
+    internal TerminalViewModel ViewModel => _viewModel;
+    internal ObservableCollection<WatchItem> WatchlistItems => _watchlist;
+
+    internal ChartScene CreateChartSceneSnapshot()
+    {
+        return _bars is { Length: > 0 }
+            ? BuildScene(_symbol, _periodLabel, _bars)
+            : BuildScene("SYNTH.rb", _periodLabel, GenerateBars(2_000));
+    }
+
+    private void OnWorkspaceClick(object? sender, RoutedEventArgs e) => OpenWorkspace();
+
+    private void OpenWorkspace()
+    {
+        if (_workspaceWindow is { IsVisible: true })
+        {
+            _workspaceWindow.Activate();
+            return;
+        }
+        _workspaceWindow = new WorkspaceWindow(new WorkspaceContext
+        {
+            ViewModel = _viewModel,
+            Watchlist = _watchlist,
+            SceneProvider = CreateChartSceneSnapshot,
+            SymbolProvider = () => _symbol,
+            OpenSymbol = (symbol, name) => _ = OpenSymbolAsync(symbol, name),
+            SubmitOrder = SubmitOrderCoreAsync,
+            CancelOrder = CancelOrderCoreAsync,
+        });
+        _workspaceWindow.Closed += (_, _) => _workspaceWindow = null;
+        _workspaceWindow.Show();
+    }
+
     private async void OnBuyClick(object? sender, RoutedEventArgs e) => await PlaceOrderAsync("BUY");
     private async void OnSellClick(object? sender, RoutedEventArgs e) => await PlaceOrderAsync("SELL");
 
     private async Task PlaceOrderAsync(string direction)
     {
-        if (_trading is null || _bars is null || _bars.Length == 0)
-        {
-            OrderMessageText.Text = "交易未连接";
-            return;
-        }
         var price = (double)(PriceBox.Value ?? 0);
         var volume = (long)(VolumeBox.Value ?? 0);
         if (price <= 0 || volume <= 0)
@@ -501,6 +535,24 @@ public partial class MainWindow : Window
             3 => "CLOSEYESTERDAY",
             _ => "OPEN",
         };
+        var result = await SubmitOrderCoreAsync(direction, price, volume, offset);
+        OrderMessageText.Text = result.Message;
+    }
+
+    internal async Task<(bool Success, string Message)> SubmitOrderCoreAsync(
+        string direction,
+        double price,
+        long volume,
+        string offset)
+    {
+        if (_trading is null || _bars is null || _bars.Length == 0)
+        {
+            return (false, "交易未连接");
+        }
+        if (price <= 0 || volume <= 0)
+        {
+            return (false, "请输入有效价格和手数");
+        }
         try
         {
             var result = await _trading.InsertOrderAsync(
@@ -514,7 +566,7 @@ public partial class MainWindow : Window
                     Volume = volume,
                 },
                 _account);
-            OrderMessageText.Text = result.Success == true
+            var message = result.Success == true
                 ? $"已报单 {result.OrderId}"
                 : result.Error ?? "下单失败";
             if (result.Success == true)
@@ -522,28 +574,40 @@ public partial class MainWindow : Window
                 var snapshot = await _trading.GetTradingSnapshotAsync(_account);
                 _tradingBook.Apply(snapshot, snapshot: true);
             }
+            return (result.Success == true, message);
         }
         catch (Exception exception)
         {
-            OrderMessageText.Text = "下单失败: " + exception.Message;
+            return (false, "下单失败: " + exception.Message);
         }
     }
 
     private async void OnCancelOrderClick(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Button { DataContext: OrderRow row } || _trading is null) return;
+        if (sender is not Button { DataContext: OrderRow row }) return;
+        var result = await CancelOrderCoreAsync(row.OrderId);
+        OrderMessageText.Text = result.Message;
+    }
+
+    internal async Task<(bool Success, string Message)> CancelOrderCoreAsync(string orderId)
+    {
+        if (_trading is null) return (false, "交易未连接");
         try
         {
-            var result = await _trading.CancelOrderAsync(row.OrderId, _account);
-            OrderMessageText.Text = result.Success == true
-                ? $"已撤单 {row.OrderId}"
+            var result = await _trading.CancelOrderAsync(orderId, _account);
+            var message = result.Success == true
+                ? $"已撤单 {orderId}"
                 : result.Error ?? "撤单失败";
-            var snapshot = await _trading.GetTradingSnapshotAsync(_account);
-            _tradingBook.Apply(snapshot, snapshot: true);
+            if (result.Success == true)
+            {
+                var snapshot = await _trading.GetTradingSnapshotAsync(_account);
+                _tradingBook.Apply(snapshot, snapshot: true);
+            }
+            return (result.Success == true, message);
         }
         catch (Exception exception)
         {
-            OrderMessageText.Text = "撤单失败: " + exception.Message;
+            return (false, "撤单失败: " + exception.Message);
         }
     }
 

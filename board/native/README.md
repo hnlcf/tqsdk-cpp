@@ -16,6 +16,7 @@
   十字光标、鼠标滚轮缩放、左键拖动平移。
 - 实时用最新价更新最后一根 K 线，并展示涨跌幅、WS 状态和渲染耗时。
 - 对齐现有 Web Board 的四区布局：左侧自选、中间图表、右侧下单板、底部持仓/委托/成交；
+- 顶栏「布局」打开自定义页面窗口：页面新建/重命名/复制/删除、组件添加、Dock 拖拽/拆分/浮动、布局按页保存/恢复；
 - 合约搜索接本地 SQLite catalog，支持代码/中文/拼音/别名/typo；
 - 已接账户、持仓、委托、成交、下单、撤单（sim node 验证）；
 - 窗口拖动缩放时暂停高频 UI 更新并做 150ms debounce，避免 resize 期间布局/绘制抖动；
@@ -178,7 +179,7 @@ with this version of SkiaSharp. Supported versions are in the range [157.0, 158.
 | `QuoteBook` 100,000 次稀疏 diff 合并 | 约 37.9ms（约 2.6M 次/秒，不含解析/UI） |
 | 真实 node 28,486 合约刷新 + 索引构建 | 约 2.2s（含 REST/缓存/拼音索引） |
 | 28,486 合约 `lwg2701` 搜索 | 约 9ms，`SHFE.rb2701` 排第一 |
-| 单元/渲染测试 | 51 个全部通过 |
+| 单元/渲染测试 | 57 个全部通过 |
 
 首帧包含字体/绘制对象初始化；后续帧才是稳态。下一步会补 release 基准、
 接入 TableView 生产封装、1,000 ticks/s 端到端压测和长时间内存曲线。
@@ -199,8 +200,8 @@ with this version of SkiaSharp. Supported versions are in the range [157.0, 158.
 1. 把虚拟表格（10k 行、固定行高、排序/列偏好持久化）抽成 `TqSdk.Table`；
    DataGrid Spike 结论是改用内置 `TableView`，见
    [../docs/NATIVE_TABLE_SPIKE.md](../docs/NATIVE_TABLE_SPIKE.md)。
-2. Dock.Avalonia 自定义页面/组件布局 spike 已通过（`spikes/TqSdk.WorkspaceSpike`）；
-   接下来做生产页面管理、组件面板和主终端接入，方案见
+2. 自定义页面窗口已接入 Desktop（Dock.Avalonia + 页面存储 + 组件菜单 + 保存/恢复）；
+   下一步把主终端固定布局迁移到 Dock 默认页面，方案见
    [../docs/NATIVE_WORKSPACE.md](../docs/NATIVE_WORKSPACE.md)。
 3. 完成 `TqSdk.Table` 生产封装（排序、列宽/顺序/显隐持久化、行操作）并接入订单簿/成交明细。
 4. 把 F# 指标库参数化接入图表（目前使用固定 EMA/RSI）并持久化指标参数。

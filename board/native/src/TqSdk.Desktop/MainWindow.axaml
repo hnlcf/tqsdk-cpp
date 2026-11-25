@@ -123,6 +123,7 @@
                         <ComboBoxItem Content="1h" />
                         <ComboBoxItem Content="1d" />
                     </ComboBox>
+                    <Button Content="布局" Click="OnWorkspaceClick" />
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="5">
