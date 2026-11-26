@@ -21,6 +21,8 @@ public sealed class TableColumn<T>
     public Func<T, Control?>? CellFactory { get; init; }
     public Func<T, string?>? Tooltip { get; init; }
     public bool CanSort { get; init; } = true;
+    /// <summary>操作按钮等纯 UI 列不参与 CSV/剪贴板导出。</summary>
+    public bool Exportable { get; init; } = true;
     public bool VisibleByDefault { get; init; } = true;
 }
 

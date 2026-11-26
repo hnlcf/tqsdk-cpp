@@ -23,6 +23,11 @@ internal sealed partial class WorkspaceComponentFactory
     private readonly List<TradingTableView<OrderRow>> _orderTables = [];
     private readonly List<TradingTableView<TradeRow>> _tradeTables = [];
 
+    /// <summary>供导出/自检访问已创建的首张表；正常 UI 走 RefreshCharts。</summary>
+    internal TradingTableView<PositionRow>? FirstPositionTable => _positionTables.FirstOrDefault();
+    internal TradingTableView<OrderRow>? FirstOrderTable => _orderTables.FirstOrDefault();
+    internal TradingTableView<TradeRow>? FirstTradeTable => _tradeTables.FirstOrDefault();
+
     public WorkspaceComponentFactory(WorkspaceContext context, TableLayoutStore? tableLayouts = null)
     {
         _context = context;

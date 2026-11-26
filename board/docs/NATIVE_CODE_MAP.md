@@ -162,7 +162,8 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `MainWindow.axaml.cs` | `SwitchAccountAsync` / `UpdateAccountPicker` | 顶栏切换账户：重连 WS、清空交易簿、重载快照 |
 | `WorkspaceComponentFactory.cs` | `CreateComponentContent` / `RefreshCharts` | 组件内容创建与定时刷新 |
 | `WorkspacePageStore.cs` | `LoadAsync` / `SaveLayoutAsync` | index/pages 持久化 |
-| `TradingTableView.cs` | `SetRows` / `ApplyView` / `MoveColumnBefore` | 排序、筛选、列宽/列顺序拖拽、滚动/选中保持 |
+| `TradingTableView.cs` | `SetRows` / `ApplyView` / `MoveColumnBefore` / `BuildCsv` / `CopyToClipboardAsync` | 排序、筛选、列宽/列顺序拖拽、滚动/选中保持、TSV 复制/CSV 导出 |
+| `TableExport.cs` | `BuildCsv` / `BuildTsv` | CSV/TSV 转义与行列拼接（纯函数，可单测） |
 | `TableLayoutStore.cs` | `SetWidth/SetOrder/GetSort/Save` | 列宽/显隐/顺序原子持久化 |
 | `MainWindow.Chart.cs` | `BuildScene` / `LatestSessionBars` / `BuildIntradayAverage` | 分时模式、单日初始视口、多日滚轮缩放 |
 | `InstrumentSearchIndex.cs` | `BuildTokens` / `DeriveProductCode` | 产品代码 + 月份/指数/主连 token 化搜索 |
@@ -327,6 +328,7 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TQSDK_TABLE_LAYOUT_PATH` | 自选列宽/顺序 JSON 路径 |
 | `TQSDK_TRADE_PAGE_LAYOUT` / `TQSDK_TRADE_RIGHT_LAYOUT` | 主页面/右栏布局覆盖路径（隔离测试用） |
 | `TQSDK_SELFTEST_ACCOUNT_SWITCH=beta,alpha` | 启动后依次切换账户，结果写 `TQSDK_SELFTEST_OUTPUT` |
+| `TQSDK_SELFTEST_TABLE_EXPORT=watchlist\|orders\|positions\|trades` | 复制表格并导出 CSV，结果/CSV 写 `TQSDK_SELFTEST_OUTPUT` 同目录 |
 | `TQSDK_SELFTEST_LAYOUT=<path>` | 工作区启动后序列化布局用于验收 |
 | `TQSDK_SELFTEST_EMPTY_PANEL=1` | 清空 panel→选中→顶部组件填充自检 |
 | `TQSDK_SELFTEST_PANEL_CLOSE=1` | 切分后关闭 panel 自检 |

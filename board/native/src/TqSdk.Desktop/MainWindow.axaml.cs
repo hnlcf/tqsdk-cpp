@@ -14,6 +14,7 @@ using TqSdk.Layout;
 using TqSdk.Indicators;
 using TqSdk.MarketData;
 using TqSdk.MarketData.Client;
+using TqSdk.Table;
 using TqSdk.Trading.Client;
 
 namespace TqSdk.Desktop;
@@ -241,6 +242,31 @@ public partial class MainWindow : Window
         }
     }
 
+    private async Task WriteTableExportSelftestAsync<T>(
+        string kind,
+        TradingTableView<T> table) where T : class
+    {
+        var attachedCopy = await table.CopyToClipboardAsync();
+        var copied = attachedCopy || await table.CopyToClipboardAsync(clipboard: Clipboard);
+        var basePath = Environment.GetEnvironmentVariable("TQSDK_SELFTEST_OUTPUT")
+                       ?? Path.Combine(Path.GetTempPath(), $"tqsdk-selftest-{kind}.json");
+        var csvPath = Path.ChangeExtension(basePath, ".csv");
+        var exported = await table.ExportCsvAsync(csvPath);
+        WriteSelftest("table-export", new
+        {
+            ok = table.VisibleRows.Count > 0 && copied && exported,
+            table = kind,
+            rows = table.VisibleRows.Count,
+            attachedCopy,
+            copied,
+            exported,
+            csvPath,
+            csvBytes = File.Exists(csvPath) ? new FileInfo(csvPath).Length : 0,
+            csv = table.BuildCsv(),
+            clipboard = table.BuildClipboardText(),
+        });
+    }
+
     public MainWindow()
     {
         InitializeComponent();
@@ -374,6 +400,41 @@ public partial class MainWindow : Window
                     });
                 }
             }, TimeSpan.FromSeconds(4));
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_TABLE_EXPORT") is { Length: > 0 } exportTable)
+        {
+            DispatcherTimer.RunOnce(async () =>
+            {
+                try
+                {
+                    switch (exportTable)
+                    {
+                        case "orders" when _tradeBlotterComponents?.FirstOrderTable is { } orders:
+                            await WriteTableExportSelftestAsync("orders", orders);
+                            break;
+                        case "trades" when _tradeBlotterComponents?.FirstTradeTable is { } trades:
+                            await WriteTableExportSelftestAsync("trades", trades);
+                            break;
+                        case "positions" when _tradeBlotterComponents?.FirstPositionTable is { } positions:
+                            await WriteTableExportSelftestAsync("positions", positions);
+                            break;
+                        case "watchlist" when _mainWatchlist.Table is { } watchlist:
+                            await WriteTableExportSelftestAsync("watchlist", watchlist);
+                            break;
+                        default:
+                            WriteSelftest("table-export", new
+                            {
+                                ok = false,
+                                error = $"table {exportTable} unavailable",
+                            });
+                            break;
+                    }
+                }
+                catch (Exception exception)
+                {
+                    WriteSelftest("table-export", new { ok = false, error = exception.Message });
+                }
+            }, TimeSpan.FromSeconds(6));
         }
         if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_PANEL_SPLIT") == "1")
         {

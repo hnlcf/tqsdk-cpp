@@ -1,14 +1,18 @@
+using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Avalonia.Controls.Primitives;
+using Avalonia.Platform.Storage;
 
 namespace TqSdk.Table;
 
@@ -94,6 +98,11 @@ public sealed class TradingTableView<T> : UserControl
         {
             if (_table.SelectedItem is T row) RowActivated?.Invoke(this, row);
         };
+        _table.KeyDown += async (_, args) =>
+        {
+            if (args.Key != Key.C || !args.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
+            if (await CopyToClipboardAsync(selectedOnly: true)) args.Handled = true;
+        };
         _table.ContextRequested += (_, args) =>
         {
             if (_table.SelectedItem is not T row || ContextMenuFactory is null) return;
@@ -132,6 +141,10 @@ public sealed class TradingTableView<T> : UserControl
         };
         columnButton.Flyout = BuildColumnChooser();
         ToolTip.SetTip(columnButton, "选择显示列；拖动表头分隔线调整列宽；点击表头排序");
+        var copyButton = ToolbarButton("复制", "复制全部可见行；Ctrl+C 复制选中行（Tab 分隔，可直接粘贴到 Excel）");
+        copyButton.Click += async (_, _) => await CopyToClipboardAsync();
+        var exportButton = ToolbarButton("导出", "导出全部可见行到 CSV 文件");
+        exportButton.Click += OnExportClick;
         _tools = new StackPanel
         {
             Orientation = Avalonia.Layout.Orientation.Horizontal,
@@ -139,6 +152,8 @@ public sealed class TradingTableView<T> : UserControl
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        _tools.Children.Add(copyButton);
+        _tools.Children.Add(exportButton);
         _tools.Children.Add(columnButton);
         var toolbar = new Grid
         {
@@ -172,6 +187,135 @@ public sealed class TradingTableView<T> : UserControl
     public Func<T, ContextMenu?>? ContextMenuFactory { get; set; }
     public Func<T, bool>? RowFilter { get; set; }
     public T? SelectedItem => _table.SelectedItem as T;
+
+    /// <summary>当前经过筛选/排序后的可见行（与表格显示顺序一致）。</summary>
+    public IReadOnlyList<T> VisibleRows =>
+        (_table.ItemsSource as IEnumerable<T>)?.ToList() ?? [];
+
+    /// <summary>导出全部可见行为 CSV 文本（含可见列表头）。</summary>
+    public string BuildCsv() => TableExport.BuildCsv(ExportHeaders(), ExportValues(VisibleRows));
+
+    /// <summary>复制到剪贴板时使用 TSV，保留表头，便于直接粘贴到 Excel。</summary>
+    public string BuildClipboardText() => TableExport.BuildTsv(ExportHeaders(), ExportValues(VisibleRows));
+
+    public async Task<bool> CopyToClipboardAsync(bool selectedOnly = false, IClipboard? clipboard = null)
+    {
+        try
+        {
+            clipboard ??= TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clipboard is null) return false;
+            var rows = selectedOnly && SelectedItem is T selected ? new[] { selected } : VisibleRows;
+            if (rows.Count == 0) return false;
+            await clipboard.SetTextAsync(TableExport.BuildTsv(ExportHeaders(), ExportValues(rows)));
+            return true;
+        }
+        catch (Exception exception)
+        {
+            Debug.WriteLine($"[TqSdk.Table] clipboard copy failed: {exception}");
+            return false;
+        }
+    }
+
+    public async Task<bool> ExportCsvAsync(Stream stream)
+    {
+        try
+        {
+            await using var writer = new StreamWriter(
+                stream,
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: true),
+                4096,
+                leaveOpen: true);
+            await writer.WriteAsync(BuildCsv());
+            await writer.FlushAsync();
+            return true;
+        }
+        catch (Exception exception)
+        {
+            Debug.WriteLine($"[TqSdk.Table] CSV export failed: {exception}");
+            return false;
+        }
+    }
+
+    public async Task<bool> ExportCsvAsync(string path)
+    {
+        try
+        {
+            await using var stream = File.Create(path);
+            return await ExportCsvAsync(stream);
+        }
+        catch (Exception exception)
+        {
+            Debug.WriteLine($"[TqSdk.Table] CSV export failed: {exception}");
+            return false;
+        }
+    }
+
+    private List<TableColumn<T>> ExportColumns() =>
+        _columns
+            .Where(column => column.Exportable
+                             && _viewColumns.TryGetValue(column.Key, out var view)
+                             && view.IsVisible)
+            .ToList();
+
+    private List<string> ExportHeaders() =>
+        ExportColumns().Select(column => column.Header).ToList();
+
+    private IEnumerable<IEnumerable<string>> ExportValues(IEnumerable<T> rows)
+    {
+        var columns = ExportColumns();
+        foreach (var row in rows)
+        {
+            yield return columns
+                .Select(column => FormatValue(column, column.Value(row)))
+                .ToList();
+        }
+    }
+
+    private async void OnExportClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var top = TopLevel.GetTopLevel(this);
+            if (top is null) return;
+            var file = await top.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "导出表格 CSV",
+                SuggestedFileName = $"tq-{_tableId}-{DateTime.Now:yyyyMMdd-HHmmss}.csv",
+                DefaultExtension = "csv",
+                FileTypeChoices =
+                [
+                    new FilePickerFileType("CSV 文件")
+                    {
+                        Patterns = ["*.csv"],
+                        MimeTypes = ["text/csv"],
+                    },
+                ],
+            });
+            if (file is null) return;
+            await using var stream = await file.OpenWriteAsync();
+            await ExportCsvAsync(stream);
+        }
+        catch (Exception exception)
+        {
+            Debug.WriteLine($"[TqSdk.Table] CSV picker failed: {exception}");
+        }
+    }
+
+    private Button ToolbarButton(string content, string tip)
+    {
+        var button = new Button
+        {
+            Content = content,
+            FontSize = 10,
+            Height = 19,
+            Padding = new Thickness(7, 0),
+            Margin = new Thickness(0, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = _theme.PanelAlt,
+        };
+        ToolTip.SetTip(button, tip);
+        return button;
+    }
 
     /// <summary>
     /// 在表格工具条上添加一个筛选开关。表格只维护一个过滤器，

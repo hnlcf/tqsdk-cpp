@@ -112,6 +112,7 @@ internal sealed partial class WorkspaceComponentFactory
                     CanSort = false,
                     Value = _ => null,
                     CellFactory = row => BuildPositionActions(row, built!),
+                    Exportable = false,
                 },
             },
             _tableLayouts,
@@ -225,6 +226,7 @@ internal sealed partial class WorkspaceComponentFactory
                     CanSort = false,
                     Value = _ => null,
                     CellFactory = row => BuildCancelAction(row),
+                    Exportable = false,
                 },
                 new()
                 {
