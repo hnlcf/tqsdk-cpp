@@ -1,9 +1,10 @@
 # 原生页面布局：TqSdk.Layout
 
-> 状态：自研布局模型与 `PanelLayoutView` 已落地，交易页右侧四段已实际使用；
-> 主交易页外层、交易页右栏和自定义布局页均已使用自研引擎；组件无标题栏，
-> 仅保留深红色 1px 分隔线，右键组件执行切分/浮动/关闭。
-> 目标抽象：页面 = 递归 Split 树；叶子 Panel = 组件；组件可浮动/关闭。
+> 状态：自研布局模型与 `PanelLayoutView` 已落地，主交易页、交易页右栏和
+> 自定义页面全部使用自研引擎。组件无标题栏，仅保留深红色 1px 分隔线；
+> 悬停 panel 右上角显示关闭按钮，右键菜单提供切分/浮动/清空/关闭。
+> 浮动组件使用窗口内 MDI 卡片，不创建独立 OS 窗口；拖动卡片标题条到
+> 空白 panel 松开即可填充。
 
 ## 1. 为什么自研
 
@@ -39,44 +40,57 @@ LayoutNode
 `PanelLayoutView`：
 
 - `SplitLayoutNode` → 递归 `Grid` + `GridSplitter`；
-- `PanelLayoutNode` → `PanelFrame`（标题、浮动、关闭、右键切分菜单）；
+- `PanelLayoutNode` → `PanelFrame`（无标题栏；悬停显示 `×`，右键切分/浮动/清空/关闭）；
+- `SplitLayoutNode` 通过 4px 透明 `GridSplitter` 命中区保持深红 1px 分隔线；
 - 叶子内容由宿主实现 `IPanelComponentFactory` 创建；
-- 右键菜单：向右切分、向下切分、浮动、关闭；
 - 拖动 splitter 后把实际宽/高写回 `LayoutChild.Weight`；
-- 浮动窗口关闭即销毁该组件（符合本项目当前约定）。
+- “浮动”把内容放入窗口内 `FloatingPanelCard`：标题条可拖动、右上角 `×` 关闭；
+  卡片拖到空白 panel 中心后松开，调用 `DockFloating` 填入该 panel；
+- “清空（保留空位）”把 panel 变成 `empty` 槽位，供顶部“组件”菜单/浮动卡片停靠；
+- “关闭 panel”删除布局节点，单孩子 split 自动折叠；关闭最后一个 panel 显示空页提示；
+- 浮动卡片关闭时明确销毁组件；停靠成功后源 panel 保持空槽。
 
 `PageLayout.ToJson()/FromJson()` 使用 `$kind` 多态标记，保证树可逆。
 
 ## 4. 与主交易页的关系
 
-默认交易页的四个预构建组件（自选/图表/右栏/交易面板）由 `PanelLayoutView` 重新挂载：
-保留 K 线周期条/副图菜单/历史分页/交易表状态：
+首页默认布局（`main-trade-v3`）由 `PanelLayoutView` 递归切分：
 
 ```text
-自选 | 图表 + 交易面板 | 右栏
-                       ├─ 行情信息
-                       ├─ 分笔成交
-                       ├─ 盘口
-                       └─ 三键下单
+自选（窄 20%）
+主区（80%）
+├─ 上（72%）
+│  ├─ 图表（左，宽 72%）
+│  └─ 右栏（窄 28%）
+│     ├─ 行情信息
+│     ├─ 盘口
+│     └─ 分笔成交
+└─ 交易面板（下，28%，节点 id=trade-bottom）
+   ├─ 持仓/委托/成交（左，宽 72%，复用交易表组件）
+   └─ 三键下单（右，窄 28%）
 ```
 
-右侧四段由自研 Engine 递归切分、拖拽、浮动/关闭，并保存到
-`~/.local/share/tqsdk/board/trade-layout.json`；底部交易面板仍有独立 splitter/浮动。
-下一步迁移时，整个页面会替换为 `PanelLayoutView` 的等价树，组件工厂直接复用现有
-`WorkspaceQuoteWidget` / `WorkspaceTapeWidget` / `WorkspaceOrderBookWidget` /
-`WorkspaceOrderTicketWidget` / 图表控件。
+`trade-bottom` 是 split 节点；空格快捷键折叠/展开整个子树，因此下单板与
+持仓/委托/成交会一起收起/展开，而不是只折叠交易表。布局变化保存到
+`~/.local/share/tqsdk/board/trade-page-layout.json`；右栏独立布局仍保存到
+`trade-layout.json`。旧 `main-trade`/`main-trade-v2` 文件会自动迁移到 v3 默认布局。
+浮动卡片在页面内部绘制，标题条与关闭按钮不依赖窗口管理器，因此在 Wayland
+下位置、层级和拖放判定都可控。
 
 ## 5. 迁移步骤
 
 1. 为 chart/watchlist/ticket/blotter 建 `IPanelComponentFactory`（已完成右栏和自定义页）；
-2. 自定义布局页已改为 `PageLayout` JSON（旧 Dock JSON 自动回退默认布局）；
-3. 主页面外层仍保留固定 Grid + 独立交易面板；下一步迁移后可移除 Dock 依赖；
-4. 「新标签」可从顶部动态创建自定义页面 TabItem；动态标签列表本身的持久化仍待补；
-5. 主页面布局已持久化到 `trade-page-layout.json`，固定四标签仍为静态。
+2. 自定义页面已改为 `PageLayout` JSON（旧 Dock JSON 自动回退默认布局）；
+3. 主页面、右栏与自定义页均使用自研 Engine；Dock 仅保留遗留代码路径；
+4. 「新页面」动态创建顶层 TabItem，并通过 `workspaces/index.json` 重启恢复；
+5. 主页面布局已持久化到 `trade-page-layout.json`，内置标签为交易/合约列表/期权。
 
 ## 6. 约束
 
-- 一个页面至少保留一个 panel；关闭最后一个 panel 时显示空页面提示；
+- 页面可以没有 panel；关闭最后一个 panel 时显示空页面提示；
 - Split 权重最小 0.01，UI 侧对 panel 设最小宽高；
-- 浮动关闭后组件销毁，不自动回到原 panel；
-- 页面序列化不保存运行中的行情/交易状态，只保存组件类型和布局。
+- 关闭浮动卡片会销毁组件，不自动回到原 panel；
+- “清空”与“关闭”语义不同：清空保留空槽供后续添加/停靠，关闭删除节点；
+- 页面序列化不保存运行中的行情/交易状态，只保存组件类型和布局；
+- 预构建控件（主页面自选/图表/右栏/交易面板）只允许发给初始 panel 一次；
+  浮动/停靠后原 id 的空槽再次添加同类型组件必须新建控件，避免重复挂载。

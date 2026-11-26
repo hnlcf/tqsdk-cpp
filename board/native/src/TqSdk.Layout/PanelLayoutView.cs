@@ -12,6 +12,9 @@ namespace TqSdk.Layout;
 public sealed class PanelLayoutTheme
 {
     public IBrush Separator { get; init; } = Brushes.DarkRed;
+    public IBrush Selection { get; init; } = Brushes.DeepSkyBlue;
+    public IBrush Background { get; init; } = Brushes.Black;
+    public IBrush FloatingHeader { get; init; } = Brushes.DimGray;
     public IBrush Border { get; init; } = Brushes.DimGray;
     public IBrush Text { get; init; } = Brushes.Gainsboro;
     public IBrush Button { get; init; } = Brushes.Transparent;
@@ -37,6 +40,12 @@ public sealed class PanelLayoutView : UserControl
     private readonly Func<PanelLayoutNode> _newPanelFactory;
     private readonly Dictionary<string, Control> _controls = new(StringComparer.Ordinal);
     private readonly PanelLayoutTheme _theme;
+    private readonly Dictionary<string, Border> _frames = new(StringComparer.Ordinal);
+    private static readonly List<PanelLayoutView> ActiveViews = [];
+    private readonly ContentControl _layoutHost = new();
+    private readonly Canvas _floatingLayer = new() { ClipToBounds = true };
+    private FloatingPanelCard? _lastFloatingCard;
+    private string? _selectedPanelId;
 
     public PanelLayoutView(
         PageLayout page,
@@ -48,21 +57,111 @@ public sealed class PanelLayoutView : UserControl
         _factory = factory;
         _newPanelFactory = newPanelFactory;
         _theme = theme ?? new PanelLayoutTheme();
+        ActiveViews.Add(this);
+        var root = new Grid();
+        root.Children.Add(_layoutHost);
+        root.Children.Add(_floatingLayer);
+        Content = root;
         Rebuild();
     }
 
     public event EventHandler? LayoutChanged;
+    public event EventHandler<string?>? SelectedPanelChanged;
+    public string? PanelComponent(string panelId) => _page.FindPanel(panelId)?.Component;
 
-    /// <summary>折叠/展开一个 panel；折叠后该 panel 不占布局空间。</summary>
-    public bool SetCollapsed(string panelId, bool collapsed)
+    /// <summary>自动化测试：把最后一个浮动卡片移到指定空 panel 中心并走一次停靠判定。</summary>
+    public bool MoveLastFloatingToEmpty(string emptyPanelId)
     {
-        var panel = _page.FindPanel(panelId);
-        if (panel is null) return false;
-        if (panel.Collapsed == collapsed) return true;
-        panel.Collapsed = collapsed;
+        var card = _lastFloatingCard;
+        var frame = _frames.GetValueOrDefault(emptyPanelId);
+        if (card is null || frame is null) return false;
+        var center = frame.TranslatePoint(
+            new Point(frame.Bounds.Width / 2, frame.Bounds.Height / 2),
+            this);
+        if (center is null) return false;
+        card.MoveTo(center.Value.X - card.Width / 2, center.Value.Y - card.Height / 2);
+        return TryDockFloatingCard(card);
+    }
+    public string? SelectedPanelId => _selectedPanelId;
+
+    /// <summary>把组件加入当前选中的空 panel；选中非空 panel 时按右侧切分新 panel。</summary>
+    public bool AddComponentToSelected(string component, string title)
+    {
+        var target = _selectedPanelId is null ? null : _page.FindPanel(_selectedPanelId);
+        if (target is not null && target.Component == "empty")
+        {
+            _controls.Remove(target.Id, out var old);
+            if (old is not null)
+            {
+                Detach(old);
+                _factory.Dispose(target, old);
+            }
+            target.Component = component;
+            target.Title = title;
+            target.Collapsed = false;
+            Rebuild();
+            SelectPanel(target.Id);
+            return true;
+        }
+
+        var panel = new PanelLayoutNode { Component = component, Title = title };
+        if (target is not null)
+        {
+            LayoutOperations.Split(_page, target.Id, SplitOrientation.Horizontal, panel, 0.35);
+        }
+        else
+        {
+            AddPanel(panel);
+        }
+        Rebuild();
+        SelectPanel(panel.Id);
+        return true;
+    }
+
+    /// <summary>程序化选中 panel；空 panel 可用于后续添加组件。</summary>
+    public void SelectPanel(string? panelId)
+    {
+        _selectedPanelId = panelId is not null && _page.FindPanel(panelId) is not null
+            ? panelId
+            : null;
+        foreach (var (id, frame) in _frames)
+        {
+            var selected = id == _selectedPanelId;
+            frame.BorderBrush = selected ? _theme.Selection : Brushes.Transparent;
+            frame.BorderThickness = selected ? new Thickness(1) : new Thickness(0);
+        }
+        SelectedPanelChanged?.Invoke(this, _selectedPanelId);
+    }
+
+    /// <summary>折叠/展开任意 panel 或 split 子树；折叠后不占布局空间。</summary>
+    public bool SetCollapsed(string nodeId, bool collapsed)
+    {
+        var node = _page.FindNode(nodeId);
+        if (node is null) return false;
+        switch (node)
+        {
+            case PanelLayoutNode panel when panel.Collapsed == collapsed:
+            case SplitLayoutNode split when split.Collapsed == collapsed:
+                return true;
+            case PanelLayoutNode panel:
+                panel.Collapsed = collapsed;
+                break;
+            case SplitLayoutNode split:
+                split.Collapsed = collapsed;
+                break;
+            default:
+                return false;
+        }
         Rebuild();
         return true;
     }
+
+    public bool IsCollapsed(string nodeId) => _page.FindNode(nodeId) switch
+    {
+        PanelLayoutNode panel => panel.Collapsed,
+        SplitLayoutNode split => split.Collapsed,
+        _ => false,
+    };
 
     /// <summary>向当前页面添加一个 panel；页面为空时直接成为根。</summary>
     public bool AddPanel(PanelLayoutNode panel)
@@ -96,12 +195,101 @@ public sealed class PanelLayoutView : UserControl
         return true;
     }
 
-    /// <summary>供页面命令/自动化测试使用：按 panel id 关闭。</summary>
+    /// <summary>供页面命令/自动化测试使用：按 panel id 关闭并删除布局节点。</summary>
     public bool ClosePanel(string panelId)
     {
         var panel = _page.FindPanel(panelId);
         if (panel is null || !_controls.TryGetValue(panelId, out var content)) return false;
         ClosePanel(panel, content);
+        return true;
+    }
+
+    /// <summary>按 panel id 清空内容但保留空 slot，供添加组件/拖放停靠。</summary>
+    public bool ClearPanel(string panelId)
+    {
+        var panel = _page.FindPanel(panelId);
+        if (panel is null || !_controls.TryGetValue(panelId, out var content)) return false;
+        ClearPanel(panel, content);
+        return true;
+    }
+
+    internal sealed record EmptyPanelHit(PanelLayoutView View, PanelLayoutNode Panel);
+
+    internal static EmptyPanelHit? FindEmptyAt(PixelPoint screen)
+    {
+        foreach (var view in ActiveViews.ToArray())
+        {
+            var top = TopLevel.GetTopLevel(view);
+            if (top is null) continue;
+            var scaling = top.RenderScaling;
+            foreach (var (id, frame) in view._frames)
+            {
+                var panel = view._page.FindPanel(id);
+                if (panel is null || panel.Component != "empty") continue;
+                var origin = frame.PointToScreen(new Point(0, 0));
+                var width = (int)Math.Ceiling(frame.Bounds.Width * scaling);
+                var height = (int)Math.Ceiling(frame.Bounds.Height * scaling);
+                if (screen.X >= origin.X && screen.X <= origin.X + width
+                    && screen.Y >= origin.Y && screen.Y <= origin.Y + height)
+                {
+                    Debug($"[layout] empty hit view={view.GetHashCode()} panel={panel.Id} point={screen}");
+                    return new EmptyPanelHit(view, panel);
+                }
+            }
+        }
+        return null;
+    }
+
+    /// <summary>按浮动卡片在屏幕上的矩形找重叠面积最大的空 panel；至少覆盖 35%。</summary>
+    internal static EmptyPanelHit? FindEmptyForRect(PixelRect rect)
+    {
+        var area = Math.Max(1L, (long)rect.Width * rect.Height);
+        EmptyPanelHit? best = null;
+        long bestArea = 0;
+        foreach (var view in ActiveViews.ToArray())
+        {
+            var top = TopLevel.GetTopLevel(view);
+            if (top is null) continue;
+            var scaling = top.RenderScaling;
+            foreach (var (id, frame) in view._frames)
+            {
+                var panel = view._page.FindPanel(id);
+                if (panel is null || panel.Component != "empty") continue;
+                var origin = frame.PointToScreen(new Point(0, 0));
+                var right = origin.X + (int)Math.Ceiling(frame.Bounds.Width * scaling);
+                var bottom = origin.Y + (int)Math.Ceiling(frame.Bounds.Height * scaling);
+                var x1 = Math.Max(origin.X, rect.X);
+                var y1 = Math.Max(origin.Y, rect.Y);
+                var x2 = Math.Min(right, rect.X + rect.Width);
+                var y2 = Math.Min(bottom, rect.Y + rect.Height);
+                if (x2 <= x1 || y2 <= y1) continue;
+                var overlap = (long)(x2 - x1) * (y2 - y1);
+                if (overlap <= bestArea) continue;
+                bestArea = overlap;
+                best = new EmptyPanelHit(view, panel);
+            }
+        }
+        return bestArea >= area * 35 / 100 ? best : null;
+    }
+
+    internal bool DockFloating(
+        PanelLayoutNode target,
+        string component,
+        string title,
+        Control content)
+    {
+        Debug($"[layout] dock floating component={component} target={target.Id} parent={content.Parent?.GetType().Name}");
+        if (target.Component != "empty") return false;
+        Detach(content);
+        _controls.Remove(target.Id, out var old);
+        if (old is not null) _factory.Dispose(target, old);
+        target.Component = component;
+        target.Title = title;
+        target.Collapsed = false;
+        _controls[target.Id] = content;
+        Rebuild();
+        SelectPanel(target.Id);
+        Debug($"[layout] docked {component} -> {target.Id} now={target.Component}");
         return true;
     }
 
@@ -115,10 +303,11 @@ public sealed class PanelLayoutView : UserControl
         {
             Detach(control);
         }
-        var old = Content;
-        Content = null;
-        Debug($"[layout] rebuild old={old?.GetType().Name} oldParent={(old as Control)?.Parent?.GetType().Name}");
-        Content = _page.Root is null
+        _frames.Clear();
+        var old = _layoutHost.Content;
+        _layoutHost.Content = null;
+        Debug($"[layout] rebuild old={old?.GetType().Name}");
+        _layoutHost.Content = _page.Root is null
             ? new TextBlock
             {
                 Text = "页面为空；右键 panel 或添加组件。",
@@ -127,6 +316,7 @@ public sealed class PanelLayoutView : UserControl
                 Foreground = Brushes.Gray,
             }
             : BuildNode(_page.Root);
+        SelectPanel(_selectedPanelId);
         LayoutChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -166,7 +356,24 @@ public sealed class PanelLayoutView : UserControl
 
     private Control BuildPanel(PanelLayoutNode panel)
     {
-        if (!_controls.TryGetValue(panel.Id, out var content))
+        Control content;
+        if (panel.Component == "empty")
+        {
+            content = new Border
+            {
+                Background = Brushes.Transparent,
+                Child = new TextBlock
+                {
+                    Text = "空 Panel\n点击选中，再从顶部组件按钮添加",
+                    Foreground = _theme.Text,
+                    FontSize = 11,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextAlignment = TextAlignment.Center,
+                },
+            };
+        }
+        else if (!_controls.TryGetValue(panel.Id, out content!))
         {
             content = _factory.Create(panel);
             _controls[panel.Id] = content;
@@ -174,14 +381,57 @@ public sealed class PanelLayoutView : UserControl
         Debug($"[layout] panel={panel.Id} parent={content.Parent?.GetType().Name} visible={content.IsVisible}");
         content.ClipToBounds = true;
         content.ContextMenu = CreatePanelMenu(panel, content);
+        var close = new Button
+        {
+            Content = "×",
+            Width = 18,
+            Height = 18,
+            Padding = new Thickness(0),
+            FontSize = 11,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 4, 4, 0),
+            Background = _theme.Background,
+            Foreground = _theme.Text,
+            BorderBrush = _theme.Border,
+            BorderThickness = new Thickness(1),
+            Opacity = 0,
+            IsHitTestVisible = false,
+        };
+        ToolTip.SetTip(close, "关闭 panel（从布局移除）");
+        close.Click += (_, _) => ClosePanel(panel, content);
+        var canvas = new Grid();
+        canvas.Children.Add(content);
+        canvas.Children.Add(close);
         var frame = new Border
         {
-            Child = content,
+            Child = canvas,
             Background = Brushes.Transparent,
             ClipToBounds = true,
             BorderThickness = new Thickness(0),
             ContextMenu = CreatePanelMenu(panel, content),
         };
+        frame.PointerEntered += (_, _) =>
+        {
+            close.Opacity = 1;
+            close.IsHitTestVisible = true;
+        };
+        frame.PointerExited += (_, _) =>
+        {
+            close.Opacity = 0;
+            close.IsHitTestVisible = false;
+        };
+        frame.PointerPressed += (_, args) =>
+        {
+            SelectPanel(panel.Id);
+            args.Handled = false;
+        };
+        _frames[panel.Id] = frame;
+        if (panel.Id == _selectedPanelId)
+        {
+            frame.BorderBrush = _theme.Selection;
+            frame.BorderThickness = new Thickness(1);
+        }
         return frame;
     }
 
@@ -194,12 +444,15 @@ public sealed class PanelLayoutView : UserControl
         splitDown.Click += (_, _) => SplitPanel(panel.Id, SplitOrientation.Vertical);
         var floatItem = new MenuItem { Header = "浮动" };
         floatItem.Click += (_, _) => FloatPanel(panel, content);
-        var closeItem = new MenuItem { Header = "关闭" };
+        var clearItem = new MenuItem { Header = "清空（保留空位）" };
+        clearItem.Click += (_, _) => ClearPanel(panel, content);
+        var closeItem = new MenuItem { Header = "关闭 panel" };
         closeItem.Click += (_, _) => ClosePanel(panel, content);
         menu.Items.Add(splitRight);
         menu.Items.Add(splitDown);
         menu.Items.Add(new Separator());
         menu.Items.Add(floatItem);
+        menu.Items.Add(clearItem);
         menu.Items.Add(closeItem);
         return menu;
     }
@@ -221,6 +474,13 @@ public sealed class PanelLayoutView : UserControl
         return button;
     }
 
+    private static bool IsCollapsedNode(LayoutNode node) => node switch
+    {
+        PanelLayoutNode panel => panel.Collapsed,
+        SplitLayoutNode split => split.Collapsed,
+        _ => false,
+    };
+
     private Control BuildSplit(SplitLayoutNode split)
     {
         if (split.Children.Count == 0) return new Border();
@@ -232,10 +492,10 @@ public sealed class PanelLayoutView : UserControl
             var child = split.Children[i];
             var childControl = BuildNode(child.Node);
             children.Add(childControl);
-            var collapsed = child.Node is PanelLayoutNode { Collapsed: true };
+            var collapsed = IsCollapsedNode(child.Node);
             childControl.IsVisible = !collapsed;
             var nextCollapsed = i + 1 < split.Children.Count
-                && split.Children[i + 1].Node is PanelLayoutNode { Collapsed: true };
+                && IsCollapsedNode(split.Children[i + 1].Node);
             if (horizontal)
             {
                 grid.ColumnDefinitions.Add(new ColumnDefinition(
@@ -348,38 +608,88 @@ public sealed class PanelLayoutView : UserControl
         Rebuild();
     }
 
+    /// <summary>关闭 panel：从布局树删除并让单孩子 split 自动折叠。</summary>
     private void ClosePanel(PanelLayoutNode panel, Control content)
     {
-        if (!LayoutOperations.Close(_page, panel.Id)) return;
         _controls.Remove(panel.Id, out var cached);
         _factory.Dispose(panel, cached ?? content);
+        Detach(content);
+        _frames.Remove(panel.Id);
+        LayoutOperations.Close(_page, panel.Id);
+        if (_selectedPanelId == panel.Id) _selectedPanelId = null;
         Rebuild();
+    }
+
+    /// <summary>清空 panel 但保留槽位，作为拖放/组件添加目标。</summary>
+    private void ClearPanel(PanelLayoutNode panel, Control content)
+    {
+        _controls.Remove(panel.Id, out var cached);
+        _factory.Dispose(panel, cached ?? content);
+        Detach(content);
+        panel.Component = "empty";
+        panel.Title = "空 Panel";
+        panel.Collapsed = false;
+        Rebuild();
+        SelectPanel(panel.Id);
     }
 
     private void FloatPanel(PanelLayoutNode panel, Control content)
     {
-        _page.Floating.Add(panel);
-        LayoutOperations.Close(_page, panel.Id);
         _controls.Remove(panel.Id, out var cached);
         var floating = cached ?? content;
         Detach(floating);
-        // 先摘除旧视觉树，避免被移入浮动窗口的控件仍挂着原 Parent。
-        Content = null;
-        var window = new Window
-        {
-            Title = panel.Title,
-            Width = 420,
-            Height = 320,
-            Content = floating,
-            WindowStartupLocation = WindowStartupLocation.CenterScreen,
-        };
-        window.Closed += (_, _) =>
-        {
-            _page.Floating.Remove(panel);
-            _factory.Dispose(panel, floating);
-            LayoutChanged?.Invoke(this, EventArgs.Empty);
-        };
-        window.Show();
+        var component = panel.Component;
+        var title = panel.Title;
+        // 源 panel 留成空槽，浮动卡片可拖回任意空 panel。
+        panel.Component = "empty";
+        panel.Title = "空 Panel";
+        panel.Collapsed = false;
         Rebuild();
+        SelectPanel(panel.Id);
+        var card = new FloatingPanelCard(component, title, floating, _theme, _floatingLayer);
+        card.CloseRequested += CloseFloatingCard;
+        card.DropRequested += dropped => _ = TryDockFloatingCard(dropped);
+        card.Loaded += (_, _) => Debug($"[layout] floating loaded pos={Canvas.GetLeft(card)},{Canvas.GetTop(card)} size={card.Bounds.Width:F0}x{card.Bounds.Height:F0} canvas={_floatingLayer.Bounds.Width:F0}x{_floatingLayer.Bounds.Height:F0} view={Bounds.Width:F0}x{Bounds.Height:F0}");
+        _floatingLayer.Children.Add(card);
+        Debug($"[layout] floating added component={component} children={_floatingLayer.Children.Count} canvas={_floatingLayer.Bounds.Width:F0}x{_floatingLayer.Bounds.Height:F0}");
+        var left = Math.Max(8, (Bounds.Width - card.Width) / 2);
+        var top = Math.Max(8, (Bounds.Height - card.Height) / 2);
+        card.MoveTo(double.IsNaN(left) ? 80 : left, double.IsNaN(top) ? 80 : top);
+        _lastFloatingCard = card;
+    }
+
+    private void CloseFloatingCard(FloatingPanelCard card)
+    {
+        _floatingLayer.Children.Remove(card);
+        if (ReferenceEquals(_lastFloatingCard, card)) _lastFloatingCard = null;
+        _factory.Dispose(
+            new PanelLayoutNode { Component = card.Component, Title = card.Title },
+            card.PanelContent);
+    }
+
+    private bool TryDockFloatingCard(FloatingPanelCard card)
+    {
+        var left = Canvas.GetLeft(card);
+        var top = Canvas.GetTop(card);
+        if (double.IsNaN(left)) left = 0;
+        if (double.IsNaN(top)) top = 0;
+        var center = new Point(left + card.Width / 2, top + card.Height / 2);
+        var topLeft = this.PointToScreen(new Point(left, top));
+        var scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+        var screenRect = new PixelRect(
+            topLeft,
+            new PixelSize(
+                (int)Math.Ceiling(card.Width * scaling),
+                (int)Math.Ceiling(card.Height * scaling)));
+        var target = FindEmptyForRect(screenRect) ?? FindEmptyAt(this.PointToScreen(center));
+        Debug($"[layout] drop floating center={center} screen={screenRect} target={target?.Panel.Id ?? "none"}");
+        if (target is null) return false;
+        if (!target.View.DockFloating(target.Panel, card.Component, card.Title, card.PanelContent))
+        {
+            return false;
+        }
+        _floatingLayer.Children.Remove(card);
+        if (ReferenceEquals(_lastFloatingCard, card)) _lastFloatingCard = null;
+        return true;
     }
 }

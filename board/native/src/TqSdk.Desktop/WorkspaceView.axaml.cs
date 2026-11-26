@@ -84,6 +84,7 @@ public partial class WorkspaceView : UserControl
     {
         ViewModel = new TerminalViewModel(),
         Watchlist = new ObservableCollection<WatchItem>(),
+        Watchlists = new WatchlistManager(new WatchlistStore(Path.Combine(Path.GetTempPath(), "tqsdk-design-watchlist.json"))),
         SceneProvider = () => new ChartScene
         {
             Symbol = "--",
@@ -184,6 +185,8 @@ public partial class WorkspaceView : UserControl
             new PanelLayoutTheme
             {
                 Separator = AppTheme.PanelSeparator,
+                Background = AppTheme.Panel,
+                FloatingHeader = AppTheme.Header,
                 Border = AppTheme.Border,
                 Text = AppTheme.Text,
                 Button = AppTheme.Button,
@@ -415,6 +418,14 @@ public partial class WorkspaceView : UserControl
     private void OnAddOrdersClick(object? sender, RoutedEventArgs e) => AddWidget("orders");
     private void OnAddTradesClick(object? sender, RoutedEventArgs e) => AddWidget("trades");
 
+    /// <summary>顶部“组件”菜单在自定义页激活时调用的入口。</summary>
+    internal void AddComponentFromHost(string kind, string title)
+    {
+        if (_panelView is null) return;
+        _panelView.AddComponentToSelected(kind, title);
+        _ = SaveCurrentAsync();
+    }
+
     private void AddWidget(string kind)
     {
         if (_panelView is null)
@@ -435,7 +446,7 @@ public partial class WorkspaceView : UserControl
             "trades" => "成交",
             _ => kind,
         };
-        _panelView.AddPanel(new PanelLayoutNode { Component = kind, Title = title });
+        _panelView.AddComponentToSelected(kind, title);
         StatusText.Text = $"已添加 {title}";
         _ = SaveCurrentAsync();
     }

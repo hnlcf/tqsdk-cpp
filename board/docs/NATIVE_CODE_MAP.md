@@ -101,7 +101,7 @@ node WS /stream
 
 - `QuoteBook` 不会把每一帧直接绑定到控件。
 - 主交易页右侧依次为行情/分笔/盘口/三键下单，四段均可用 splitter 调整；
-- 自研布局的模型/视图见 `board/docs/NATIVE_LAYOUT.md`；交易页右栏和自定义布局页
+- 自研布局的模型/视图见 `board/docs/NATIVE_LAYOUT.md`；交易页右栏和自定义页面
   都已使用 `PanelLayoutView`；交易右栏持久化到 `trade-layout.json`，自定义页走
   `WorkspacePageStore` 的 `PageLayout` JSON；主页面外层也已迁移，布局写入
   `trade-page-layout.json`；顶部「新标签」可动态创建自定义页面；动态标签列表持久化仍待做；
@@ -149,7 +149,7 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | 同上 | `BuildScene` | 指标计算、pane/序列构造、主题色 |
 | 同上 | `BuildPanes` | 当前启用副图的顺序与权重 |
 | 同上 | `BuildPeriodStrip` / `SetPeriodIndex` / `StepPeriod` | 平铺周期条与 Ctrl+滚轮切周期 |
-| 同上 | `OnWatchlistWheel` | 自选列表滚轮切合约 |
+| `WatchlistView.cs` | `OnWheel` | 自选列表滚轮切合约 |
 | 同上 | `ResizeChartPanes` | 副图高度拖拽 → pane 权重 |
 | 同上 | `SubmitOrderRequestCoreAsync` 等 | 交易写操作唯一入口 |
 | 同上 | `RefreshBlotters` | snapshot → 持仓/委托/成交行 |
@@ -160,13 +160,21 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `WorkspaceWindow.axaml.cs` | `ApplyPageAsync` / `SaveCurrentAsync` | Dock 布局加载/保存 |
 | `WorkspaceDockFactory.cs` | `CreateLayout` / `AddWidget` / `RefreshCharts` | 默认布局、组件增删、刷新 |
 | `WorkspacePageStore.cs` | `LoadAsync` / `SaveLayoutAsync` | index/pages 持久化 |
-| `TradingTableView.cs` | `SetRows` / `ApplyView` / `OnHeaderPointerPressed` | 排序、筛选、滚动/选中保持 |
-| `TableLayoutStore.cs` | `SetWidth/GetSort/Save` | 列偏好原子持久化 |
+| `TradingTableView.cs` | `SetRows` / `ApplyView` / `MoveColumnBefore` | 排序、筛选、列宽/列顺序拖拽、滚动/选中保持 |
+| `TableLayoutStore.cs` | `SetWidth/SetOrder/GetSort/Save` | 列宽/显隐/顺序原子持久化 |
+| `MainWindow.Chart.cs` | `BuildScene` / `LatestSessionBars` / `BuildIntradayAverage` | 分时模式、单日初始视口、多日滚轮缩放 |
+| `ChartScene.cs` | `IsIntraday` | 分时场景标记；主图跳过蜡烛 |
+| `WatchlistView.cs` | `AddTab` / `SelectTab` / `AddQueryAsync` | 多标签自选、列偏好、滚轮切换 |
+| `WatchlistManager.cs` | `AddTab/RemoveTab/RenameTab/UpdateAll` | 全终端共享自选数据与持久化 |
+| `PanelLayoutView.cs` | `FloatPanel/ClosePanel/ClearPanel/TryDockFloatingCard` | MDI 浮动卡片、空 panel 停靠、关闭/清空 |
+| `AppLog.cs` | `Write` / `Flush` | 有界队列异步日志，调用线程不做磁盘 I/O |
 | `AppTheme.cs` | `Initialize` / `SetLight` | 颜色资源、Fluent/Dock/图表同步切换 |
 
 ## 5. 日志
 
-`AppLog` 同时写 stderr 和：
+`AppLog` 使用**有界队列 + 单后台写线程**：业务线程只格式化并入队，
+stderr/文件 I/O 全部移到 `tqsdk-log-writer` 线程；队列满时丢弃并记录计数，
+不会阻塞行情/渲染/交易线程。输出：
 
 ```text
 ~/.local/share/tqsdk/board/logs/desktop-YYYYMMDD.log
@@ -179,6 +187,7 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `TQSDK_LOG_LEVEL=trace/debug/info/warn/error` | 日志级别，默认 info |
 | `TQSDK_LOG_FILE=/path/desktop.log` | 覆盖日志文件 |
 | `TQSDK_LOG_CONSOLE=0` | 不写 stderr |
+| `TQSDK_LOG_QUEUE=8192` | 队列容量（128..1,000,000） |
 
 已覆盖的关键位置（category）：
 
@@ -265,7 +274,7 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 
 ### 新增顶层标签页
 
-主窗口已有 `MainTabs`（`交易 / 合约列表 / 期权 / 自定义布局`）：
+主窗口已有 `MainTabs`（`交易 / 合约列表 / 期权` + 动态自定义页）：
 
 - `Ctrl+1..4` 切换；Tab 头也可点击；
 - 合约列表数据来自 `CatalogRepository.All` / `Search`，双击打开图表；
@@ -273,16 +282,16 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
   `/option/analytics/{underlying}`；T 型报价由 `OptionTQuoteControl` 自绘（CALL 左/PUT 右/行权价居中），
   只展示最近到期、距标的最近的 60 档行权价，并把这些合约加入 WS 订阅；
 - 新增静态页：在 `MainWindow.axaml` 增加 TabItem + 控件，数据访问走现有 REST 仓库；
-- 自定义布局页已内嵌 `WorkspaceView`（`DockControl` + 页面/组件工具栏）；
-- 动态增加**顶层** 自定义标签页仍待做，目前自定义页面在布局标签内部切换。
+- 自定义页面通过顶部“新页面”创建为顶层 TabItem（`WorkspaceView`，隐藏内部工具栏）；
+- 启动时读取 `workspaces/index.json` 恢复所有顶层自定义页；页面布局按 `page.Id` 保存。
 
 ## 8. 当前未完成 / 已知问题
 
-- 顶层动态自定义标签、主页面动态组件添加仍需补齐；
-- 自定义页面尚未变成动态顶层标签（当前固定在“自定义布局”内的页面选择器）；
+- 顶层自定义页的删除/拖拽排序未做；主页面动态组件添加入口已接通；
 - 合约列表/期权表尚未接入列偏好持久化与个股行情订阅（期权仅订阅最近档位）；
-- 交易表列顺序拖拽、导出未实现；10k 行 Release 复测未做；
-- 浮动窗口多显示器 clamp、长稳 2h/内存曲线未做；
+- 交易表导出未实现；10k 行 Release 复测未做；
+- 浮动卡片跨页面/跨显示器停靠、长稳 2h/内存曲线未做；
+- 分时图当前按自然日聚合；夜盘跨日会拆成两个交易日，后续可按交易所交易日历聚合；
 - `TqSdk.Table` 的主题 fallback 只用于独立库测试，客户端实际配色来自 `AppTheme`。
 
 ## 9. 环境变量速查
@@ -297,6 +306,18 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TQSDK_THEME=light\|dark` | 覆盖启动主题 |
 | `TQSDK_FRAME_LOG=1` | 输出 UI 帧 p50/p95/p99 |
 | `TQSDK_LOG_LEVEL` | 日志级别 |
-| `TQSDK_LOG_FILE` / `TQSDK_LOG_CONSOLE` | 日志输出目标 |
+| `TQSDK_LOG_FILE` / `TQSDK_LOG_CONSOLE` / `TQSDK_LOG_QUEUE` | 异步日志输出目标/队列容量 |
+| `TQSDK_WATCHLIST_PATH` | 自选多标签 JSON 路径 |
+| `TQSDK_TABLE_LAYOUT_PATH` | 自选列宽/顺序 JSON 路径 |
+| `TQSDK_TRADE_PAGE_LAYOUT` / `TQSDK_TRADE_RIGHT_LAYOUT` | 主页面/右栏布局覆盖路径（隔离测试用） |
 | `TQSDK_SELFTEST_LAYOUT=<path>` | 工作区启动后序列化布局用于验收 |
+| `TQSDK_SELFTEST_EMPTY_PANEL=1` | 清空 panel→选中→顶部组件填充自检 |
+| `TQSDK_SELFTEST_PANEL_CLOSE=1` | 切分后关闭 panel 自检 |
+| `TQSDK_SELFTEST_FLOAT_WATCHLIST_DOCK=1` | 浮动自选卡片→拖到空 panel 停靠自检 |
+| `TQSDK_SELFTEST_WATCHLIST=1` | 多标签/列顺序自检，结果写 `TQSDK_SELFTEST_OUTPUT` |
+| `TQSDK_SELFTEST_WATCHLIST_RESTORE=1` | 重启后标签/列顺序恢复自检 |
+| `TQSDK_SELFTEST_INTRADAY=1` | 分时图加载/单日视口自检 |
+| `TQSDK_SELFTEST_INTRADAY_ZOOM=1` | 分时滚轮缩小后可见多日自检 |
+| `TQSDK_SELFTEST_TRADE_COLLAPSE=1` | 空格折叠整个交易面板子树自检 |
+| `TQSDK_SELFTEST_NEW_PAGE=1` / `TQSDK_SELFTEST_WORKSPACE_TABS=1` | 动态自定义页创建/重启恢复自检 |
 | `TQSDK_BLOTTER=orders\|trades` | 工作区启动默认交易页签（验收截图用） |

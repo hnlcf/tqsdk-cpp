@@ -31,6 +31,7 @@ public sealed class PanelLayoutNode : LayoutNode
 public sealed class SplitLayoutNode : LayoutNode
 {
     public SplitOrientation Orientation { get; set; } = SplitOrientation.Horizontal;
+    public bool Collapsed { get; set; }
     public List<LayoutChild> Children { get; set; } = [];
 }
 
@@ -51,6 +52,9 @@ public sealed class PageLayout
 
     public PanelLayoutNode? FindPanel(string id) =>
         Panels().FirstOrDefault(panel => panel.Id == id);
+
+    public LayoutNode? FindNode(string id) =>
+        Walk(Root).FirstOrDefault(node => node.Id == id);
 
     public static IEnumerable<LayoutNode> Walk(LayoutNode? node)
     {

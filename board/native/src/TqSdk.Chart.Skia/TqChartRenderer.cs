@@ -41,7 +41,7 @@ public sealed class TqChartRenderer
 
             canvas.Save();
             canvas.ClipRect(ToRect(pane.Plot));
-            if (pane.Pane.Kind == ChartPaneKind.Main)
+            if (pane.Pane.Kind == ChartPaneKind.Main && !scene.IsIntraday)
             {
                 DrawCandles(canvas, scene, viewport, pane.Plot, scale, theme, start, end);
             }

@@ -15,14 +15,22 @@ internal sealed class MainPagePanelFactory(
     Control tradePanel,
     WorkspaceDockFactory components) : IPanelComponentFactory
 {
-    public Control Create(PanelLayoutNode panel) => panel.Id switch
+    private readonly HashSet<Control> _issued = [];
+
+    public Control Create(PanelLayoutNode panel)
     {
-        "watchlist" => watchlist,
-        "chart" => chart,
-        "right" => rightRail,
-        "trade" => tradePanel,
-        _ => components.CreateComponentContent(panel.Component),
-    };
+        // 预构建控件只能发给初始 panel 一次。浮动/停靠会把控件搬到别的 panel，
+        // 原 id 的空 slot 再次添加同类型组件时必须新建，否则会重复挂载。
+        if (panel.Id == "watchlist" && panel.Component == "watchlist" && _issued.Add(watchlist))
+            return watchlist;
+        if (panel.Id == "chart" && panel.Component == "chart" && _issued.Add(chart))
+            return chart;
+        if (panel.Id == "right" && panel.Component == "right" && _issued.Add(rightRail))
+            return rightRail;
+        if (panel.Id == "trade" && panel.Component == "trade" && _issued.Add(tradePanel))
+            return tradePanel;
+        return components.CreateComponentContent(panel.Component);
+    }
 
     public void Dispose(PanelLayoutNode panel, Control control)
     {

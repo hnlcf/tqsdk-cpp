@@ -23,17 +23,15 @@ namespace TqSdk.Desktop;
 /// 后续拆分方向（避免继续膨胀）：
 /// - ChartViewController：周期/Pane 配置/BuildScene；
 /// - TradingController：交易写操作与 snapshot 收敛；
-/// - WorkspaceHost：独立窗口/标签页宿主。
+/// - 自定义页面：顶层 TabItem + WorkspaceView，页面索引持久化。
 /// </summary>
 public partial class MainWindow : Window
 {
     private readonly TerminalViewModel _viewModel = new();
     private readonly TradingBook _tradingBook = new();
-    private readonly ObservableCollection<WatchItem> _watchlist = [];
-    private readonly WatchlistStore _watchlistStore = new();
-    private WatchItem? _watchDragItem;
-    private Point _watchDragStart;
-    private bool _watchDragging;
+    private ObservableCollection<WatchItem> _watchlist = [];
+    private readonly WatchlistManager _watchlistManager;
+    private WatchlistView _mainWatchlist = null!;
     private readonly ObservableCollection<InstrumentSearchResult> _searchResults = [];
 
     private readonly DispatcherTimer _timer;
@@ -64,24 +62,52 @@ public partial class MainWindow : Window
     private readonly PanelLayoutView _mainPageLayout;
     private readonly PageLayout _mainPage;
     private WorkspaceDockFactory? _tradeBlotterComponents;
-    private readonly string _tradeLayoutPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "tqsdk", "board", "trade-layout.json");
-    private readonly string _mainLayoutPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "tqsdk", "board", "trade-page-layout.json");
+    private readonly string _tradeLayoutPath = NativeDataPath("TQSDK_TRADE_RIGHT_LAYOUT", "trade-layout.json");
+    private readonly string _mainLayoutPath = NativeDataPath("TQSDK_TRADE_PAGE_LAYOUT", "trade-page-layout.json");
     private bool _tradePanelCollapsed;
     private readonly Queue<double> _frameSamples = new();
     private readonly System.Diagnostics.Stopwatch _frameClock = new();
     private TimeSpan? _lastFrameTimestamp;
     private bool _updatingSearch;
-    private bool _suppressWatchSelection;
     private bool _loaded;
-    private WorkspaceView? _workspaceView;
+    private readonly WorkspacePageStore _workspaceStore = new();
+    private readonly Dictionary<string, TabItem> _workspaceTabs = new(StringComparer.Ordinal);
+    private bool _workspaceTabsLoaded;
     private bool _resizeSuspended;
     private string _pendingSearchText = "";
     private int _searchGeneration;
     private int _loadGeneration;
+
+    private static string NativeDataPath(string environmentVariable, string fileName) =>
+        Environment.GetEnvironmentVariable(environmentVariable)
+        ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "tqsdk",
+            "board",
+            fileName);
+
+    private static void WriteSelftest(string name, object payload)
+    {
+        var path = Environment.GetEnvironmentVariable("TQSDK_SELFTEST_OUTPUT")
+                   ?? Path.Combine(Path.GetTempPath(), $"tqsdk-selftest-{name}.json");
+        try
+        {
+            File.WriteAllText(
+                path,
+                System.Text.Json.JsonSerializer.Serialize(
+                    payload,
+                    new System.Text.Json.JsonSerializerOptions
+                    {
+                        WriteIndented = true,
+                        PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
+                    }));
+            AppLog.Info("Selftest", $"{name} -> {path}");
+        }
+        catch (Exception exception)
+        {
+            AppLog.Error("Selftest", $"{name} write failed", exception);
+        }
+    }
 
     public MainWindow()
     {
@@ -90,8 +116,31 @@ public partial class MainWindow : Window
         Chart.Palette = AppTheme.Chart;
         AppTheme.ThemeChanged += OnThemeChanged;
         DataContext = _viewModel;
+        _watchlistManager = new WatchlistManager();
+        if (!_watchlistManager.HasEntries)
+        {
+            _watchlistManager.Seed(
+            [
+                new WatchlistEntry("KQ.i@CFFEX.IF", "沪深"),
+                new WatchlistEntry("KQ.i@CZCE.SA", "纯碱"),
+                new WatchlistEntry("KQ.i@SHFE.ru", "橡胶"),
+                new WatchlistEntry("KQ.i@DCE.m", "豆粕"),
+            ]);
+        }
+        _mainWatchlist = new WatchlistView(
+            _watchlistManager,
+            ResolveSymbolAsync,
+            (symbol, name) => _ = OpenSymbolAsync(symbol, name),
+            LookupQuote);
+        _watchlist = _mainWatchlist.ActiveItems;
+        WatchlistHost.Content = _mainWatchlist;
+        _mainWatchlist.ActiveTabChanged += (_, _) =>
+        {
+            _watchlist = _mainWatchlist.ActiveItems;
+            UpdateStreamSubscription();
+        };
+        _watchlistManager.Changed += (_, _) => UpdateStreamSubscription();
         SearchBox.ItemsSource = _searchResults;
-        Watchlist.ItemsSource = _watchlist;
         ContractTable.ItemsSource = _contractRows;
         _optionTQuote = new OptionTQuoteControl(symbol =>
         {
@@ -110,6 +159,8 @@ public partial class MainWindow : Window
             new PanelLayoutTheme
             {
                 Separator = AppTheme.PanelSeparator,
+                Background = AppTheme.Panel,
+                FloatingHeader = AppTheme.Header,
                 Border = AppTheme.Border,
                 Text = AppTheme.Text,
                 Button = AppTheme.Button,
@@ -138,20 +189,62 @@ public partial class MainWindow : Window
             new PanelLayoutTheme
             {
                 Separator = AppTheme.PanelSeparator,
+                Background = AppTheme.Panel,
+                FloatingHeader = AppTheme.Header,
                 Border = AppTheme.Border,
                 Text = AppTheme.Text,
                 Button = AppTheme.Button,
             });
         _mainPageLayout.LayoutChanged += (_, _) => SaveMainPageLayout();
+        _tradePanelCollapsed = _mainPageLayout.IsCollapsed("trade-bottom");
         TradePageLayoutHost.Content = _mainPageLayout;
         SaveMainPageLayout();
-        _workspaceView = new WorkspaceView(CreateWorkspaceContext());
-        WorkspaceHost.Content = _workspaceView;
         if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_PANEL_SPLIT") == "1")
         {
             DispatcherTimer.RunOnce(
                 () => _tradePanelLayout.SplitPanel("tape", SplitOrientation.Vertical),
                 TimeSpan.FromSeconds(2));
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_TRADE_COLLAPSE") == "1")
+        {
+            DispatcherTimer.RunOnce(() =>
+            {
+                ToggleTradePanel();
+                WriteSelftest("trade-collapse", new
+                {
+                    ok = _mainPageLayout.IsCollapsed("trade-bottom"),
+                    collapsed = _mainPageLayout.IsCollapsed("trade-bottom"),
+                });
+            }, TimeSpan.FromSeconds(2));
+            DispatcherTimer.RunOnce(() => ToggleTradePanel(), TimeSpan.FromSeconds(4));
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_PANEL_CLOSE") == "1")
+        {
+            DispatcherTimer.RunOnce(() =>
+            {
+                var before = _mainPage.Panels().Select(panel => panel.Id).ToHashSet(StringComparer.Ordinal);
+                var target = _mainPage.Panels().FirstOrDefault(panel => panel.Id == "right")
+                             ?? _mainPage.Panels().FirstOrDefault();
+                if (target is null)
+                {
+                    WriteSelftest("panel-close", new { ok = false, error = "no panel" });
+                    return;
+                }
+                _mainPageLayout.SplitPanel(target.Id, SplitOrientation.Horizontal);
+                var added = _mainPage.Panels().FirstOrDefault(panel => !before.Contains(panel.Id));
+                var afterSplit = _mainPage.Panels().Count();
+                if (added is not null) _mainPageLayout.ClosePanel(added.Id);
+                var afterClose = _mainPage.Panels().Count();
+                WriteSelftest("panel-close", new
+                {
+                    ok = added is not null
+                         && afterClose == before.Count
+                         && _mainPageLayout.PanelComponent(added.Id) is null,
+                    afterSplit,
+                    afterClose,
+                    closeId = added?.Id,
+                });
+            }, TimeSpan.FromSeconds(2));
         }
         if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_TRADE_SPLIT") == "1")
         {
@@ -165,35 +258,201 @@ public partial class MainWindow : Window
                 () => _tradePanelLayout.FloatPanel("quote"),
                 TimeSpan.FromSeconds(2));
         }
-        var savedWatchlist = _watchlistStore.Load();
-        if (savedWatchlist.Count > 0)
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_EMPTY_PANEL") == "1")
         {
-            foreach (var entry in savedWatchlist)
+            DispatcherTimer.RunOnce(() =>
             {
-                _watchlist.Add(new WatchItem(entry.Symbol, entry.Name));
-            }
+                var panel = _mainPage.Panels().FirstOrDefault(candidate => candidate.Component == "chart");
+                if (panel is null)
+                {
+                    WriteSelftest("empty-panel", new { ok = false, error = "no chart panel" });
+                    return;
+                }
+                _mainPageLayout.ClearPanel(panel.Id);
+                _mainPageLayout.SelectPanel(panel.Id);
+                _mainPageLayout.AddComponentToSelected("watchlist", "空位填充");
+                WriteSelftest("empty-panel", new
+                {
+                    ok = true,
+                    panelId = panel.Id,
+                    component = _mainPageLayout.PanelComponent(panel.Id),
+                    selected = _mainPageLayout.SelectedPanelId,
+                });
+            }, TimeSpan.FromSeconds(2));
         }
-        else
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_FLOAT_WATCHLIST") == "1")
         {
-            foreach (var item in new[]
-                     {
-                         new WatchItem("KQ.i@CFFEX.IF", "沪深"),
-                         new WatchItem("KQ.i@CZCE.SA", "纯碱"),
-                         new WatchItem("KQ.i@SHFE.ru", "橡胶"),
-                         new WatchItem("KQ.i@DCE.m", "豆粕"),
-                     })
+            DispatcherTimer.RunOnce(
+                () => _mainPageLayout.FloatPanel("watchlist"),
+                TimeSpan.FromSeconds(2));
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_FLOAT_WATCHLIST_DOCK") == "1")
+        {
+            string? targetPanelId = null;
+            DispatcherTimer.RunOnce(() =>
             {
-                _watchlist.Add(item);
-            }
-            _watchlistStore.Save(_watchlist);
+                var chart = _mainPage.Panels().FirstOrDefault(candidate => candidate.Component == "chart");
+                if (chart is null) return;
+                targetPanelId = chart.Id;
+                _mainPageLayout.ClearPanel(chart.Id);
+                var floated = _mainPageLayout.FloatPanel("watchlist");
+                AppLog.Info("Selftest", $"float watchlist={floated} source={_mainPageLayout.PanelComponent("watchlist")}");
+            }, TimeSpan.FromSeconds(2));
+            DispatcherTimer.RunOnce(() =>
+            {
+                if (targetPanelId is not null)
+                {
+                    var moved = _mainPageLayout.MoveLastFloatingToEmpty(targetPanelId);
+                    AppLog.Info("Selftest", $"move floating to {targetPanelId}={moved}");
+                }
+            }, TimeSpan.FromSeconds(8));
+            DispatcherTimer.RunOnce(() =>
+            {
+                // 模拟用户从原空 slot 再次添加同类型组件：验证预构建控件不会重复挂载。
+                _mainPageLayout.SelectPanel("watchlist");
+                _mainPageLayout.AddComponentToSelected("watchlist", "恢复自选");
+            }, TimeSpan.FromSeconds(9));
+            DispatcherTimer.RunOnce(
+                () => WriteSelftest("float-watchlist-dock", new
+                {
+                    ok = targetPanelId is not null
+                         && _mainPageLayout.PanelComponent(targetPanelId) == "watchlist"
+                         && _mainPageLayout.PanelComponent("watchlist") == "watchlist",
+                    panelId = targetPanelId,
+                    component = targetPanelId is null
+                        ? null
+                        : _mainPageLayout.PanelComponent(targetPanelId),
+                    source = _mainPageLayout.PanelComponent("watchlist"),
+                }),
+                TimeSpan.FromSeconds(11));
         }
-        WatchlistCountText.Text = _watchlist.Count.ToString();
-        _watchlist.CollectionChanged += (_, _) =>
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_FLOAT_DOCK") == "1")
         {
-            WatchlistCountText.Text = _watchlist.Count.ToString();
-            _watchlistStore.Save(_watchlist);
-            UpdateStreamSubscription();
-        };
+            DispatcherTimer.RunOnce(() => _mainPageLayout.FloatPanel("right"), TimeSpan.FromSeconds(2));
+            DispatcherTimer.RunOnce(
+                () => _mainPageLayout.MoveLastFloatingToEmpty("right"),
+                TimeSpan.FromSeconds(4));
+            DispatcherTimer.RunOnce(
+                () => WriteSelftest("float-dock", new
+                {
+                    ok = _mainPageLayout.PanelComponent("right") == "right",
+                    component = _mainPageLayout.PanelComponent("right"),
+                }),
+                TimeSpan.FromSeconds(6));
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_WATCHLIST_RESTORE") == "1")
+        {
+            DispatcherTimer.RunOnce(() =>
+            {
+                var tab = _watchlistManager.Tabs.FirstOrDefault(
+                    candidate => candidate.Name == "黑色系");
+                if (tab is not null) _mainWatchlist.SelectTabForTest(tab);
+                WriteSelftest("watchlist-restore", new
+                {
+                    ok = tab is not null
+                         && _mainWatchlist.Table?.ColumnOrder.FirstOrDefault() == "last",
+                    tabs = _watchlistManager.Tabs.Select(item => item.Name).ToArray(),
+                    order = _mainWatchlist.Table?.ColumnOrder,
+                });
+            }, TimeSpan.FromSeconds(2));
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_NEW_PAGE") == "1")
+        {
+            DispatcherTimer.RunOnce(
+                async () => await OnNewWorkspaceTabClickAsync(),
+                TimeSpan.FromSeconds(5));
+            DispatcherTimer.RunOnce(
+                () => WriteSelftest("workspace-pages", new
+                {
+                    ok = _workspaceTabs.Count == 2 && MainTabs.ItemCount == 5,
+                    pages = _workspaceStore.Pages.Select(page => page.Name).ToArray(),
+                    tabs = _workspaceTabs.Count,
+                    items = MainTabs.ItemCount,
+                }),
+                TimeSpan.FromSeconds(8));
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_WORKSPACE_TABS") == "1")
+        {
+            DispatcherTimer.RunOnce(
+                () => WriteSelftest("workspace-tabs", new
+                {
+                    ok = _workspaceTabs.Count == 2 && MainTabs.ItemCount == 5,
+                    pages = _workspaceStore.Pages.Select(page => page.Name).ToArray(),
+                    tabs = _workspaceTabs.Count,
+                    items = MainTabs.ItemCount,
+                }),
+                TimeSpan.FromSeconds(5));
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_INTRADAY_ZOOM") == "1")
+        {
+            DispatcherTimer.RunOnce(() => SetPeriodIndex(0, load: true), TimeSpan.FromSeconds(2));
+            DispatcherTimer.RunOnce(() =>
+            {
+                if (_bars is { Length: > 0 })
+                {
+                    Chart.Viewport.FitToEnd(_bars.Length, 1_200, Chart.RightPaddingBars);
+                    Chart.InvalidateVisual();
+                }
+            }, TimeSpan.FromSeconds(5));
+            DispatcherTimer.RunOnce(() =>
+            {
+                if (_bars is not { Length: > 0 })
+                {
+                    WriteSelftest("intraday-zoom", new { ok = false, error = "no bars" });
+                    return;
+                }
+                var range = Chart.Viewport.VisibleRange(_bars.Length, 0);
+                var days = Enumerable.Range(range.Start, Math.Max(0, range.End - range.Start))
+                    .Select(index => LocalDate(_bars[index].TimeMs))
+                    .Distinct()
+                    .Count();
+                WriteSelftest("intraday-zoom", new
+                {
+                    ok = Chart.Scene?.IsIntraday == true && days > 1,
+                    visible = Chart.Viewport.VisibleCount,
+                    days,
+                });
+            }, TimeSpan.FromSeconds(7));
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_INTRADAY") == "1")
+        {
+            DispatcherTimer.RunOnce(() => SetPeriodIndex(0, load: true), TimeSpan.FromSeconds(2));
+            DispatcherTimer.RunOnce(
+                () => WriteSelftest("intraday", new
+                {
+                    ok = _periodLabel == "分时" && Chart.Scene?.IsIntraday == true,
+                    period = _periodLabel,
+                    bars = _bars?.Length ?? 0,
+                    initialVisible = Chart.InitialVisibleBars,
+                    visible = Chart.Viewport.VisibleCount,
+                }),
+                TimeSpan.FromSeconds(6));
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_WATCHLIST") == "1")
+        {
+            DispatcherTimer.RunOnce(() =>
+            {
+                _mainWatchlist.AddTab();
+                var tab = _mainWatchlist.ActiveTab;
+                _watchlistManager.RenameTab(tab, "黑色系");
+                _mainWatchlist.AddSymbol("SHFE.rb2701", "螺纹");
+                _mainWatchlist.AddSymbol("DCE.i2701", "铁矿");
+                _mainWatchlist.Table?.MoveColumnBefore("last", "symbol");
+                _watchlistManager.SaveTableLayouts();
+                WriteSelftest("watchlist", new
+                {
+                    ok = tab.Items.Count == 2
+                         && _mainWatchlist.Table?.ColumnOrder.FirstOrDefault() == "last",
+                    tabs = _watchlistManager.Tabs.Select(item => new
+                    {
+                        item.Id,
+                        item.Name,
+                        Symbols = item.Items.Select(row => row.Symbol).ToArray(),
+                    }),
+                    order = _mainWatchlist.Table?.ColumnOrder,
+                });
+            }, TimeSpan.FromSeconds(2));
+        }
         BuildPeriodStrip();
         BuildPaneMenu();
         Chart.PaneResizeRequested += (_, args) => ResizeChartPanes(args.Heights);
@@ -204,27 +463,6 @@ public partial class MainWindow : Window
             OnPositionsPointerPressed,
             RoutingStrategies.Tunnel,
             handledEventsToo: true);
-        Watchlist.AddHandler(
-            InputElement.PointerWheelChangedEvent,
-            OnWatchlistWheel,
-            RoutingStrategies.Tunnel,
-            handledEventsToo: true);
-        Watchlist.AddHandler(
-            PointerPressedEvent,
-            OnWatchlistPointerPressed,
-            RoutingStrategies.Tunnel,
-            handledEventsToo: true);
-        Watchlist.AddHandler(
-            PointerMovedEvent,
-            OnWatchlistPointerMoved,
-            RoutingStrategies.Tunnel,
-            handledEventsToo: true);
-        Watchlist.AddHandler(
-            PointerReleasedEvent,
-            OnWatchlistPointerReleased,
-            RoutingStrategies.Tunnel,
-            handledEventsToo: true);
-
         _timer = new DispatcherTimer(
             TimeSpan.FromMilliseconds(250),
             DispatcherPriority.Background,
@@ -272,6 +510,7 @@ public partial class MainWindow : Window
                 RequestAnimationFrame(OnAnimationFrame);
             }
             await LoadAsync();
+            await InitializeWorkspaceTabsAsync();
         };
         Closed += async (_, _) =>
         {
@@ -280,7 +519,10 @@ public partial class MainWindow : Window
             _resizeTimer.Stop();
             _searchTimer.Stop();
             SaveTradeRightLayout();
-            if (_workspaceView is not null) await _workspaceView.SaveNowAsync();
+            foreach (var tab in _workspaceTabs.Values)
+            {
+                if (tab.Content is WorkspaceView view) await view.SaveNowAsync();
+            }
             if (_stream is not null) await _stream.DisposeAsync();
             _trading?.Dispose();
             _rest?.Dispose();
@@ -324,10 +566,6 @@ public partial class MainWindow : Window
             await LoadChartAsync(_symbol, _symbolName, fit: true);
             SelectWatchlist(_symbol);
             StartStream();
-            if (Environment.GetEnvironmentVariable("TQSDK_OPEN_WORKSPACE") == "1")
-            {
-                OpenWorkspace();
-            }
             try
             {
                 var catalog = await catalogTask;
@@ -418,7 +656,7 @@ public partial class MainWindow : Window
     }
 
     private string[] StreamSymbols() =>
-        _watchlist.Select(item => item.Symbol)
+        _watchlistManager.AllSymbols
             .Append(_symbol)
             .Concat(_optionSymbols)
             .Concat(_tradingBook.Snapshot().Positions?.Keys ?? Enumerable.Empty<string>())
@@ -475,7 +713,7 @@ public partial class MainWindow : Window
     {
         if (!_loaded || _resizeSuspended) return;
         ApplyLiveQuote();
-        foreach (var item in _watchlist) item.Update(LookupQuote(item.Symbol));
+        _watchlistManager.UpdateAll(LookupQuote);
         var currentQuote = LookupQuote(_symbol);
         _tradePanelFactory.Update(currentQuote);
         _tradeBlotterComponents?.RefreshCharts();
@@ -597,6 +835,8 @@ public partial class MainWindow : Window
 
     internal TerminalViewModel ViewModel => _viewModel;
     internal ObservableCollection<WatchItem> WatchlistItems => _watchlist;
+    internal WatchlistManager Watchlists => _watchlistManager;
+    internal WatchlistView MainWatchlist => _mainWatchlist;
     internal QuoteSnapshot? CurrentQuote => LookupQuote(_symbol);
     internal QuoteSnapshot? LookupQuote(string symbol) =>
         _stream is not null && _stream.Quotes.TryGet(symbol, out var quote) ? quote : null;
@@ -607,25 +847,41 @@ public partial class MainWindow : Window
     internal AccountSnapshotDto? CurrentAccount => _tradingBook.Snapshot().Account;
 
     // ---- 自定义工作区窗口 -------------------------------------------------
-    private void OnWorkspaceClick(object? sender, RoutedEventArgs e) => OpenWorkspace();
-
-    private void OnAddTradeQuoteClick(object? sender, RoutedEventArgs e) =>
-        AddTradePanel("quote", "行情信息");
-
-    private void OnAddTradeTapeClick(object? sender, RoutedEventArgs e) =>
-        AddTradePanel("tape", "分笔成交");
-
-    private void OnAddTradeBookClick(object? sender, RoutedEventArgs e) =>
-        AddTradePanel("order-book", "盘口");
-
-    private void OnAddTradeTicketClick(object? sender, RoutedEventArgs e) =>
-        AddTradePanel("order-ticket", "三键下单");
-
-    private void AddTradePanel(string component, string title)
+    private void OnAddMainComponentClick(object? sender, RoutedEventArgs e)
     {
-        _tradePanelLayout.AddPanel(new PanelLayoutNode { Component = component, Title = title });
-        SaveTradeRightLayout();
-        AppLog.Info("Panel", $"trade panel added {component}");
+        if (sender is MenuItem { Tag: string component })
+        {
+            AddMainComponent(component, ComponentTitle(component));
+        }
+    }
+
+    private static string ComponentTitle(string component) => component switch
+    {
+        "chart" => "图表",
+        "watchlist" => "自选",
+        "quote" => "行情信息",
+        "tape" => "分笔成交",
+        "order-book" => "盘口",
+        "order-ticket" => "三键下单",
+        "positions" => "持仓",
+        "orders" => "委托",
+        "trades" => "成交",
+        "blotter" => "交易明细",
+        _ => component,
+    };
+
+    /// <summary>顶部“组件”入口：优先填充选中的空 panel，否则在选中 panel 右侧切分。</summary>
+    private void AddMainComponent(string component, string title)
+    {
+        if (MainTabs.SelectedItem is TabItem { Content: WorkspaceView workspace })
+        {
+            workspace.AddComponentFromHost(component, title);
+            AppLog.Info("Panel", $"workspace component added {component}");
+            return;
+        }
+        _mainPageLayout.AddComponentToSelected(component, title);
+        SaveMainPageLayout();
+        AppLog.Info("Panel", $"main page component added {component} selected={_mainPageLayout.SelectedPanelId}");
     }
 
     private PageLayout LoadMainPageLayout()
@@ -635,10 +891,14 @@ public partial class MainWindow : Window
             if (File.Exists(_mainLayoutPath))
             {
                 var restored = PageLayout.FromJson(File.ReadAllText(_mainLayoutPath));
-                if (restored?.Root is not null)
+                if (restored?.Root is not null && restored.Id == "main-trade-v3")
                 {
                     AppLog.Info("Panel", "main page layout restored");
                     return restored;
+                }
+                if (restored?.Root is not null)
+                {
+                    AppLog.Info("Panel", $"main page layout migrated from {restored.Id} to main-trade-v3");
                 }
             }
         }
@@ -654,14 +914,14 @@ public partial class MainWindow : Window
         };
         return new PageLayout
         {
-            Id = "main-trade",
+            Id = "main-trade-v3",
             Name = "交易首页",
             Root = new SplitLayoutNode
             {
                 Orientation = SplitOrientation.Horizontal,
                 Children =
                 {
-                    new LayoutChild { Node = Panel("watchlist", "watchlist", "自选"), Weight = 0.24 },
+                    new LayoutChild { Node = Panel("watchlist", "watchlist", "自选"), Weight = 0.20 },
                     new LayoutChild
                     {
                         Node = new SplitLayoutNode
@@ -669,13 +929,50 @@ public partial class MainWindow : Window
                             Orientation = SplitOrientation.Vertical,
                             Children =
                             {
-                                new LayoutChild { Node = Panel("chart", "chart", "图表"), Weight = 0.70 },
-                                new LayoutChild { Node = Panel("trade", "trade", "交易面板"), Weight = 0.30 },
+                                new LayoutChild
+                                {
+                                    Node = new SplitLayoutNode
+                                    {
+                                        Orientation = SplitOrientation.Horizontal,
+                                        Children =
+                                        {
+                                            new LayoutChild { Node = Panel("chart", "chart", "图表"), Weight = 0.72 },
+                                            new LayoutChild
+                                            {
+                                                Node = new SplitLayoutNode
+                                                {
+                                                    Orientation = SplitOrientation.Vertical,
+                                                    Children =
+                                                    {
+                                                        new LayoutChild { Node = Panel("quote-main", "quote", "行情信息"), Weight = 0.34 },
+                                                        new LayoutChild { Node = Panel("book-main", "order-book", "盘口"), Weight = 0.36 },
+                                                        new LayoutChild { Node = Panel("tape-main", "tape", "分笔成交"), Weight = 0.30 },
+                                                    },
+                                                },
+                                                Weight = 0.28,
+                                            },
+                                        },
+                                    },
+                                    Weight = 0.72,
+                                },
+                                new LayoutChild
+                                {
+                                    Node = new SplitLayoutNode
+                                    {
+                                        Id = "trade-bottom",
+                                        Orientation = SplitOrientation.Horizontal,
+                                        Children =
+                                        {
+                                            new LayoutChild { Node = Panel("trade", "trade", "交易面板"), Weight = 0.72 },
+                                            new LayoutChild { Node = Panel("ticket-main", "order-ticket", "三键下单"), Weight = 0.28 },
+                                        },
+                                    },
+                                    Weight = 0.28,
+                                },
                             },
                         },
-                        Weight = 0.54,
+                        Weight = 0.80,
                     },
-                    new LayoutChild { Node = Panel("right", "right", "右侧"), Weight = 0.22 },
                 },
             },
         };
@@ -756,30 +1053,95 @@ public partial class MainWindow : Window
     {
         try
         {
-            var store = new WorkspacePageStore();
-            await store.LoadAsync();
-            var page = await store.CreatePageAsync($"自定义 {store.Pages.Count + 1}");
-            var view = new WorkspaceView(CreateWorkspaceContext(), page.Id, showToolbar: false);
-            var tab = new TabItem
-            {
-                Header = page.Name,
-                Content = view,
-            };
-            MainTabs.Items.Add(tab);
-            MainTabs.SelectedItem = tab;
-            AppLog.Info("Workspace", $"top-level tab created '{page.Name}'");
+            await _workspaceStore.LoadAsync();
+            var page = await _workspaceStore.CreatePageAsync($"自定义 {_workspaceStore.Pages.Count}");
+            AddWorkspaceTab(page, select: true);
+            AppLog.Info("Workspace", $"top-level page created '{page.Name}' id={page.Id}");
         }
         catch (Exception exception)
         {
-            StatusText.Text = "新建标签失败: " + exception.Message;
-            AppLog.Error("Workspace", "new top-level tab failed", exception);
+            StatusText.Text = "新建页面失败: " + exception.Message;
+            AppLog.Error("Workspace", "new top-level page failed", exception);
         }
+    }
+
+    private async Task InitializeWorkspaceTabsAsync()
+    {
+        if (_workspaceTabsLoaded) return;
+        _workspaceTabsLoaded = true;
+        try
+        {
+            await _workspaceStore.LoadAsync();
+            foreach (var page in _workspaceStore.Pages)
+            {
+                AddWorkspaceTab(page, select: false);
+            }
+            AppLog.Info("Workspace", $"top-level pages restored count={_workspaceStore.Pages.Count}");
+        }
+        catch (Exception exception)
+        {
+            AppLog.Warn("Workspace", "top-level page restore failed", exception);
+        }
+    }
+
+    private void AddWorkspaceTab(WorkspacePageInfo page, bool select)
+    {
+        if (_workspaceTabs.TryGetValue(page.Id, out var existing))
+        {
+            if (select) MainTabs.SelectedItem = existing;
+            return;
+        }
+        var view = new WorkspaceView(CreateWorkspaceContext(), page.Id, showToolbar: false);
+        var header = new TextBlock
+        {
+            Text = page.Name,
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+        };
+        var tab = new TabItem
+        {
+            Header = header,
+            Content = view,
+            Tag = page.Id,
+        };
+        var menu = new ContextMenu();
+        var rename = new MenuItem { Header = "重命名页面" };
+        rename.Click += async (_, _) =>
+        {
+            var name = await TextPromptWindow.ShowAsync(this, "重命名页面", header.Text ?? page.Name);
+            if (string.IsNullOrWhiteSpace(name)) return;
+            await _workspaceStore.RenamePageAsync(page.Id, name.Trim());
+            header.Text = name.Trim();
+        };
+        menu.Items.Add(rename);
+        tab.ContextMenu = menu;
+        MainTabs.Items.Add(tab);
+        _workspaceTabs[page.Id] = tab;
+        if (select) MainTabs.SelectedItem = tab;
     }
 
     private void OpenWorkspace()
     {
-        MainTabs.SelectedIndex = 3;
+        if (_workspaceTabs.Count == 0)
+        {
+            _ = OnNewWorkspaceTabClickAsync();
+            return;
+        }
+        MainTabs.SelectedItem = _workspaceTabs.Values.First();
         AppLog.Info("Workspace", "workspace tab selected");
+    }
+
+    private async Task OnNewWorkspaceTabClickAsync()
+    {
+        try
+        {
+            await _workspaceStore.LoadAsync();
+            var page = await _workspaceStore.CreatePageAsync($"自定义 {_workspaceStore.Pages.Count}");
+            AddWorkspaceTab(page, select: true);
+        }
+        catch (Exception exception)
+        {
+            AppLog.Error("Workspace", "new top-level page failed", exception);
+        }
     }
 
     /// <summary>
@@ -788,7 +1150,8 @@ public partial class MainWindow : Window
     internal WorkspaceContext CreateWorkspaceContext() => new()
     {
         ViewModel = _viewModel,
-        Watchlist = _watchlist,
+        Watchlist = _watchlistManager.Tabs[0].Items,
+        Watchlists = _watchlistManager,
         SceneProvider = CreateChartSceneSnapshot,
         SymbolProvider = () => _symbol,
         QuoteProvider = () => CurrentQuote,
@@ -826,7 +1189,8 @@ public partial class MainWindow : Window
     private void ToggleTradePanel()
     {
         _tradePanelCollapsed = !_tradePanelCollapsed;
-        _mainPageLayout.SetCollapsed("trade", _tradePanelCollapsed);
+        _mainPageLayout.SetCollapsed("trade-bottom", _tradePanelCollapsed);
+        SaveMainPageLayout();
         AppLog.Info("Panel", $"trade panel {(_tradePanelCollapsed ? "collapsed" : "expanded")}");
     }
 
@@ -1046,7 +1410,7 @@ public partial class MainWindow : Window
 
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None)
+        if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None && MainTabs.SelectedIndex == 0)
         {
             if (e.Source is TextBox or NumericUpDown or Button or ComboBox) return;
             ToggleTradePanel();
@@ -1142,111 +1506,11 @@ public partial class MainWindow : Window
         _ = OpenSymbolAsync(result.Instrument.InstrumentId, result.Instrument.Name);
     }
 
-    private async void OnWatchlistAddClick(object? sender, RoutedEventArgs e)
-    {
-        var query = await TextPromptWindow.ShowAsync(this, "添加自选合约", "");
-        if (string.IsNullOrWhiteSpace(query)) return;
-        var resolved = await ResolveSymbolAsync(query.Trim());
-        var symbol = resolved?.Instrument.InstrumentId ?? query.Trim().ToUpperInvariant();
-        var name = resolved?.Instrument.Name ?? "";
-        if (!symbol.Contains('.') && resolved is null)
-        {
-            StatusText.Text = "未找到合约: " + query;
-            return;
-        }
-        var existing = _watchlist.FirstOrDefault(item => item.Symbol == symbol);
-        if (existing is null)
-        {
-            _watchlist.Add(new WatchItem(symbol, name));
-            Watchlist.SelectedItem = _watchlist[^1];
-            StatusText.Text = $"已添加自选 {symbol}";
-        }
-        else
-        {
-            Watchlist.SelectedItem = existing;
-        }
-    }
+    private async void OnWatchlistAddClick(object? sender, RoutedEventArgs e) =>
+        await _mainWatchlist.PromptAddAsync();
 
-    private void OnWatchlistRemoveClick(object? sender, RoutedEventArgs e)
-    {
-        if (Watchlist.SelectedItem is not WatchItem item) return;
-        _watchlist.Remove(item);
-        StatusText.Text = $"已移除自选 {item.Symbol}";
-    }
-
-    private void OnWatchlistPointerPressed(object? sender, PointerPressedEventArgs e)
-    {
-        if (!e.GetCurrentPoint(Watchlist).Properties.IsLeftButtonPressed) return;
-        var source = e.Source as Control;
-        while (source is not null && source.DataContext is not WatchItem)
-        {
-            source = source.Parent as Control;
-        }
-        _watchDragItem = source?.DataContext as WatchItem;
-        _watchDragStart = e.GetPosition(Watchlist);
-        _watchDragging = false;
-    }
-
-    private void OnWatchlistPointerMoved(object? sender, PointerEventArgs e)
-    {
-        if (_watchDragItem is null || !e.GetCurrentPoint(Watchlist).Properties.IsLeftButtonPressed) return;
-        var point = e.GetPosition(Watchlist);
-        if (!_watchDragging)
-        {
-            if (Math.Abs(point.Y - _watchDragStart.Y) < 6) return;
-            _watchDragging = true;
-            _suppressWatchSelection = true;
-        }
-        var source = Watchlist.InputHitTest(point) as Control;
-        while (source is not null && source.DataContext is not WatchItem)
-        {
-            source = source.Parent as Control;
-        }
-        if (source?.DataContext is not WatchItem target || ReferenceEquals(target, _watchDragItem)) return;
-        var from = _watchlist.IndexOf(_watchDragItem);
-        var to = _watchlist.IndexOf(target);
-        if (from < 0 || to < 0 || from == to) return;
-        _watchlist.Move(from, to);
-        e.Handled = true;
-        AppLog.Info("Watchlist", $"moved {_watchDragItem.Symbol} to index {to}");
-    }
-
-    private void OnWatchlistPointerReleased(object? sender, PointerReleasedEventArgs e)
-    {
-        if (_watchDragging) _suppressWatchSelection = false;
-        _watchDragItem = null;
-        _watchDragging = false;
-    }
-
-    private void OnWatchlistSelectionChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        if (_suppressWatchSelection) return;
-        if (Watchlist.SelectedItem is not WatchItem item || item.Symbol == _symbol) return;
-        _ = OpenSymbolAsync(item.Symbol, item.Name);
-    }
-
-    /// <summary>
-    /// 自选列表滚轮切合约：通过 Tunnel 处理，避免被 ListBox 内部
-    /// ScrollViewer 先消费；随后由 SelectionChanged 统一触发图表加载。
-    /// </summary>
-    private void OnWatchlistWheel(object? sender, PointerWheelEventArgs e)
-    {
-        if (_watchlist.Count < 2 || e.Delta.Y == 0) return;
-        var current = Watchlist.SelectedIndex;
-        if (current < 0)
-        {
-            current = _watchlist
-                .Select((item, index) => (item, index))
-                .FirstOrDefault(pair => pair.item.Symbol == _symbol)
-                .index;
-        }
-        var step = e.Delta.Y < 0 ? 1 : -1;
-        var next = (current + step + _watchlist.Count) % _watchlist.Count;
-        e.Handled = true;
-        if (next == current || _watchlist[next].Symbol == _symbol) return;
-        AppLog.Debug("Watchlist", $"wheel select {_watchlist[next].Symbol}");
-        Watchlist.SelectedIndex = next;
-    }
+    private void OnWatchlistRemoveClick(object? sender, RoutedEventArgs e) =>
+        _mainWatchlist.RemoveSelected();
 
     /// <summary>
     /// 周期条：所有周期平铺为按钮，不放入二级 ComboBox。
@@ -1273,21 +1537,10 @@ public partial class MainWindow : Window
         SelectWatchlist(symbol);
     }
 
-    private void SelectWatchlist(string symbol)
-    {
-        var item = _watchlist.FirstOrDefault(candidate => candidate.Symbol == symbol);
-        if (item is null) return;
-        _suppressWatchSelection = true;
-        Watchlist.SelectedItem = item;
-        _suppressWatchSelection = false;
-    }
+    private void SelectWatchlist(string symbol) => _mainWatchlist.SelectSymbol(symbol);
 
-    private void AddWatchlist(string symbol, string name)
-    {
-        if (_watchlist.Any(item => item.Symbol == symbol)) return;
-        _watchlist.Add(new WatchItem(symbol, name));
-        WatchlistCountText.Text = _watchlist.Count.ToString();
-    }
+    private void AddWatchlist(string symbol, string name) =>
+        _mainWatchlist.AddSymbol(symbol, name);
 
     private static void Replace<T>(ObservableCollection<T> target, IReadOnlyList<T> rows)
     {

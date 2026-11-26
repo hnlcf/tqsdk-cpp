@@ -19,6 +19,7 @@ public partial class MainWindow
     /// <summary>所有可选周期；平铺按钮与 Ctrl+滚轮都从此表取数。</summary>
     private static readonly (string Label, long DurationNs)[] Periods =
     [
+        ("分时", 60_000_000_000),
         ("1m", 60_000_000_000),
         ("3m", 180_000_000_000),
         ("5m", 300_000_000_000),
@@ -43,7 +44,8 @@ public partial class MainWindow
     };
     private bool _emaOverlay = true;
     private bool _bollOverlay;
-    private int _periodIndex = 9;
+    // “1d”在加入分时后位于索引 10；默认仍加载日线。
+    private int _periodIndex = 10;
     private bool _historyExhausted;
     private bool _historySelfTestDone;
 
@@ -135,6 +137,9 @@ public partial class MainWindow
         _bars = bars.ToArray();
         _lastAppliedPrice = null;
         _symbol = symbol;
+        Chart.InitialVisibleBars = period == "分时"
+            ? Math.Clamp(LatestSessionBars(_bars), 60, 2_000)
+            : 180;
         var scene = BuildScene(symbol, period, _bars);
         Chart.SetScene(scene, fit);
         ChartQuoteText.Text = _bars.Length > 0 ? _bars[^1].Close.ToString("F1") : "";
@@ -171,61 +176,74 @@ public partial class MainWindow
         var highs = bars.Select(bar => bar.High).ToArray();
         var lows = bars.Select(bar => bar.Low).ToArray();
         var series = new List<ChartSeries>();
-        if (_emaOverlay)
+        var intraday = period == "分时";
+        if (intraday)
         {
             series.Add(new ChartSeries(
-                "ema20", "main", "EMA20", ChartSeriesKind.Line,
-                Ema.Calculate(20, closes), AppTheme.EmaFast, 1.2));
+                "intraday-price", "main", "价格", ChartSeriesKind.Line,
+                closes, AppTheme.Chart.Accent, 1.4));
             series.Add(new ChartSeries(
-                "ema60", "main", "EMA60", ChartSeriesKind.Line,
-                Ema.Calculate(60, closes), AppTheme.EmaSlow, 1.2));
+                "intraday-average", "main", "均价", ChartSeriesKind.Line,
+                BuildIntradayAverage(bars), AppTheme.IntradayAverage, 1.1));
         }
-        if (_bollOverlay)
+        else
         {
-            var bands = Bollinger.Calculate(20, 2.0, closes);
-            series.Add(new ChartSeries(
-                "boll-upper", "main", "BOLL上", ChartSeriesKind.Line,
-                bands.Upper, AppTheme.Band, 1));
-            series.Add(new ChartSeries(
-                "boll-middle", "main", "BOLL中", ChartSeriesKind.Line,
-                bands.Middle, AppTheme.Band, 1));
-            series.Add(new ChartSeries(
-                "boll-lower", "main", "BOLL下", ChartSeriesKind.Line,
-                bands.Lower, AppTheme.Band, 1));
-        }
-        if (_enabledPanes.Contains("rsi"))
-        {
-            series.Add(new ChartSeries(
-                "rsi14", "rsi", "RSI14", ChartSeriesKind.Line,
-                Rsi.Calculate(14, closes), AppTheme.Oscillator, 1.2));
-        }
-        if (_enabledPanes.Contains("macd"))
-        {
-            var macd = Macd.Calculate(12, 26, 9, closes);
-            var histogramUp = macd.Histogram
-                .Select(value => value > 0 ? value : double.NaN)
-                .ToArray();
-            var histogramDown = macd.Histogram
-                .Select(value => value < 0 ? value : double.NaN)
-                .ToArray();
-            series.Add(new ChartSeries(
-                "macd-hist-up", "macd", "MACD柱", ChartSeriesKind.Histogram,
-                histogramUp, AppTheme.Chart.Up, 1));
-            series.Add(new ChartSeries(
-                "macd-hist-down", "macd", "MACD柱", ChartSeriesKind.Histogram,
-                histogramDown, AppTheme.Chart.Down, 1));
-            series.Add(new ChartSeries(
-                "macd-dif", "macd", "DIF", ChartSeriesKind.Line,
-                macd.Dif, AppTheme.MacdDif, 1.1));
-            series.Add(new ChartSeries(
-                "macd-dea", "macd", "DEA", ChartSeriesKind.Line,
-                macd.Dea, AppTheme.MacdDea, 1.1));
-        }
-        if (_enabledPanes.Contains("atr"))
-        {
-            series.Add(new ChartSeries(
-                "atr14", "atr", "ATR14", ChartSeriesKind.Line,
-                Atr.Calculate(14, highs, lows, closes), AppTheme.AtrLine, 1.2));
+            if (_emaOverlay)
+            {
+                series.Add(new ChartSeries(
+                    "ema20", "main", "EMA20", ChartSeriesKind.Line,
+                    Ema.Calculate(20, closes), AppTheme.EmaFast, 1.2));
+                series.Add(new ChartSeries(
+                    "ema60", "main", "EMA60", ChartSeriesKind.Line,
+                    Ema.Calculate(60, closes), AppTheme.EmaSlow, 1.2));
+            }
+            if (_bollOverlay)
+            {
+                var bands = Bollinger.Calculate(20, 2.0, closes);
+                series.Add(new ChartSeries(
+                    "boll-upper", "main", "BOLL上", ChartSeriesKind.Line,
+                    bands.Upper, AppTheme.Band, 1));
+                series.Add(new ChartSeries(
+                    "boll-middle", "main", "BOLL中", ChartSeriesKind.Line,
+                    bands.Middle, AppTheme.Band, 1));
+                series.Add(new ChartSeries(
+                    "boll-lower", "main", "BOLL下", ChartSeriesKind.Line,
+                    bands.Lower, AppTheme.Band, 1));
+            }
+            if (_enabledPanes.Contains("rsi"))
+            {
+                series.Add(new ChartSeries(
+                    "rsi14", "rsi", "RSI14", ChartSeriesKind.Line,
+                    Rsi.Calculate(14, closes), AppTheme.Oscillator, 1.2));
+            }
+            if (_enabledPanes.Contains("macd"))
+            {
+                var macd = Macd.Calculate(12, 26, 9, closes);
+                var histogramUp = macd.Histogram
+                    .Select(value => value > 0 ? value : double.NaN)
+                    .ToArray();
+                var histogramDown = macd.Histogram
+                    .Select(value => value < 0 ? value : double.NaN)
+                    .ToArray();
+                series.Add(new ChartSeries(
+                    "macd-hist-up", "macd", "MACD柱", ChartSeriesKind.Histogram,
+                    histogramUp, AppTheme.Chart.Up, 1));
+                series.Add(new ChartSeries(
+                    "macd-hist-down", "macd", "MACD柱", ChartSeriesKind.Histogram,
+                    histogramDown, AppTheme.Chart.Down, 1));
+                series.Add(new ChartSeries(
+                    "macd-dif", "macd", "DIF", ChartSeriesKind.Line,
+                    macd.Dif, AppTheme.MacdDif, 1.1));
+                series.Add(new ChartSeries(
+                    "macd-dea", "macd", "DEA", ChartSeriesKind.Line,
+                    macd.Dea, AppTheme.MacdDea, 1.1));
+            }
+            if (_enabledPanes.Contains("atr"))
+            {
+                series.Add(new ChartSeries(
+                    "atr14", "atr", "ATR14", ChartSeriesKind.Line,
+                    Atr.Calculate(14, highs, lows, closes), AppTheme.AtrLine, 1.2));
+            }
         }
         var decimals = _catalog?.Find(symbol)?.PriceDecs ?? 1;
         return new ChartScene
@@ -233,8 +251,11 @@ public partial class MainWindow
             Symbol = symbol,
             PeriodLabel = period,
             PriceDecimals = Math.Clamp(decimals, 0, 4),
+            IsIntraday = intraday,
             Bars = bars,
-            Panes = BuildPanes(),
+            Panes = intraday
+                ? BuildPanes().Where(pane => pane.Id is "main" or "volume").ToArray()
+                : BuildPanes(),
             Series = series,
         };
     }
@@ -421,7 +442,11 @@ public partial class MainWindow
     {
         var panes = new List<ChartPane>
         {
-            new("main", MainPaneTitle(), ChartPaneKind.Main, PaneWeight("main")),
+            new(
+                "main",
+                _periodLabel == "分时" ? "分时价格 · 均价" : MainPaneTitle(),
+                ChartPaneKind.Main,
+                PaneWeight("main")),
         };
         if (_enabledPanes.Contains("volume"))
             panes.Add(new ChartPane("volume", "成交量", ChartPaneKind.Volume, PaneWeight("volume")));
@@ -520,6 +545,48 @@ public partial class MainWindow
             }
         }
     }
+
+    /// <summary>最新交易日的 1 分钟 bar 数；分时首次显示只看当天，滚轮缩小后自然展开多日。</summary>
+    private static int LatestSessionBars(IReadOnlyList<Bar> bars)
+    {
+        if (bars.Count == 0) return 0;
+        var latest = LocalDate(bars[^1].TimeMs);
+        var count = 0;
+        for (var index = bars.Count - 1; index >= 0; index--)
+        {
+            if (LocalDate(bars[index].TimeMs) != latest) break;
+            count++;
+        }
+        return count;
+    }
+
+    /// <summary>按交易日重置的成交量加权均价，用于分时图均价线。</summary>
+    private static double[] BuildIntradayAverage(IReadOnlyList<Bar> bars)
+    {
+        var result = new double[bars.Count];
+        var date = default(DateOnly);
+        var amount = 0d;
+        var volume = 0d;
+        for (var index = 0; index < bars.Count; index++)
+        {
+            var bar = bars[index];
+            var current = LocalDate(bar.TimeMs);
+            if (index == 0 || current != date)
+            {
+                date = current;
+                amount = 0;
+                volume = 0;
+            }
+            var sample = bar.Close > 0 ? bar.Close : bar.Open;
+            amount += sample * Math.Max(0, bar.Volume);
+            volume += Math.Max(0, bar.Volume);
+            result[index] = volume > 0 ? amount / volume : sample;
+        }
+        return result;
+    }
+
+    private static DateOnly LocalDate(long timeMs) =>
+        DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds(timeMs).LocalDateTime);
 
     private static Bar ToBar(KlineBarDto bar) =>
         new(

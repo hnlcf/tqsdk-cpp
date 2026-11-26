@@ -78,4 +78,30 @@ public sealed class LayoutTests
         Assert.Equal(0.25, split.Children[1].Weight);
         Assert.Equal(0.5, split.Children[2].Weight);
     }
+
+    [Fact]
+    public void SplitSubtreeCollapsedStateRoundTrips()
+    {
+        var page = new PageLayout
+        {
+            Id = "main-trade-v3",
+            Root = new SplitLayoutNode
+            {
+                Id = "trade-bottom",
+                Orientation = SplitOrientation.Horizontal,
+                Collapsed = true,
+                Children =
+                {
+                    new LayoutChild { Node = new PanelLayoutNode { Id = "trade", Component = "trade" } },
+                    new LayoutChild { Node = new PanelLayoutNode { Id = "ticket", Component = "order-ticket" } },
+                },
+            },
+        };
+
+        var restored = PageLayout.FromJson(page.ToJson());
+        var split = Assert.IsType<SplitLayoutNode>(restored!.Root);
+        Assert.True(split.Collapsed);
+        Assert.Same(split, restored.FindNode("trade-bottom"));
+        Assert.Equal("trade", restored.FindPanel("trade")?.Id);
+    }
 }

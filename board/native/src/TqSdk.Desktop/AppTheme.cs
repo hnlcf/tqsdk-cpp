@@ -98,6 +98,7 @@ internal static class AppTheme
     public static ChartColor Band => ChartColor.FromHex(IsLight ? "#7c8a9a" : "#7f909f");
     public static ChartColor MacdDif => ChartColor.FromHex(IsLight ? "#a76100" : "#f0b90b");
     public static ChartColor MacdDea => ChartColor.FromHex(IsLight ? "#2563eb" : "#53b7ff");
+    public static ChartColor IntradayAverage => ChartColor.FromHex(IsLight ? "#a76100" : "#f0b90b");
     public static ChartColor AtrLine => ChartColor.FromHex(IsLight ? "#7c3aed" : "#a78bfa");
 
     public static void Initialize(Application application)

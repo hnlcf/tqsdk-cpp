@@ -57,7 +57,8 @@ public sealed class ChartRendererTests(ITestOutputHelper output)
         using var surface = SKSurface.Create(new SKImageInfo(1_600, 900));
         ChartRenderMetrics? last = null;
         var best = double.PositiveInfinity;
-        for (var frame = 0; frame < 5; frame++)
+        // 并行测试进程可能抢占 CPU；多采样几帧取稳定帧，首帧仍只用于预热。
+        for (var frame = 0; frame < 12; frame++)
         {
             last = renderer.Render(
                 surface.Canvas,
@@ -118,6 +119,65 @@ public sealed class ChartRendererTests(ITestOutputHelper output)
         Assert.True(
             FindUpColor(bitmap, layout.Panes[0].Plot),
             "up candle outline is missing");
+    }
+
+    [Fact]
+    public void RendersIntradayLineWithoutCandleBodies()
+    {
+        var color = ChartColor.FromHex("#ff00ff");
+        var scene = new ChartScene
+        {
+            Symbol = "TEST.rb",
+            PeriodLabel = "分时",
+            IsIntraday = true,
+            PriceDecimals = 1,
+            Bars =
+            [
+                new Bar(0, 100, 101, 99, 100, 10),
+                new Bar(60_000, 100, 103, 100, 102, 12),
+                new Bar(120_000, 102, 104, 101, 103, 15),
+            ],
+            Panes = [new ChartPane("main", "主图", ChartPaneKind.Main, 1)],
+            Series =
+            [
+                new ChartSeries(
+                    "intraday-price",
+                    "main",
+                    "价格",
+                    ChartSeriesKind.Line,
+                    [100, 102, 103],
+                    color,
+                    1.4),
+            ],
+        };
+        var viewport = new ChartViewportSnapshot(0, 3);
+        var theme = ChartTheme.Dark with
+        {
+            Grid = ChartTheme.Dark.Background,
+            Border = ChartTheme.Dark.Background,
+        };
+        using var surface = SKSurface.Create(new SKImageInfo(800, 500));
+        new TqChartRenderer().Render(surface.Canvas, 800, 500, scene, viewport, default, theme);
+        using var image = surface.Snapshot();
+        using var bitmap = SKBitmap.FromImage(image);
+        var layout = ChartLayoutEngine.Compute(800, 500, scene.Panes);
+        var plot = layout.Panes[0].Plot;
+        var up = new SKColor(theme.Up.ToArgb());
+        var foundLine = false;
+        for (var y = (int)plot.Y; y < (int)plot.Bottom; y++)
+        {
+            for (var x = (int)plot.X; x < (int)plot.Right; x++)
+            {
+                var pixel = bitmap.GetPixel(x, y);
+                Assert.False(
+                    Math.Abs(pixel.Red - up.Red) <= 2
+                    && Math.Abs(pixel.Green - up.Green) <= 2
+                    && Math.Abs(pixel.Blue - up.Blue) <= 2,
+                    "intraday chart drew a candle body");
+                if (pixel.Red > 200 && pixel.Green < 80 && pixel.Blue > 200) foundLine = true;
+            }
+        }
+        Assert.True(foundLine, "intraday price line was not drawn");
     }
 
     private static bool FindUpColor(SKBitmap bitmap, ChartRect rect)

@@ -33,6 +33,8 @@ public sealed class ChartScene
 {
     public string Symbol { get; init; } = "";
     public string PeriodLabel { get; init; } = "";
+    /// <summary>分时模式：主图用价格/均价线，不画蜡烛。</summary>
+    public bool IsIntraday { get; init; }
     public int PriceDecimals { get; init; } = 2;
     public IReadOnlyList<Bar> Bars { get; init; } = [];
     public IReadOnlyList<ChartPane> Panes { get; init; } =

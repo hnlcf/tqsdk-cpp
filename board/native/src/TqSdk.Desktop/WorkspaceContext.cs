@@ -14,6 +14,7 @@ internal sealed class WorkspaceContext
 {
     public required TerminalViewModel ViewModel { get; init; }
     public required ObservableCollection<WatchItem> Watchlist { get; init; }
+    public required WatchlistManager Watchlists { get; init; }
     public required Func<ChartScene> SceneProvider { get; init; }
     public required Func<string> SymbolProvider { get; init; }
     public required Func<QuoteSnapshot?> QuoteProvider { get; init; }

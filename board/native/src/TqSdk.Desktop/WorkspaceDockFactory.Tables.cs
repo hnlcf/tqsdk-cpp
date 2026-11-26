@@ -463,7 +463,7 @@ internal sealed partial class WorkspaceDockFactory
 
     private void OpenSymbol(string symbol)
     {
-        var name = _context.Watchlist.FirstOrDefault(item => item.Symbol == symbol)?.Name ?? symbol;
+        var name = _context.Watchlists.FindName(symbol) ?? symbol;
         _context.OpenSymbol(symbol, name);
     }
 

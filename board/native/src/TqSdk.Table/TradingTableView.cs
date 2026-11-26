@@ -36,6 +36,9 @@ public sealed class TradingTableView<T> : UserControl
     private readonly StackPanel _tools;
     private IReadOnlyList<T> _rows = Array.Empty<T>();
     private bool _savePending;
+    private string? _pendingHeaderKey;
+    private Point _pendingHeaderStart;
+    private bool _headerDragging;
 
     public TradingTableView(
         string tableId,
@@ -49,6 +52,16 @@ public sealed class TradingTableView<T> : UserControl
         _rowKey = rowKey;
         _theme = theme ?? TableTheme.Default;
         _columns = columns.ToList();
+        var savedOrder = layouts?.GetOrder(tableId);
+        if (savedOrder is { Count: > 0 })
+        {
+            var rank = savedOrder
+                .Select((key, index) => (key, index))
+                .ToDictionary(pair => pair.key, pair => pair.index, StringComparer.Ordinal);
+            _columns = _columns
+                .OrderBy(column => rank.TryGetValue(column.Key, out var index) ? index : int.MaxValue)
+                .ToList();
+        }
         _columnsByKey = _columns.ToDictionary(column => column.Key, StringComparer.Ordinal);
         var (sortKey, sortDirection) = layouts?.GetSort(tableId) ?? (null, TableSortDirection.None);
         _sort.Restore(sortKey, sortDirection);
@@ -65,6 +78,16 @@ public sealed class TradingTableView<T> : UserControl
         _table.AddHandler(
             PointerPressedEvent,
             OnHeaderPointerPressed,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
+        _table.AddHandler(
+            PointerMovedEvent,
+            OnHeaderPointerMoved,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
+        _table.AddHandler(
+            PointerReleasedEvent,
+            OnHeaderPointerReleased,
             RoutingStrategies.Tunnel,
             handledEventsToo: true);
         _table.DoubleTapped += (_, _) =>
@@ -209,15 +232,75 @@ public sealed class TradingTableView<T> : UserControl
         _table.Columns.Add(viewColumn);
     }
 
+    /// <summary>当前列顺序（包含隐藏列），供保存/测试使用。</summary>
+    public IReadOnlyList<string> ColumnOrder => _columns.Select(column => column.Key).ToArray();
+
+    /// <summary>按行键选中行；找不到返回 false。</summary>
+    public bool SelectRowByKey(string key)
+    {
+        if (_rowKey is null) return false;
+        var match = (_table.ItemsSource as IEnumerable<T>)?.FirstOrDefault(
+            row => string.Equals(_rowKey(row), key, StringComparison.Ordinal));
+        if (match is null) return false;
+        _table.SelectedItem = match;
+        return true;
+    }
+
+    /// <summary>相对当前选中行滚动选择，用于自选列表滚轮切合约。</summary>
+    public bool SelectOffset(int offset)
+    {
+        var rows = (_table.ItemsSource as IEnumerable<T>)?.ToList() ?? [];
+        if (rows.Count == 0) return false;
+        var current = _table.SelectedItem is T selected ? rows.IndexOf(selected) : -1;
+        if (current < 0) current = offset >= 0 ? -1 : 0;
+        var next = (current + offset + rows.Count) % rows.Count;
+        _table.SelectedItem = rows[next];
+        return true;
+    }
+
     private void OnHeaderPointerPressed(object? sender, PointerPressedEventArgs args)
     {
         if (!args.GetCurrentPoint(_table).Properties.IsLeftButtonPressed) return;
         if (args.Source is Visual source && source.GetVisualAncestors().OfType<Thumb>().Any()) return;
-        var header = args.Source is Visual visual
-            ? visual.GetVisualAncestors().OfType<TableViewColumnHeader>().FirstOrDefault()
-            : null;
-        if (header?.Column is null || !_specByViewColumn.TryGetValue(header.Column, out var column)) return;
-        if (!column.CanSort) return;
+        var key = HeaderKeyAt(args.GetPosition(_table));
+        if (key is null) return;
+        _pendingHeaderKey = key;
+        _pendingHeaderStart = args.GetPosition(_table);
+        _headerDragging = false;
+        // 先不排序：释放时若没有拖动才按点击处理，避免拖列头误触排序。
+        args.Handled = true;
+    }
+
+    private void OnHeaderPointerMoved(object? sender, PointerEventArgs args)
+    {
+        if (_pendingHeaderKey is null) return;
+        if (!args.GetCurrentPoint(_table).Properties.IsLeftButtonPressed) return;
+        var point = args.GetPosition(_table);
+        if (!_headerDragging)
+        {
+            var dx = point.X - _pendingHeaderStart.X;
+            var dy = point.Y - _pendingHeaderStart.Y;
+            if (Math.Abs(dx) + Math.Abs(dy) < 8) return;
+            _headerDragging = true;
+        }
+        args.Handled = true;
+    }
+
+    private void OnHeaderPointerReleased(object? sender, PointerReleasedEventArgs args)
+    {
+        var fromKey = _pendingHeaderKey;
+        if (fromKey is null) return;
+        var dragging = _headerDragging;
+        _pendingHeaderKey = null;
+        _headerDragging = false;
+        if (dragging)
+        {
+            var targetKey = HeaderKeyAt(args.GetPosition(_table));
+            if (targetKey is not null && targetKey != fromKey) ReorderColumn(fromKey, targetKey);
+            args.Handled = true;
+            return;
+        }
+        if (!_columnsByKey.TryGetValue(fromKey, out var column) || !column.CanSort) return;
         _sort.Toggle(column.Key);
         var current = _sort.Current;
         _layouts?.SetSort(_tableId, current?.Key, current?.Direction ?? TableSortDirection.None);
@@ -226,6 +309,43 @@ public sealed class TradingTableView<T> : UserControl
         ApplyView();
         args.Handled = true;
     }
+
+    private string? HeaderKeyAt(Point point)
+    {
+        if (_table.InputHitTest(point) is not Visual visual) return null;
+        var header = visual.GetVisualAncestors().Prepend(visual)
+            .OfType<TableViewColumnHeader>()
+            .FirstOrDefault();
+        return header?.Column is { } viewColumn
+               && _specByViewColumn.TryGetValue(viewColumn, out var column)
+            ? column.Key
+            : null;
+    }
+
+    /// <summary>把 fromKey 列移动到 toKey 列之前，供表头拖拽和自动化验证共用。</summary>
+    public bool MoveColumnBefore(string fromKey, string toKey)
+    {
+        var from = _columns.FindIndex(column => column.Key == fromKey);
+        var to = _columns.FindIndex(column => column.Key == toKey);
+        if (from < 0 || to < 0 || from == to) return false;
+        var moved = _columns[from];
+        _columns.RemoveAt(from);
+        if (to > from) to--;
+        _columns.Insert(to, moved);
+        _table.Columns.Clear();
+        foreach (var column in _columns)
+        {
+            if (_viewColumns.TryGetValue(column.Key, out var viewColumn))
+            {
+                _table.Columns.Add(viewColumn);
+            }
+        }
+        _layouts?.SetOrder(_tableId, ColumnOrder);
+        SaveSoon();
+        return true;
+    }
+
+    private void ReorderColumn(string fromKey, string toKey) => MoveColumnBefore(fromKey, toKey);
 
     private Control BuildCell(T row, TableColumn<T> column)
     {
@@ -373,6 +493,7 @@ public sealed class TradingTableView<T> : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        _saveTimer.Stop();
         FlushSave();
         base.OnDetachedFromVisualTree(e);
     }

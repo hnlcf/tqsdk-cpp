@@ -193,4 +193,25 @@ public sealed class TableLayoutStoreTests
         var directory = Path.GetDirectoryName(path);
         if (directory is not null && Directory.Exists(directory)) Directory.Delete(directory, true);
     }
+
+    [Fact]
+    public void TableLayoutStorePersistsColumnOrder()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"tq-table-order-{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new TableLayoutStore(path);
+            Assert.True(store.SetOrder("watchlist-a", ["name", "symbol", "last"]));
+            Assert.False(store.SetOrder("watchlist-a", ["name", "symbol", "last"]));
+            store.Save();
+
+            var reloaded = new TableLayoutStore(path);
+            Assert.Equal(["name", "symbol", "last"], reloaded.GetOrder("watchlist-a"));
+            Assert.Null(reloaded.GetOrder("watchlist-b"));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 }

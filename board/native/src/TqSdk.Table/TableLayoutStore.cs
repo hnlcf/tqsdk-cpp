@@ -14,6 +14,9 @@ public sealed class TableLayout
     public Dictionary<string, TableColumnLayout> Columns { get; set; } = new(StringComparer.Ordinal);
     public string? SortKey { get; set; }
     public string? SortDirection { get; set; }
+
+    /// <summary>用户拖动表头后的列顺序；缺失时使用声明顺序。</summary>
+    public List<string>? ColumnOrder { get; set; }
 }
 
 public sealed class TableLayoutDocument
@@ -77,6 +80,29 @@ public sealed class TableLayoutStore
             return !_document.Tables.TryGetValue(tableId, out var table)
                    || !table.Columns.TryGetValue(columnKey, out var column)
                    || column.IsVisible;
+        }
+    }
+
+    public IReadOnlyList<string>? GetOrder(string tableId)
+    {
+        lock (_gate)
+        {
+            return _document.Tables.TryGetValue(tableId, out var table)
+                   && table.ColumnOrder is { Count: > 0 }
+                ? table.ColumnOrder.ToArray()
+                : null;
+        }
+    }
+
+    public bool SetOrder(string tableId, IReadOnlyList<string> order)
+    {
+        if (order.Count == 0) return false;
+        lock (_gate)
+        {
+            var table = GetTableLocked(tableId);
+            if (table.ColumnOrder is not null && table.ColumnOrder.SequenceEqual(order)) return false;
+            table.ColumnOrder = order.ToList();
+            return true;
         }
     }
 
