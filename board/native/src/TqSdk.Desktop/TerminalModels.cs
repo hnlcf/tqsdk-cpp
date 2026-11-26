@@ -25,7 +25,11 @@ public sealed class WatchItem : INotifyPropertyChanged
 {
     private string _name;
     private string _last = "--";
+    private string _delta = "";
     private string _change = "";
+    private string _volume = "";
+    private string _openInterest = "";
+    private string _oiChange = "";
     private IBrush _tone = AppTheme.Muted;
 
     public WatchItem(string symbol, string name)
@@ -41,7 +45,11 @@ public sealed class WatchItem : INotifyPropertyChanged
         set => Set(ref _name, value);
     }
     public string Last { get => _last; private set => Set(ref _last, value); }
+    public string Delta { get => _delta; private set => Set(ref _delta, value); }
     public string Change { get => _change; private set => Set(ref _change, value); }
+    public string Volume { get => _volume; private set => Set(ref _volume, value); }
+    public string OpenInterest { get => _openInterest; private set => Set(ref _openInterest, value); }
+    public string OiChange { get => _oiChange; private set => Set(ref _oiChange, value); }
     public IBrush Tone { get => _tone; private set => Set(ref _tone, value); }
 
     public void Update(QuoteSnapshot? quote)
@@ -49,16 +57,26 @@ public sealed class WatchItem : INotifyPropertyChanged
         if (quote?.LastPrice is not > 0)
         {
             Last = "--";
+            Delta = "";
             Change = "";
+            Volume = "";
+            OpenInterest = "";
+            OiChange = "";
             Tone = AppTheme.Muted;
             return;
         }
         var decimals = Math.Clamp(quote.PriceDecs ?? 1, 0, 4);
         Last = quote.LastPrice.Value.ToString("F" + decimals);
+        Volume = quote.Volume is > 0 ? quote.Volume.Value.ToString("N0") : "--";
+        OpenInterest = quote.OpenInterest is > 0 ? quote.OpenInterest.Value.ToString("N0") : "--";
+        OiChange = quote.OpenInterest is > 0 && quote.PreOpenInterest is > 0
+            ? (quote.OpenInterest.Value - quote.PreOpenInterest.Value).ToString("+0;-0;0")
+            : "--";
         var previous = quote.PreSettlement ?? quote.PreClose;
         if (previous is > 0)
         {
             var delta = quote.LastPrice.Value - previous.Value;
+            Delta = delta.ToString($"+0.{new string('0', decimals)};-0.{new string('0', decimals)};0");
             Change = $"{delta / previous.Value * 100:+0.00;-0.00;0.00}%";
             Tone = delta switch
             {
@@ -69,6 +87,7 @@ public sealed class WatchItem : INotifyPropertyChanged
         }
         else
         {
+            Delta = "";
             Change = "";
             Tone = AppTheme.Text;
         }

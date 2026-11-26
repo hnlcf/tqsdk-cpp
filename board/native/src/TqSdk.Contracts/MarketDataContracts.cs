@@ -66,6 +66,7 @@ public sealed record QuoteDto
     public long? AskVolume5 { get; init; }
     public long? Volume { get; init; }
     public double? OpenInterest { get; init; }
+    public double? PreOpenInterest { get; init; }
     public double? Open { get; init; }
     [JsonPropertyName("highest")]
     public double? Highest { get; init; }

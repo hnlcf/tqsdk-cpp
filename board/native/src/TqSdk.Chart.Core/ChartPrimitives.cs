@@ -47,6 +47,8 @@ public sealed record ChartTheme
     public ChartColor Crosshair { get; init; } = ChartColor.FromHex("#9fb2c5");
     public ChartColor CrosshairLabel { get; init; } = ChartColor.FromHex("#26384a");
     public ChartColor Accent { get; init; } = ChartColor.FromHex("#4f8cff");
+    /// <summary>主图最新价水平线；浅灰/灰白，避免抢指标颜色。</summary>
+    public ChartColor LastPriceLine { get; init; } = ChartColor.FromHex("#c8d2dd");
 
     public static ChartTheme Dark { get; } = new();
 

@@ -40,4 +40,13 @@ public sealed class ChartViewportTests
         viewport.PanPixels(-50_000, 600, 1_000);
         Assert.Equal(900, viewport.StartIndex);
     }
+
+    [Fact]
+    public void FitToEndCanReserveRightPadding()
+    {
+        var viewport = new ChartViewport();
+        viewport.FitToEnd(1_000, 120, 6);
+        Assert.Equal(886, viewport.StartIndex);
+        Assert.Equal(6, viewport.RightPaddingBars);
+    }
 }

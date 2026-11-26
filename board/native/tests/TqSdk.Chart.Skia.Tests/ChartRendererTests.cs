@@ -131,6 +131,65 @@ public sealed class ChartRendererTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void RendersLatestPriceLineAndIndicatorTags()
+    {
+        var bars = new[]
+        {
+            new Bar(0, 100, 102, 99, 101, 10),
+            new Bar(60_000, 101, 104, 100, 103, 12),
+            new Bar(120_000, 103, 105, 102, 104, 15),
+        };
+        var scene = new ChartScene
+        {
+            Symbol = "TEST.rb",
+            PeriodLabel = "1d",
+            PriceDecimals = 1,
+            Bars = bars,
+            Panes = [new ChartPane("main", "主图", ChartPaneKind.Main, 1)],
+            Series =
+            [
+                new ChartSeries(
+                    "ema",
+                    "main",
+                    "EMA",
+                    ChartSeriesKind.Line,
+                    [101, 102.5, 104],
+                    ChartColor.FromHex("#ff00ff")),
+            ],
+        };
+        var viewport = new ChartViewportSnapshot(0, 3);
+        var renderer = new TqChartRenderer();
+        using var surface = SKSurface.Create(new SKImageInfo(800, 500));
+        renderer.Render(
+            surface.Canvas,
+            800,
+            500,
+            scene,
+            viewport,
+            default,
+            ChartTheme.Dark);
+        using var image = surface.Snapshot();
+        using var bitmap = SKBitmap.FromImage(image);
+        var layout = ChartLayoutEngine.Compute(800, 500, scene.Panes);
+        var axis = layout.Panes[0].PriceAxis;
+        var foundTag = false;
+        for (var y = (int)axis.Y; y < (int)axis.Bottom; y++)
+        {
+            for (var x = (int)axis.X; x < (int)axis.Right; x++)
+            {
+                var pixel = bitmap.GetPixel(x, y);
+                if (pixel.Red > 220 && pixel.Green < 60 && pixel.Blue > 220)
+                {
+                    foundTag = true;
+                    break;
+                }
+            }
+            if (foundTag) break;
+        }
+        Assert.True(foundTag, "indicator price tag was not drawn in the right axis");
+    }
+
+    [Fact]
     public void RendersEmptySceneWithoutThrowing()
     {
         var renderer = new TqChartRenderer();

@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using TqSdk.Catalog;
@@ -13,7 +14,11 @@ namespace TqSdk.Desktop;
 internal sealed class WatchRow : INotifyPropertyChanged
 {
     private string _last = "--";
+    private string _delta = "";
     private string _change = "";
+    private string _volume = "";
+    private string _openInterest = "";
+    private string _oiChange = "";
     private IBrush _tone = WorkspaceText.Muted;
 
     public WatchRow(string symbol, string name)
@@ -29,11 +34,15 @@ internal sealed class WatchRow : INotifyPropertyChanged
         get => _last;
         private set => Set(ref _last, value);
     }
+    public string Delta { get => _delta; private set => Set(ref _delta, value); }
     public string Change
     {
         get => _change;
         private set => Set(ref _change, value);
     }
+    public string Volume { get => _volume; private set => Set(ref _volume, value); }
+    public string OpenInterest { get => _openInterest; private set => Set(ref _openInterest, value); }
+    public string OiChange { get => _oiChange; private set => Set(ref _oiChange, value); }
     public IBrush Tone
     {
         get => _tone;
@@ -45,17 +54,27 @@ internal sealed class WatchRow : INotifyPropertyChanged
         if (quote?.LastPrice is not > 0)
         {
             Last = "--";
+            Delta = "";
             Change = "";
+            Volume = "";
+            OpenInterest = "";
+            OiChange = "";
             Tone = WorkspaceText.Muted;
             return;
         }
         var decimals = Math.Clamp(quote.PriceDecs ?? 1, 0, 4);
         Last = quote.LastPrice.Value.ToString("F" + decimals);
+        Volume = quote.Volume is > 0 ? quote.Volume.Value.ToString("N0") : "--";
+        OpenInterest = quote.OpenInterest is > 0 ? quote.OpenInterest.Value.ToString("N0") : "--";
+        OiChange = quote.OpenInterest is > 0 && quote.PreOpenInterest is > 0
+            ? (quote.OpenInterest.Value - quote.PreOpenInterest.Value).ToString("+0;-0;0")
+            : "--";
         var previous = quote.PreSettlement ?? quote.PreClose;
         if (previous is > 0)
         {
             var delta = quote.LastPrice.Value - previous.Value;
             var pct = delta / previous.Value * 100;
+            Delta = delta.ToString($"+0.{new string('0', decimals)};-0.{new string('0', decimals)};0");
             Change = $"{pct:+0.00;-0.00;0.00}%";
             Tone = delta >= 0 ? WorkspaceText.Up : WorkspaceText.Down;
         }
@@ -146,9 +165,51 @@ internal sealed class WorkspaceWatchlistWidget : UserControl
                 };
                 change.Bind(TextBlock.TextProperty, new Avalonia.Data.Binding(nameof(WatchRow.Change)));
                 change.Bind(TextBlock.ForegroundProperty, new Avalonia.Data.Binding(nameof(WatchRow.Tone)));
+                var volume = new TextBlock
+                {
+                    Text = row.Volume,
+                    FontFamily = new FontFamily("monospace"),
+                    FontSize = 10,
+                    Foreground = WorkspaceText.Muted,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                var openInterest = new TextBlock
+                {
+                    Text = row.OpenInterest,
+                    FontFamily = new FontFamily("monospace"),
+                    FontSize = 10,
+                    Foreground = WorkspaceText.Muted,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                var oiChange = new TextBlock
+                {
+                    Text = row.OiChange,
+                    FontFamily = new FontFamily("monospace"),
+                    FontSize = 10,
+                    Foreground = WorkspaceText.Muted,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                volume.Bind(TextBlock.TextProperty, new Avalonia.Data.Binding(nameof(WatchRow.Volume)));
+                openInterest.Bind(TextBlock.TextProperty, new Avalonia.Data.Binding(nameof(WatchRow.OpenInterest)));
+                oiChange.Bind(TextBlock.TextProperty, new Avalonia.Data.Binding(nameof(WatchRow.OiChange)));
+                var delta = new TextBlock
+                {
+                    Text = row.Delta,
+                    FontFamily = new FontFamily("monospace"),
+                    FontSize = 10,
+                    Foreground = row.Tone,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                delta.Bind(TextBlock.TextProperty, new Avalonia.Data.Binding(nameof(WatchRow.Delta)));
+                delta.Bind(TextBlock.ForegroundProperty, new Avalonia.Data.Binding(nameof(WatchRow.Tone)));
                 var grid = new Grid
                 {
-                    ColumnDefinitions = new ColumnDefinitions("*,58,56"),
+                    ColumnDefinitions = new ColumnDefinitions("145,90,74,62,62,80,80,70"),
+                    Width = 663,
                     Margin = new Thickness(2, 1),
                     Children =
                     {
@@ -158,14 +219,24 @@ internal sealed class WorkspaceWatchlistWidget : UserControl
                             Children = { symbol, name },
                         },
                         last,
+                        delta,
                         change,
+                        volume,
+                        openInterest,
+                        oiChange,
                     },
                 };
-                Grid.SetColumn(last, 1);
-                Grid.SetColumn(change, 2);
+                Grid.SetColumn(last, 2);
+                Grid.SetColumn(delta, 3);
+                Grid.SetColumn(change, 4);
+                Grid.SetColumn(volume, 5);
+                Grid.SetColumn(openInterest, 6);
+                Grid.SetColumn(oiChange, 7);
                 return grid;
             }, supportsRecycling: true),
         };
+        ScrollViewer.SetHorizontalScrollBarVisibility(_list, ScrollBarVisibility.Auto);
+        ScrollViewer.SetVerticalScrollBarVisibility(_list, ScrollBarVisibility.Auto);
         _list.SelectionChanged += (_, _) =>
         {
             if (_list.SelectedItem is WatchRow row)

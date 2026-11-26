@@ -59,6 +59,7 @@ public sealed class TqChartControl : Control
     }
     public ChartViewport Viewport { get; } = new();
     public int InitialVisibleBars { get; set; } = 180;
+    public int RightPaddingBars { get; set; } = 6;
 
     public ChartRenderMetrics LastMetrics
     {
@@ -71,14 +72,14 @@ public sealed class TqChartControl : Control
     public void SetScene(ChartScene scene, bool fit = true)
     {
         Scene = scene;
-        if (fit) Viewport.FitToEnd(scene.Bars.Count, InitialVisibleBars);
+        if (fit) Viewport.FitToEnd(scene.Bars.Count, InitialVisibleBars, RightPaddingBars);
         InvalidateVisual();
     }
 
     public void Fit()
     {
         if (Scene is null) return;
-        Viewport.FitToEnd(Scene.Bars.Count, InitialVisibleBars);
+        Viewport.FitToEnd(Scene.Bars.Count, InitialVisibleBars, RightPaddingBars);
         InvalidateVisual();
     }
 

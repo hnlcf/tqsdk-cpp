@@ -47,6 +47,7 @@ internal static class AppTheme
     public static SolidColorBrush Input { get; } = new(Color.Parse("#0c141d"));
     public static SolidColorBrush OnAccent { get; } = new(Colors.White);
     public static SolidColorBrush GridLine { get; } = new(Color.Parse("#182430"));
+    public static SolidColorBrush PanelSeparator { get; } = new(Color.Parse("#5a1f24"));
     public static SolidColorBrush UpFaint { get; } = new(Color.Parse("#29f6465d"));
     public static SolidColorBrush DownFaint { get; } = new(Color.Parse("#290ecb81"));
 
@@ -67,6 +68,7 @@ internal static class AppTheme
         Crosshair = ChartColor.FromHex("#9fb2c5"),
         CrosshairLabel = ChartColor.FromHex("#26384a"),
         Accent = ChartColor.FromHex("#4f8cff"),
+        LastPriceLine = ChartColor.FromHex("#c8d2dd"),
     };
 
     private static readonly ChartTheme LightChart = new()
@@ -82,6 +84,7 @@ internal static class AppTheme
         Crosshair = ChartColor.FromHex("#4c5f72"),
         CrosshairLabel = ChartColor.FromHex("#dce5ef"),
         Accent = ChartColor.FromHex("#2563eb"),
+        LastPriceLine = ChartColor.FromHex("#5f6f80"),
     };
 
     public static ChartTheme Chart => IsLight ? LightChart : DarkChart;
@@ -152,6 +155,7 @@ internal static class AppTheme
         resources["TqInput"] = Input;
         resources["TqOnAccent"] = OnAccent;
         resources["TqGrid"] = GridLine;
+        resources["TqPanelSeparator"] = PanelSeparator;
 
         // Dock 主题资源也指向同一组画刷，切换时随 Color 变化。
         resources["DockThemeBackgroundBrush"] = Background;

@@ -30,6 +30,10 @@ public partial class MainWindow : Window
     private readonly TerminalViewModel _viewModel = new();
     private readonly TradingBook _tradingBook = new();
     private readonly ObservableCollection<WatchItem> _watchlist = [];
+    private readonly WatchlistStore _watchlistStore = new();
+    private WatchItem? _watchDragItem;
+    private Point _watchDragStart;
+    private bool _watchDragging;
     private readonly ObservableCollection<InstrumentSearchResult> _searchResults = [];
 
     private readonly DispatcherTimer _timer;
@@ -43,10 +47,10 @@ public partial class MainWindow : Window
     private CatalogRepository? _catalog;
     private MarketDataRepository? _marketData;
     private Bar[]? _bars;
-    private string _symbol = "SHFE.rb2701";
-    private string _symbolName = "螺纹钢";
-    private string _periodLabel = "1m";
-    private long _durationNs = 60_000_000_000;
+    private string _symbol = "KQ.i@DCE.m";
+    private string _symbolName = "豆粕";
+    private string _periodLabel = "1d";
+    private long _durationNs = 86_400_000_000_000;
     private string? _account;
     private string _source = "initializing";
     private double? _lastAppliedPrice;
@@ -57,11 +61,15 @@ public partial class MainWindow : Window
     private readonly MainTradePanelFactory _tradePanelFactory;
     private readonly PanelLayoutView _tradePanelLayout;
     private readonly PageLayout _tradePage;
+    private readonly PanelLayoutView _mainPageLayout;
+    private readonly PageLayout _mainPage;
+    private WorkspaceDockFactory? _tradeBlotterComponents;
     private readonly string _tradeLayoutPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "tqsdk", "board", "trade-layout.json");
-    private Window? _floatingTradeWindow;
-    private double _tradePanelHeight = 310;
+    private readonly string _mainLayoutPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "tqsdk", "board", "trade-page-layout.json");
     private bool _tradePanelCollapsed;
     private readonly Queue<double> _frameSamples = new();
     private readonly System.Diagnostics.Stopwatch _frameClock = new();
@@ -92,6 +100,8 @@ public partial class MainWindow : Window
         });
         OptionTQuoteHost.Content = _optionTQuote;
         _tradePanelFactory = new MainTradePanelFactory(CreateWorkspaceContext());
+        _tradeBlotterComponents = new WorkspaceDockFactory(CreateWorkspaceContext());
+        TradeBlotterHost.Content = _tradeBlotterComponents.CreateBlotterContent();
         _tradePage = LoadTradeRightLayout();
         _tradePanelLayout = new PanelLayoutView(
             _tradePage,
@@ -99,16 +109,38 @@ public partial class MainWindow : Window
             () => new PanelLayoutNode { Component = "quote", Title = "行情信息" },
             new PanelLayoutTheme
             {
-                Header = AppTheme.Header,
+                Separator = AppTheme.PanelSeparator,
                 Border = AppTheme.Border,
                 Text = AppTheme.Text,
-                Muted = AppTheme.Muted,
                 Button = AppTheme.Button,
             });
         _tradePanelLayout.LayoutChanged += (_, _) => SaveTradeRightLayout();
         TradeRightLayoutHost.Content = _tradePanelLayout;
         SaveTradeRightLayout();
-        AttachTradePanelMenu();
+        foreach (var control in new Control[]
+                 {
+                     WatchlistBorder, ChartBorder, TradeRightBorder, TradePanelBorder,
+                 })
+        {
+            TradeLayoutGrid.Children.Remove(control);
+        }
+        _mainPage = LoadMainPageLayout();
+        var mainFactory = new MainPagePanelFactory(
+            WatchlistBorder, ChartBorder, TradeRightBorder, TradePanelBorder);
+        _mainPageLayout = new PanelLayoutView(
+            _mainPage,
+            mainFactory,
+            () => new PanelLayoutNode { Component = "chart", Title = "图表" },
+            new PanelLayoutTheme
+            {
+                Separator = AppTheme.PanelSeparator,
+                Border = AppTheme.Border,
+                Text = AppTheme.Text,
+                Button = AppTheme.Button,
+            });
+        _mainPageLayout.LayoutChanged += (_, _) => SaveMainPageLayout();
+        TradePageLayoutHost.Content = _mainPageLayout;
+        SaveMainPageLayout();
         _workspaceView = new WorkspaceView(CreateWorkspaceContext());
         WorkspaceHost.Content = _workspaceView;
         if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_PANEL_SPLIT") == "1")
@@ -123,24 +155,41 @@ public partial class MainWindow : Window
                 () => _tradePanelLayout.FloatPanel("quote"),
                 TimeSpan.FromSeconds(2));
         }
-        foreach (var item in new[]
-                 {
-                     new WatchItem("SHFE.rb2701", "螺纹"),
-                     new WatchItem("DCE.m2701", "豆粕"),
-                     new WatchItem("CZCE.SA701", "纯碱"),
-                     new WatchItem("CFFEX.IC2612", "中证"),
-                 })
+        var savedWatchlist = _watchlistStore.Load();
+        if (savedWatchlist.Count > 0)
         {
-            _watchlist.Add(item);
+            foreach (var entry in savedWatchlist)
+            {
+                _watchlist.Add(new WatchItem(entry.Symbol, entry.Name));
+            }
+        }
+        else
+        {
+            foreach (var item in new[]
+                     {
+                         new WatchItem("KQ.i@CFFEX.IF", "沪深"),
+                         new WatchItem("KQ.i@CZCE.SA", "纯碱"),
+                         new WatchItem("KQ.i@SHFE.ru", "橡胶"),
+                         new WatchItem("KQ.i@DCE.m", "豆粕"),
+                     })
+            {
+                _watchlist.Add(item);
+            }
+            _watchlistStore.Save(_watchlist);
         }
         WatchlistCountText.Text = _watchlist.Count.ToString();
-        _watchlist.CollectionChanged += (_, _) => UpdateStreamSubscription();
+        _watchlist.CollectionChanged += (_, _) =>
+        {
+            WatchlistCountText.Text = _watchlist.Count.ToString();
+            _watchlistStore.Save(_watchlist);
+            UpdateStreamSubscription();
+        };
         BuildPeriodStrip();
         BuildPaneMenu();
         Chart.PaneResizeRequested += (_, args) => ResizeChartPanes(args.Heights);
         Chart.PeriodStepRequested += (_, direction) => StepPeriod(direction);
         Chart.HistoryRequested += async (_, _) => await LoadOlderBarsAsync();
-        PositionsTable.AddHandler(
+        TradeBlotterHost.AddHandler(
             PointerPressedEvent,
             OnPositionsPointerPressed,
             RoutingStrategies.Tunnel,
@@ -148,6 +197,21 @@ public partial class MainWindow : Window
         Watchlist.AddHandler(
             InputElement.PointerWheelChangedEvent,
             OnWatchlistWheel,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
+        Watchlist.AddHandler(
+            PointerPressedEvent,
+            OnWatchlistPointerPressed,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
+        Watchlist.AddHandler(
+            PointerMovedEvent,
+            OnWatchlistPointerMoved,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
+        Watchlist.AddHandler(
+            PointerReleasedEvent,
+            OnWatchlistPointerReleased,
             RoutingStrategies.Tunnel,
             handledEventsToo: true);
 
@@ -404,6 +468,7 @@ public partial class MainWindow : Window
         foreach (var item in _watchlist) item.Update(LookupQuote(item.Symbol));
         var currentQuote = LookupQuote(_symbol);
         _tradePanelFactory.Update(currentQuote);
+        _tradeBlotterComponents?.RefreshCharts();
         RefreshBlotters();
         RefreshAccount();
         UpdateOptionQuotes();
@@ -553,6 +618,73 @@ public partial class MainWindow : Window
         AppLog.Info("Panel", $"trade panel added {component}");
     }
 
+    private PageLayout LoadMainPageLayout()
+    {
+        try
+        {
+            if (File.Exists(_mainLayoutPath))
+            {
+                var restored = PageLayout.FromJson(File.ReadAllText(_mainLayoutPath));
+                if (restored?.Root is not null)
+                {
+                    AppLog.Info("Panel", "main page layout restored");
+                    return restored;
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            AppLog.Warn("Panel", "main page layout load failed; using default", exception);
+        }
+        static PanelLayoutNode Panel(string id, string component, string title) => new()
+        {
+            Id = id,
+            Component = component,
+            Title = title,
+        };
+        return new PageLayout
+        {
+            Id = "main-trade",
+            Name = "交易首页",
+            Root = new SplitLayoutNode
+            {
+                Orientation = SplitOrientation.Horizontal,
+                Children =
+                {
+                    new LayoutChild { Node = Panel("watchlist", "watchlist", "自选"), Weight = 0.24 },
+                    new LayoutChild
+                    {
+                        Node = new SplitLayoutNode
+                        {
+                            Orientation = SplitOrientation.Vertical,
+                            Children =
+                            {
+                                new LayoutChild { Node = Panel("chart", "chart", "图表"), Weight = 0.70 },
+                                new LayoutChild { Node = Panel("trade", "trade", "交易面板"), Weight = 0.30 },
+                            },
+                        },
+                        Weight = 0.54,
+                    },
+                    new LayoutChild { Node = Panel("right", "right", "右侧"), Weight = 0.22 },
+                },
+            },
+        };
+    }
+
+    private void SaveMainPageLayout()
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(_mainLayoutPath);
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            File.WriteAllText(_mainLayoutPath, _mainPage.ToJson());
+        }
+        catch (Exception exception)
+        {
+            AppLog.Warn("Panel", "main page layout save failed", exception);
+        }
+    }
+
     private PageLayout LoadTradeRightLayout()
     {
         try
@@ -659,94 +791,17 @@ public partial class MainWindow : Window
 
     private void ToggleTradePanel()
     {
-        if (TradePanelBorder.Parent is null)
-        {
-            AttachTradePanel();
-            return;
-        }
-        if (_tradePanelCollapsed)
-        {
-            _tradePanelCollapsed = false;
-            TradePanelBorder.IsVisible = true;
-            TradeLayoutGrid.RowDefinitions[2].Height = new GridLength(Math.Max(140, _tradePanelHeight));
-            TradePanelToggleButton.Content = "收起";
-            AppLog.Info("Panel", $"trade panel expanded height={_tradePanelHeight:F0}");
-        }
-        else
-        {
-            _tradePanelHeight = Math.Max(140, TradePanelBorder.Bounds.Height);
-            _tradePanelCollapsed = true;
-            TradePanelBorder.IsVisible = false;
-            TradeLayoutGrid.RowDefinitions[2].Height = new GridLength(0);
-            TradePanelToggleButton.Content = "展开";
-            AppLog.Info("Panel", $"trade panel collapsed height={_tradePanelHeight:F0}");
-        }
+        _tradePanelCollapsed = !_tradePanelCollapsed;
+        _mainPageLayout.SetCollapsed("trade", _tradePanelCollapsed);
+        AppLog.Info("Panel", $"trade panel {(_tradePanelCollapsed ? "collapsed" : "expanded")}");
     }
 
     private void OnFloatTradePanelClick(object? sender, RoutedEventArgs e)
     {
-        if (_floatingTradeWindow is not null)
+        if (_mainPageLayout.FloatPanel("trade"))
         {
-            _floatingTradeWindow.Activate();
-            return;
+            AppLog.Info("Panel", "trade panel floated");
         }
-        if (TradePanelBorder.Parent is null) return;
-        if (TradePanelBorder.Parent is Panel parent) parent.Children.Remove(TradePanelBorder);
-        TradeLayoutGrid.RowDefinitions[2].Height = new GridLength(0);
-        _tradePanelCollapsed = true;
-        TradePanelToggleButton.Content = "展开";
-        var window = new Window
-        {
-            Title = "交易面板",
-            Width = 980,
-            Height = 460,
-            Background = AppTheme.Background,
-            Content = TradePanelBorder,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-        };
-        window.Closed += (_, _) =>
-        {
-            _floatingTradeWindow = null;
-            window.Content = null;
-            // 关闭浮动窗口即关闭该组件；按空格或顶部按钮重新挂载。
-            AppLog.Info("Trading", "floating trade panel closed");
-        };
-        _floatingTradeWindow = window;
-        window.Show(this);
-        AppLog.Info("Trading", "trade panel floated");
-    }
-
-    private void AttachTradePanel()
-    {
-        if (TradePanelBorder.Parent is not null) return;
-        TradeLayoutGrid.Children.Add(TradePanelBorder);
-        Grid.SetRow(TradePanelBorder, 2);
-        Grid.SetColumn(TradePanelBorder, 1);
-        TradePanelBorder.IsVisible = true;
-        _tradePanelCollapsed = false;
-        TradePanelToggleButton.Content = "收起";
-        TradeLayoutGrid.RowDefinitions[2].Height = new GridLength(Math.Max(140, _tradePanelHeight));
-    }
-
-    private void AttachTradePanelMenu()
-    {
-        var menu = new ContextMenu();
-        var floatItem = new MenuItem { Header = "浮动" };
-        floatItem.Click += (_, _) => OnFloatTradePanelClick(null, new RoutedEventArgs());
-        var closeItem = new MenuItem { Header = "关闭" };
-        closeItem.Click += (_, _) =>
-        {
-            if (TradePanelBorder.Parent is null) return;
-            _tradePanelHeight = Math.Max(140, TradePanelBorder.Bounds.Height);
-            _tradePanelCollapsed = true;
-            TradePanelBorder.IsVisible = false;
-            TradeLayoutGrid.RowDefinitions[2].Height = new GridLength(0);
-            TradePanelToggleButton.Content = "展开";
-            AppLog.Info("Panel", $"trade panel collapsed height={_tradePanelHeight:F0}");
-        };
-        menu.Items.Add(floatItem);
-        menu.Items.Add(closeItem);
-        TradePanelBorder.ContextMenu = menu;
     }
 
     internal async Task<(bool Success, string Message)> SubmitOrderCoreAsync(
@@ -1051,6 +1106,82 @@ public partial class MainWindow : Window
         _searchResults.Clear();
         _updatingSearch = false;
         _ = OpenSymbolAsync(result.Instrument.InstrumentId, result.Instrument.Name);
+    }
+
+    private async void OnWatchlistAddClick(object? sender, RoutedEventArgs e)
+    {
+        var query = await TextPromptWindow.ShowAsync(this, "添加自选合约", "");
+        if (string.IsNullOrWhiteSpace(query)) return;
+        var resolved = await ResolveSymbolAsync(query.Trim());
+        var symbol = resolved?.Instrument.InstrumentId ?? query.Trim().ToUpperInvariant();
+        var name = resolved?.Instrument.Name ?? "";
+        if (!symbol.Contains('.') && resolved is null)
+        {
+            StatusText.Text = "未找到合约: " + query;
+            return;
+        }
+        var existing = _watchlist.FirstOrDefault(item => item.Symbol == symbol);
+        if (existing is null)
+        {
+            _watchlist.Add(new WatchItem(symbol, name));
+            Watchlist.SelectedItem = _watchlist[^1];
+            StatusText.Text = $"已添加自选 {symbol}";
+        }
+        else
+        {
+            Watchlist.SelectedItem = existing;
+        }
+    }
+
+    private void OnWatchlistRemoveClick(object? sender, RoutedEventArgs e)
+    {
+        if (Watchlist.SelectedItem is not WatchItem item) return;
+        _watchlist.Remove(item);
+        StatusText.Text = $"已移除自选 {item.Symbol}";
+    }
+
+    private void OnWatchlistPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(Watchlist).Properties.IsLeftButtonPressed) return;
+        var source = e.Source as Control;
+        while (source is not null && source.DataContext is not WatchItem)
+        {
+            source = source.Parent as Control;
+        }
+        _watchDragItem = source?.DataContext as WatchItem;
+        _watchDragStart = e.GetPosition(Watchlist);
+        _watchDragging = false;
+    }
+
+    private void OnWatchlistPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_watchDragItem is null || !e.GetCurrentPoint(Watchlist).Properties.IsLeftButtonPressed) return;
+        var point = e.GetPosition(Watchlist);
+        if (!_watchDragging)
+        {
+            if (Math.Abs(point.Y - _watchDragStart.Y) < 6) return;
+            _watchDragging = true;
+            _suppressWatchSelection = true;
+        }
+        var source = Watchlist.InputHitTest(point) as Control;
+        while (source is not null && source.DataContext is not WatchItem)
+        {
+            source = source.Parent as Control;
+        }
+        if (source?.DataContext is not WatchItem target || ReferenceEquals(target, _watchDragItem)) return;
+        var from = _watchlist.IndexOf(_watchDragItem);
+        var to = _watchlist.IndexOf(target);
+        if (from < 0 || to < 0 || from == to) return;
+        _watchlist.Move(from, to);
+        e.Handled = true;
+        AppLog.Info("Watchlist", $"moved {_watchDragItem.Symbol} to index {to}");
+    }
+
+    private void OnWatchlistPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_watchDragging) _suppressWatchSelection = false;
+        _watchDragItem = null;
+        _watchDragging = false;
     }
 
     private void OnWatchlistSelectionChanged(object? sender, SelectionChangedEventArgs e)

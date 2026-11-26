@@ -173,10 +173,9 @@ public partial class WorkspaceView : UserControl
             },
             new PanelLayoutTheme
             {
-                Header = AppTheme.Header,
+                Separator = AppTheme.PanelSeparator,
                 Border = AppTheme.Border,
                 Text = AppTheme.Text,
-                Muted = AppTheme.Muted,
                 Button = AppTheme.Button,
             });
         view.LayoutChanged += (_, _) => SaveCurrentLayoutLater();

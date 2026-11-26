@@ -32,6 +32,7 @@ public sealed class QuoteState
     public long? AskVolume5 { get; private set; }
     public long? Volume { get; private set; }
     public double? OpenInterest { get; private set; }
+    public double? PreOpenInterest { get; private set; }
     public double? Open { get; private set; }
     public double? High { get; private set; }
     public double? Low { get; private set; }
@@ -78,6 +79,7 @@ public sealed class QuoteState
             AskVolume5 = quote.AskVolume5 ?? AskVolume5;
             Volume = quote.Volume ?? Volume;
             OpenInterest = quote.OpenInterest ?? OpenInterest;
+            PreOpenInterest = quote.PreOpenInterest ?? PreOpenInterest;
             Open = quote.Open ?? Open;
             High = quote.Highest ?? High;
             Low = quote.Lowest ?? Low;
@@ -123,6 +125,7 @@ public sealed class QuoteState
                 AskVolume5 = AskVolume5,
                 Volume = Volume,
                 OpenInterest = OpenInterest,
+                PreOpenInterest = PreOpenInterest,
                 Open = Open,
                 High = High,
                 Low = Low,
@@ -166,6 +169,7 @@ public sealed record QuoteSnapshot
     public long? AskVolume5 { get; init; }
     public long? Volume { get; init; }
     public double? OpenInterest { get; init; }
+    public double? PreOpenInterest { get; init; }
     public double? Open { get; init; }
     public double? High { get; init; }
     public double? Low { get; init; }

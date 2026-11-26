@@ -43,7 +43,7 @@ public partial class MainWindow
     };
     private bool _emaOverlay = true;
     private bool _bollOverlay;
-    private int _periodIndex;
+    private int _periodIndex = 9;
     private bool _historyExhausted;
     private bool _historySelfTestDone;
 
@@ -297,7 +297,7 @@ public partial class MainWindow
             _periodButtons.Add(button);
             PeriodStrip.Children.Add(button);
         }
-        SetPeriodIndex(0, load: false);
+        SetPeriodIndex(_periodIndex, load: false);
     }
 
     private void SetPeriodIndex(int index, bool load)

@@ -8,13 +8,17 @@ public sealed class ChartViewport
     public double StartIndex { get; set; }
     public double VisibleCount { get; set; } = 160;
 
-    public void FitToEnd(int barCount, double? visibleCount = null)
+    /// <summary>右侧预留的空白 bar 数，避免最新 K 线贴住价格轴。</summary>
+    public double RightPaddingBars { get; set; }
+
+    public void FitToEnd(int barCount, double? visibleCount = null, double rightPadding = 0)
     {
         if (visibleCount is > 0)
         {
             VisibleCount = Math.Clamp(visibleCount.Value, MinimumVisibleBars, MaximumVisibleBars);
         }
-        StartIndex = Math.Max(0, barCount - VisibleCount);
+        RightPaddingBars = Math.Max(0, rightPadding);
+        StartIndex = Math.Max(0, barCount - VisibleCount + RightPaddingBars);
         Clamp(barCount);
     }
 
@@ -26,7 +30,7 @@ public sealed class ChartViewport
             StartIndex = 0;
             return;
         }
-        var maxStart = Math.Max(0, barCount - VisibleCount);
+        var maxStart = Math.Max(0, barCount - VisibleCount + RightPaddingBars);
         StartIndex = Math.Clamp(StartIndex, 0, maxStart);
     }
 

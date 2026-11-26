@@ -67,6 +67,7 @@ public sealed class TqChartRenderer
             }
         }
 
+        DrawLatestPriceTags(canvas, scene, viewport, layout, theme, labelFont);
         DrawTimeAxis(canvas, scene, viewport, layout, mutedPaint, mutedTextPaint, labelFont);
         DrawCrosshair(canvas, scene, viewport, layout, crosshair, theme, labelFont);
 
@@ -304,6 +305,129 @@ public sealed class TqChartRenderer
             : pane.Pane.Title;
         canvas.DrawText(title, (float)(pane.Plot.X + 5), (float)(pane.Plot.Y + 15), SKTextAlign.Left, font, textPaint);
     }
+
+    private static void DrawLatestPriceTags(
+        SKCanvas canvas,
+        ChartScene scene,
+        ChartViewportSnapshot viewport,
+        ChartLayoutResult layout,
+        ChartTheme theme,
+        SKFont font)
+    {
+        if (scene.Bars.Count == 0) return;
+        var last = scene.Bars[^1];
+        if (!last.IsValid) return;
+        foreach (var pane in layout.Panes)
+        {
+            var range = ChartRangeCalculator.ForPane(scene, viewport, pane);
+            var scale = new PriceScale(pane.Plot, range);
+            var tags = new List<(double Y, string Text, ChartColor Color, bool Main)>();
+            if (pane.Pane.Kind == ChartPaneKind.Main)
+            {
+                var y = scale.PriceToY(last.Close);
+                var isUp = last.Close >= last.Open;
+                tags.Add((
+                    y,
+                    last.Close.ToString($"F{scene.PriceDecimals}"),
+                    isUp ? theme.Up : theme.Down,
+                    true));
+                using var linePaint = new SKPaint
+                {
+                    IsAntialias = true,
+                    Style = SKPaintStyle.Stroke,
+                    StrokeWidth = 1,
+                    Color = ToColor(theme.LastPriceLine),
+                    PathEffect = SKPathEffect.CreateDash([3f, 3f], 0f),
+                };
+                canvas.DrawLine(
+                    (float)pane.Plot.X,
+                    (float)y,
+                    (float)pane.Plot.Right,
+                    (float)y,
+                    linePaint);
+            }
+            foreach (var series in scene.Series.Where(item => item.PaneId == pane.Pane.Id))
+            {
+                var value = double.NaN;
+                for (var index = Math.Min(series.Values.Length, scene.Bars.Count) - 1; index >= 0; index--)
+                {
+                    if (double.IsFinite(series.Values[index]))
+                    {
+                        value = series.Values[index];
+                        break;
+                    }
+                }
+                if (!double.IsFinite(value)) continue;
+                tags.Add((
+                    scale.PriceToY(value),
+                    FormatTagValue(value, pane.Pane.Kind, scene.PriceDecimals),
+                    series.Color,
+                    false));
+            }
+            if (tags.Count == 0) continue;
+            tags.Sort((a, b) => a.Y.CompareTo(b.Y));
+            var minY = pane.Plot.Y + 9;
+            var maxY = pane.Plot.Bottom - 9;
+            var previous = double.NegativeInfinity;
+            for (var index = 0; index < tags.Count; index++)
+            {
+                var y = Math.Max(tags[index].Y, previous + 18);
+                tags[index] = tags[index] with { Y = Math.Clamp(y, minY, maxY) };
+                previous = tags[index].Y;
+            }
+            if (tags[^1].Y > maxY)
+            {
+                var shift = tags[^1].Y - maxY;
+                for (var index = 0; index < tags.Count; index++)
+                {
+                    tags[index] = tags[index] with { Y = Math.Max(minY, tags[index].Y - shift) };
+                }
+            }
+            foreach (var tag in tags)
+            {
+                DrawPriceTag(canvas, tag.Text, tag.Color, pane.PriceAxis, tag.Y, theme, font);
+            }
+        }
+    }
+
+    private static void DrawPriceTag(
+        SKCanvas canvas,
+        string text,
+        ChartColor color,
+        ChartRect axis,
+        double y,
+        ChartTheme theme,
+        SKFont font)
+    {
+        using var textPaint = TextPaint(theme.Background);
+        var width = Math.Min(
+            (float)axis.Width - 2,
+            font.MeasureText(text, textPaint) + 8);
+        var left = (float)axis.X + 1;
+        var top = Math.Clamp((float)y - 8, (float)axis.Y + 1, (float)axis.Bottom - 17);
+        using var fill = new SKPaint
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Fill,
+            Color = ToColor(color),
+        };
+        canvas.DrawRoundRect(new SKRect(left, top, left + width, top + 16), 3, 3, fill);
+        canvas.DrawText(
+            text,
+            left + width / 2,
+            top + 11.5f,
+            SKTextAlign.Center,
+            font,
+            textPaint);
+    }
+
+    private static string FormatTagValue(double value, ChartPaneKind kind, int priceDecimals) =>
+        kind switch
+        {
+            ChartPaneKind.Volume => FormatCompact(value),
+            ChartPaneKind.Sub when Math.Abs(value) >= 1_000_000 => FormatCompact(value),
+            _ => value.ToString($"F{priceDecimals}"),
+        };
 
     private static void DrawTimeAxis(
         SKCanvas canvas,

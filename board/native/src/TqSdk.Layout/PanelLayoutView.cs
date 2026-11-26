@@ -11,10 +11,9 @@ namespace TqSdk.Layout;
 /// <summary>组件工厂：布局模型只描述“哪个 panel 放什么组件”，控件由宿主提供。</summary>
 public sealed class PanelLayoutTheme
 {
-    public IBrush Header { get; init; } = Brushes.DimGray;
+    public IBrush Separator { get; init; } = Brushes.DarkRed;
     public IBrush Border { get; init; } = Brushes.DimGray;
     public IBrush Text { get; init; } = Brushes.Gainsboro;
-    public IBrush Muted { get; init; } = Brushes.Gray;
     public IBrush Button { get; init; } = Brushes.Transparent;
 }
 
@@ -53,6 +52,17 @@ public sealed class PanelLayoutView : UserControl
     }
 
     public event EventHandler? LayoutChanged;
+
+    /// <summary>折叠/展开一个 panel；折叠后该 panel 不占布局空间。</summary>
+    public bool SetCollapsed(string panelId, bool collapsed)
+    {
+        var panel = _page.FindPanel(panelId);
+        if (panel is null) return false;
+        if (panel.Collapsed == collapsed) return true;
+        panel.Collapsed = collapsed;
+        Rebuild();
+        return true;
+    }
 
     /// <summary>向当前页面添加一个 panel；页面为空时直接成为根。</summary>
     public bool AddPanel(PanelLayoutNode panel)
@@ -162,40 +172,21 @@ public sealed class PanelLayoutView : UserControl
             _controls[panel.Id] = content;
         }
         Debug($"[layout] panel={panel.Id} parent={content.Parent?.GetType().Name} visible={content.IsVisible}");
+        content.ClipToBounds = true;
+        content.ContextMenu = CreatePanelMenu(panel, content);
         var frame = new Border
         {
-            BorderBrush = _theme.Border,
-            BorderThickness = new Thickness(1),
+            Child = content,
             Background = Brushes.Transparent,
             ClipToBounds = true,
-            Child = BuildPanelContent(panel, content),
+            BorderThickness = new Thickness(0),
+            ContextMenu = CreatePanelMenu(panel, content),
         };
         return frame;
     }
 
-    private Control BuildPanelContent(PanelLayoutNode panel, Control content)
+    private ContextMenu CreatePanelMenu(PanelLayoutNode panel, Control content)
     {
-        var title = new TextBlock
-        {
-            Text = panel.Title,
-            Foreground = _theme.Text,
-            FontSize = 11,
-            FontWeight = FontWeight.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(6, 0, 0, 0),
-        };
-        var floatButton = ToolButton("↗", "浮动", () => FloatPanel(panel, content));
-        var closeButton = ToolButton("×", "关闭", () => ClosePanel(panel, content));
-        var header = new Grid
-        {
-            Height = 24,
-            Background = _theme.Header,
-            ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"),
-            Children = { title, floatButton, closeButton },
-        };
-        Grid.SetColumn(floatButton, 1);
-        Grid.SetColumn(closeButton, 2);
-
         var menu = new ContextMenu();
         var splitRight = new MenuItem { Header = "向右切分" };
         splitRight.Click += (_, _) => SplitPanel(panel.Id, SplitOrientation.Horizontal);
@@ -210,16 +201,7 @@ public sealed class PanelLayoutView : UserControl
         menu.Items.Add(new Separator());
         menu.Items.Add(floatItem);
         menu.Items.Add(closeItem);
-        header.ContextMenu = menu;
-
-        var root = new Grid
-        {
-            RowDefinitions = new RowDefinitions("24,*"),
-            ClipToBounds = true,
-            Children = { header, content },
-        };
-        Grid.SetRow(content, 1);
-        return root;
+        return menu;
     }
 
     private Button ToolButton(string label, string tip, Action action)
@@ -250,48 +232,95 @@ public sealed class PanelLayoutView : UserControl
             var child = split.Children[i];
             var childControl = BuildNode(child.Node);
             children.Add(childControl);
+            var collapsed = child.Node is PanelLayoutNode { Collapsed: true };
+            childControl.IsVisible = !collapsed;
+            var nextCollapsed = i + 1 < split.Children.Count
+                && split.Children[i + 1].Node is PanelLayoutNode { Collapsed: true };
             if (horizontal)
             {
-                grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(Math.Max(0.01, child.Weight), GridUnitType.Star)));
+                grid.ColumnDefinitions.Add(new ColumnDefinition(
+                    collapsed ? new GridLength(0) : new GridLength(Math.Max(0.01, child.Weight), GridUnitType.Star)));
                 grid.Children.Add(childControl);
                 Grid.SetColumn(childControl, i * 2);
                 if (i < split.Children.Count - 1)
                 {
-                    grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(4)));
-                    var splitter = new GridSplitter
+                    var showSplitter = !collapsed && !nextCollapsed;
+                    grid.ColumnDefinitions.Add(new ColumnDefinition(
+                        showSplitter ? new GridLength(4) : new GridLength(0)));
+                    if (showSplitter)
                     {
-                        Width = 4,
-                        Background = _theme.Border,
-                        ResizeDirection = GridResizeDirection.Columns,
-                        ResizeBehavior = GridResizeBehavior.PreviousAndNext,
-                    };
-                    grid.Children.Add(splitter);
-                    Grid.SetColumn(splitter, i * 2 + 1);
-                    AttachCommit(splitter, split, children);
+                        var splitter = new GridSplitter
+                        {
+                            Width = 4,
+                            Background = Brushes.Transparent,
+                            ResizeDirection = GridResizeDirection.Columns,
+                            ResizeBehavior = GridResizeBehavior.PreviousAndNext,
+                        };
+                        grid.Children.Add(splitter);
+                        Grid.SetColumn(splitter, i * 2 + 1);
+                        AddSplitterLine(grid, splitter, horizontal: true);
+                        AttachCommit(splitter, split, children);
+                    }
                 }
             }
             else
             {
-                grid.RowDefinitions.Add(new RowDefinition(new GridLength(Math.Max(0.01, child.Weight), GridUnitType.Star)));
+                grid.RowDefinitions.Add(new RowDefinition(
+                    collapsed ? new GridLength(0) : new GridLength(Math.Max(0.01, child.Weight), GridUnitType.Star)));
                 grid.Children.Add(childControl);
                 Grid.SetRow(childControl, i * 2);
                 if (i < split.Children.Count - 1)
                 {
-                    grid.RowDefinitions.Add(new RowDefinition(new GridLength(4)));
-                    var splitter = new GridSplitter
+                    var showSplitter = !collapsed && !nextCollapsed;
+                    grid.RowDefinitions.Add(new RowDefinition(
+                        showSplitter ? new GridLength(4) : new GridLength(0)));
+                    if (showSplitter)
                     {
-                        Height = 4,
-                        Background = _theme.Border,
-                        ResizeDirection = GridResizeDirection.Rows,
-                        ResizeBehavior = GridResizeBehavior.PreviousAndNext,
-                    };
-                    grid.Children.Add(splitter);
-                    Grid.SetRow(splitter, i * 2 + 1);
-                    AttachCommit(splitter, split, children);
+                        var splitter = new GridSplitter
+                        {
+                            Height = 4,
+                            Background = Brushes.Transparent,
+                            ResizeDirection = GridResizeDirection.Rows,
+                            ResizeBehavior = GridResizeBehavior.PreviousAndNext,
+                        };
+                        grid.Children.Add(splitter);
+                        Grid.SetRow(splitter, i * 2 + 1);
+                        AddSplitterLine(grid, splitter, horizontal: false);
+                        AttachCommit(splitter, split, children);
+                    }
                 }
             }
         }
         return grid;
+    }
+
+    private void AddSplitterLine(Grid grid, GridSplitter splitter, bool horizontal)
+    {
+        var line = new Border
+        {
+            Background = _theme.Separator,
+            IsHitTestVisible = false,
+            Width = horizontal ? 1 : double.NaN,
+            Height = horizontal ? double.NaN : 1,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Stretch,
+        };
+        if (!horizontal)
+        {
+            line.HorizontalAlignment = HorizontalAlignment.Stretch;
+            line.VerticalAlignment = VerticalAlignment.Center;
+        }
+        if (horizontal)
+        {
+            Grid.SetColumn(line, Grid.GetColumn(splitter));
+            Grid.SetRowSpan(line, Math.Max(1, grid.RowDefinitions.Count));
+        }
+        else
+        {
+            Grid.SetRow(line, Grid.GetRow(splitter));
+            Grid.SetColumnSpan(line, Math.Max(1, grid.ColumnDefinitions.Count));
+        }
+        grid.Children.Add(line);
     }
 
     private void AttachCommit(GridSplitter splitter, SplitLayoutNode split, List<Control> children)
