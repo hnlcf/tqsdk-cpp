@@ -233,9 +233,9 @@ p95 约 17.5ms。升级 .NET runtime 后应重新评估并移除该 workaround�
 
 ## 5. 实测性能
 
-测试环境：Fedora 44 / Wayland，.NET 10 Debug 构建，1600×900 逻辑像素，
-4 个 pane。数值来自 `dotnet test` 的 `TqSdk.Chart.Skia.Tests`，不是 release
-基准，也不是跨机器 SLA。
+测试环境：Fedora 44 / KDE Wayland，.NET 10；K 线行为 Debug 测试画布，
+启动/表格行为 Release JIT 与 NativeAOT。数值用于同机版本对比，不是跨机器 SLA。
+完整方法、原始数据和复现命令见 [NATIVE_PERF.md](../docs/NATIVE_PERF.md)。
 
 | 场景 | 结果 |
 |---|---|
@@ -247,10 +247,13 @@ p95 约 17.5ms。升级 .NET runtime 后应重新评估并移除该 workaround�
 | 28,486 合约 `lwg2701` 搜索 | 约 9ms，`SHFE.rb2701` 排第一 |
 | 单元/渲染测试 | 131 个全部通过 |
 | 压力测试：下单 + resize + 主题切换（16 轮） | 无崩溃，帧 p95 约 17.5ms |
-| NativeAOT 启动（真实 node） | 进程启动到首条行情约 0.34s，工作区恢复约 0.71s；ELF 66MB |
+| 启动→首条行情（Release JIT / AOT） | 3.19s / **0.364s** |
+| 启动→页面恢复（Release JIT / AOT） | 3.11s / **0.627s** |
+| 稳态 RSS（Release JIT / AOT） | 335.3MB / **282.4MB**；AOT ELF 66MB |
+| 10,000 行表格 + 12,000 次更新 + 平滑滚动 | p50 16.6ms / p95 32.8ms / p99 34.7ms |
 
-首帧包含字体/绘制对象初始化；后续帧才是稳态。下一步会补 release 基准、
-接入 TableView 生产封装、1,000 ticks/s 端到端压测和长时间内存曲线。
+首帧包含字体/绘制对象初始化；后续帧才是稳态。下一步补 1,000 ticks/s 端到端回放、
+2 小时内存曲线和多显示器/缩放基线。
 
 ## 6. 已知限制 / 未实现
 
