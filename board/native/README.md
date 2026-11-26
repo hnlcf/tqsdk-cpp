@@ -35,6 +35,8 @@
 - K 线向下拖动到最左端自动请求更早历史，并保持当前视口不跳动；
 - K 线默认 1d，右侧保留 6 根空白；新增“分时”模式：价格/均价线、默认只显示最新交易日，滚轮缩小可展开多日；
   主图最新价水平线为浅灰虚线，主图/副图指标值在右侧显示同色 tag；
+- 指标菜单可编辑 EMA/BOLL/RSI/MACD/ATR 参数，叠加与副图开关、参数一起
+  持久化到 `~/.local/share/tqsdk/board/indicators.json`（可用 `TQSDK_INDICATOR_SETTINGS` 覆盖）；
 - 顶层自定义页内置自研 `PanelLayoutView` 工作区：新页面、页面重命名、组件添加、递归切分/拖拽/浮动、布局按页保存/恢复；
 - 顶栏「新标签」可直接创建新的顶层自定义页面标签；
 - 工作区组件：五档盘口、行情信息、分笔、自选实时涨跌、三键下单、限价/对价/市价/五档价、FAK/FOK、预检、全撤、平当前、反手、移仓；
@@ -243,7 +245,7 @@ p95 约 17.5ms。升级 .NET runtime 后应重新评估并移除该 workaround�
 | `QuoteBook` 100,000 次稀疏 diff 合并 | 约 37.9ms（约 2.6M 次/秒，不含解析/UI） |
 | 真实 node 28,486 合约刷新 + 索引构建 | 约 2.2s（含 REST/缓存/拼音索引） |
 | 28,486 合约 `lwg2701` 搜索 | 约 9ms，`SHFE.rb2701` 排第一 |
-| 单元/渲染测试 | 125 个全部通过 |
+| 单元/渲染测试 | 131 个全部通过 |
 | 压力测试：下单 + resize + 主题切换（16 轮） | 无崩溃，帧 p95 约 17.5ms |
 | NativeAOT 启动（真实 node） | 进程启动到首条行情约 0.34s，工作区恢复约 0.71s；ELF 66MB |
 
@@ -254,7 +256,8 @@ p95 约 17.5ms。升级 .NET runtime 后应重新评估并移除该 workaround�
 
 - Desktop 已有 sim 下单闭环、三键下单、默认交易页行情/盘口、K 线历史回溯、自选多标签/列顺序/列宽持久化、工作区表格排序/列宽/显隐持久化、盘口/分笔/持仓/委托/成交、合约列表/期权 T 型报价标签页，以及自研递归布局的首页与自定义页面、顶栏多账户切换、表格复制/CSV 导出；仍缺算法单、跨页面浮动停靠。
 - C# supervisor 已有独立模块和单测，但还没有接入 sidecar 打包/token UI/窗口布局。
-- F# 指标库已有 EMA/MA/BOLL/MACD/RSI/ATR/Donchian；还没有接入图表和 F# DSL。
+- F# 指标库已有 EMA/MA/BOLL/MACD/RSI/ATR/Donchian，已参数化接入图表并持久化；
+  仍没有 F# DSL 和自定义指标编辑器。
 - 客户端缓存/目录搜索已有 headless 模块，但还没有接入 Desktop UI。
 - WS 只支持 JSON，不支持 msgpack；重连/批量策略只做了基础版。
 - 十字光标价格标签固定在 pane 右侧；还没有拖动价格轴、锁定/隐藏指标等高级交互。
@@ -269,7 +272,7 @@ p95 约 17.5ms。升级 .NET runtime 后应重新评估并移除该 workaround�
    下一步把主终端外层固定布局也迁到 `PanelLayoutView`，方案见
    [../docs/NATIVE_WORKSPACE.md](../docs/NATIVE_WORKSPACE.md)。
 3. 深/浅主题已完成并接入图表、自研布局、交易表；继续补跨页面浮动停靠、多显示器约束。
-4. 把 F# 指标库参数化接入图表（目前使用固定 EMA/RSI）并持久化指标参数。
+4. 指标参数/叠加开关已参数化接入并持久化（`IndicatorSettingsWindow`）；下一步做 F# DSL。
 5. 评估受限 F# DSL → IR（`lag/rolling/ema/cross/shift`），不在 UI 线程执行脚本。
 6. 把静态图层缓存为 `SKPicture`，做 release 基准和长时间 soak。
 7. 只有第三方插件生态确有必要时，才引入 Wasmtime .NET + TQW1 WASM。

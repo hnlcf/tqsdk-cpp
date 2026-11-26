@@ -11,6 +11,7 @@ namespace TqSdk.Desktop;
 [JsonSerializable(typeof(WorkspaceIndex))]
 [JsonSerializable(typeof(Dictionary<string, double[]>))]
 [JsonSerializable(typeof(ThemePreference))]
+[JsonSerializable(typeof(IndicatorSettings))]
 internal partial class DesktopJsonContext : JsonSerializerContext;
 
 /// <summary>自选文件保持历史 PascalCase 字段，单独生成上下文避免破坏旧文件。</summary>

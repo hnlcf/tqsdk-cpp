@@ -470,6 +470,44 @@ public partial class MainWindow : Window
                 }
             }, TimeSpan.FromSeconds(6));
         }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_INDICATOR_SETTINGS") == "1")
+        {
+            DispatcherTimer.RunOnce(() =>
+            {
+                _emaOverlay = true;
+                _bollOverlay = true;
+                _enabledPanes.Add("macd");
+                _enabledPanes.Add("atr");
+                ApplyIndicatorSettings(
+                    new IndicatorSettings
+                    {
+                        EmaFast = 5,
+                        EmaSlow = 30,
+                        BollPeriod = 10,
+                        BollMultiplier = 2.5,
+                        RsiPeriod = 7,
+                        MacdFast = 6,
+                        MacdSlow = 13,
+                        MacdSignal = 5,
+                        AtrPeriod = 7,
+                    },
+                    persist: true);
+                var scene = _bars is { Length: > 0 } ? BuildScene(_symbol, _periodLabel, _bars) : null;
+                var reloaded = new IndicatorSettingsStore(_indicatorSettingsStore.Path).Load();
+                WriteSelftest("indicator-settings", new
+                {
+                    ok = scene is not null
+                         && reloaded == _indicatorSettings
+                         && scene.Series.Any(series => series.Id == "ema5")
+                         && scene.Series.Any(series => series.Id == "rsi7"),
+                    settings = _indicatorSettings,
+                    persisted = reloaded,
+                    path = _indicatorSettingsStore.Path,
+                    series = scene?.Series.Select(series => series.Id).ToArray() ?? [],
+                    panes = scene?.Panes.Select(pane => pane.Title).ToArray() ?? [],
+                });
+            }, TimeSpan.FromSeconds(4));
+        }
         if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_PANEL_SPLIT") == "1")
         {
             DispatcherTimer.RunOnce(
@@ -805,6 +843,7 @@ public partial class MainWindow : Window
             }, TimeSpan.FromSeconds(2));
         }
         BuildPeriodStrip();
+        LoadIndicatorSettings();
         BuildPaneMenu();
         Chart.PaneResizeRequested += (_, args) => ResizeChartPanes(args.Heights);
         Chart.PeriodStepRequested += (_, direction) => StepPeriod(direction);

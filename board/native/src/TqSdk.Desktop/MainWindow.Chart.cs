@@ -44,6 +44,8 @@ public partial class MainWindow
     };
     private bool _emaOverlay = true;
     private bool _bollOverlay;
+    private readonly IndicatorSettingsStore _indicatorSettingsStore = new();
+    private IndicatorSettings _indicatorSettings = IndicatorSettings.Default;
     // “1d”在加入分时后位于索引 10；默认仍加载日线。
     private int _periodIndex = 10;
     private bool _historyExhausted;
@@ -190,16 +192,21 @@ public partial class MainWindow
         {
             if (_emaOverlay)
             {
+                var emaFast = _indicatorSettings.EmaFast;
+                var emaSlow = _indicatorSettings.EmaSlow;
                 series.Add(new ChartSeries(
-                    "ema20", "main", "EMA20", ChartSeriesKind.Line,
-                    Ema.Calculate(20, closes), AppTheme.EmaFast, 1.2));
+                    $"ema{emaFast}", "main", $"EMA{emaFast}", ChartSeriesKind.Line,
+                    Ema.Calculate(emaFast, closes), AppTheme.EmaFast, 1.2));
                 series.Add(new ChartSeries(
-                    "ema60", "main", "EMA60", ChartSeriesKind.Line,
-                    Ema.Calculate(60, closes), AppTheme.EmaSlow, 1.2));
+                    $"ema{emaSlow}", "main", $"EMA{emaSlow}", ChartSeriesKind.Line,
+                    Ema.Calculate(emaSlow, closes), AppTheme.EmaSlow, 1.2));
             }
             if (_bollOverlay)
             {
-                var bands = Bollinger.Calculate(20, 2.0, closes);
+                var bands = Bollinger.Calculate(
+                    _indicatorSettings.BollPeriod,
+                    _indicatorSettings.BollMultiplier,
+                    closes);
                 series.Add(new ChartSeries(
                     "boll-upper", "main", "BOLL上", ChartSeriesKind.Line,
                     bands.Upper, AppTheme.Band, 1));
@@ -212,13 +219,18 @@ public partial class MainWindow
             }
             if (_enabledPanes.Contains("rsi"))
             {
+                var rsiPeriod = _indicatorSettings.RsiPeriod;
                 series.Add(new ChartSeries(
-                    "rsi14", "rsi", "RSI14", ChartSeriesKind.Line,
-                    Rsi.Calculate(14, closes), AppTheme.Oscillator, 1.2));
+                    $"rsi{rsiPeriod}", "rsi", $"RSI{rsiPeriod}", ChartSeriesKind.Line,
+                    Rsi.Calculate(rsiPeriod, closes), AppTheme.Oscillator, 1.2));
             }
             if (_enabledPanes.Contains("macd"))
             {
-                var macd = Macd.Calculate(12, 26, 9, closes);
+                var macd = Macd.Calculate(
+                    _indicatorSettings.MacdFast,
+                    _indicatorSettings.MacdSlow,
+                    _indicatorSettings.MacdSignal,
+                    closes);
                 var histogramUp = macd.Histogram
                     .Select(value => value > 0 ? value : double.NaN)
                     .ToArray();
@@ -240,9 +252,10 @@ public partial class MainWindow
             }
             if (_enabledPanes.Contains("atr"))
             {
+                var atrPeriod = _indicatorSettings.AtrPeriod;
                 series.Add(new ChartSeries(
-                    "atr14", "atr", "ATR14", ChartSeriesKind.Line,
-                    Atr.Calculate(14, highs, lows, closes), AppTheme.AtrLine, 1.2));
+                    $"atr{atrPeriod}", "atr", $"ATR{atrPeriod}", ChartSeriesKind.Line,
+                    Atr.Calculate(atrPeriod, highs, lows, closes), AppTheme.AtrLine, 1.2));
             }
         }
         var decimals = _catalog?.Find(symbol)?.PriceDecs ?? 1;
@@ -353,20 +366,58 @@ public partial class MainWindow
     /// </summary>
     internal void StepPeriod(int direction) => SetPeriodIndex(_periodIndex + direction, load: true);
 
+    /// <summary>启动时恢复指标参数与叠加/副图开关。</summary>
+    private void LoadIndicatorSettings()
+    {
+        _indicatorSettings = _indicatorSettingsStore.Load();
+        _emaOverlay = _indicatorSettings.EmaOverlay;
+        _bollOverlay = _indicatorSettings.BollOverlay;
+        _enabledPanes.Clear();
+        if (_indicatorSettings.VolumePane) _enabledPanes.Add("volume");
+        if (_indicatorSettings.RsiPane) _enabledPanes.Add("rsi");
+        if (_indicatorSettings.MacdPane) _enabledPanes.Add("macd");
+        if (_indicatorSettings.AtrPane) _enabledPanes.Add("atr");
+    }
+
+    /// <summary>开关变化时只更新可见性字段，不改动周期参数。</summary>
+    private void PersistIndicatorVisibility()
+    {
+        _indicatorSettings = _indicatorSettings with
+        {
+            EmaOverlay = _emaOverlay,
+            BollOverlay = _bollOverlay,
+            VolumePane = _enabledPanes.Contains("volume"),
+            RsiPane = _enabledPanes.Contains("rsi"),
+            MacdPane = _enabledPanes.Contains("macd"),
+            AtrPane = _enabledPanes.Contains("atr"),
+        };
+        _indicatorSettingsStore.Save(_indicatorSettings);
+    }
+
     private void BuildPaneMenu()
     {
-        var panel = new StackPanel { Spacing = 3, MinWidth = 180 };
+        var panel = new StackPanel { Spacing = 3, MinWidth = 200 };
         panel.Children.Add(MenuLabel("主图叠加"));
-        AddPaneCheck(panel, "EMA 20 / 60", _emaOverlay, enabled =>
-        {
-            _emaOverlay = enabled;
-            RebuildChartScene();
-        });
-        AddPaneCheck(panel, "BOLL 20 / 2", _bollOverlay, enabled =>
-        {
-            _bollOverlay = enabled;
-            RebuildChartScene();
-        });
+        AddPaneCheck(
+            panel,
+            $"EMA {_indicatorSettings.EmaFast} / {_indicatorSettings.EmaSlow}",
+            _emaOverlay,
+            enabled =>
+            {
+                _emaOverlay = enabled;
+                PersistIndicatorVisibility();
+                RebuildChartScene();
+            });
+        AddPaneCheck(
+            panel,
+            $"BOLL {_indicatorSettings.BollPeriod} / {_indicatorSettings.BollMultiplier:0.#}",
+            _bollOverlay,
+            enabled =>
+            {
+                _bollOverlay = enabled;
+                PersistIndicatorVisibility();
+                RebuildChartScene();
+            });
         panel.Children.Add(new Border
         {
             Height = 1,
@@ -375,9 +426,36 @@ public partial class MainWindow
         });
         panel.Children.Add(MenuLabel("副图"));
         AddPaneCheck(panel, "成交量", _enabledPanes.Contains("volume"), enabled => TogglePane("volume", enabled));
-        AddPaneCheck(panel, "RSI 14", _enabledPanes.Contains("rsi"), enabled => TogglePane("rsi", enabled));
-        AddPaneCheck(panel, "MACD 12 / 26 / 9", _enabledPanes.Contains("macd"), enabled => TogglePane("macd", enabled));
-        AddPaneCheck(panel, "ATR 14", _enabledPanes.Contains("atr"), enabled => TogglePane("atr", enabled));
+        AddPaneCheck(
+            panel,
+            $"RSI {_indicatorSettings.RsiPeriod}",
+            _enabledPanes.Contains("rsi"),
+            enabled => TogglePane("rsi", enabled));
+        AddPaneCheck(
+            panel,
+            $"MACD {_indicatorSettings.MacdFast} / {_indicatorSettings.MacdSlow} / {_indicatorSettings.MacdSignal}",
+            _enabledPanes.Contains("macd"),
+            enabled => TogglePane("macd", enabled));
+        AddPaneCheck(
+            panel,
+            $"ATR {_indicatorSettings.AtrPeriod}",
+            _enabledPanes.Contains("atr"),
+            enabled => TogglePane("atr", enabled));
+        panel.Children.Add(new Border
+        {
+            Height = 1,
+            Margin = new Thickness(2, 3),
+            Background = AppTheme.Border,
+        });
+        var settingsButton = new Button
+        {
+            Content = "指标参数…",
+            FontSize = 11,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+            Height = 26,
+        };
+        settingsButton.Click += async (_, _) => await EditIndicatorSettingsAsync();
+        panel.Children.Add(settingsButton);
         PaneMenuButton.Flyout = new Flyout { Content = panel };
     }
 
@@ -410,6 +488,7 @@ public partial class MainWindow
     {
         if (enabled) _enabledPanes.Add(id);
         else _enabledPanes.Remove(id);
+        PersistIndicatorVisibility();
         AppLog.Info("Chart", $"pane '{id}' {(enabled ? "enabled" : "disabled")}");
         RebuildChartScene();
     }
@@ -451,11 +530,15 @@ public partial class MainWindow
         if (_enabledPanes.Contains("volume"))
             panes.Add(new ChartPane("volume", "成交量", ChartPaneKind.Volume, PaneWeight("volume")));
         if (_enabledPanes.Contains("rsi"))
-            panes.Add(new ChartPane("rsi", "RSI 14", ChartPaneKind.Sub, PaneWeight("rsi")));
+            panes.Add(new ChartPane("rsi", $"RSI {_indicatorSettings.RsiPeriod}", ChartPaneKind.Sub, PaneWeight("rsi")));
         if (_enabledPanes.Contains("macd"))
-            panes.Add(new ChartPane("macd", "MACD 12 / 26 / 9", ChartPaneKind.Sub, PaneWeight("macd")));
+            panes.Add(new ChartPane(
+                "macd",
+                $"MACD {_indicatorSettings.MacdFast} / {_indicatorSettings.MacdSlow} / {_indicatorSettings.MacdSignal}",
+                ChartPaneKind.Sub,
+                PaneWeight("macd")));
         if (_enabledPanes.Contains("atr"))
-            panes.Add(new ChartPane("atr", "ATR 14", ChartPaneKind.Sub, PaneWeight("atr")));
+            panes.Add(new ChartPane("atr", $"ATR {_indicatorSettings.AtrPeriod}", ChartPaneKind.Sub, PaneWeight("atr")));
         return panes;
     }
 
@@ -463,11 +546,43 @@ public partial class MainWindow
 
     private string MainPaneTitle() => (_emaOverlay, _bollOverlay) switch
     {
-        (true, true) => "EMA 20/60 · BOLL 20/2",
-        (true, false) => "EMA 20/60",
-        (false, true) => "BOLL 20/2",
+        (true, true) =>
+            $"EMA {_indicatorSettings.EmaFast}/{_indicatorSettings.EmaSlow} · "
+            + $"BOLL {_indicatorSettings.BollPeriod}/{_indicatorSettings.BollMultiplier:0.#}",
+        (true, false) => $"EMA {_indicatorSettings.EmaFast}/{_indicatorSettings.EmaSlow}",
+        (false, true) => $"BOLL {_indicatorSettings.BollPeriod}/{_indicatorSettings.BollMultiplier:0.#}",
         _ => "主图",
     };
+
+    private async Task EditIndicatorSettingsAsync()
+    {
+        if (PaneMenuButton.Flyout is Flyout flyout) flyout.Hide();
+        var updated = await IndicatorSettingsWindow.ShowAsync(this, _indicatorSettings);
+        if (updated is null) return;
+        ApplyIndicatorSettings(updated, persist: true);
+    }
+
+    private void ApplyIndicatorSettings(IndicatorSettings settings, bool persist)
+    {
+        _indicatorSettings = settings.Normalized() with
+        {
+            EmaOverlay = _emaOverlay,
+            BollOverlay = _bollOverlay,
+            VolumePane = _enabledPanes.Contains("volume"),
+            RsiPane = _enabledPanes.Contains("rsi"),
+            MacdPane = _enabledPanes.Contains("macd"),
+            AtrPane = _enabledPanes.Contains("atr"),
+        };
+        if (persist) _indicatorSettingsStore.Save(_indicatorSettings);
+        BuildPaneMenu();
+        RebuildChartScene();
+        var value = _indicatorSettings;
+        AppLog.Info(
+            "Chart",
+            $"indicator settings ema={value.EmaFast}/{value.EmaSlow} "
+            + $"boll={value.BollPeriod}/{value.BollMultiplier:0.#} rsi={value.RsiPeriod} "
+            + $"macd={value.MacdFast}/{value.MacdSlow}/{value.MacdSignal} atr={value.AtrPeriod}");
+    }
 
     /// <summary>
     /// 图表拖到最左端时加载更早一页 K 线。先保留当前视口对应的 bar 索引，

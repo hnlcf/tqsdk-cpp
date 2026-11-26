@@ -135,7 +135,9 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | 位置 | 方法 | 作用 |
 |---|---|---|
 | `MainWindow.axaml.cs` | `LoadAsync` | 启动装配、连接 node、首屏加载 |
-| `MainWindow.Chart.cs` | `LoadChartAsync` / `BuildScene` / `BuildPanes` | 图表数据、指标、pane 配置 |
+| `MainWindow.Chart.cs` | `LoadChartAsync` / `BuildScene` / `BuildPanes` / `ApplyIndicatorSettings` | 图表数据、指标参数、pane 配置 |
+| `IndicatorSettings.cs` | `Normalized` / `Load` / `Save` | 指标参数与叠加/副图开关持久化 |
+| `IndicatorSettingsWindow.cs` | `ShowAsync` | EMA/BOLL/RSI/MACD/ATR 参数编辑对话框 |
 | `MainWindow.MarketTabs.cs` | `RefreshContractList` / `LoadOptionChainAsync` | 合约列表/期权链 |
 | `WorkspaceView.axaml(.cs)` | `LoadAsync` / `ApplyPageAsync` | 自定义页面、PageLayout 持久化 |
 | `WorkspacePanelComponentFactory.cs` | `Create/Refresh` | 工作区组件适配自研布局 |
@@ -325,12 +327,14 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TQSDK_FRAME_LOG=1` | 输出 UI 帧 p50/p95/p99 |
 | `TQSDK_LOG_LEVEL` | 日志级别 |
 | `TQSDK_LOG_FILE` / `TQSDK_LOG_CONSOLE` / `TQSDK_LOG_QUEUE` | 异步日志输出目标/队列容量 |
+| `TQSDK_INDICATOR_SETTINGS` | 指标参数 JSON 路径 |
 | `TQSDK_WATCHLIST_PATH` | 自选多标签 JSON 路径 |
 | `TQSDK_TABLE_LAYOUT_PATH` | 自选列宽/顺序 JSON 路径 |
 | `TQSDK_TRADE_PAGE_LAYOUT` / `TQSDK_TRADE_RIGHT_LAYOUT` | 主页面/右栏布局覆盖路径（隔离测试用） |
 | `TQSDK_SELFTEST_ACCOUNT_SWITCH=beta,alpha` | 启动后依次切换账户，结果写 `TQSDK_SELFTEST_OUTPUT` |
 | `TQSDK_SELFTEST_TABLE_EXPORT=watchlist\|orders\|positions\|trades` | 复制表格并导出 CSV，结果/CSV 写 `TQSDK_SELFTEST_OUTPUT` 同目录 |
 | `TQSDK_SELFTEST_TAB_DRAG=1` | 自定义标签重排 + 持久化自检 |
+| `TQSDK_SELFTEST_INDICATOR_SETTINGS=1` | 应用非默认指标参数并校验 series/pane/持久化 |
 | `TQSDK_TAB_DEBUG=1` | 输出标签拖拽命中/插入下标日志 |
 | `TQSDK_SELFTEST_LAYOUT=<path>` | 工作区启动后序列化布局用于验收 |
 | `TQSDK_SELFTEST_EMPTY_PANEL=1` | 清空 panel→选中→顶部组件填充自检 |
