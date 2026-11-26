@@ -71,8 +71,8 @@ LayoutNode
 1. 为 chart/watchlist/ticket/blotter 建 `IPanelComponentFactory`（已完成右栏和自定义页）；
 2. 自定义布局页已改为 `PageLayout` JSON（旧 Dock JSON 自动回退默认布局）；
 3. 主页面外层仍保留固定 Grid + 独立交易面板；下一步迁移后可移除 Dock 依赖；
-4. 顶层动态自定义标签尚未实现；
-5. 主页面布局已持久化到 `trade-page-layout.json`，顶部固定四标签仍为静态。
+4. 「新标签」可从顶部动态创建自定义页面 TabItem；动态标签列表本身的持久化仍待补；
+5. 主页面布局已持久化到 `trade-page-layout.json`，固定四标签仍为静态。
 
 ## 6. 约束
 

@@ -14,6 +14,8 @@ public partial class WorkspaceView : UserControl
 {
     private readonly WorkspaceContext _context;
     private readonly WorkspacePageStore _store = new();
+    private readonly string? _pinnedPageId;
+    private readonly bool _showToolbar;
     private readonly TableLayoutStore _tableLayouts;
     private readonly DispatcherTimer _refreshTimer;
     private List<WorkspacePageInfo> _pages = [];
@@ -33,10 +35,16 @@ public partial class WorkspaceView : UserControl
     {
     }
 
-    internal WorkspaceView(WorkspaceContext context)
+    internal WorkspaceView(
+        WorkspaceContext context,
+        string? pinnedPageId = null,
+        bool showToolbar = true)
     {
         _context = context;
+        _pinnedPageId = pinnedPageId;
+        _showToolbar = showToolbar;
         InitializeComponent();
+        if (!_showToolbar) WorkspaceToolbar.IsVisible = false;
         ThemeButton.Content = AppTheme.IsLight ? "深色" : "浅色";
         _tableLayouts = new TableLayoutStore(Path.Combine(_store.RootPath, "tables.json"));
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -130,7 +138,9 @@ public partial class WorkspaceView : UserControl
             await _store.LoadAsync();
             _pages = _store.Pages.ToList();
             RefreshPageTabs(_store.ActivePageId);
-            var page = _pages.FirstOrDefault(item => item.Id == _store.ActivePageId) ?? _pages[0];
+            var page = _pages.FirstOrDefault(item =>
+                           item.Id == (_pinnedPageId ?? _store.ActivePageId))
+                       ?? _pages[0];
             await ApplyPageAsync(page, saveCurrent: false);
             _refreshTimer.Start();
         }

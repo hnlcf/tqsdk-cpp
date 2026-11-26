@@ -104,7 +104,7 @@ node WS /stream
 - 自研布局的模型/视图见 `board/docs/NATIVE_LAYOUT.md`；交易页右栏和自定义布局页
   都已使用 `PanelLayoutView`；交易右栏持久化到 `trade-layout.json`，自定义页走
   `WorkspacePageStore` 的 `PageLayout` JSON；主页面外层也已迁移，布局写入
-  `trade-page-layout.json`；顶层动态标签仍待做；
+  `trade-page-layout.json`；顶部「新标签」可动态创建自定义页面；动态标签列表持久化仍待做；
 - `WorkspaceQuoteWidget` / `WorkspaceOrderBookWidget` / `WorkspaceTapeWidget` 与工作区共用；
   三键下单走 `PlaceTicketAsync` / `PlaceCloseAsync`，平仓自动选净持仓方向与今/昨仓；
 - K 线拖到最左端由 `TqChartControl.HistoryRequested` 触发 `LoadOlderBarsAsync`，

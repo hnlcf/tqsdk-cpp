@@ -742,6 +742,30 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void OnNewWorkspaceTabClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var store = new WorkspacePageStore();
+            await store.LoadAsync();
+            var page = await store.CreatePageAsync($"自定义 {store.Pages.Count + 1}");
+            var view = new WorkspaceView(CreateWorkspaceContext(), page.Id, showToolbar: false);
+            var tab = new TabItem
+            {
+                Header = page.Name,
+                Content = view,
+            };
+            MainTabs.Items.Add(tab);
+            MainTabs.SelectedItem = tab;
+            AppLog.Info("Workspace", $"top-level tab created '{page.Name}'");
+        }
+        catch (Exception exception)
+        {
+            StatusText.Text = "新建标签失败: " + exception.Message;
+            AppLog.Error("Workspace", "new top-level tab failed", exception);
+        }
+    }
+
     private void OpenWorkspace()
     {
         MainTabs.SelectedIndex = 3;

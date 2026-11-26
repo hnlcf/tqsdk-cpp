@@ -134,6 +134,7 @@
                         </AutoCompleteBox.ItemTemplate>
                     </AutoCompleteBox>
                     <Button Content="布局" Click="OnWorkspaceClick" />
+                    <Button Content="新标签" Click="OnNewWorkspaceTabClick" />
                     <Button Content="组件">
                         <Button.Flyout>
                             <MenuFlyout>
