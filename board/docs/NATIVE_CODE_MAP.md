@@ -168,6 +168,9 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `WorkspacePageStore.cs` | `LoadAsync` / `SaveLayoutAsync` / `MovePageAsync` | index/pages 持久化（写盘串行化） |
 | `WorkspaceTabReorder.cs` | `Resolve` | 自定义标签拖拽的索引计算（纯函数） |
 | `TradingDay.cs` | `Of` / `LatestSessionBars` / `BuildVwap` | 夜盘交易日归组、分时初始范围与均价线重置 |
+| `OptionTQuoteControl.cs` | `SetChain` / `SetSelected` | T 型报价与收益腿复选框 |
+| `OptionPayoffControl.cs` | `SetData` / `Render` | 组合到期收益曲线（每手乘数 10） |
+| `MainWindow.MarketTabs.cs` | `SelectOptionForChart` / `LoadOptionPanelChartAsync` | 期权/标的双 K 线、共享周期 |
 | `TradingTableView.cs` | `SetRows` / `ApplyView` / `MoveColumnBefore` / `BuildCsv` / `CopyToClipboardAsync` | 排序、筛选、列宽/列顺序拖拽、滚动/选中保持、TSV 复制/CSV 导出 |
 | `TableExport.cs` | `BuildCsv` / `BuildTsv` | CSV/TSV 转义与行列拼接（纯函数，可单测） |
 | `TableLayoutStore.cs` | `SetWidth/SetOrder/GetSort/Save` | 列宽/显隐/顺序原子持久化 |
@@ -339,6 +342,7 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TQSDK_SELFTEST_TAB_DRAG=1` | 自定义标签重排 + 持久化自检 |
 | `TQSDK_SELFTEST_INDICATOR_SETTINGS=1` | 应用非默认指标参数并校验 series/pane/持久化 |
 | `TQSDK_SELFTEST_ALGO=1` | 创建冰山任务→列表→撤销的 node 集成自检 |
+| `TQSDK_SELFTEST_OPTIONS_PAGE=1` | 期权链/收益腿/双 K 线/共享周期自检 |
 | `TQSDK_TAB_DEBUG=1` | 输出标签拖拽命中/插入下标日志 |
 | `TQSDK_SELFTEST_LAYOUT=<path>` | 工作区启动后序列化布局用于验收 |
 | `TQSDK_SELFTEST_EMPTY_PANEL=1` | 清空 panel→选中→顶部组件填充自检 |

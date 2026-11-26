@@ -18,6 +18,22 @@ public partial class MainWindow
     private readonly ObservableCollection<OptionRow> _putRows = [];
     private readonly OptionTQuoteControl _optionTQuote;
     private readonly HashSet<string> _optionSymbols = new(StringComparer.Ordinal);
+    private static readonly (string Label, long DurationNs)[] OptionChartPeriods =
+    [
+        ("1m", 60_000_000_000),
+        ("5m", 300_000_000_000),
+        ("15m", 900_000_000_000),
+        ("30m", 1_800_000_000_000),
+        ("1h", 3_600_000_000_000),
+        ("1d", 86_400_000_000_000),
+    ];
+    private readonly List<(OptionRow Row, bool IsCall)> _payoffLegs = [];
+    private OptionPayoffControl _payoff = null!;
+    private string _optionUnderlying = "";
+    private double _optionSpot;
+    private string? _optionChartSymbol;
+    private int _optionChartGeneration;
+    private int _underlyingChartGeneration;
     private readonly DispatcherTimer _contractSearchTimer = new()
     {
         Interval = TimeSpan.FromMilliseconds(120),
@@ -146,6 +162,25 @@ public partial class MainWindow
                 }
             }
             _optionTQuote.SetChain(_callRows, _putRows);
+            if (!string.Equals(_optionUnderlying, underlying, StringComparison.Ordinal))
+            {
+                _payoffLegs.Clear();
+            }
+            _optionUnderlying = underlying;
+            _optionSpot = LookupQuote(underlying)?.LastPrice
+                          ?? chain.UnderlyingQuote?.LastPrice
+                          ?? 0;
+            _optionTQuote.SetSelected(_payoffLegs.Select(leg => leg.Row.InstrumentId));
+            UpdatePayoff();
+            _ = LoadUnderlyingChartAsync();
+            if (_optionChartSymbol is null)
+            {
+                var atm = calls
+                    .Where(item => item.StrikePrice is > 0)
+                    .OrderBy(item => Math.Abs((item.StrikePrice ?? 0) - _optionSpot))
+                    .FirstOrDefault();
+                if (atm is not null) SelectOptionForChart(atm.InstrumentId);
+            }
             UpdateStreamSubscription();
             UpdateOptionQuotes();
             OptionStatusText.Text =
@@ -179,6 +214,70 @@ public partial class MainWindow
     private void UpdateOptionQuotes()
     {
         _optionTQuote.UpdateQuotes(LookupQuote);
+    }
+
+
+    private void SelectOptionForChart(string symbol)
+    {
+        _optionChartSymbol = symbol;
+        _ = LoadOptionPanelChartAsync(optionSide: true);
+    }
+
+    private void TogglePayoffLeg(OptionRow row, bool isCall, bool selected)
+    {
+        _payoffLegs.RemoveAll(leg => leg.Row.InstrumentId == row.InstrumentId);
+        if (selected) _payoffLegs.Add((row, isCall));
+        UpdatePayoff();
+    }
+
+    private void UpdatePayoff()
+    {
+        _payoff.SetData(_payoffLegs, _optionSpot);
+        OptionPayoffTitle.Text = $"到期收益 · {_payoffLegs.Count} 条腿";
+        OptionPayoffStats.Text = _payoffLegs.Count == 0
+            ? "勾选合约查看收益曲线"
+            : $"标的 {_optionSpot:F2} · 每手乘数 10 · 组合 {_payoffLegs.Count} 条腿";
+    }
+
+    private void OnOptionChartPeriodChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        _ = LoadOptionPanelChartAsync(optionSide: true);
+        _ = LoadOptionPanelChartAsync(optionSide: false);
+    }
+
+    private Task LoadUnderlyingChartAsync() => LoadOptionPanelChartAsync(optionSide: false);
+
+    private async Task LoadOptionPanelChartAsync(bool optionSide)
+    {
+        if (_marketData is null) return;
+        var symbol = optionSide ? _optionChartSymbol ?? "" : _optionUnderlying;
+        if (string.IsNullOrWhiteSpace(symbol)) return;
+        var index = Math.Clamp(OptionChartPeriodBox.SelectedIndex, 0, OptionChartPeriods.Length - 1);
+        var (period, duration) = OptionChartPeriods[index];
+        var chart = optionSide ? OptionChart : UnderlyingChart;
+        var title = optionSide ? OptionChartTitle : UnderlyingChartTitle;
+        var generation = optionSide
+            ? Interlocked.Increment(ref _optionChartGeneration)
+            : Interlocked.Increment(ref _underlyingChartGeneration);
+        title.Text = $"{symbol} · {period} · 加载中";
+        try
+        {
+            var result = await _marketData.GetKlineAsync(symbol, duration, 1_000, width: 1_000);
+            if (optionSide)
+            {
+                if (generation != Volatile.Read(ref _optionChartGeneration)) return;
+            }
+            else if (generation != Volatile.Read(ref _underlyingChartGeneration)) return;
+            var bars = result.Bars.Select(ToBar).ToArray();
+            chart.InitialVisibleBars = 180;
+            chart.SetScene(BuildScene(symbol, period, bars), fit: true);
+            title.Text = $"{symbol} · {period} · {bars.Length} bars";
+        }
+        catch (Exception exception)
+        {
+            title.Text = $"{symbol} · {period} · 加载失败";
+            AppLog.Warn("Options", $"kline {symbol} {period} failed", exception);
+        }
     }
 
 }

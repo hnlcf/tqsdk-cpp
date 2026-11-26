@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using TqSdk.MarketData.Client;
 
 namespace TqSdk.Desktop;
@@ -23,12 +24,17 @@ internal sealed class OptionTQuoteControl : UserControl
         ["*", "*", "*", "*", "*", "*", "*", "*", "*", "76", "*", "*", "*", "*", "*", "*", "*", "*", "*"];
 
     private readonly Action<string> _openOption;
+    private readonly Action<OptionRow, bool, bool> _toggleOption;
     private readonly Grid _body;
     private readonly List<RowUi> _rows = [];
+    private readonly HashSet<string> _selected = new(StringComparer.Ordinal);
 
-    public OptionTQuoteControl(Action<string> openOption)
+    public OptionTQuoteControl(
+        Action<string> openOption,
+        Action<OptionRow, bool, bool> toggleOption)
     {
         _openOption = openOption;
+        _toggleOption = toggleOption;
         var header = BuildHeader();
         _body = new Grid
         {
@@ -71,6 +77,19 @@ internal sealed class OptionTQuoteControl : UserControl
             _body.RowDefinitions.Add(new RowDefinition(new GridLength(24)));
             _body.Children.Add(row.Border);
             _rows.Add(row);
+        }
+    }
+
+    public void SetSelected(IEnumerable<string> ids)
+    {
+        _selected.Clear();
+        foreach (var id in ids) _selected.Add(id);
+        foreach (var row in _rows)
+        {
+            if (row.Call is not null && row.CallCheck is not null)
+                row.CallCheck.IsChecked = _selected.Contains(row.Call.InstrumentId);
+            if (row.Put is not null && row.PutCheck is not null)
+                row.PutCheck.IsChecked = _selected.Contains(row.Put.InstrumentId);
         }
     }
 
@@ -154,6 +173,18 @@ internal sealed class OptionTQuoteControl : UserControl
             grid.Children.Add(cell);
             Grid.SetColumn(cell, 10 + column);
         }
+        var callCheck = call is null ? null : SelectionCheck(call, isCall: true);
+        if (callCheck is not null)
+        {
+            grid.Children.Add(callCheck);
+            Grid.SetColumn(callCheck, 8);
+        }
+        var putCheck = put is null ? null : SelectionCheck(put, isCall: false);
+        if (putCheck is not null)
+        {
+            grid.Children.Add(putCheck);
+            Grid.SetColumn(putCheck, 10);
+        }
         var border = new Border
         {
             Child = grid,
@@ -163,6 +194,11 @@ internal sealed class OptionTQuoteControl : UserControl
         };
         border.PointerPressed += (_, args) =>
         {
+            if (args.Source is Visual source
+                && source.GetVisualAncestors().Prepend(source).OfType<CheckBox>().Any())
+            {
+                return;
+            }
             var x = args.GetPosition(grid).X;
             var wingWidth = Math.Max(0, (grid.Bounds.Width - 76) / 2);
             var rowOption = x < wingWidth ? call : x > wingWidth + 76 ? put : null;
@@ -170,7 +206,31 @@ internal sealed class OptionTQuoteControl : UserControl
             _openOption(rowOption.InstrumentId);
             args.Handled = true;
         };
-        return new RowUi(border, call, put, callCells, putCells);
+        return new RowUi(border, call, put, callCells, putCells, callCheck, putCheck);
+    }
+
+    private CheckBox SelectionCheck(OptionRow row, bool isCall)
+    {
+        var check = new CheckBox
+        {
+            IsChecked = _selected.Contains(row.InstrumentId),
+            FontSize = 10,
+            Width = 16,
+            Height = 18,
+            Padding = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(3, 0, 0, 0),
+        };
+        ToolTip.SetTip(check, isCall ? "勾选 CALL 加入收益曲线" : "勾选 PUT 加入收益曲线");
+        check.Click += (_, _) =>
+        {
+            var selected = check.IsChecked == true;
+            if (selected) _selected.Add(row.InstrumentId);
+            else _selected.Remove(row.InstrumentId);
+            _toggleOption(row, isCall, selected);
+        };
+        return check;
     }
 
     private static TextBlock Cell(OptionRow? row, int column, bool isCall)
@@ -278,5 +338,7 @@ internal sealed class OptionTQuoteControl : UserControl
         OptionRow? Call,
         OptionRow? Put,
         IReadOnlyList<TextBlock> CallCells,
-        IReadOnlyList<TextBlock> PutCells);
+        IReadOnlyList<TextBlock> PutCells,
+        CheckBox? CallCheck,
+        CheckBox? PutCheck);
 }

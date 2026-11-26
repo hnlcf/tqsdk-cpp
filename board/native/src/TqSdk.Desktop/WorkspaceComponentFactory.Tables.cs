@@ -457,7 +457,11 @@ internal sealed partial class WorkspaceComponentFactory
     {
         var owner = TopLevel.GetTopLevel(anchor) as Window;
         if (owner is null) return "窗口未就绪";
-        var request = await RollPositionWindow.ShowAsync(owner, row.Symbol, row.Volume);
+        var request = await RollPositionWindow.ShowAsync(
+            owner,
+            row.Symbol,
+            row.Volume,
+            _context.ContractsForRoll(row.Symbol));
         if (request is null) return "已取消";
         var result = await _context.RollPosition(request);
         return result.Success ? "已提交" : "失败";

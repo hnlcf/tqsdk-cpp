@@ -271,13 +271,41 @@
         </TabItem>
 
         <TabItem Header="期权">
-            <Grid Margin="0,6,0,6" RowDefinitions="34,*">
+            <Grid Margin="0,6,0,6" RowDefinitions="34,3*,4,2*">
                 <Grid ColumnDefinitions="320,Auto,*" Margin="0,0,0,4">
                     <ComboBox x:Name="OptionProductBox" PlaceholderText="选择期权品种" SelectionChanged="OnOptionProductChanged" />
                     <TextBlock x:Name="OptionStatusText" Grid.Column="1" Text="选择品种后加载期权链" Classes="muted mono" VerticalAlignment="Center" Margin="10,0" />
-                    <TextBlock Grid.Column="2" Text="点击 CALL/PUT 行打开图表" Classes="muted" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                    <TextBlock Grid.Column="2" Text="勾选合约叠加收益曲线；点击合约加载下方 K 线" Classes="muted" VerticalAlignment="Center" HorizontalAlignment="Right" />
                 </Grid>
-                <ContentControl x:Name="OptionTQuoteHost" Grid.Row="1" />
+                <Grid Grid.Row="1" ColumnDefinitions="*,4,380">
+                    <ContentControl x:Name="OptionTQuoteHost" Grid.Column="0" />
+                    <GridSplitter Grid.Column="1" ResizeDirection="Columns" Background="{StaticResource TqBorder}" />
+                    <Border Grid.Column="2" Classes="panel" Margin="4,0,0,0">
+                        <Grid RowDefinitions="30,*">
+                            <TextBlock x:Name="OptionPayoffTitle" Text="到期收益曲线" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TqGold}" VerticalAlignment="Center" Margin="8,0" />
+                            <ContentControl x:Name="OptionPayoffHost" Grid.Row="1" />
+                        </Grid>
+                    </Border>
+                </Grid>
+                <GridSplitter Grid.Row="2" ResizeDirection="Rows" Background="{StaticResource TqBorder}" Margin="0,2" />
+                <Grid Grid.Row="3" RowDefinitions="28,*">
+                    <Grid ColumnDefinitions="Auto,10,150,10,*,Auto">
+                        <TextBlock Text="周期" Classes="muted" VerticalAlignment="Center" />
+                        <ComboBox x:Name="OptionChartPeriodBox" Grid.Column="2" Height="24" FontSize="11" SelectionChanged="OnOptionChartPeriodChanged" />
+                        <TextBlock x:Name="OptionPayoffStats" Grid.Column="4" Classes="muted" FontSize="10.5" VerticalAlignment="Center" HorizontalAlignment="Right" Text="勾选合约查看收益曲线" />
+                    </Grid>
+                    <Grid Grid.Row="1" ColumnDefinitions="*,4,*">
+                        <DockPanel Grid.Column="0">
+                            <TextBlock x:Name="OptionChartTitle" DockPanel.Dock="Top" Text="期权 K 线" FontSize="11" Foreground="{StaticResource TqMuted}" Margin="2,1" />
+                            <chart:TqChartControl x:Name="OptionChart" />
+                        </DockPanel>
+                        <GridSplitter Grid.Column="1" ResizeDirection="Columns" Background="{StaticResource TqBorder}" />
+                        <DockPanel Grid.Column="2">
+                            <TextBlock x:Name="UnderlyingChartTitle" DockPanel.Dock="Top" Text="标的 K 线" FontSize="11" Foreground="{StaticResource TqMuted}" Margin="2,1" />
+                            <chart:TqChartControl x:Name="UnderlyingChart" />
+                        </DockPanel>
+                    </Grid>
+                </Grid>
             </Grid>
         </TabItem>
         </TabControl>

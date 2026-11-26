@@ -30,6 +30,7 @@ public partial class MainWindow
         ("2h", 7_200_000_000_000),
         ("4h", 14_400_000_000_000),
         ("1d", 86_400_000_000_000),
+        ("3d", 259_200_000_000_000),
         ("1w", 604_800_000_000_000),
     ];
     private readonly List<Button> _periodButtons = [];

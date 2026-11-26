@@ -16,24 +16,33 @@ internal sealed class RollPositionWindow : Window
     private static IBrush PanelBrush => AppTheme.PanelAlt;
 
     private readonly string _fromSymbol;
-    private readonly TextBox _toSymbol;
+    private readonly ComboBox _toSymbol;
     private readonly NumericUpDown _volume;
     private readonly TextBlock _error;
 
-    private RollPositionWindow(string fromSymbol, long volume)
+    private RollPositionWindow(string fromSymbol, long volume, IReadOnlyList<InstrumentDto> candidates)
     {
         _fromSymbol = fromSymbol;
         Title = "移仓";
-        Width = 380;
-        Height = 252;
+        Width = 430;
+        Height = 260;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = AppTheme.Surface;
         FontFamily = AppTheme.UiFontFamily;
 
-        _toSymbol = new TextBox
+        var ids = candidates
+            .Select(item => item.InstrumentId)
+            .Where(id => !string.IsNullOrWhiteSpace(id)
+                         && !string.Equals(id, fromSymbol, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToArray();
+        _toSymbol = new ComboBox
         {
-            PlaceholderText = "目标合约，例如 SHFE.rb2705",
+            ItemsSource = ids,
+            SelectedIndex = ids.Length > 0 ? 0 : -1,
+            PlaceholderText = "选择目标合约",
             FontFamily = AppTheme.UiFontFamily,
             FontSize = 13,
             Height = 30,
@@ -161,15 +170,19 @@ internal sealed class RollPositionWindow : Window
         Opened += (_, _) => _toSymbol.Focus();
     }
 
-    public static Task<RollPositionRequestDto?> ShowAsync(Window owner, string fromSymbol, long volume) =>
-        new RollPositionWindow(fromSymbol, volume).ShowDialog<RollPositionRequestDto?>(owner);
+    public static Task<RollPositionRequestDto?> ShowAsync(
+        Window owner,
+        string fromSymbol,
+        long volume,
+        IReadOnlyList<InstrumentDto> candidates) =>
+        new RollPositionWindow(fromSymbol, volume, candidates).ShowDialog<RollPositionRequestDto?>(owner);
 
     private void Confirm()
     {
-        var to = _toSymbol.Text?.Trim() ?? "";
+        var to = _toSymbol.SelectedItem as string ?? "";
         if (to.Length == 0)
         {
-            _error.Text = "请输入目标合约";
+            _error.Text = "请选择目标合约";
             return;
         }
         if (string.Equals(to, _fromSymbol, StringComparison.OrdinalIgnoreCase))

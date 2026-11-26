@@ -344,12 +344,15 @@ public partial class MainWindow : Window
         _watchlistManager.Changed += (_, _) => UpdateStreamSubscription();
         SearchBox.ItemsSource = _searchResults;
         ContractTable.ItemsSource = _contractRows;
-        _optionTQuote = new OptionTQuoteControl(symbol =>
-        {
-            MainTabs.SelectedIndex = 0;
-            _ = OpenSymbolAsync(symbol, symbol);
-        });
+        _optionTQuote = new OptionTQuoteControl(SelectOptionForChart, TogglePayoffLeg);
         OptionTQuoteHost.Content = _optionTQuote;
+        _payoff = new OptionPayoffControl();
+        OptionPayoffHost.Content = _payoff;
+        OptionChart.Palette = AppTheme.Chart;
+        UnderlyingChart.Palette = AppTheme.Chart;
+        OptionChartPeriodBox.ItemsSource = OptionChartPeriods.Select(period => period.Label).ToArray();
+        OptionChartPeriodBox.SelectedIndex = 0;
+        UpdatePayoff();
         _tradePanelFactory = new MainTradePanelFactory(CreateWorkspaceContext());
         _tradeBlotterComponents = new WorkspaceComponentFactory(CreateWorkspaceContext());
         TradeBlotterHost.Content = _tradeBlotterComponents.CreateBlotterContent();
@@ -507,6 +510,31 @@ public partial class MainWindow : Window
                     panes = scene?.Panes.Select(pane => pane.Title).ToArray() ?? [],
                 });
             }, TimeSpan.FromSeconds(4));
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_OPTIONS_PAGE") == "1")
+        {
+            DispatcherTimer.RunOnce(() =>
+            {
+                MainTabs.SelectedIndex = 2;
+                if (_callRows.Count > 0)
+                {
+                    TogglePayoffLeg(_callRows[0], isCall: true, selected: true);
+                    _optionTQuote.SetSelected(
+                        _payoffLegs.Select(leg => leg.Row.InstrumentId));
+                }
+                WriteSelftest("options-page", new
+                {
+                    ok = _callRows.Count > 0 && _putRows.Count > 0 && _payoffLegs.Count > 0,
+                    calls = _callRows.Count,
+                    puts = _putRows.Count,
+                    underlying = _optionUnderlying,
+                    spot = _optionSpot,
+                    chartSymbol = _optionChartSymbol,
+                    optionTitle = OptionChartTitle.Text,
+                    underlyingTitle = UnderlyingChartTitle.Text,
+                    payoff = OptionPayoffStats.Text,
+                });
+            }, TimeSpan.FromSeconds(8));
         }
         if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_ALGO") == "1")
         {
@@ -1925,6 +1953,7 @@ public partial class MainWindow : Window
         FlattenPositions = FlattenPositionsCoreAsync,
         ReversePosition = ReversePositionCoreAsync,
         RollPosition = RollPositionCoreAsync,
+        ContractsForRoll = ContractsForRoll,
         SubmitAlgo = SubmitAlgoCoreAsync,
         ListAlgos = ListAlgosAsync,
         CancelAlgo = CancelAlgoCoreAsync,
@@ -2077,6 +2106,26 @@ public partial class MainWindow : Window
             AppLog.Error("Trading", $"algo cancel {taskId} failed", exception);
             return (false, "撤销算法任务失败: " + exception.Message);
         }
+    }
+
+    private IReadOnlyList<InstrumentDto> ContractsForRoll(string symbol)
+    {
+        if (_catalog is not { IsReady: true }) return [];
+        var instrument = _catalog.Find(symbol);
+        var product = instrument?.Product;
+        if (string.IsNullOrWhiteSpace(product))
+        {
+            // 连续/指数合约不在 catalog 中时，从交易所.品种 拆产品代码。
+            var dot = symbol.LastIndexOf('.');
+            var tail = dot >= 0 ? symbol[(dot + 1)..] : symbol;
+            product = new string(tail.TakeWhile(char.IsLetter).ToArray()).ToUpperInvariant();
+        }
+        if (string.IsNullOrWhiteSpace(product)) return [];
+        return _catalog.All
+            .Where(item => !item.Expired
+                           && string.Equals(item.Product, product, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(item => item.InstrumentId, StringComparer.Ordinal)
+            .ToList();
     }
 
     private void OnAlgoOrdersClick(object? sender, RoutedEventArgs e)

@@ -33,6 +33,7 @@ internal sealed class WorkspaceContext
     public required Func<string?, Task<(bool Success, string Message)>> FlattenPositions { get; init; }
     public required Func<string, Task<(bool Success, string Message)>> ReversePosition { get; init; }
     public required Func<RollPositionRequestDto, Task<(bool Success, string Message)>> RollPosition { get; init; }
+    public required Func<string, IReadOnlyList<InstrumentDto>> ContractsForRoll { get; init; }
     public required Func<AlgoOrderRequestDto, Task<(bool Success, string Message)>> SubmitAlgo { get; init; }
     public required Func<Task<AlgoListResponseDto>> ListAlgos { get; init; }
     public required Func<string, Task<(bool Success, string Message)>> CancelAlgo { get; init; }

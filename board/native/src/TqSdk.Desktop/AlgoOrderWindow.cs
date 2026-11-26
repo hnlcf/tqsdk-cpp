@@ -34,6 +34,8 @@ internal sealed class AlgoOrderDialog : Window
     private readonly NumericUpDown _interval;
     private readonly NumericUpDown _offsetTicks;
     private readonly NumericUpDown _maxChildren;
+    private readonly Control _levelsRow;
+    private readonly Control _twapRow;
     private readonly TextBlock _hint;
     private readonly string _symbol;
     private readonly TaskCompletionSource<AlgoOrderRequestDto?> _result = new();
@@ -71,6 +73,10 @@ internal sealed class AlgoOrderDialog : Window
             Foreground = AppTheme.Muted,
             TextWrapping = TextWrapping.Wrap,
         };
+        _levelsRow = Field("增强冰山并发档位", _levels);
+        _twapRow = Pair("TWAP 时长(秒)", _duration, "TWAP 间隔(秒)", _interval);
+        _levelsRow.IsVisible = false;
+        _twapRow.IsVisible = false;
         _algo.SelectionChanged += (_, _) => UpdateMode();
         _priceMode.SelectionChanged += (_, _) => UpdateMode();
         var apply = new Button { Content = "提交", Width = 72, IsDefault = true };
@@ -78,7 +84,6 @@ internal sealed class AlgoOrderDialog : Window
         apply.Click += (_, _) => Submit();
         cancel.Click += (_, _) => CloseWithResult(null);
         Closed += (_, _) => _result.TrySetResult(null);
-        UpdateMode();
         Content = new StackPanel
         {
             Margin = new Thickness(18),
@@ -103,8 +108,8 @@ internal sealed class AlgoOrderDialog : Window
                 Field("总量（手）", _volume),
                 Pair("算法", _algo, "价格模式", _priceMode),
                 Field("单笔显示量 / 上限", _displayVolume),
-                Field("增强冰山并发档位", _levels),
-                Pair("TWAP 时长(秒)", _duration, "TWAP 间隔(秒)", _interval),
+                _levelsRow,
+                _twapRow,
                 Pair("偏移(跳)", _offsetTicks, "最大子单", _maxChildren),
                 _hint,
                 new StackPanel
@@ -117,6 +122,7 @@ internal sealed class AlgoOrderDialog : Window
                 },
             },
         };
+        UpdateMode();
     }
 
     public static Task<AlgoOrderRequestDto?> ShowAsync(Window owner, string symbol, long initialVolume)
@@ -186,9 +192,8 @@ internal sealed class AlgoOrderDialog : Window
     {
         var twap = _algo.SelectedIndex == 2;
         var enhanced = _algo.SelectedIndex == 1;
-        _duration.IsEnabled = twap;
-        _interval.IsEnabled = twap;
-        _levels.IsEnabled = enhanced;
+        _levelsRow.IsVisible = enhanced;
+        _twapRow.IsVisible = twap;
         _hint.Text = twap
             ? "TWAP：在总时长内按间隔均匀拆单；间隔必须不大于总时长。"
             : enhanced

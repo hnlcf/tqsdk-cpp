@@ -120,6 +120,7 @@ public partial class WorkspaceView : UserControl
         FlattenPositions = _ => Task.FromResult((false, "设计模式")),
         ReversePosition = _ => Task.FromResult((false, "设计模式")),
         RollPosition = _ => Task.FromResult((false, "设计模式")),
+        ContractsForRoll = _ => [],
         SubmitAlgo = _ => Task.FromResult((false, "设计模式")),
         ListAlgos = () => Task.FromResult(new AlgoListResponseDto()),
         CancelAlgo = _ => Task.FromResult((false, "设计模式")),
@@ -410,7 +411,12 @@ public partial class WorkspaceView : UserControl
         }
         var owner = OwnerWindow;
         if (owner is null) return;
-        var request = await RollPositionWindow.ShowAsync(owner, _context.SymbolProvider(), volume);
+        var symbol = _context.SymbolProvider();
+        var request = await RollPositionWindow.ShowAsync(
+            owner,
+            symbol,
+            volume,
+            _context.ContractsForRoll(symbol));
         if (request is null) return;
         var result = await _context.RollPosition(request);
         StatusText.Text = result.Message;
