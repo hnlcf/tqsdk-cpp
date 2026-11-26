@@ -48,7 +48,8 @@
 - 所有交易表/自选表工具条支持「复制」（TSV，可直接粘贴 Excel）与「导出」（UTF-8 BOM CSV）；
   `Ctrl+C` 复制选中行；纯 UI 操作列（撤单/平仓等按钮）不进入导出；
 - 分笔每行 18px 紧凑显示，盘口/分笔数据列居中，表头分隔条可拖拽调列宽；列宽保存到 `market-columns.json`；
-- 自定义顶层页支持右键删除、上移/下移排序；`Ctrl+W` 关闭当前选中的 panel；
+- 自定义顶层页支持右键删除、上移/下移排序，也可直接拖拽标签重排（静态交易/合约/期权不参与）；
+  顺序持久化到 `index.json`；`Ctrl+W` 关闭当前选中的 panel；
 - 搜索输入 90ms debounce，catalog 初始化和模糊检索移出 UI 线程；
 - 紧凑深/浅双主题：顶栏按钮或 `Ctrl+T` 实时切换，偏好持久化到 `~/.local/share/tqsdk/board/ui.json`；
 - 关键路径日志：`AppLog` 使用有界队列异步写 `~/.local/share/tqsdk/board/logs/desktop-YYYYMMDD.log`；
@@ -242,7 +243,7 @@ p95 约 17.5ms。升级 .NET runtime 后应重新评估并移除该 workaround�
 | `QuoteBook` 100,000 次稀疏 diff 合并 | 约 37.9ms（约 2.6M 次/秒，不含解析/UI） |
 | 真实 node 28,486 合约刷新 + 索引构建 | 约 2.2s（含 REST/缓存/拼音索引） |
 | 28,486 合约 `lwg2701` 搜索 | 约 9ms，`SHFE.rb2701` 排第一 |
-| 单元/渲染测试 | 119 个全部通过 |
+| 单元/渲染测试 | 125 个全部通过 |
 | 压力测试：下单 + resize + 主题切换（16 轮） | 无崩溃，帧 p95 约 17.5ms |
 | NativeAOT 启动（真实 node） | 进程启动到首条行情约 0.34s，工作区恢复约 0.71s；ELF 66MB |
 

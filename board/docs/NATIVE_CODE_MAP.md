@@ -104,7 +104,7 @@ node WS /stream
 - 自研布局的模型/视图见 `board/docs/NATIVE_LAYOUT.md`；交易页右栏和自定义页面
   都已使用 `PanelLayoutView`；交易右栏持久化到 `trade-layout.json`，自定义页走
   `WorkspacePageStore` 的 `PageLayout` JSON；主页面外层也已迁移，布局写入
-  `trade-page-layout.json`；顶部「新标签」可动态创建自定义页面；动态标签列表持久化仍待做；
+  `trade-page-layout.json`；顶部「新标签」可动态创建自定义页面，标签顺序与激活页持久化；
 - `WorkspaceQuoteWidget` / `WorkspaceOrderBookWidget` / `WorkspaceTapeWidget` 与工作区共用；
   三键下单走 `PlaceTicketAsync` / `PlaceCloseAsync`，平仓自动选净持仓方向与今/昨仓；
 - K 线拖到最左端由 `TqChartControl.HistoryRequested` 触发 `LoadOlderBarsAsync`，
@@ -161,7 +161,8 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `AccountSelection.cs` | `Ids` / `Resolve` / `ShouldShowPicker` | 多账户回退规则（当前→默认→首个） |
 | `MainWindow.axaml.cs` | `SwitchAccountAsync` / `UpdateAccountPicker` | 顶栏切换账户：重连 WS、清空交易簿、重载快照 |
 | `WorkspaceComponentFactory.cs` | `CreateComponentContent` / `RefreshCharts` | 组件内容创建与定时刷新 |
-| `WorkspacePageStore.cs` | `LoadAsync` / `SaveLayoutAsync` | index/pages 持久化 |
+| `WorkspacePageStore.cs` | `LoadAsync` / `SaveLayoutAsync` / `MovePageAsync` | index/pages 持久化（写盘串行化） |
+| `WorkspaceTabReorder.cs` | `Resolve` | 自定义标签拖拽的索引计算（纯函数） |
 | `TradingTableView.cs` | `SetRows` / `ApplyView` / `MoveColumnBefore` / `BuildCsv` / `CopyToClipboardAsync` | 排序、筛选、列宽/列顺序拖拽、滚动/选中保持、TSV 复制/CSV 导出 |
 | `TableExport.cs` | `BuildCsv` / `BuildTsv` | CSV/TSV 转义与行列拼接（纯函数，可单测） |
 | `TableLayoutStore.cs` | `SetWidth/SetOrder/GetSort/Save` | 列宽/显隐/顺序原子持久化 |
@@ -292,7 +293,7 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 
 ## 8. 当前未完成 / 已知问题
 
-- 顶层自定义页已支持右键删除、上移/下移排序；拖拽排序尚未做；主页面动态组件添加入口已接通；
+- 顶层自定义页支持右键删除/上移/下移和拖拽重排，静态三标签固定；主页面动态组件添加入口已接通；
 - 合约列表/期权表尚未接入列偏好持久化与个股行情订阅（期权仅订阅最近档位）；
 - 交易表导出未实现；10k 行 Release 复测未做；
 - 浮动卡片跨页面/跨显示器停靠、长稳 2h/内存曲线未做；
@@ -329,6 +330,8 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TQSDK_TRADE_PAGE_LAYOUT` / `TQSDK_TRADE_RIGHT_LAYOUT` | 主页面/右栏布局覆盖路径（隔离测试用） |
 | `TQSDK_SELFTEST_ACCOUNT_SWITCH=beta,alpha` | 启动后依次切换账户，结果写 `TQSDK_SELFTEST_OUTPUT` |
 | `TQSDK_SELFTEST_TABLE_EXPORT=watchlist\|orders\|positions\|trades` | 复制表格并导出 CSV，结果/CSV 写 `TQSDK_SELFTEST_OUTPUT` 同目录 |
+| `TQSDK_SELFTEST_TAB_DRAG=1` | 自定义标签重排 + 持久化自检 |
+| `TQSDK_TAB_DEBUG=1` | 输出标签拖拽命中/插入下标日志 |
 | `TQSDK_SELFTEST_LAYOUT=<path>` | 工作区启动后序列化布局用于验收 |
 | `TQSDK_SELFTEST_EMPTY_PANEL=1` | 清空 panel→选中→顶部组件填充自检 |
 | `TQSDK_SELFTEST_PANEL_CLOSE=1` | 切分后关闭 panel 自检 |

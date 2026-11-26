@@ -66,6 +66,26 @@ public sealed class WorkspacePageStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task ConcurrentLayoutAndReorderSavesKeepConsistentOrder()
+    {
+        var store = new WorkspacePageStore(_root);
+        await store.LoadAsync();
+        var second = await store.CreatePageAsync("第二页");
+
+        for (var i = 0; i < 10; i++)
+        {
+            await Task.WhenAll(
+                store.SaveLayoutAsync(i % 2 == 0 ? "default" : second.Id, $"{{\"i\":{i}}}"),
+                store.MovePageAsync("default", i % 2 == 0 ? 1 : -1));
+        }
+
+        var reloaded = new WorkspacePageStore(_root);
+        await reloaded.LoadAsync();
+        Assert.Equal(2, reloaded.Pages.Count);
+        Assert.Equal(store.Pages.Select(page => page.Id), reloaded.Pages.Select(page => page.Id));
+    }
+
+    [Fact]
     public async Task RenamePageUpdatesIndex()
     {
         var store = new WorkspacePageStore(_root);

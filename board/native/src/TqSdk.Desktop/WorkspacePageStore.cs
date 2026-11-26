@@ -26,7 +26,10 @@ internal sealed class WorkspacePageStore
 {
 
     private readonly string _root;
+    private readonly SemaphoreSlim _writeGate = new(1, 1);
+    private readonly SemaphoreSlim _loadGate = new(1, 1);
     private WorkspaceIndex _index = new();
+    private bool _loaded;
 
     public WorkspacePageStore(string? root = null)
     {
@@ -42,6 +45,22 @@ internal sealed class WorkspacePageStore
     public IReadOnlyList<WorkspacePageInfo> Pages => _index.Pages;
     public string ActivePageId => _index.ActivePageId;
     public string RootPath => _root;
+
+    /// <summary>多视图共享同一个 store 时，只允许第一次真正读盘。</summary>
+    public async Task EnsureLoadedAsync(CancellationToken cancellationToken = default)
+    {
+        if (_loaded) return;
+        await _loadGate.WaitAsync(cancellationToken);
+        try
+        {
+            if (_loaded) return;
+            await LoadAsync(cancellationToken);
+        }
+        finally
+        {
+            _loadGate.Release();
+        }
+    }
 
     public async Task LoadAsync(CancellationToken cancellationToken = default)
     {
@@ -76,6 +95,7 @@ internal sealed class WorkspacePageStore
             _index.ActivePageId = _index.Pages[0].Id;
         }
         await SaveIndexAsync(cancellationToken);
+        _loaded = true;
     }
 
     public async Task<string?> LoadLayoutAsync(string pageId, CancellationToken cancellationToken = default)
@@ -90,14 +110,22 @@ internal sealed class WorkspacePageStore
         string layoutJson,
         CancellationToken cancellationToken = default)
     {
-        var path = PagePath(pageId);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = path + ".tmp";
-        await File.WriteAllTextAsync(temporary, layoutJson, cancellationToken);
-        File.Move(temporary, path, overwrite: true);
-        var page = _index.Pages.FirstOrDefault(item => item.Id == pageId);
-        if (page is not null) page.UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        await SaveIndexAsync(cancellationToken);
+        await _writeGate.WaitAsync(cancellationToken);
+        try
+        {
+            var path = PagePath(pageId);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var temporary = path + ".tmp";
+            await File.WriteAllTextAsync(temporary, layoutJson, cancellationToken);
+            File.Move(temporary, path, overwrite: true);
+            var page = _index.Pages.FirstOrDefault(item => item.Id == pageId);
+            if (page is not null) page.UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            await SaveIndexCoreAsync(cancellationToken);
+        }
+        finally
+        {
+            _writeGate.Release();
+        }
     }
 
     public async Task<WorkspacePageInfo> CreatePageAsync(
@@ -140,9 +168,17 @@ internal sealed class WorkspacePageStore
         if (page is null) return;
         _index.Pages.Remove(page);
         _index.ActivePageId = _index.Pages[0].Id;
-        var path = PagePath(pageId);
-        if (File.Exists(path)) File.Delete(path);
-        await SaveIndexAsync(cancellationToken);
+        await _writeGate.WaitAsync(cancellationToken);
+        try
+        {
+            var path = PagePath(pageId);
+            if (File.Exists(path)) File.Delete(path);
+            await SaveIndexCoreAsync(cancellationToken);
+        }
+        finally
+        {
+            _writeGate.Release();
+        }
     }
 
     public async Task MovePageAsync(string pageId, int delta, CancellationToken cancellationToken = default)
@@ -167,6 +203,20 @@ internal sealed class WorkspacePageStore
     public string PagePath(string pageId) => Path.Combine(_root, "pages", $"{pageId}.layout.json");
 
     private async Task SaveIndexAsync(CancellationToken cancellationToken)
+    {
+        await _writeGate.WaitAsync(cancellationToken);
+        try
+        {
+            await SaveIndexCoreAsync(cancellationToken);
+        }
+        finally
+        {
+            _writeGate.Release();
+        }
+    }
+
+    /// <summary>调用方必须已持有 _writeGate；保证 index.json 临时文件不被并发覆盖。</summary>
+    private async Task SaveIndexCoreAsync(CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(_root);
         var indexPath = Path.Combine(_root, "index.json");

@@ -14,7 +14,7 @@ namespace TqSdk.Desktop;
 public partial class WorkspaceView : UserControl
 {
     private readonly WorkspaceContext _context;
-    private readonly WorkspacePageStore _store = new();
+    private readonly WorkspacePageStore _store;
     private readonly string? _pinnedPageId;
     private readonly bool _showToolbar;
     private readonly TableLayoutStore _tableLayouts;
@@ -40,9 +40,11 @@ public partial class WorkspaceView : UserControl
     internal WorkspaceView(
         WorkspaceContext context,
         string? pinnedPageId = null,
-        bool showToolbar = true)
+        bool showToolbar = true,
+        WorkspacePageStore? store = null)
     {
         _context = context;
+        _store = store ?? new WorkspacePageStore();
         _pinnedPageId = pinnedPageId;
         _showToolbar = showToolbar;
         InitializeComponent();
@@ -148,7 +150,7 @@ public partial class WorkspaceView : UserControl
         _busy = true;
         try
         {
-            await _store.LoadAsync();
+            await _store.EnsureLoadedAsync();
             _pages = _store.Pages.ToList();
             RefreshPageTabs(_store.ActivePageId);
             var page = _pages.FirstOrDefault(item =>

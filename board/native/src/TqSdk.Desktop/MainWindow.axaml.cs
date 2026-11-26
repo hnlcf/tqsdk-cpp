@@ -91,6 +91,9 @@ public partial class MainWindow : Window
     private string _pendingSearchText = "";
     private int _searchGeneration;
     private int _loadGeneration;
+    private TabItem? _tabDragCandidate;
+    private Point _tabDragStart;
+    private bool _tabDragging;
 
     private void RestoreWindowPlacement()
     {
@@ -239,6 +242,37 @@ public partial class MainWindow : Window
         catch (Exception exception)
         {
             AppLog.Error("Selftest", $"{name} write failed", exception);
+        }
+    }
+
+    private async Task RunTabDragSelftestAsync()
+    {
+        try
+        {
+            if (CustomWorkspaceTabs().Count < 2)
+            {
+                var page = await _workspaceStore.CreatePageAsync("拖拽测试");
+                AddWorkspaceTab(page, select: false);
+            }
+            var tabs = CustomWorkspaceTabs();
+            var before = tabs.Select(tab => (string)tab.Tag!).ToArray();
+            await ReorderWorkspaceTabAsync(tabs[0], MainTabs.Items.Count);
+            var after = CustomWorkspaceTabs().Select(tab => (string)tab.Tag!).ToArray();
+            var storeOrder = _workspaceStore.Pages.Select(page => page.Id).ToArray();
+            WriteSelftest("tab-drag", new
+            {
+                ok = before.Length >= 2
+                     && !before.SequenceEqual(after)
+                     && after.SequenceEqual(storeOrder),
+                before,
+                after,
+                storeOrder,
+                staticCount = MainTabs.Items.Count - after.Length,
+            });
+        }
+        catch (Exception exception)
+        {
+            WriteSelftest("tab-drag", new { ok = false, error = exception.Message });
         }
     }
 
@@ -840,6 +874,10 @@ public partial class MainWindow : Window
             }
             await LoadAsync();
             await InitializeWorkspaceTabsAsync();
+            if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_TAB_DRAG") == "1")
+            {
+                await RunTabDragSelftestAsync();
+            }
         };
         Closed += async (_, _) =>
         {
@@ -1555,7 +1593,11 @@ public partial class MainWindow : Window
             if (select) MainTabs.SelectedItem = existing;
             return;
         }
-        var view = new WorkspaceView(CreateWorkspaceContext(), page.Id, showToolbar: false);
+        var view = new WorkspaceView(
+            CreateWorkspaceContext(),
+            page.Id,
+            showToolbar: false,
+            store: _workspaceStore);
         var header = new TextBlock
         {
             Text = page.Name,
@@ -1589,9 +1631,125 @@ public partial class MainWindow : Window
         menu.Items.Add(new Separator());
         menu.Items.Add(delete);
         tab.ContextMenu = menu;
+        tab.AddHandler(PointerPressedEvent, OnWorkspaceTabPointerPressed, RoutingStrategies.Tunnel);
+        tab.AddHandler(PointerMovedEvent, OnWorkspaceTabPointerMoved, RoutingStrategies.Tunnel);
+        tab.AddHandler(PointerReleasedEvent, OnWorkspaceTabPointerReleased, RoutingStrategies.Tunnel);
         MainTabs.Items.Add(tab);
         _workspaceTabs[page.Id] = tab;
         if (select) MainTabs.SelectedItem = tab;
+    }
+
+    private List<TabItem> CustomWorkspaceTabs() =>
+        MainTabs.Items.OfType<TabItem>().Where(tab => tab.Tag is string).ToList();
+
+    private Rect? WorkspaceTabHeaderRect(TabItem tab)
+    {
+        if (tab.Header is not Control header || header.Bounds.Width <= 0) return null;
+        var origin = header.TranslatePoint(new Point(0, 0), MainTabs);
+        return origin is null ? null : new Rect(origin.Value, header.Bounds.Size);
+    }
+
+    private void OnWorkspaceTabPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not TabItem tab) return;
+        if (!e.GetCurrentPoint(tab).Properties.IsLeftButtonPressed) return;
+        _tabDragCandidate = tab;
+        _tabDragStart = e.GetPosition(MainTabs);
+        _tabDragging = false;
+        // 立即捕获，保证指针移出标签头后仍能收到 Move/Release 以完成重排。
+        e.Pointer.Capture(tab);
+        if (Environment.GetEnvironmentVariable("TQSDK_TAB_DEBUG") == "1")
+            AppLog.Info("Workspace", $"tab drag press id={tab.Tag} at={_tabDragStart}");
+    }
+
+    private void OnWorkspaceTabPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_tabDragCandidate is null || sender is not TabItem tab) return;
+        if (!e.GetCurrentPoint(tab).Properties.IsLeftButtonPressed) return;
+        var point = e.GetPosition(MainTabs);
+        if (!_tabDragging)
+        {
+            var dx = point.X - _tabDragStart.X;
+            var dy = point.Y - _tabDragStart.Y;
+            if (Math.Abs(dx) + Math.Abs(dy) < 10) return;
+            _tabDragging = true;
+            tab.Opacity = 0.55;
+            e.Pointer.Capture(tab);
+            if (Environment.GetEnvironmentVariable("TQSDK_TAB_DEBUG") == "1")
+                AppLog.Info("Workspace", $"tab drag start id={tab.Tag} at={point}");
+        }
+        e.Handled = true;
+    }
+
+    private async void OnWorkspaceTabPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        var tab = _tabDragCandidate;
+        var dragging = _tabDragging;
+        _tabDragCandidate = null;
+        _tabDragging = false;
+        if (tab is null) return;
+        tab.Opacity = 1;
+        e.Pointer.Capture(null);
+        if (!dragging) return;
+        var point = e.GetPosition(MainTabs);
+        var current = MainTabs.Items.IndexOf(tab);
+        var insertIndex = WorkspaceTabInsertIndexAt(point, current);
+        if (Environment.GetEnvironmentVariable("TQSDK_TAB_DEBUG") == "1")
+            AppLog.Info("Workspace", $"tab drag release id={tab.Tag} at={point} insert={insertIndex}");
+        if (insertIndex is not null) await ReorderWorkspaceTabAsync(tab, insertIndex.Value);
+    }
+
+    private int? WorkspaceTabInsertIndexAt(Point point, int current)
+    {
+        var rects = new List<(TabItem Tab, Rect Rect)>();
+        foreach (var tab in CustomWorkspaceTabs())
+        {
+            if (WorkspaceTabHeaderRect(tab) is { } rect) rects.Add((tab, rect));
+        }
+        if (rects.Count == 0) return null;
+
+        // 拖到某个标签头上时整块视为目标：向右拖放到目标之后，向左拖放到目标之前。
+        foreach (var (tab, rect) in rects)
+        {
+            if (!rect.Contains(point)) continue;
+            var target = MainTabs.Items.IndexOf(tab);
+            if (target == current) break;
+            return current < target ? target + 1 : target;
+        }
+
+        var top = rects.Min(item => item.Rect.Top);
+        var bottom = rects.Max(item => item.Rect.Bottom);
+        if (point.Y < top - 2 || point.Y > bottom + 2) return null;
+        var nearest = rects
+            .OrderBy(item => Math.Abs(point.X - item.Rect.Center.X))
+            .First();
+        var index = MainTabs.Items.IndexOf(nearest.Tab);
+        return point.X > nearest.Rect.Center.X ? index + 1 : index;
+    }
+
+    /// <summary>
+    /// 把自定义标签移动到 insertIndex 之前；静态标签（交易/合约列表/期权）不参与重排。
+    /// 移动后按 UI 顺序的 delta 同步 WorkspacePageStore 的页面顺序。
+    /// </summary>
+    private async Task ReorderWorkspaceTabAsync(TabItem tab, int insertIndex)
+    {
+        if (tab.Tag is not string pageId) return;
+        var tabs = CustomWorkspaceTabs();
+        if (tabs.Count == 0) return;
+        var first = MainTabs.Items.IndexOf(tabs[0]);
+        var last = MainTabs.Items.IndexOf(tabs[^1]);
+        var current = MainTabs.Items.IndexOf(tab);
+        var target = WorkspaceTabReorder.Resolve(current, insertIndex, first, last);
+        if (target is null) return;
+        var debug = Environment.GetEnvironmentVariable("TQSDK_TAB_DEBUG") == "1";
+        if (debug)
+            AppLog.Info("Workspace", $"tab reorder storeBefore={string.Join(',', _workspaceStore.Pages.Select(page => page.Id))} current={current} target={target}");
+        MainTabs.Items.Remove(tab);
+        MainTabs.Items.Insert(target.Value, tab);
+        await _workspaceStore.MovePageAsync(pageId, target.Value - current);
+        if (debug)
+            AppLog.Info("Workspace", $"tab reorder storeAfter={string.Join(',', _workspaceStore.Pages.Select(page => page.Id))}");
+        AppLog.Info("Workspace", $"top-level page drag moved id={pageId} delta={target.Value - current}");
     }
 
     private async Task MoveWorkspaceTabAsync(TabItem tab, string pageId, int delta)
