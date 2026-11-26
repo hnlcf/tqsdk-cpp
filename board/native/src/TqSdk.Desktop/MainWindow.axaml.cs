@@ -126,7 +126,11 @@ public partial class MainWindow : Window
         }
         _mainPage = LoadMainPageLayout();
         var mainFactory = new MainPagePanelFactory(
-            WatchlistBorder, ChartBorder, TradeRightBorder, TradePanelBorder);
+            WatchlistBorder,
+            ChartBorder,
+            TradeRightBorder,
+            TradePanelBorder,
+            _tradeBlotterComponents);
         _mainPageLayout = new PanelLayoutView(
             _mainPage,
             mainFactory,
@@ -147,6 +151,12 @@ public partial class MainWindow : Window
         {
             DispatcherTimer.RunOnce(
                 () => _tradePanelLayout.SplitPanel("tape", SplitOrientation.Vertical),
+                TimeSpan.FromSeconds(2));
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_TRADE_SPLIT") == "1")
+        {
+            DispatcherTimer.RunOnce(
+                () => _mainPageLayout.SplitPanel("trade", SplitOrientation.Horizontal),
                 TimeSpan.FromSeconds(2));
         }
         if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_PANEL_FLOAT") == "1")
