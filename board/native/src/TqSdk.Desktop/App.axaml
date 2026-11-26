@@ -6,6 +6,5 @@
 
     <Application.Styles>
         <Fluent2Theme />
-        <DockFluentTheme />
     </Application.Styles>
 </Application>

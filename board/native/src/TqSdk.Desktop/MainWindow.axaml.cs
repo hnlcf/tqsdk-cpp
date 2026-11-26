@@ -63,7 +63,7 @@ public partial class MainWindow : Window
     private readonly PageLayout _tradePage;
     private readonly PanelLayoutView _mainPageLayout;
     private readonly PageLayout _mainPage;
-    private WorkspaceDockFactory? _tradeBlotterComponents;
+    private WorkspaceComponentFactory? _tradeBlotterComponents;
     private readonly string _tradeLayoutPath = NativeDataPath("TQSDK_TRADE_RIGHT_LAYOUT", "trade-layout.json");
     private readonly string _mainLayoutPath = NativeDataPath("TQSDK_TRADE_PAGE_LAYOUT", "trade-page-layout.json");
     private bool _tradePanelCollapsed;
@@ -287,7 +287,7 @@ public partial class MainWindow : Window
         });
         OptionTQuoteHost.Content = _optionTQuote;
         _tradePanelFactory = new MainTradePanelFactory(CreateWorkspaceContext());
-        _tradeBlotterComponents = new WorkspaceDockFactory(CreateWorkspaceContext());
+        _tradeBlotterComponents = new WorkspaceComponentFactory(CreateWorkspaceContext());
         TradeBlotterHost.Content = _tradeBlotterComponents.CreateBlotterContent();
         _tradePage = LoadTradeRightLayout();
         _tradePanelLayout = new PanelLayoutView(

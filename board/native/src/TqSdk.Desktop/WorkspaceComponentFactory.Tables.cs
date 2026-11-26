@@ -9,9 +9,9 @@ namespace TqSdk.Desktop;
 
 /// <summary>
 /// 工作区交易表：持仓/委托/成交的列定义、行操作与右键菜单。
-/// 拆成 partial 文件，Dock 布局逻辑留在 WorkspaceDockFactory.cs。
+/// 拆成 partial 文件，组件创建/刷新逻辑在 WorkspaceComponentFactory.cs。
 /// </summary>
-internal sealed partial class WorkspaceDockFactory
+internal sealed partial class WorkspaceComponentFactory
 {
     private object CreatePositionsTable()
     {

@@ -23,7 +23,7 @@ public partial class WorkspaceView : UserControl
     private WorkspacePageInfo? _currentPage;
     private PageLayout? _pageLayout;
     private PanelLayoutView? _panelView;
-    private WorkspaceDockFactory? _components;
+    private WorkspaceComponentFactory? _components;
     private bool _busy;
     private bool _pageSwitch;
     private bool _loaded;
@@ -184,7 +184,7 @@ public partial class WorkspaceView : UserControl
 
     private void BuildPanelView(PageLayout page)
     {
-        var components = new WorkspaceDockFactory(_context, _tableLayouts);
+        var components = new WorkspaceComponentFactory(_context, _tableLayouts);
         var factory = new WorkspacePanelComponentFactory(components);
         var view = new PanelLayoutView(
             page,

@@ -5,7 +5,7 @@
 >
 > 相关文档：
 > [NATIVE_ARCHITECTURE.md](NATIVE_ARCHITECTURE.md)（边界规则）、
-> [NATIVE_WORKSPACE.md](NATIVE_WORKSPACE.md)（Dock 布局）、
+> [NATIVE_WORKSPACE.md](NATIVE_WORKSPACE.md)（页面/自研布局历史）、
 > [NATIVE_POC.md](NATIVE_POC.md)（验收标准）。
 
 ## 1. 五分钟看懂项目
@@ -32,7 +32,7 @@ board/native/
 1. `App.axaml.cs`：主题资源在 `MainWindow` 创建前初始化；
 2. `MainWindow.axaml.cs`：所有数据流的总装配点（先看 `LoadAsync`）；
 3. `TqChartControl.cs` → `TqChartRenderer.cs`：图表输入与绘制；
-4. `WorkspaceWindow.axaml.cs` + `WorkspaceDockFactory.cs`：自定义页面；
+4. `WorkspaceWindow.axaml.cs` + `WorkspaceComponentFactory.cs`：自定义页面；
 5. `TradingTableView.cs` + `TableLayoutStore.cs`：交易表；
 6. `AppTheme.cs`：客户端唯一颜色来源。
 
@@ -44,7 +44,7 @@ Program.Main
   └── AppBuilder.StartWithClassicDesktopLifetime
         └── App.OnFrameworkInitializationCompleted
               ├── AppTheme.Initialize()
-              │     ├── 注册 Tq* 与 Dock* 共享 SolidColorBrush
+              │     ├── 注册 Tq* 共享 SolidColorBrush
               │     ├── 读取 TQSDK_THEME / ui.json
               │     └── 设置 Fluent RequestedThemeVariant
               └── new MainWindow()
@@ -96,7 +96,7 @@ node WS /stream
   → MainWindow.OnTick()（250ms，Dispatcher）
       ├── RefreshQuote/RefreshAccount/RefreshBlotters
       ├── ViewModel.ObservableCollection 行模型
-      └── WorkspaceDockFactory.RefreshCharts()（500ms，工作区组件）
+      └── WorkspaceComponentFactory.RefreshCharts()（500ms，工作区组件）
 ```
 
 - `QuoteBook` 不会把每一帧直接绑定到控件。
@@ -139,7 +139,7 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `MainWindow.MarketTabs.cs` | `RefreshContractList` / `LoadOptionChainAsync` | 合约列表/期权链 |
 | `WorkspaceView.axaml(.cs)` | `LoadAsync` / `ApplyPageAsync` | 自定义页面、PageLayout 持久化 |
 | `WorkspacePanelComponentFactory.cs` | `Create/Refresh` | 工作区组件适配自研布局 |
-| `WorkspaceDockFactory.Tables.cs` | `CreatePositionsTable` 等 | 工作区交易表列与行操作 |
+| `WorkspaceComponentFactory.Tables.cs` | `CreatePositionsTable` 等 | 工作区交易表列与行操作 |
 | `OptionTQuoteControl.cs` | `SetChain` / `UpdateQuotes` | T 型期权报价自绘布局 |
 | `MarketListModels.cs` | `ContractRow` / `OptionRow` | 合约/期权行格式化与实时更新 |
 | `OrderTicketPlanner.cs` | `PlanClose` | 三键平仓的今/昨仓和手数规划 |
@@ -157,8 +157,8 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | 同上 | `OnPointerWheelChanged` | 普通缩放 / Ctrl+周期切换 |
 | 同上 | `HitTestSeparator` | pane 分隔线命中（±4px） |
 | `TqChartRenderer.cs` | `Render` / `DrawCandles` / `DrawSeries` | Skia 绘制；涨 K 空心 |
-| `WorkspaceWindow.axaml.cs` | `ApplyPageAsync` / `SaveCurrentAsync` | Dock 布局加载/保存 |
-| `WorkspaceDockFactory.cs` | `CreateLayout` / `AddWidget` / `RefreshCharts` | 默认布局、组件增删、刷新 |
+| `WorkspaceWindow.axaml.cs` | `ApplyPageAsync` / `SaveCurrentAsync` | PageLayout 加载/保存 |
+| `WorkspaceComponentFactory.cs` | `CreateComponentContent` / `RefreshCharts` | 组件内容创建与定时刷新 |
 | `WorkspacePageStore.cs` | `LoadAsync` / `SaveLayoutAsync` | index/pages 持久化 |
 | `TradingTableView.cs` | `SetRows` / `ApplyView` / `MoveColumnBefore` | 排序、筛选、列宽/列顺序拖拽、滚动/选中保持 |
 | `TableLayoutStore.cs` | `SetWidth/SetOrder/GetSort/Save` | 列宽/显隐/顺序原子持久化 |
@@ -170,7 +170,7 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `MainWindow.axaml.cs` | `SearchSymbols` / `AddWorkspaceTab` | 自选模糊搜索回调、动态顶层页恢复 |
 | `PanelLayoutView.cs` | `FloatPanel/ClosePanel/ClearPanel/TryDockFloatingCard` | MDI 浮动卡片、空 panel 停靠、关闭/清空 |
 | `AppLog.cs` | `Write` / `Flush` | 有界队列异步日志，调用线程不做磁盘 I/O |
-| `AppTheme.cs` | `Initialize` / `SetLight` | 颜色资源、Fluent/Dock/图表同步切换 |
+| `AppTheme.cs` | `Initialize` / `SetLight` | 颜色资源、Fluent 与图表/表格配色同步切换 |
 
 ## 5. 日志
 
@@ -236,7 +236,7 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 
 - `[Workspace] page ... layout corrupt` 会回退默认布局；
 - 布局文件：`TQSDK_WORKSPACE_PATH/index.json`、`pages/<id>.layout.json`；
-- 修改 Dock 组件后如果旧布局不兼容，删除对应 layout 文件即可重建设计。
+- 修改组件标识后如果旧布局不兼容，删除对应 layout 文件即可重建设计。
 
 ## 7. 扩展指南
 
@@ -261,7 +261,7 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 
 ### 新增工作区组件
 
-1. `WorkspaceDockFactory.CreateContentFor` 识别 id；
+1. `WorkspaceComponentFactory.CreateComponentContent` 识别 id；
 2. 实现 widget（只依赖 `WorkspaceContext`）；
 3. 加入 `AddWidget` 的菜单/计数；
 4. `RefreshCharts` 中调用 widget.Update；

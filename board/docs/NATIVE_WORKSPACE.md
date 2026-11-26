@@ -3,12 +3,16 @@
 > 状态：自研 `PanelLayoutView` 已接管主页面、右栏和自定义页面；
 > 顶层固定标签为交易/合约列表/期权，自定义页面通过“新页面”动态创建并重启恢复。
 > 目标：复刻快期 3 一类的“自定义页面 + 添加组件 + 拖拽布局 + 保存/恢复”能力。
+>
+> **2026-11-26 更新：Dock.Avalonia 已从产品代码和解决方案中完全移除。**
+> 当前页面布局由 `TqSdk.Layout` 自研引擎负责，见 `NATIVE_LAYOUT.md`；
+> 本文的 Dock 选型、Spike 和早期接入记录仅作历史参考。
 
 ## 1. 结论
 
 **可以实现，而且原生客户端比 Web 更适合做这种工作区。**
 
-建议直接采用 `Dock.Avalonia 12.2.0` 系列，而不是自研停靠/拖拽引擎：
+历史方案（已废弃）：曾评估直接采用 `Dock.Avalonia 12.2.0` 系列：
 
 - `Dock.Avalonia`：停靠容器、拖拽、分割、标签页、浮动窗口；
 - `Dock.Model.Mvvm`：RootDock / ProportionalDock / ToolDock / DocumentDock / Tool / Document 模型；
@@ -16,7 +20,9 @@
 - `Dock.Avalonia.Themes.Fluent`：与当前 Fluent2 主题配套；
 - MIT 许可，版本线与 Avalonia 12.2.0 对齐。
 
-自研只保留业务布局规则、页面管理、组件注册和存储，不再自己实现拖拽停靠。
+但 Dock 把页面模型、视觉树、序列化和浮动层绑定在第三方 Dockable 模型上，
+与“页面树可独立测试/迁移、组件生命周期可控”的目标冲突。最终改为自研
+`TqSdk.Layout`，Dock 相关包、主题资源和 Spike 均已删除。
 
 ## 2. 产品模型
 
@@ -202,9 +208,9 @@ RootDock
 | 过度自由度影响交易效率 | 默认固定布局 + 明确进入编辑模式；提供布局模板 |
 
 
-## 9. Spike 结果（2026-11-25）
+## 9. Spike 结果（2026-11-25，已删除）
 
-已新增 `board/native/spikes/TqSdk.WorkspaceSpike`：
+历史 Spike 曾位于 `board/native/spikes/TqSdk.WorkspaceSpike`，随 Dock 移除一并删除：
 
 - Dock.Avalonia 12.2.0 + Fluent 主题正常启动；
 - 左侧自选、中央自绘图表、右侧下单、底部持仓/委托/成交标签页可停靠；
@@ -229,7 +235,7 @@ workspace_selftest_ok widgets=13 bytes=13696
 
 Desktop 已新增「布局」入口，打开独立 `WorkspaceWindow`：
 
-- `DockControl` + Fluent Dock 主题；
+- `PanelLayoutView` 自研布局引擎（不再使用 `DockControl`）；
 - 自选/图表/下单/持仓/委托/成交作为真实组件（共享主窗口的行情、交易和状态数据）；
 - 页面下拉、新建/重命名/复制/删除；
 - 添加组件菜单；
@@ -241,7 +247,7 @@ Desktop 已新增「布局」入口，打开独立 `WorkspaceWindow`：
 
 工作区组件已完善：五档盘口点击带入价格、行情信息、分笔成交、自选实时涨跌、三键下单、价格类型/FAK/FOK、预检、全撤、平当前、持仓反手/平仓。
 
-仍待做：主终端默认布局直接由 Dock 承载、浮动窗口多显示器 clamp、组件数量限制、组件标题/样式进一步对齐快期 3。
+仍待做：主终端默认布局迁移至自研引擎后的完整回归、浮动窗口多显示器 clamp、组件数量限制、组件标题/样式进一步对齐快期 3。
 
 ## 11. 交易表、交易闭环与双主题（2026-11-25）
 
@@ -252,7 +258,7 @@ Desktop 已新增「布局」入口，打开独立 `WorkspaceWindow`：
 - `TableSortState`：单列三态排序（升序 → 降序 → 取消），稳定排序，数值/字符串/null 统一比较；
 - `TableLayoutStore`：按表 id 持久化列宽、显隐、排序列到工作区根目录 `tables.json`，原子写入；
 - `TradingTableView<T>`：基于虚拟化 `TableView`，支持点击表头排序、列宽拖动、列显隐选择、行双击、右键菜单、工具栏筛选、空态；
-- 表头使用纯文本 `Header` + 表级指针命中排序，不把 Control 塞进 Header，避免 Dock/主题重排时 visual parent 冲突；
+- 表头使用纯文本 `Header` + 表级指针命中排序，不把 Control 塞进 Header，避免布局重排时 visual parent 冲突；
 - `TableTheme` 由 Desktop 注入，和 `AppTheme` 共享同一组刷子，主题切换时表格即时重绘。
 
 工作区表格现状：
@@ -268,7 +274,7 @@ Desktop 已新增「布局」入口，打开独立 `WorkspaceWindow`：
 
 - `AppTheme` 是 Desktop 的唯一颜色来源：UI 刷子、`TableTheme`、`AppTheme.Chart` 图表调色板都在此定义；
 - 资源以共享 `SolidColorBrush` 实例注册到 `Application.Resources`，XAML 用 `{StaticResource Tq...}`，切换时原地改 Color，已创建控件无需重建；
-- Fluent 的 `RequestedThemeVariant`、Dock 主题资源、图表 palette 同步切换；
+- Fluent 的 `RequestedThemeVariant`、图表 palette 同步切换；
 - 顶栏「浅色/深色」按钮或 `Ctrl+T` 实时切换；偏好写入 `~/.local/share/tqsdk/board/ui.json`；
 - 图表：上涨空心红 K，下跌/成交量暗色 `#00F1F1`、亮色 `#009E9E`；上涨/下跌、坐标、网格、十字光标全部随主题切换；
 - 单测：`ThemeTests` 校验暗/亮图表色值、`TableTheme` 共享刷子，并扫描 Desktop/Chart 源码禁止散落 `#RRGGBB`。
@@ -292,7 +298,7 @@ Desktop 已新增「布局」入口，打开独立 `WorkspaceWindow`：
 
 ## 11. 当前实现补充（2026-11-26）
 
-- 主页面、交易右栏、自定义页统一使用 `PanelLayoutView`，Dock 仅剩遗留代码路径；
+- 主页面、交易右栏、自定义页统一使用 `PanelLayoutView`，Dock 依赖已彻底移除；
 - panel 无标题栏：悬停显示右上角关闭 `×`，右键菜单为“向右切分/向下切分/浮动/清空（保留空位）/关闭 panel”；
 - “关闭 panel”会删除布局节点并折叠单孩子 split；“清空”保留 empty 槽位；
 - 浮动组件使用页面内 MDI 卡片（`FloatingPanelCard`），不再创建独立 OS 窗口。

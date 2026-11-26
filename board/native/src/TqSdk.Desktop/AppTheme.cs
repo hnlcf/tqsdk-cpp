@@ -13,7 +13,7 @@ namespace TqSdk.Desktop;
 ///
 /// 所有 XAML 与代码创建的控件都引用同一组 SolidColorBrush 实例；
 /// 切换主题时原地修改 Color，已存在的控件无需重建即可重绘。
-/// 同时更新 Fluent 的 ThemeVariant 与 Dock 的主题资源，以及 K 线配色。
+/// 同时更新 Fluent 的 ThemeVariant 以及 K 线/表格配色。
 /// </summary>
 internal static class AppTheme
 {
@@ -166,32 +166,6 @@ internal static class AppTheme
         resources["TqGrid"] = GridLine;
         resources["TqPanelSeparator"] = PanelSeparator;
 
-        // Dock 主题资源也指向同一组画刷，切换时随 Color 变化。
-        resources["DockThemeBackgroundBrush"] = Background;
-        resources["DockThemeForegroundBrush"] = Text;
-        resources["DockThemeAccentBrush"] = Accent;
-        resources["DockThemeBorderLowBrush"] = Border;
-        resources["DockThemeControlBackgroundBrush"] = Panel;
-        resources["DockSurfaceWorkbenchBrush"] = Background;
-        resources["DockSurfacePanelBrush"] = Panel;
-        resources["DockSurfaceHeaderBrush"] = Header;
-        resources["DockSurfaceHeaderActiveBrush"] = HeaderActive;
-        resources["DockSurfaceSidebarBrush"] = Surface;
-        resources["DockTabBackgroundBrush"] = Panel;
-        resources["DockTabActiveBackgroundBrush"] = HeaderActive;
-        resources["DockTabForegroundBrush"] = Muted;
-        resources["DockTabSelectedForegroundBrush"] = Text;
-        resources["DockTabHoverBackgroundBrush"] = ButtonHover;
-        resources["DockDocumentTabStripBackgroundBrush"] = Surface;
-        resources["DockTabActiveIndicatorBrush"] = Accent;
-        resources["DockSeparatorBrush"] = Border;
-        resources["DockSplitterIdleBrush"] = Border;
-        resources["DockSplitterHoverBrush"] = Accent;
-        resources["DockSplitterDragBrush"] = Accent;
-        resources["DockBorderSubtleBrush"] = Border;
-        resources["DockBorderStrongBrush"] = BorderStrong;
-        resources["DockChromeButtonForegroundBrush"] = Muted;
-        resources["DockChromeButtonHoverBackgroundBrush"] = ButtonHover;
     }
 
     private static void ApplyBrushColors(bool light)

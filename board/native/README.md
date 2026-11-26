@@ -86,8 +86,7 @@ board/native/
 │   ├── TqSdk.Table/             # TableView 封装：排序/列宽/显隐/排序持久化、行操作、筛选
 │   └── TqSdk.Desktop/           # Avalonia 桌面壳、工作区、主题、交易页面
 ├── spikes/
-│   ├── TqSdk.TableSpike/        # DataGrid/TableView 选型实验（非产品代码）
-│   └── TqSdk.WorkspaceSpike/    # Dock.Avalonia 自定义布局 Spike（非产品代码）
+│   └── TqSdk.TableSpike/        # DataGrid/TableView 选型实验（非产品代码）
 └── tests/
     ├── TqSdk.Chart.Core.Tests/
     ├── TqSdk.Chart.Skia.Tests/

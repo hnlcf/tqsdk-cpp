@@ -17,9 +17,9 @@ internal sealed class WorkspacePageInfo
 }
 
 /// <summary>
-/// 自定义页面索引与 Dock 布局存储。
+/// 自定义页面索引与页面布局（PageLayout）存储。
 /// 根目录：TQSDK_WORKSPACE_PATH，否则 XDG LocalAppData/tqsdk/board/workspaces。
-/// index.json 记录页面列表；pages/&lt;id&gt;.layout.json 记录每页 Dock 布局。
+/// index.json 记录页面列表；pages/&lt;id&gt;.layout.json 记录每页 PanelLayoutView 布局。
 /// 损坏 index 会回退默认页并写日志，不会阻止启动。
 /// </summary>
 internal sealed class WorkspacePageStore
