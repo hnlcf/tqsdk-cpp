@@ -402,6 +402,34 @@ internal sealed partial class WorkspaceDockFactory : Factory
         return widget;
     }
 
+    /// <summary>
+    /// 自研布局引擎使用的组件入口；返回“纯内容控件”，不创建 Dock 容器。
+    /// 组件仍由本工厂的刷新列表统一驱动，便于自研页面复用现有工作区组件。
+    /// </summary>
+    internal Control CreateComponentContent(string component) => component switch
+    {
+        "chart" => (Control)CreateChartContent(),
+        "watchlist" => (Control)CreateWatchlistContent(),
+        "quote" => (Control)CreateQuoteContent(),
+        "tape" => (Control)CreateTapeContent(),
+        "order-book" => (Control)CreateBookContent(),
+        "order-ticket" => (Control)CreateTicketContent(),
+        "positions" => (Control)CreatePositionsTable(),
+        "orders" => (Control)CreateOrdersTable(),
+        "trades" => (Control)CreateTradesTable(),
+        "blotter" => CreateBlotterContent(),
+        _ => (Control)CreateQuoteContent(),
+    };
+
+    internal Control CreateBlotterContent()
+    {
+        var tabs = new TabControl { Padding = new Thickness(0) };
+        tabs.Items.Add(new TabItem { Header = "持仓", Content = CreatePositionsTable() });
+        tabs.Items.Add(new TabItem { Header = "委托", Content = CreateOrdersTable() });
+        tabs.Items.Add(new TabItem { Header = "成交", Content = CreateTradesTable() });
+        return tabs;
+    }
+
     private static IEnumerable<IDockable> EnumerateDockables(IDockable dockable)
     {
         yield return dockable;

@@ -134,6 +134,16 @@
                         </AutoCompleteBox.ItemTemplate>
                     </AutoCompleteBox>
                     <Button Content="布局" Click="OnWorkspaceClick" />
+                    <Button Content="组件">
+                        <Button.Flyout>
+                            <MenuFlyout>
+                                <MenuItem Header="行情信息" Click="OnAddTradeQuoteClick" />
+                                <MenuItem Header="分笔成交" Click="OnAddTradeTapeClick" />
+                                <MenuItem Header="盘口" Click="OnAddTradeBookClick" />
+                                <MenuItem Header="三键下单" Click="OnAddTradeTicketClick" />
+                            </MenuFlyout>
+                        </Button.Flyout>
+                    </Button>
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
                     <Button x:Name="ThemeButton" Content="浅色" Click="OnThemeClick" />

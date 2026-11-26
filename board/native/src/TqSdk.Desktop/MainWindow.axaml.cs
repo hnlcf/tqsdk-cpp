@@ -534,6 +534,25 @@ public partial class MainWindow : Window
     // ---- 自定义工作区窗口 -------------------------------------------------
     private void OnWorkspaceClick(object? sender, RoutedEventArgs e) => OpenWorkspace();
 
+    private void OnAddTradeQuoteClick(object? sender, RoutedEventArgs e) =>
+        AddTradePanel("quote", "行情信息");
+
+    private void OnAddTradeTapeClick(object? sender, RoutedEventArgs e) =>
+        AddTradePanel("tape", "分笔成交");
+
+    private void OnAddTradeBookClick(object? sender, RoutedEventArgs e) =>
+        AddTradePanel("order-book", "盘口");
+
+    private void OnAddTradeTicketClick(object? sender, RoutedEventArgs e) =>
+        AddTradePanel("order-ticket", "三键下单");
+
+    private void AddTradePanel(string component, string title)
+    {
+        _tradePanelLayout.AddPanel(new PanelLayoutNode { Component = component, Title = title });
+        SaveTradeRightLayout();
+        AppLog.Info("Panel", $"trade panel added {component}");
+    }
+
     private PageLayout LoadTradeRightLayout()
     {
         try

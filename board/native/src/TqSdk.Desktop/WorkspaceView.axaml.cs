@@ -3,10 +3,9 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
-using Dock.Model.Avalonia.Json;
-using Dock.Model.Core;
 using TqSdk.Catalog;
 using TqSdk.Chart.Core;
+using TqSdk.Layout;
 using TqSdk.Table;
 
 namespace TqSdk.Desktop;
@@ -16,11 +15,12 @@ public partial class WorkspaceView : UserControl
     private readonly WorkspaceContext _context;
     private readonly WorkspacePageStore _store = new();
     private readonly TableLayoutStore _tableLayouts;
-    private readonly AvaloniaDockSerializer _serializer = new();
     private readonly DispatcherTimer _refreshTimer;
     private List<WorkspacePageInfo> _pages = [];
-    private WorkspaceDockFactory? _factory;
     private WorkspacePageInfo? _currentPage;
+    private PageLayout? _pageLayout;
+    private PanelLayoutView? _panelView;
+    private WorkspaceDockFactory? _components;
     private bool _busy;
     private bool _pageSwitch;
     private bool _loaded;
@@ -39,10 +39,7 @@ public partial class WorkspaceView : UserControl
         InitializeComponent();
         ThemeButton.Content = AppTheme.IsLight ? "深色" : "浅色";
         _tableLayouts = new TableLayoutStore(Path.Combine(_store.RootPath, "tables.json"));
-        _refreshTimer = new DispatcherTimer
-        {
-            Interval = TimeSpan.FromMilliseconds(500),
-        };
+        _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _refreshTimer.Tick += (_, _) => RefreshAll();
         _refreshTimer.Stop();
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -109,9 +106,11 @@ public partial class WorkspaceView : UserControl
         RollPosition = _ => Task.FromResult((false, "设计模式")),
     };
 
+    internal Task SaveNowAsync() => SaveCurrentAsync();
+
     private void RefreshAll()
     {
-        _factory?.RefreshCharts();
+        _components?.RefreshCharts();
         var account = _context.AccountProvider();
         SetText(WorkspaceBalanceText, WorkspaceText.Money(account?.Balance));
         SetText(WorkspaceAvailableText, WorkspaceText.Money(account?.Available));
@@ -130,7 +129,7 @@ public partial class WorkspaceView : UserControl
         {
             await _store.LoadAsync();
             _pages = _store.Pages.ToList();
-            RefreshPageBox(_store.ActivePageId);
+            RefreshPageTabs(_store.ActivePageId);
             var page = _pages.FirstOrDefault(item => item.Id == _store.ActivePageId) ?? _pages[0];
             await ApplyPageAsync(page, saveCurrent: false);
             _refreshTimer.Start();
@@ -146,15 +145,13 @@ public partial class WorkspaceView : UserControl
         }
     }
 
-    private void RefreshPageBox(string activePageId)
+    private void RefreshPageTabs(string activePageId)
     {
         _pageSwitch = true;
         try
         {
             PageTabs.ItemsSource = _pages.Select(page => page.Name).ToList();
-            PageTabs.SelectedIndex = Math.Max(
-                0,
-                _pages.FindIndex(page => page.Id == activePageId));
+            PageTabs.SelectedIndex = Math.Max(0, _pages.FindIndex(page => page.Id == activePageId));
         }
         finally
         {
@@ -162,19 +159,54 @@ public partial class WorkspaceView : UserControl
         }
     }
 
+    private void BuildPanelView(PageLayout page)
+    {
+        var components = new WorkspaceDockFactory(_context, _tableLayouts);
+        var factory = new WorkspacePanelComponentFactory(components);
+        var view = new PanelLayoutView(
+            page,
+            factory,
+            () => new PanelLayoutNode
+            {
+                Component = "chart",
+                Title = $"图表 {_pages.Count + 1}",
+            },
+            new PanelLayoutTheme
+            {
+                Header = AppTheme.Header,
+                Border = AppTheme.Border,
+                Text = AppTheme.Text,
+                Muted = AppTheme.Muted,
+                Button = AppTheme.Button,
+            });
+        view.LayoutChanged += (_, _) => SaveCurrentLayoutLater();
+        _components = components;
+        _panelView = view;
+        _pageLayout = page;
+        LayoutHost.Content = view;
+        components.RefreshCharts();
+    }
+
     private async Task ApplyPageAsync(WorkspacePageInfo page, bool saveCurrent)
     {
         if (saveCurrent) await SaveCurrentAsync();
         _currentPage = page;
         await _store.SetActivePageAsync(page.Id);
-        var layoutJson = await _store.LoadLayoutAsync(page.Id);
-        IDock? layout = null;
-        if (!string.IsNullOrWhiteSpace(layoutJson))
+        PageLayout? layout = null;
+        var json = await _store.LoadLayoutAsync(page.Id);
+        if (!string.IsNullOrWhiteSpace(json))
         {
             try
             {
-                layout = _serializer.Deserialize<IDock?>(layoutJson);
-                AppLog.Info("Workspace", $"page '{page.Name}' layout restored ({layoutJson.Length} chars)");
+                layout = PageLayout.FromJson(json);
+                if (layout?.Root is not null)
+                {
+                    AppLog.Info("Workspace", $"page '{page.Name}' panel layout restored ({json.Length} chars)");
+                }
+                else
+                {
+                    layout = null;
+                }
             }
             catch (Exception exception)
             {
@@ -182,36 +214,34 @@ public partial class WorkspaceView : UserControl
                 AppLog.Warn("Workspace", $"page '{page.Name}' layout corrupt, using default", exception);
             }
         }
-
-        _factory = new WorkspaceDockFactory(_context, _tableLayouts);
-        Dock.InitializeFactory = false;
-        Dock.InitializeLayout = false;
-        Dock.Factory = _factory;
-        layout ??= _factory.CreateLayout();
-        Dock.Layout = layout;
-        _factory.InitLayout(layout);
-        _factory.RefreshCharts();
+        BuildPanelView(layout ?? CreateDefaultPage(page.Id, page.Name));
         StatusText.Text = $"页面：{page.Name}";
         AppLog.Info("Workspace", $"page '{page.Name}' activated");
         if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_LAYOUT") is { Length: > 0 } dumpPath)
         {
-            var json = _serializer.Serialize(layout);
-            await File.WriteAllTextAsync(dumpPath, json);
-            StatusText.Text = $"布局自检已写入 {dumpPath}";
+            if (_pageLayout is not null)
+            {
+                await File.WriteAllTextAsync(dumpPath, _pageLayout.ToJson());
+                StatusText.Text = $"布局自检已写入 {dumpPath}";
+            }
         }
     }
 
-    internal Task SaveNowAsync() => SaveCurrentAsync();
+    private void SaveCurrentLayoutLater()
+    {
+        // LayoutChanged 可能来自一次拖动中的多次事件，轻量 debounce 到下一 tick。
+        Dispatcher.UIThread.Post(() => _ = SaveCurrentAsync());
+    }
 
     private async Task SaveCurrentAsync()
     {
-        if (_currentPage is null || Dock.Layout is null) return;
+        if (_currentPage is null || _pageLayout is null) return;
         try
         {
-            var json = _serializer.Serialize(Dock.Layout);
+            var json = _pageLayout.ToJson();
             await _store.SaveLayoutAsync(_currentPage.Id, json);
             StatusText.Text = $"已保存：{_currentPage.Name}";
-            AppLog.Info("Workspace", $"page '{_currentPage.Name}' layout saved ({json.Length} chars)");
+            AppLog.Info("Workspace", $"page '{_currentPage.Name}' panel layout saved ({json.Length} chars)");
         }
         catch (Exception exception)
         {
@@ -248,7 +278,7 @@ public partial class WorkspaceView : UserControl
             var page = await _store.CreatePageAsync($"页面 {_pages.Count + 1}");
             AppLog.Info("Workspace", $"page created '{page.Name}' id={page.Id}");
             _pages = _store.Pages.ToList();
-            RefreshPageBox(page.Id);
+            RefreshPageTabs(page.Id);
             await ApplyPageAsync(page, saveCurrent: false);
         }
         finally
@@ -266,21 +296,20 @@ public partial class WorkspaceView : UserControl
         if (string.IsNullOrWhiteSpace(name) || name == _currentPage.Name) return;
         await _store.RenamePageAsync(_currentPage.Id, name);
         _pages = _store.Pages.ToList();
-        RefreshPageBox(_currentPage.Id);
+        RefreshPageTabs(_currentPage.Id);
         StatusText.Text = $"已重命名：{name}";
     }
 
     private async void OnDuplicatePageClick(object? sender, RoutedEventArgs e)
     {
-        if (_busy || _currentPage is null) return;
+        if (_busy || _currentPage is null || _pageLayout is null) return;
         _busy = true;
         try
         {
             await SaveCurrentAsync();
-            var json = Dock.Layout is null ? null : _serializer.Serialize(Dock.Layout);
-            var page = await _store.CreatePageAsync($"{_currentPage.Name} 副本", json);
+            var page = await _store.CreatePageAsync($"{_currentPage.Name} 副本", _pageLayout.ToJson());
             _pages = _store.Pages.ToList();
-            RefreshPageBox(page.Id);
+            RefreshPageTabs(page.Id);
             await ApplyPageAsync(page, saveCurrent: false);
         }
         finally
@@ -298,7 +327,7 @@ public partial class WorkspaceView : UserControl
             await _store.DeletePageAsync(_currentPage.Id);
             _pages = _store.Pages.ToList();
             var page = _pages[0];
-            RefreshPageBox(page.Id);
+            RefreshPageTabs(page.Id);
             await ApplyPageAsync(page, saveCurrent: false);
         }
         finally
@@ -335,7 +364,7 @@ public partial class WorkspaceView : UserControl
     private void OnThemeChanged()
     {
         ThemeButton.Content = AppTheme.IsLight ? "深色" : "浅色";
-        _factory?.ApplyTheme();
+        _components?.ApplyTheme();
         AppLog.Info("Theme", $"workspace theme now {(AppTheme.IsLight ? "light" : "dark")}");
     }
 
@@ -361,12 +390,10 @@ public partial class WorkspaceView : UserControl
 
     private void OnResetLayoutClick(object? sender, RoutedEventArgs e)
     {
-        if (_factory is null) return;
-        var layout = _factory.CreateLayout();
-        Dock.Layout = layout;
-        _factory.InitLayout(layout);
-        _factory.RefreshCharts();
+        if (_currentPage is null) return;
+        BuildPanelView(CreateDefaultPage(_currentPage.Id, _currentPage.Name));
         StatusText.Text = "已恢复当前页面默认布局";
+        _ = SaveCurrentAsync();
     }
 
     private void OnAddChartClick(object? sender, RoutedEventArgs e) => AddWidget("chart");
@@ -381,6 +408,68 @@ public partial class WorkspaceView : UserControl
 
     private void AddWidget(string kind)
     {
-        StatusText.Text = _factory?.AddWidget(kind) ?? "布局尚未加载";
+        if (_panelView is null)
+        {
+            StatusText.Text = "布局尚未加载";
+            return;
+        }
+        var title = kind switch
+        {
+            "chart" => "图表",
+            "watchlist" => "自选",
+            "quote" => "行情信息",
+            "tape" => "分笔成交",
+            "order-book" => "盘口",
+            "order-ticket" => "下单",
+            "positions" => "持仓",
+            "orders" => "委托",
+            "trades" => "成交",
+            _ => kind,
+        };
+        _panelView.AddPanel(new PanelLayoutNode { Component = kind, Title = title });
+        StatusText.Text = $"已添加 {title}";
+        _ = SaveCurrentAsync();
+    }
+
+    private static PageLayout CreateDefaultPage(string id, string name)
+    {
+        static PanelLayoutNode Panel(string id, string component, string title) => new()
+        {
+            Id = id,
+            Component = component,
+            Title = title,
+        };
+
+        var rightRail = new SplitLayoutNode
+        {
+            Orientation = SplitOrientation.Vertical,
+            Children =
+            {
+                new LayoutChild { Node = Panel("quote", "quote", "行情信息"), Weight = 0.24 },
+                new LayoutChild { Node = Panel("tape", "tape", "分笔成交"), Weight = 0.18 },
+                new LayoutChild { Node = Panel("book", "order-book", "盘口"), Weight = 0.31 },
+                new LayoutChild { Node = Panel("ticket", "order-ticket", "下单"), Weight = 0.27 },
+            },
+        };
+        var center = new SplitLayoutNode
+        {
+            Orientation = SplitOrientation.Vertical,
+            Children =
+            {
+                new LayoutChild { Node = Panel("chart", "chart", "图表"), Weight = 0.68 },
+                new LayoutChild { Node = Panel("blotter", "blotter", "交易明细"), Weight = 0.32 },
+            },
+        };
+        var root = new SplitLayoutNode
+        {
+            Orientation = SplitOrientation.Horizontal,
+            Children =
+            {
+                new LayoutChild { Node = Panel("watchlist", "watchlist", "自选"), Weight = 0.18 },
+                new LayoutChild { Node = center, Weight = 0.58 },
+                new LayoutChild { Node = rightRail, Weight = 0.24 },
+            },
+        };
+        return new PageLayout { Id = id, Name = name, Root = root };
     }
 }

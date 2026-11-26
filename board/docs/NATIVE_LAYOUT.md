@@ -1,7 +1,7 @@
 # 原生页面布局：TqSdk.Layout
 
 > 状态：自研布局模型与 `PanelLayoutView` 已落地，交易页右侧四段已实际使用；
-> 主交易页外层仍保留固定 Grid（图表/底部交易面板），自定义页面仍暂用 Dock。
+> 主交易页外层仍保留固定 Grid（图表/底部交易面板）；自定义布局页与交易页右栏已使用自研引擎。
 > 目标抽象：页面 = 递归 Split 树；叶子 Panel = 组件；组件可浮动/关闭。
 
 ## 1. 为什么自研
@@ -67,11 +67,10 @@ LayoutNode
 
 ## 5. 迁移步骤
 
-1. 为 chart/watchlist/ticket/blotter 建 `IPanelComponentFactory`；
-2. 默认交易页加载一个内置 `PageLayout`；
-3. `Space` 映射为交易面板 `Collapsed` 切换；
-4. 把 `WorkspacePageStore` 从 Dock JSON 迁移为 `PageLayout` JSON；
-5. 保留 Dock 作为临时兼容层，确认迁移稳定后移除。
+1. 为 chart/watchlist/ticket/blotter 建 `IPanelComponentFactory`（已完成右栏和自定义页）；
+2. 自定义布局页已改为 `PageLayout` JSON（旧 Dock JSON 自动回退默认布局）；
+3. 主页面外层仍保留固定 Grid + 独立交易面板；下一步迁移后可移除 Dock 依赖；
+4. 顶层动态自定义标签尚未实现。
 
 ## 6. 约束
 

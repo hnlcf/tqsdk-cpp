@@ -109,6 +109,6 @@
                 </StackPanel>
             </DockPanel>
         </Border>
-        <dock:DockControl x:Name="Dock" Grid.Row="1" />
+        <ContentControl x:Name="LayoutHost" Grid.Row="1" />
     </Grid>
 </UserControl>

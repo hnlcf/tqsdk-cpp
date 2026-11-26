@@ -101,8 +101,9 @@ node WS /stream
 
 - `QuoteBook` 不会把每一帧直接绑定到控件。
 - 主交易页右侧依次为行情/分笔/盘口/三键下单，四段均可用 splitter 调整；
-- 自研布局的模型/视图见 `board/docs/NATIVE_LAYOUT.md`；交易页右栏已用 `PanelLayoutView`，
-  布局持久化到 `trade-layout.json`；主页面外层/自定义页 Dock 迁移仍是下一步；
+- 自研布局的模型/视图见 `board/docs/NATIVE_LAYOUT.md`；交易页右栏和自定义布局页
+  都已使用 `PanelLayoutView`；交易右栏持久化到 `trade-layout.json`，自定义页走
+  `WorkspacePageStore` 的 `PageLayout` JSON；主页面外层固定 Grid 迁移仍是下一步；
 - `WorkspaceQuoteWidget` / `WorkspaceOrderBookWidget` / `WorkspaceTapeWidget` 与工作区共用；
   三键下单走 `PlaceTicketAsync` / `PlaceCloseAsync`，平仓自动选净持仓方向与今/昨仓；
 - K 线拖到最左端由 `TqChartControl.HistoryRequested` 触发 `LoadOlderBarsAsync`，
@@ -135,7 +136,8 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `MainWindow.axaml.cs` | `LoadAsync` | 启动装配、连接 node、首屏加载 |
 | `MainWindow.Chart.cs` | `LoadChartAsync` / `BuildScene` / `BuildPanes` | 图表数据、指标、pane 配置 |
 | `MainWindow.MarketTabs.cs` | `RefreshContractList` / `LoadOptionChainAsync` | 合约列表/期权链 |
-| `WorkspaceView.axaml(.cs)` | `LoadAsync` / `ApplyPageAsync` | 内嵌自定义布局、页面切换、Dock 持久化 |
+| `WorkspaceView.axaml(.cs)` | `LoadAsync` / `ApplyPageAsync` | 自定义页面、PageLayout 持久化 |
+| `WorkspacePanelComponentFactory.cs` | `Create/Refresh` | 工作区组件适配自研布局 |
 | `WorkspaceDockFactory.Tables.cs` | `CreatePositionsTable` 等 | 工作区交易表列与行操作 |
 | `OptionTQuoteControl.cs` | `SetChain` / `UpdateQuotes` | T 型期权报价自绘布局 |
 | `MarketListModels.cs` | `ContractRow` / `OptionRow` | 合约/期权行格式化与实时更新 |
@@ -275,7 +277,7 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 
 ## 8. 当前未完成 / 已知问题
 
-- 主终端固定四区布局尚未迁移为 Dock 默认页；
+- 主终端外层固定 Grid 尚未迁移为 PanelLayoutView；
 - 自定义页面尚未变成动态顶层标签（当前固定在“自定义布局”内的页面选择器）；
 - 合约列表/期权表尚未接入列偏好持久化与个股行情订阅（期权仅订阅最近档位）；
 - 交易表列顺序拖拽、导出未实现；10k 行 Release 复测未做；

@@ -54,6 +54,29 @@ public sealed class PanelLayoutView : UserControl
 
     public event EventHandler? LayoutChanged;
 
+    /// <summary>向当前页面添加一个 panel；页面为空时直接成为根。</summary>
+    public bool AddPanel(PanelLayoutNode panel)
+    {
+        if (_page.Root is null)
+        {
+            _page.Root = panel;
+        }
+        else
+        {
+            var target = _page.Panels().FirstOrDefault();
+            if (target is null)
+            {
+                _page.Root = panel;
+            }
+            else
+            {
+                LayoutOperations.Split(_page, target.Id, SplitOrientation.Horizontal, panel, 0.3);
+            }
+        }
+        Rebuild();
+        return true;
+    }
+
     /// <summary>供页面命令/自动化测试使用：按 panel id 浮动。</summary>
     public bool FloatPanel(string panelId)
     {
