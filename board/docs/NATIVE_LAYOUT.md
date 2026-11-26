@@ -1,7 +1,7 @@
 # 原生页面布局：TqSdk.Layout
 
-> 状态：自研布局模型与 `PanelLayoutView` 已落地，先用于后续自定义页面/交易页迁移；
-> 当前默认交易页仍使用固定 Grid + GridSplitter，右侧四段与底部交易面板已经可拖拽调整。
+> 状态：自研布局模型与 `PanelLayoutView` 已落地，交易页右侧四段已实际使用；
+> 主交易页外层仍保留固定 Grid（图表/底部交易面板），自定义页面仍暂用 Dock。
 > 目标抽象：页面 = 递归 Split 树；叶子 Panel = 组件；组件可浮动/关闭。
 
 ## 1. 为什么自研
@@ -48,8 +48,8 @@ LayoutNode
 
 ## 4. 与主交易页的关系
 
-当前默认交易页为了保留已有的 K 线周期条、副图菜单、历史分页和交易表状态，
-暂时采用固定外层 Grid：
+当前默认交易页外层暂时保留固定 Grid；右侧四段已经由 `PanelLayoutView` 托管，
+保留 K 线周期条/副图菜单/历史分页/交易表状态：
 
 ```text
 自选 | 图表 + 交易面板 | 右栏
@@ -59,8 +59,9 @@ LayoutNode
                        └─ 三键下单
 ```
 
-所有边界已是 `GridSplitter`；右侧四个组件支持右上角浮动、右键浮动/关闭。
-下一步迁移时，整页会替换为 `PanelLayoutView` 的等价树，组件工厂直接复用现有
+右侧四段由自研 Engine 递归切分、拖拽、浮动/关闭，并保存到
+`~/.local/share/tqsdk/board/trade-layout.json`；底部交易面板仍有独立 splitter/浮动。
+下一步迁移时，整个页面会替换为 `PanelLayoutView` 的等价树，组件工厂直接复用现有
 `WorkspaceQuoteWidget` / `WorkspaceTapeWidget` / `WorkspaceOrderBookWidget` /
 `WorkspaceOrderTicketWidget` / 图表控件。
 

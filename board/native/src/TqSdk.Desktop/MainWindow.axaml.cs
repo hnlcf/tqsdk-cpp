@@ -8,6 +8,7 @@ using TqSdk.Cache;
 using TqSdk.Catalog;
 using TqSdk.Chart.Core;
 using TqSdk.Contracts;
+using TqSdk.Layout;
 using TqSdk.Indicators;
 using TqSdk.MarketData;
 using TqSdk.MarketData.Client;
@@ -53,9 +54,12 @@ public partial class MainWindow : Window
     private int _streamStatusCode = (int)MarketStreamStatus.Offline;
     private string _streamSubscriptionSignature = "";
     private readonly bool _frameLogEnabled;
-    private readonly WorkspaceQuoteWidget _tradeQuote = new();
-    private readonly WorkspaceTapeWidget _tradeTape = new();
-    private readonly WorkspaceOrderBookWidget _tradeOrderBook;
+    private readonly MainTradePanelFactory _tradePanelFactory;
+    private readonly PanelLayoutView _tradePanelLayout;
+    private readonly PageLayout _tradePage;
+    private readonly string _tradeLayoutPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "tqsdk", "board", "trade-layout.json");
     private Window? _floatingTradeWindow;
     private double _tradePanelHeight = 310;
     private bool _tradePanelCollapsed;
@@ -87,22 +91,38 @@ public partial class MainWindow : Window
             _ = OpenSymbolAsync(symbol, symbol);
         });
         OptionTQuoteHost.Content = _optionTQuote;
-        TradeQuoteHost.Content = _tradeQuote;
-        TradeTapeHost.Content = _tradeTape;
-        _tradeOrderBook = new WorkspaceOrderBookWidget((price, side) =>
-        {
-            if (price <= 0) return;
-            PriceBox.Value = (decimal)price;
-            OrderMessageText.Text = $"已填入{(side == "SELL" ? "卖" : "买")}价 {price:0.0##}";
-        });
-        TradeOrderBookHost.Content = _tradeOrderBook;
-        AttachPanelMenu(QuoteSection, TradeQuoteHost, "行情信息", 360, 220);
-        AttachPanelMenu(TapeSection, TradeTapeHost, "分笔成交", 360, 320);
-        AttachPanelMenu(BookSection, TradeOrderBookHost, "盘口", 360, 380);
-        AttachPanelMenu(TicketSection, TicketContent, "三键下单", 380, 500);
+        _tradePanelFactory = new MainTradePanelFactory(CreateWorkspaceContext());
+        _tradePage = LoadTradeRightLayout();
+        _tradePanelLayout = new PanelLayoutView(
+            _tradePage,
+            _tradePanelFactory,
+            () => new PanelLayoutNode { Component = "quote", Title = "行情信息" },
+            new PanelLayoutTheme
+            {
+                Header = AppTheme.Header,
+                Border = AppTheme.Border,
+                Text = AppTheme.Text,
+                Muted = AppTheme.Muted,
+                Button = AppTheme.Button,
+            });
+        _tradePanelLayout.LayoutChanged += (_, _) => SaveTradeRightLayout();
+        TradeRightLayoutHost.Content = _tradePanelLayout;
+        SaveTradeRightLayout();
         AttachTradePanelMenu();
         _workspaceView = new WorkspaceView(CreateWorkspaceContext());
         WorkspaceHost.Content = _workspaceView;
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_PANEL_SPLIT") == "1")
+        {
+            DispatcherTimer.RunOnce(
+                () => _tradePanelLayout.SplitPanel("tape", SplitOrientation.Vertical),
+                TimeSpan.FromSeconds(2));
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_PANEL_FLOAT") == "1")
+        {
+            DispatcherTimer.RunOnce(
+                () => _tradePanelLayout.FloatPanel("quote"),
+                TimeSpan.FromSeconds(2));
+        }
         foreach (var item in new[]
                  {
                      new WatchItem("SHFE.rb2701", "螺纹"),
@@ -185,6 +205,7 @@ public partial class MainWindow : Window
             _timer.Stop();
             _resizeTimer.Stop();
             _searchTimer.Stop();
+            SaveTradeRightLayout();
             if (_workspaceView is not null) await _workspaceView.SaveNowAsync();
             if (_stream is not null) await _stream.DisposeAsync();
             _trading?.Dispose();
@@ -244,7 +265,8 @@ public partial class MainWindow : Window
             }
             catch (Exception exception)
             {
-                OrderMessageText.Text = "合约目录加载失败: " + exception.Message;
+                StatusText.Text = "合约目录加载失败: " + exception.Message;
+                AppLog.Warn("Catalog", "catalog load failed", exception);
             }
         }
         catch (Exception exception)
@@ -275,7 +297,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            OrderMessageText.Text = "交易快照不可用: " + exception.Message;
+            StatusText.Text = "交易快照不可用: " + exception.Message;
             AppLog.Warn("Trading", "trading snapshot unavailable", exception);
         }
     }
@@ -381,11 +403,8 @@ public partial class MainWindow : Window
         ApplyLiveQuote();
         foreach (var item in _watchlist) item.Update(LookupQuote(item.Symbol));
         var currentQuote = LookupQuote(_symbol);
-        _tradeQuote.Update(currentQuote);
-        _tradeTape.Update(currentQuote);
-        _tradeOrderBook.Update(currentQuote);
+        _tradePanelFactory.Update(currentQuote);
         RefreshBlotters();
-        UpdatePositionHint();
         RefreshAccount();
         UpdateOptionQuotes();
         RefreshStreamSubscriptionIfChanged();
@@ -515,6 +534,63 @@ public partial class MainWindow : Window
     // ---- 自定义工作区窗口 -------------------------------------------------
     private void OnWorkspaceClick(object? sender, RoutedEventArgs e) => OpenWorkspace();
 
+    private PageLayout LoadTradeRightLayout()
+    {
+        try
+        {
+            if (File.Exists(_tradeLayoutPath))
+            {
+                var restored = PageLayout.FromJson(File.ReadAllText(_tradeLayoutPath));
+                if (restored?.Root is not null)
+                {
+                    AppLog.Info("Panel", $"trade layout restored {restored.Id}");
+                    return restored;
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            AppLog.Warn("Panel", "trade layout load failed; using default", exception);
+        }
+
+        static PanelLayoutNode Panel(string id, string component, string title) => new()
+        {
+            Id = id,
+            Component = component,
+            Title = title,
+        };
+        return new PageLayout
+        {
+            Id = "trade-right",
+            Name = "交易右栏",
+            Root = new SplitLayoutNode
+            {
+                Orientation = SplitOrientation.Vertical,
+                Children =
+                {
+                    new LayoutChild { Node = Panel("quote", "quote", "行情信息"), Weight = 0.24 },
+                    new LayoutChild { Node = Panel("tape", "tape", "分笔成交"), Weight = 0.18 },
+                    new LayoutChild { Node = Panel("book", "order-book", "盘口"), Weight = 0.31 },
+                    new LayoutChild { Node = Panel("ticket", "order-ticket", "三键下单"), Weight = 0.27 },
+                },
+            },
+        };
+    }
+
+    private void SaveTradeRightLayout()
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(_tradeLayoutPath);
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            File.WriteAllText(_tradeLayoutPath, _tradePage.ToJson());
+        }
+        catch (Exception exception)
+        {
+            AppLog.Warn("Panel", "trade layout save failed", exception);
+        }
+    }
+
     private void OpenWorkspace()
     {
         MainTabs.SelectedIndex = 3;
@@ -546,67 +622,6 @@ public partial class MainWindow : Window
         ReversePosition = ReversePositionCoreAsync,
         RollPosition = RollPositionCoreAsync,
     };
-
-    private async void OnBuyOpenClick(object? sender, RoutedEventArgs e) =>
-        await PlaceTicketAsync("BUY", "OPEN");
-
-    private async void OnSellOpenClick(object? sender, RoutedEventArgs e) =>
-        await PlaceTicketAsync("SELL", "OPEN");
-
-    private async void OnCloseClick(object? sender, RoutedEventArgs e) =>
-        await PlaceCloseAsync();
-
-    private void OnPriceTypeChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        if (PriceBox is null) return;
-        var market = PriceTypeBox.SelectedIndex == 2;
-        PriceBox.IsEnabled = !market;
-        if (market)
-        {
-            OrderMessageText.Text = "市价单使用对手价/市价指令，价格框仅作参考";
-        }
-    }
-
-    private (string PriceType, double Price)? ResolveTicketPrice(string direction)
-    {
-        var quote = LookupQuote(_symbol);
-        var resolved = OrderTicketPlanner.ResolvePrice(
-            PriceTypeBox.SelectedIndex,
-            direction,
-            quote?.BidPrice1,
-            quote?.AskPrice1,
-            (double)(PriceBox.Value ?? 0));
-        if (resolved is null)
-        {
-            OrderMessageText.Text = PriceTypeBox.SelectedIndex == OrderTicketPlanner.CounterpartyMode
-                ? "盘口没有可用的对价"
-                : "请输入有效价格";
-        }
-        return resolved;
-    }
-
-    private async Task PlaceTicketAsync(string direction, string offset, long? overrideVolume = null)
-    {
-        var volume = overrideVolume ?? (long)(VolumeBox.Value ?? 0);
-        if (volume <= 0)
-        {
-            OrderMessageText.Text = "请输入有效手数";
-            return;
-        }
-        var resolved = ResolveTicketPrice(direction);
-        if (resolved is null) return;
-        var result = await SubmitOrderCoreAsync(
-            direction,
-            resolved.Value.Price,
-            volume,
-            offset,
-            resolved.Value.PriceType);
-        OrderMessageText.Text = result.Message;
-        AppLog.Info(
-            "Trading",
-            $"ticket {direction}/{offset}/{resolved.Value.PriceType} {_symbol} "
-            + $"{volume}@{resolved.Value.Price}: {result.Message}");
-    }
 
     private void OnPositionsPointerPressed(object? sender, PointerPressedEventArgs e)
     {
@@ -694,23 +709,6 @@ public partial class MainWindow : Window
         TradeLayoutGrid.RowDefinitions[2].Height = new GridLength(Math.Max(140, _tradePanelHeight));
     }
 
-    private void AttachPanelMenu(Control section, Control content, string title, double width, double height)
-    {
-        ContextMenu CreateMenu()
-        {
-            var menu = new ContextMenu();
-            var floatItem = new MenuItem { Header = "浮动" };
-            floatItem.Click += (_, _) => FloatSection(section, title, width, height);
-            var closeItem = new MenuItem { Header = "关闭" };
-            closeItem.Click += (_, _) => CloseRightSection(section);
-            menu.Items.Add(floatItem);
-            menu.Items.Add(closeItem);
-            return menu;
-        }
-        section.ContextMenu = CreateMenu();
-        content.ContextMenu = CreateMenu();
-    }
-
     private void AttachTradePanelMenu()
     {
         var menu = new ContextMenu();
@@ -730,115 +728,6 @@ public partial class MainWindow : Window
         menu.Items.Add(floatItem);
         menu.Items.Add(closeItem);
         TradePanelBorder.ContextMenu = menu;
-    }
-
-    private void CloseRightSection(Control section)
-    {
-        if (section.Parent is Grid rail)
-        {
-            var row = Grid.GetRow(section);
-            if (row >= 0 && row < rail.RowDefinitions.Count)
-            {
-                rail.RowDefinitions[row].Height = new GridLength(0);
-            }
-        }
-        section.IsVisible = false;
-        AppLog.Info("Panel", $"{section.Name} closed");
-    }
-
-    private void OnFloatQuoteClick(object? sender, RoutedEventArgs e) =>
-        FloatSection(QuoteSection, "行情信息", 360, 220);
-
-    private void OnFloatTapeClick(object? sender, RoutedEventArgs e) =>
-        FloatSection(TapeSection, "分笔成交", 360, 320);
-
-    private void OnFloatBookClick(object? sender, RoutedEventArgs e) =>
-        FloatSection(BookSection, "盘口", 360, 380);
-
-    private void OnFloatTicketClick(object? sender, RoutedEventArgs e) =>
-        FloatSection(TicketSection, "三键下单", 380, 500);
-
-    /// <summary>
-    /// 把一个 panel 的内容搬到独立窗口；关闭窗口即销毁该组件（符合自研布局约定）。
-    /// 交易面板例外：保留实例，Space/交易面板按钮可重新挂载。
-    /// </summary>
-    private void FloatSection(Control content, string title, double width, double height)
-    {
-        if (content.Parent is not Panel parent) return;
-        if (parent is Grid grid)
-        {
-            var row = Grid.GetRow(content);
-            if (row >= 0 && row < grid.RowDefinitions.Count)
-            {
-                grid.RowDefinitions[row].Height = new GridLength(0);
-            }
-        }
-        parent.Children.Remove(content);
-        var window = new Window
-        {
-            Title = title,
-            Width = width,
-            Height = height,
-            Background = AppTheme.Background,
-            Content = content,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-        };
-        window.Closed += (_, _) =>
-        {
-            window.Content = null;
-            AppLog.Info("Panel", $"{title} floating window closed");
-        };
-        window.Show(this);
-        AppLog.Info("Panel", $"{title} floated");
-    }
-
-    /// <summary>
-    /// 三键下单的“平仓”键：自动选净持仓方向，并按交易所决定平今/平昨。
-    /// 手数超过可用持仓时自动截断，避免误下反向开仓。
-    /// </summary>
-    private async Task PlaceCloseAsync()
-    {
-        var position = CurrentPosition;
-        var longVolume = position?.VolumeLong ?? 0;
-        var shortVolume = position?.VolumeShort ?? 0;
-        if (longVolume <= 0 && shortVolume <= 0)
-        {
-            OrderMessageText.Text = "当前合约没有可平持仓";
-            return;
-        }
-
-        var direction = longVolume >= shortVolume ? "SELL" : "BUY";
-        var requested = Math.Max(1, (long)(VolumeBox.Value ?? 0));
-        var exchange = _catalog?.Find(_symbol)?.ExchangeId ?? "";
-        var isShfe = exchange is "SHFE" or "INE";
-        var today = direction == "SELL"
-            ? position?.VolumeLongToday ?? 0
-            : position?.VolumeShortToday ?? 0;
-        var yesterday = direction == "SELL"
-            ? position?.VolumeLongHis ?? 0
-            : position?.VolumeShortHis ?? 0;
-        var total = direction == "SELL" ? longVolume : shortVolume;
-        var (offset, volume) = OrderTicketPlanner.PlanClose(isShfe, requested, today, yesterday, total);
-        if (volume <= 0)
-        {
-            OrderMessageText.Text = "当前方向没有可平的今/昨仓";
-            return;
-        }
-        if (volume < requested)
-        {
-            OrderMessageText.Text = $"平仓手数按 {offset} 可用持仓调整为 {volume}";
-            VolumeBox.Value = volume;
-        }
-        await PlaceTicketAsync(direction, offset, volume);
-    }
-
-    private void UpdatePositionHint()
-    {
-        var position = CurrentPosition;
-        var longVolume = position?.VolumeLong ?? 0;
-        var shortVolume = position?.VolumeShort ?? 0;
-        PositionHintText.Text = position is null ? "持仓 --" : $"多 {longVolume} / 空 {shortVolume}";
-        CloseButton.IsEnabled = longVolume > 0 || shortVolume > 0;
     }
 
     internal async Task<(bool Success, string Message)> SubmitOrderCoreAsync(
@@ -927,7 +816,7 @@ public partial class MainWindow : Window
     {
         if (sender is not Button { DataContext: OrderRow row }) return;
         var result = await CancelOrderCoreAsync(row.OrderId);
-        OrderMessageText.Text = result.Message;
+        StatusText.Text = result.Message;
     }
 
     internal async Task<(bool Success, string Message)> CancelOrderCoreAsync(string orderId)

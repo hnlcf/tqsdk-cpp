@@ -101,8 +101,8 @@ node WS /stream
 
 - `QuoteBook` 不会把每一帧直接绑定到控件。
 - 主交易页右侧依次为行情/分笔/盘口/三键下单，四段均可用 splitter 调整；
-- 自研布局的模型/视图见 `board/docs/NATIVE_LAYOUT.md`；当前主交易页仍用固定 Grid 外壳，
-  自定义页面/交易页迁移到 `PanelLayoutView` 是下一步；
+- 自研布局的模型/视图见 `board/docs/NATIVE_LAYOUT.md`；交易页右栏已用 `PanelLayoutView`，
+  布局持久化到 `trade-layout.json`；主页面外层/自定义页 Dock 迁移仍是下一步；
 - `WorkspaceQuoteWidget` / `WorkspaceOrderBookWidget` / `WorkspaceTapeWidget` 与工作区共用；
   三键下单走 `PlaceTicketAsync` / `PlaceCloseAsync`，平仓自动选净持仓方向与今/昨仓；
 - K 线拖到最左端由 `TqChartControl.HistoryRequested` 触发 `LoadOlderBarsAsync`，

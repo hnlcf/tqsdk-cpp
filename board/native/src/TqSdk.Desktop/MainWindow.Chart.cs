@@ -79,7 +79,6 @@ public partial class MainWindow
             _durationNs = targetDuration;
             ChartSymbolText.Text = symbol;
             ChartPeriodText.Text = targetPeriod;
-            OrderSymbolText.Text = symbol;
             if (result.Bars.Count == 0)
             {
                 ShowScene(symbol, targetPeriod, [], "no-data");
@@ -140,9 +139,6 @@ public partial class MainWindow
         Chart.SetScene(scene, fit);
         ChartQuoteText.Text = _bars.Length > 0 ? _bars[^1].Close.ToString("F1") : "";
         if (!fit || _bars.Length == 0) return;
-        var decimals = _catalog?.Find(symbol)?.PriceDecs ?? 1;
-        PriceBox.FormatString = "F" + Math.Clamp(decimals, 0, 4);
-        PriceBox.Value = (decimal?)_bars[^1].Close;
     }
 
     private void SetDataSource(string source)
