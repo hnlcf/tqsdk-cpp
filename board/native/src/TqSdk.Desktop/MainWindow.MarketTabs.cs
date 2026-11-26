@@ -84,14 +84,11 @@ public partial class MainWindow
         try
         {
             var chain = await _rest.GetOptionChainAsync(underlying);
-            if (_stream is not null)
-            {
-                var seed = chain.Calls.Concat(chain.Puts)
-                    .Where(item => item.Quote is not null)
-                    .GroupBy(item => item.InstrumentId)
-                    .ToDictionary(group => group.Key, group => group.First().Quote!);
-                _stream.Quotes.Apply(seed);
-            }
+            var seed = chain.Calls.Concat(chain.Puts)
+                .Where(item => item.Quote is not null)
+                .GroupBy(item => item.InstrumentId)
+                .ToDictionary(group => group.Key, group => group.First().Quote!);
+            _quoteBook.Apply(seed);
             var expiry = chain.Calls.Concat(chain.Puts)
                 .Select(item => item.ExpireDatetime)
                 .Where(value => value is > 0)

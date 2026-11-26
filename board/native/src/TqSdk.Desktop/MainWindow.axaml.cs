@@ -52,6 +52,10 @@ public partial class MainWindow : Window
     private string _periodLabel = "1d";
     private long _durationNs = 86_400_000_000_000;
     private string? _account;
+    private readonly QuoteBook _quoteBook = new();
+    private AccountsResponseDto? _accounts;
+    private bool _updatingAccountPicker;
+    private bool _switchingAccount;
     private string _source = "initializing";
     private double? _lastAppliedPrice;
     private readonly HashSet<string> _liveQuoteLogged = new(StringComparer.Ordinal);
@@ -337,6 +341,40 @@ public partial class MainWindow : Window
         _tradePanelCollapsed = _mainPageLayout.IsCollapsed("trade-bottom");
         TradePageLayoutHost.Content = _mainPageLayout;
         SaveMainPageLayout();
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_ACCOUNT_SWITCH") is { Length: > 0 } targetAccounts)
+        {
+            var targets = targetAccounts
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            DispatcherTimer.RunOnce(async () =>
+            {
+                try
+                {
+                    foreach (var target in targets) await SwitchAccountAsync(target);
+                    var expected = targets.LastOrDefault();
+                    WriteSelftest("account-switch", new
+                    {
+                        ok = expected is not null
+                             && string.Equals(_account, expected, StringComparison.Ordinal)
+                             && string.Equals(AccountPicker.SelectedItem as string, expected,
+                                 StringComparison.Ordinal),
+                        account = _account,
+                        accounts = (AccountPicker.ItemsSource as IEnumerable<string>)?.ToArray() ?? [],
+                        balance = CurrentAccount?.Balance,
+                        pickerVisible = AccountPicker.IsVisible,
+                    });
+                }
+                catch (Exception exception)
+                {
+                    WriteSelftest("account-switch", new
+                    {
+                        ok = false,
+                        error = exception.Message,
+                        account = _account,
+                        balance = CurrentAccount?.Balance,
+                    });
+                }
+            }, TimeSpan.FromSeconds(4));
+        }
         if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_PANEL_SPLIT") == "1")
         {
             DispatcherTimer.RunOnce(
@@ -756,7 +794,7 @@ public partial class MainWindow : Window
             {
                 if (tab.Content is WorkspaceView view) await view.SaveNowAsync();
             }
-            if (_stream is not null) await _stream.DisposeAsync();
+            await StopStreamAsync();
             _trading?.Dispose();
             _rest?.Dispose();
             _cache?.Dispose();
@@ -828,23 +866,154 @@ public partial class MainWindow : Window
 
     private async Task LoadTradingAsync()
     {
-        if (_trading is null) return;
+        if (_trading is null || _options is null) return;
         try
         {
             var accounts = await _trading.GetAccountsAsync();
-            _account = string.IsNullOrWhiteSpace(accounts.Default) ? null : accounts.Default;
-            var snapshot = await _trading.GetTradingSnapshotAsync(_account);
-            _tradingBook.Apply(snapshot, snapshot: true);
-            AppLog.Info(
-                "Trading",
-                $"snapshot account={_account ?? "<default>"} positions={snapshot.Positions?.Count ?? 0} "
-                + $"orders={snapshot.Orders?.Count ?? 0} trades={snapshot.Trades?.Count ?? 0}");
+            _account = AccountSelection.Resolve(accounts, _account);
+            _options = _options with { Account = _account };
+            UpdateAccountPicker(accounts, _account);
+            await LoadTradingSnapshotAsync();
         }
         catch (Exception exception)
         {
             StatusText.Text = "交易快照不可用: " + exception.Message;
             AppLog.Warn("Trading", "trading snapshot unavailable", exception);
         }
+    }
+
+    private async Task LoadTradingSnapshotAsync()
+    {
+        if (_trading is null) return;
+        var snapshot = await _trading.GetTradingSnapshotAsync(_account);
+        _tradingBook.Apply(snapshot, snapshot: true);
+        AppLog.Info(
+            "Trading",
+            $"snapshot account={_account ?? "<default>"} positions={snapshot.Positions?.Count ?? 0} "
+            + $"orders={snapshot.Orders?.Count ?? 0} trades={snapshot.Trades?.Count ?? 0}");
+    }
+
+    private void UpdateAccountPicker(AccountsResponseDto accounts, string? selected)
+    {
+        _accounts = accounts;
+        var ids = AccountSelection.Ids(accounts);
+        _updatingAccountPicker = true;
+        try
+        {
+            AccountPicker.ItemsSource = ids;
+            AccountPicker.IsVisible = AccountSelection.ShouldShowPicker(accounts);
+            AccountPicker.SelectedItem = selected is null
+                ? null
+                : ids.FirstOrDefault(id => string.Equals(id, selected, StringComparison.Ordinal));
+        }
+        finally
+        {
+            _updatingAccountPicker = false;
+        }
+    }
+
+    /// <summary>
+    /// 交易账户切换：WS 连接按 account 隔离，必须关闭旧连接、清空交易簿、
+    /// 拉取新账户快照后再用新账户重建连接；行情 QuoteBook 跨账户复用。
+    /// </summary>
+    private async Task SwitchAccountAsync(string accountId)
+    {
+        if (_trading is null || _options is null) return;
+        if (string.Equals(accountId, _account, StringComparison.Ordinal)) return;
+        if (_switchingAccount) return;
+
+        _switchingAccount = true;
+        AccountPicker.IsEnabled = false;
+        var previous = _account;
+        var streamStopped = false;
+        try
+        {
+            var accounts = await _trading.GetAccountsAsync();
+            if (accounts.Accounts.All(account =>
+                    !string.Equals(account.AccountId, accountId, StringComparison.Ordinal)))
+            {
+                throw new InvalidOperationException($"账户 {accountId} 不存在");
+            }
+
+            await StopStreamAsync();
+            streamStopped = true;
+            _account = accountId;
+            _options = _options with { Account = accountId };
+            UpdateAccountPicker(accounts, accountId);
+            _tradingBook.Clear();
+            _streamSubscriptionSignature = "";
+            RefreshBlotters();
+            RefreshAccount();
+            try
+            {
+                await LoadTradingSnapshotAsync();
+            }
+            catch (Exception exception)
+            {
+                // WS snapshot 仍会补齐交易数据；REST 失败不阻断账户切换。
+                AppLog.Warn("Trading", $"account {accountId} snapshot unavailable", exception);
+            }
+            StartStream();
+            AppLog.Info("Trading", $"account switched {previous ?? "<default>"} -> {accountId}");
+        }
+        catch (Exception exception)
+        {
+            AppLog.Error("Trading", $"account switch to {accountId} failed", exception);
+            _account = previous;
+            _options = _options with { Account = previous };
+            if (_accounts is not null) UpdateAccountPicker(_accounts, previous);
+            if (streamStopped)
+            {
+                try
+                {
+                    _tradingBook.Clear();
+                    RefreshBlotters();
+                    RefreshAccount();
+                    try
+                    {
+                        await LoadTradingSnapshotAsync();
+                    }
+                    catch (Exception snapshotException)
+                    {
+                        AppLog.Warn("Trading", "account restore snapshot unavailable", snapshotException);
+                    }
+                    StartStream();
+                }
+                catch (Exception restoreException)
+                {
+                    AppLog.Error("Trading", "account restore failed", restoreException);
+                }
+            }
+            throw;
+        }
+        finally
+        {
+            _switchingAccount = false;
+            AccountPicker.IsEnabled = true;
+        }
+    }
+
+    private async void OnAccountSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingAccountPicker) return;
+        if (AccountPicker.SelectedItem is not string accountId) return;
+        try
+        {
+            await SwitchAccountAsync(accountId);
+        }
+        catch (Exception exception)
+        {
+            StatusText.Text = "切换账户失败: " + exception.Message;
+        }
+    }
+
+    private async Task StopStreamAsync()
+    {
+        var stream = _stream;
+        _stream = null;
+        _streamStatusCode = (int)MarketStreamStatus.Offline;
+        _streamSubscriptionSignature = "";
+        if (stream is not null) await stream.DisposeAsync();
     }
 
     /// <summary>
@@ -854,7 +1023,8 @@ public partial class MainWindow : Window
     private void StartStream()
     {
         if (_options is null) return;
-        _stream = new MarketStreamClient(_options);
+        _streamSubscriptionSignature = "";
+        _stream = new MarketStreamClient(_options, _quoteBook);
         _stream.StatusChanged += status =>
         {
             var previous = Interlocked.Exchange(ref _streamStatusCode, (int)status);
@@ -1072,7 +1242,7 @@ public partial class MainWindow : Window
     internal WatchlistView MainWatchlist => _mainWatchlist;
     internal QuoteSnapshot? CurrentQuote => LookupQuote(_symbol);
     internal QuoteSnapshot? LookupQuote(string symbol) =>
-        _stream is not null && _stream.Quotes.TryGet(symbol, out var quote) ? quote : null;
+        _quoteBook.TryGet(symbol, out var quote) ? quote : null;
     internal PositionSnapshotDto? CurrentPosition =>
         _tradingBook.Snapshot().Positions?.TryGetValue(_symbol, out var position) == true
             ? position

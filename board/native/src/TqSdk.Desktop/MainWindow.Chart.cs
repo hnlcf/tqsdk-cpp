@@ -262,8 +262,8 @@ public partial class MainWindow
 
     private void ApplyLiveQuote()
     {
-        if (_stream is null || _bars is null || _bars.Length == 0) return;
-        if (!_stream.Quotes.TryGet(_symbol, out var quote)
+        if (_bars is null || _bars.Length == 0) return;
+        if (!_quoteBook.TryGet(_symbol, out var quote)
             || quote?.LastPrice is not double last
             || last <= 0)
         {

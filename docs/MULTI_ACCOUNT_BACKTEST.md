@@ -30,7 +30,8 @@ json snap = manager.snapshot();
 - node 现在支持默认账户 + 可选 `[[accounts]]`：每个额外账户连接独立 gw 端点；
 - REST `/accounts` 和 `?account=<id>` 已支持按账户查询账户/持仓/委托/成交，
   `POST /order?account=<id>` 已支持按账户下单；
-- WebSocket 仍由默认账户提供（多账户 WS 过滤是下一步）；
+- WebSocket 支持 `?account=<id>`：每个账户独立 hub，订阅表/快照/diff/限额隔离；
+  原生桌面端顶栏账户下拉已接入（切换时重连 WS 并重载交易快照）；
 - 每个账户有独立 `TqApi`/`DataManager`；风控/任务目前仍默认落在默认账户，
   需要后续把 task/risk 路由扩展 account 参数。
 

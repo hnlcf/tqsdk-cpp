@@ -51,7 +51,7 @@ Program.Main
                     └── Opened → LoadAsync()
                           ├── 创建 TqSdkRestClient / TqSdkTradingClient / LocalMarketCache
                           ├── CatalogRepository.InitializeAsync()（Task.Run，不阻塞 UI）
-                          ├── LoadTradingAsync()（账户/持仓/委托/成交快照）
+                          ├── LoadTradingAsync()（/accounts 发现 + 账户/持仓/委托/成交快照）
                           ├── LoadChartAsync()（首屏 K 线）
                           └── StartStream()
 ```
@@ -122,7 +122,7 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
   → WorkspaceContext.SubmitOrder 等回调
   → MainWindow.SubmitOrderRequestCoreAsync / CancelOrderCoreAsync / ...
   → TqSdkTradingClient REST
-  → 重新 GET /account /positions /orders /trades
+  → 重新 GET /account /positions /orders /trades?account=<当前账户>
   → TradingBook.Apply(snapshot)
   → 下一帧 RefreshBlotters
 ```
@@ -158,6 +158,8 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | 同上 | `HitTestSeparator` | pane 分隔线命中（±4px） |
 | `TqChartRenderer.cs` | `Render` / `DrawCandles` / `DrawSeries` | Skia 绘制；涨 K 空心 |
 | `WorkspaceWindow.axaml.cs` | `ApplyPageAsync` / `SaveCurrentAsync` | PageLayout 加载/保存 |
+| `AccountSelection.cs` | `Ids` / `Resolve` / `ShouldShowPicker` | 多账户回退规则（当前→默认→首个） |
+| `MainWindow.axaml.cs` | `SwitchAccountAsync` / `UpdateAccountPicker` | 顶栏切换账户：重连 WS、清空交易簿、重载快照 |
 | `WorkspaceComponentFactory.cs` | `CreateComponentContent` / `RefreshCharts` | 组件内容创建与定时刷新 |
 | `WorkspacePageStore.cs` | `LoadAsync` / `SaveLayoutAsync` | index/pages 持久化 |
 | `TradingTableView.cs` | `SetRows` / `ApplyView` / `MoveColumnBefore` | 排序、筛选、列宽/列顺序拖拽、滚动/选中保持 |
@@ -324,6 +326,7 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TQSDK_WATCHLIST_PATH` | 自选多标签 JSON 路径 |
 | `TQSDK_TABLE_LAYOUT_PATH` | 自选列宽/顺序 JSON 路径 |
 | `TQSDK_TRADE_PAGE_LAYOUT` / `TQSDK_TRADE_RIGHT_LAYOUT` | 主页面/右栏布局覆盖路径（隔离测试用） |
+| `TQSDK_SELFTEST_ACCOUNT_SWITCH=beta,alpha` | 启动后依次切换账户，结果写 `TQSDK_SELFTEST_OUTPUT` |
 | `TQSDK_SELFTEST_LAYOUT=<path>` | 工作区启动后序列化布局用于验收 |
 | `TQSDK_SELFTEST_EMPTY_PANEL=1` | 清空 panel→选中→顶部组件填充自检 |
 | `TQSDK_SELFTEST_PANEL_CLOSE=1` | 切分后关闭 panel 自检 |

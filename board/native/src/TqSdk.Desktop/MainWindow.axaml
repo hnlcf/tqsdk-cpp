@@ -157,6 +157,15 @@
                     </Button>
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                    <ComboBox x:Name="AccountPicker"
+                              MinWidth="96"
+                              MinHeight="28"
+                              Padding="8,0"
+                              FontSize="11"
+                              VerticalAlignment="Center"
+                              IsVisible="False"
+                              ToolTip.Tip="切换交易账户"
+                              SelectionChanged="OnAccountSelectionChanged" />
                     <Button x:Name="ThemeButton" Content="浅色" Click="OnThemeClick" />
                     <StackPanel Orientation="Horizontal" Spacing="5">
                         <TextBlock Text="权益" Classes="muted" />
