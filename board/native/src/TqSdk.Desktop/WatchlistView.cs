@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using Avalonia;
 using Avalonia.Controls;
@@ -5,6 +6,7 @@ using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using TqSdk.Catalog;
 using TqSdk.MarketData.Client;
 using TqSdk.Table;
@@ -20,6 +22,7 @@ internal class WatchlistView : UserControl
 {
     private readonly WatchlistManager _manager;
     private readonly Func<string, Task<InstrumentSearchResult?>> _resolve;
+    private readonly Func<string, int, IReadOnlyList<InstrumentSearchResult>> _searchSymbols;
     private readonly Action<string, string> _openSymbol;
     private readonly Func<string, QuoteSnapshot?> _quoteLookup;
     private readonly StackPanel _tabStrip = new()
@@ -28,35 +31,84 @@ internal class WatchlistView : UserControl
         Spacing = 2,
     };
     private readonly ContentControl _tableHost = new();
-    private readonly TextBox _entry;
+    private readonly AutoCompleteBox _entry;
+    private readonly ObservableCollection<InstrumentSearchResult> _suggestions = [];
+    private readonly DispatcherTimer _searchTimer = new() { Interval = TimeSpan.FromMilliseconds(120) };
     private readonly TextBlock _status;
     private WatchlistTab _activeTab;
     private TradingTableView<WatchItem>? _table;
     private bool _syncingSelection;
+    private bool _updatingEntry;
+    private int _searchGeneration;
 
     public WatchlistView(
         WatchlistManager manager,
         Func<string, Task<InstrumentSearchResult?>> resolve,
+        Func<string, int, IReadOnlyList<InstrumentSearchResult>> searchSymbols,
         Action<string, string> openSymbol,
         Func<string, QuoteSnapshot?> quoteLookup)
     {
         _manager = manager;
         _resolve = resolve;
+        _searchSymbols = searchSymbols;
         _openSymbol = openSymbol;
         _quoteLookup = quoteLookup;
         _activeTab = manager.Tabs[0];
 
-        _entry = new TextBox
+        _entry = new AutoCompleteBox
         {
-            PlaceholderText = "代码，例如 rb2701",
+            PlaceholderText = "合约代码 / 简称 / 拼音（模糊搜索）",
             FontSize = 11,
             Height = 26,
-            FontFamily = new FontFamily("monospace"),
+            MinimumPrefixLength = 1,
+            FilterMode = AutoCompleteFilterMode.None,
+            IsTextCompletionEnabled = false,
+            ItemsSource = _suggestions,
+            ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<InstrumentSearchResult>(
+                (result, _) =>
+                {
+                    var instrument = result.Instrument;
+                    var line = new Grid { ColumnDefinitions = new ColumnDefinitions("105,110,*") };
+                    line.Children.Add(new TextBlock
+                    {
+                        Text = instrument.InstrumentId,
+                        FontFamily = new FontFamily("monospace"),
+                        FontSize = 11,
+                        Foreground = AppTheme.Text,
+                    });
+                    var name = new TextBlock
+                    {
+                        Text = instrument.Name,
+                        FontSize = 11,
+                        Foreground = AppTheme.Muted,
+                        Margin = new Thickness(6, 0, 0, 0),
+                    };
+                    Grid.SetColumn(name, 1);
+                    line.Children.Add(name);
+                    var product = new TextBlock
+                    {
+                        Text = instrument.ProductName,
+                        FontSize = 10,
+                        Foreground = AppTheme.Subtle,
+                        Margin = new Thickness(6, 0, 0, 0),
+                    };
+                    Grid.SetColumn(product, 2);
+                    line.Children.Add(product);
+                    return line;
+                },
+                supportsRecycling: true),
         };
         var add = new Button { Content = "加入", Height = 26, Padding = new Thickness(8, 0) };
         var remove = new Button { Content = "移除", Height = 26, Padding = new Thickness(8, 0) };
         add.Click += (_, _) => _ = AddFromEntryAsync();
         remove.Click += (_, _) => RemoveSelected();
+        _entry.TextChanged += (_, _) => OnEntryTextChanged();
+        _entry.SelectionChanged += OnEntrySelectionChanged;
+        _searchTimer.Tick += async (_, _) =>
+        {
+            _searchTimer.Stop();
+            await SearchSuggestionsAsync(_entry.Text?.Trim());
+        };
         _entry.KeyDown += (_, args) =>
         {
             if (args.Key != Key.Enter) return;
@@ -127,26 +179,103 @@ internal class WatchlistView : UserControl
     internal System.Collections.ObjectModel.ObservableCollection<WatchItem> ActiveItems => _activeTab.Items;
     internal WatchlistManager Manager => _manager;
     internal TradingTableView<WatchItem>? Table => _table;
+    internal int SuggestionCount => _suggestions.Count;
+    internal string? EntryTextForTest => _entry.Text;
+
+    internal void SetSearchTextForTest(string text)
+    {
+        _entry.Focus();
+        _entry.Text = text;
+    }
 
     private Window? OwnerWindow => TopLevel.GetTopLevel(this) as Window;
 
     /// <summary>行情定时器调用：刷新所有标签页的数据；当前表格由属性绑定实时更新。</summary>
     public void Update() => _manager.UpdateAll(_quoteLookup);
 
-    internal async Task PromptAddAsync()
+    internal Task PromptAddAsync()
     {
-        var owner = OwnerWindow;
-        if (owner is null) return;
-        var query = await TextPromptWindow.ShowAsync(owner, "添加自选合约", "");
-        if (string.IsNullOrWhiteSpace(query)) return;
-        await AddQueryAsync(query.Trim());
+        FocusAddEntry();
+        return Task.CompletedTask;
+    }
+
+    internal void FocusAddEntry()
+    {
+        _entry.Focus();
     }
 
     private async Task AddFromEntryAsync()
     {
         var query = _entry.Text?.Trim();
         if (string.IsNullOrWhiteSpace(query)) return;
+        if (_entry.SelectedItem is InstrumentSearchResult selected)
+        {
+            AddResolved(selected);
+            return;
+        }
         await AddQueryAsync(query);
+    }
+
+    private void OnEntryTextChanged()
+    {
+        if (_updatingEntry) return;
+        var query = _entry.Text?.Trim();
+        _searchTimer.Stop();
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            _suggestions.Clear();
+            return;
+        }
+        _searchTimer.Start();
+    }
+
+    private void OnEntrySelectionChanged(object? sender, SelectionChangedEventArgs args)
+    {
+        if (_updatingEntry || _entry.SelectedItem is not InstrumentSearchResult result) return;
+        AddResolved(result);
+    }
+
+    private void AddResolved(InstrumentSearchResult result)
+    {
+        _updatingEntry = true;
+        try
+        {
+            AddSymbol(result.Instrument.InstrumentId, result.Instrument.Name);
+            _entry.Text = "";
+            _entry.SelectedItem = null;
+            _suggestions.Clear();
+        }
+        finally
+        {
+            _updatingEntry = false;
+        }
+    }
+
+    private async Task SearchSuggestionsAsync(string? query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            _suggestions.Clear();
+            return;
+        }
+        var generation = Interlocked.Increment(ref _searchGeneration);
+        IReadOnlyList<InstrumentSearchResult> results;
+        try
+        {
+            results = await Task.Run(() => _searchSymbols(query, 20));
+        }
+        catch
+        {
+            return;
+        }
+        if (generation != Volatile.Read(ref _searchGeneration)
+            || !string.Equals(_entry.Text?.Trim(), query, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _suggestions.Clear();
+        foreach (var result in results) _suggestions.Add(result);
+        if (_suggestions.Count > 0) _entry.IsDropDownOpen = true;
     }
 
     internal async Task AddQueryAsync(string query)
@@ -154,7 +283,13 @@ internal class WatchlistView : UserControl
         _entry.IsEnabled = false;
         try
         {
-            var resolved = await _resolve(query);
+            var resolved = await Task.Run(() => _searchSymbols(query, 1).FirstOrDefault())
+                           ?? await _resolve(query);
+            if (resolved is not null)
+            {
+                AddResolved(resolved);
+                return;
+            }
             var symbol = resolved?.Instrument.InstrumentId ?? query.ToUpperInvariant();
             var name = resolved?.Instrument.Name ?? "";
             if (resolved is null && !symbol.Contains('.'))
@@ -163,7 +298,10 @@ internal class WatchlistView : UserControl
                 return;
             }
             AddSymbol(symbol, name);
+            _updatingEntry = true;
             _entry.Text = "";
+            _suggestions.Clear();
+            _updatingEntry = false;
         }
         finally
         {

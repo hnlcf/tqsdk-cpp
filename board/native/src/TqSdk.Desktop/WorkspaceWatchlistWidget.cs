@@ -12,6 +12,7 @@ internal sealed class WorkspaceWatchlistWidget : WatchlistView
         : base(
             context.Watchlists,
             context.ResolveSymbol,
+            context.SearchSymbols,
             context.OpenSymbol,
             context.QuoteLookup)
     {

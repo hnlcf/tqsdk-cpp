@@ -100,6 +100,7 @@ public partial class WorkspaceView : UserControl
         AccountProvider = () => null,
         OpenSymbol = (_, _) => { },
         ResolveSymbol = _ => Task.FromResult<InstrumentSearchResult?>(null),
+        SearchSymbols = (_, _) => [],
         StepPeriod = _ => { },
         ResizeChartPanes = _ => { },
         SubmitOrder = _ => Task.FromResult((false, "设计模式")),

@@ -320,3 +320,8 @@ Desktop 已新增「布局」入口，打开独立 `WorkspaceWindow`：
 - 静态“自定义布局”页已删除；“新页面”创建页面并持久化，重启恢复为顶层 TabItem；
 - 自定义页不在顶层标签内显示旧的页面选择工具栏（`showToolbar:false`），
   页面重命名通过顶层 TabItem 右键菜单完成。
+
+- 自选输入框已改为 `AutoCompleteBox`：输入代码/中文/拼音/简称后异步查询 catalog，
+  显示候选下拉，选中即加入当前标签；“+”按钮直接聚焦输入框。
+- 主页 splitter 拖动权重在下一 UI tick 读取最终布局后写回模型；窗口关闭时显式
+  `SaveMainPageLayout()`，避免拖动后立刻退出导致旧权重文件。

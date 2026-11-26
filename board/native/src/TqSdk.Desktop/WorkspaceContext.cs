@@ -23,6 +23,7 @@ internal sealed class WorkspaceContext
     public required Func<AccountSnapshotDto?> AccountProvider { get; init; }
     public required Action<string, string> OpenSymbol { get; init; }
     public required Func<string, Task<InstrumentSearchResult?>> ResolveSymbol { get; init; }
+    public required Func<string, int, IReadOnlyList<InstrumentSearchResult>> SearchSymbols { get; init; }
     public required Action<int> StepPeriod { get; init; }
     public required Action<IReadOnlyList<double>> ResizeChartPanes { get; init; }
     public required Func<InsertOrderRequestDto, Task<(bool Success, string Message)>> SubmitOrder { get; init; }

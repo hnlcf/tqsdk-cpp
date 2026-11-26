@@ -130,6 +130,7 @@ public partial class MainWindow : Window
         _mainWatchlist = new WatchlistView(
             _watchlistManager,
             ResolveSymbolAsync,
+            SearchSymbols,
             (symbol, name) => _ = OpenSymbolAsync(symbol, name),
             LookupQuote);
         _watchlist = _mainWatchlist.ActiveItems;
@@ -204,6 +205,38 @@ public partial class MainWindow : Window
             DispatcherTimer.RunOnce(
                 () => _tradePanelLayout.SplitPanel("tape", SplitOrientation.Vertical),
                 TimeSpan.FromSeconds(2));
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_WEIGHT_SET") == "1")
+        {
+            DispatcherTimer.RunOnce(() =>
+            {
+                if (_mainPage.Root is not SplitLayoutNode root || root.Children.Count < 2)
+                {
+                    WriteSelftest("weight-set", new { ok = false, error = "no root split" });
+                    return;
+                }
+                LayoutOperations.SetWeights(_mainPage, root, [0.33, 0.67]);
+                _mainPageLayout.Rebuild();
+                SaveMainPageLayout();
+                WriteSelftest("weight-set", new
+                {
+                    ok = Math.Abs(root.Children[0].Weight - 0.33) < 0.01,
+                    weights = root.Children.Select(child => child.Weight).ToArray(),
+                });
+            }, TimeSpan.FromSeconds(2));
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_WEIGHT_CHECK") == "1")
+        {
+            DispatcherTimer.RunOnce(() =>
+            {
+                var root = _mainPage.Root as SplitLayoutNode;
+                WriteSelftest("weight-check", new
+                {
+                    ok = root is { Children.Count: >= 2 }
+                         && Math.Abs(root.Children[0].Weight - 0.33) < 0.01,
+                    weights = root?.Children.Select(child => child.Weight).ToArray(),
+                });
+            }, TimeSpan.FromSeconds(2));
         }
         if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_TRADE_COLLAPSE") == "1")
         {
@@ -414,6 +447,34 @@ public partial class MainWindow : Window
                 });
             }, TimeSpan.FromSeconds(7));
         }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_WATCHLIST_FUZZY_UI") == "1")
+        {
+            DispatcherTimer.RunOnce(() => _mainWatchlist.SetSearchTextForTest("lwg2701"), TimeSpan.FromSeconds(8));
+            DispatcherTimer.RunOnce(
+                () => WriteSelftest("watchlist-fuzzy-ui", new
+                {
+                    ok = _mainWatchlist.SuggestionCount > 0,
+                    suggestions = _mainWatchlist.SuggestionCount,
+                    text = _mainWatchlist.EntryTextForTest,
+                }),
+                TimeSpan.FromSeconds(10));
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_WATCHLIST_FUZZY") == "1")
+        {
+            DispatcherTimer.RunOnce(async () =>
+            {
+                var matches = SearchSymbols("lwg2701", 5);
+                await _mainWatchlist.AddQueryAsync("lwg2701");
+                WriteSelftest("watchlist-fuzzy", new
+                {
+                    ok = matches.Count > 0
+                         && _mainWatchlist.ActiveItems.Any(
+                             item => item.Symbol == matches[0].Instrument.InstrumentId),
+                    matches = matches.Select(result => result.Instrument.InstrumentId).ToArray(),
+                    items = _mainWatchlist.ActiveItems.Select(item => item.Symbol).ToArray(),
+                });
+            }, TimeSpan.FromSeconds(8));
+        }
         if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_INTRADAY") == "1")
         {
             DispatcherTimer.RunOnce(() => SetPeriodIndex(0, load: true), TimeSpan.FromSeconds(2));
@@ -518,6 +579,7 @@ public partial class MainWindow : Window
             _timer.Stop();
             _resizeTimer.Stop();
             _searchTimer.Stop();
+            SaveMainPageLayout();
             SaveTradeRightLayout();
             foreach (var tab in _workspaceTabs.Values)
             {
@@ -1160,6 +1222,7 @@ public partial class MainWindow : Window
         AccountProvider = () => CurrentAccount,
         OpenSymbol = (symbol, name) => _ = OpenSymbolAsync(symbol, name),
         ResolveSymbol = ResolveSymbolAsync,
+        SearchSymbols = SearchSymbols,
         StepPeriod = StepPeriod,
         ResizeChartPanes = ResizeChartPanes,
         SubmitOrder = SubmitOrderRequestCoreAsync,
@@ -1516,6 +1579,13 @@ public partial class MainWindow : Window
     /// 周期条：所有周期平铺为按钮，不放入二级 ComboBox。
     /// 周期定义集中在 Periods 数组，新增周期只需改这一处。
     /// </summary>
+    /// <summary>自选输入框的模糊搜索入口；catalog 未就绪时返回空列表。</summary>
+    internal IReadOnlyList<InstrumentSearchResult> SearchSymbols(string query, int limit = 20)
+    {
+        if (_catalog is not { IsReady: true } || string.IsNullOrWhiteSpace(query)) return [];
+        return _catalog.Search(query, Math.Clamp(limit, 1, 50));
+    }
+
     internal async Task<InstrumentSearchResult?> ResolveSymbolAsync(string query)
     {
         if (_catalog is not { IsReady: true } || string.IsNullOrWhiteSpace(query)) return null;

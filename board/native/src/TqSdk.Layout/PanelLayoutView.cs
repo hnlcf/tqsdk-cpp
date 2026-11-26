@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 
 namespace TqSdk.Layout;
 
@@ -519,7 +520,7 @@ public sealed class PanelLayoutView : UserControl
                         grid.Children.Add(splitter);
                         Grid.SetColumn(splitter, i * 2 + 1);
                         AddSplitterLine(grid, splitter, horizontal: true);
-                        AttachCommit(splitter, split, children);
+                        AttachCommit(splitter, split, children, horizontal: true);
                     }
                 }
             }
@@ -546,7 +547,7 @@ public sealed class PanelLayoutView : UserControl
                         grid.Children.Add(splitter);
                         Grid.SetRow(splitter, i * 2 + 1);
                         AddSplitterLine(grid, splitter, horizontal: false);
-                        AttachCommit(splitter, split, children);
+                        AttachCommit(splitter, split, children, horizontal: false);
                     }
                 }
             }
@@ -583,23 +584,30 @@ public sealed class PanelLayoutView : UserControl
         grid.Children.Add(line);
     }
 
-    private void AttachCommit(GridSplitter splitter, SplitLayoutNode split, List<Control> children)
+    private void AttachCommit(
+        GridSplitter splitter,
+        SplitLayoutNode split,
+        List<Control> children,
+        bool horizontal)
     {
-        splitter.PointerReleased += (_, _) =>
+        // GridSplitter 在释放时 Bounds 可能还没有完成下一轮布局；
+        // Post 到下一 tick 读取最终像素宽高，否则会保存拖动前的旧权重。
+        void Commit()
         {
-            var weights = split.Children.Count == children.Count
-                ? children
-                    .Select(control => split.Orientation == SplitOrientation.Horizontal
-                        ? control.Bounds.Width
-                        : control.Bounds.Height)
-                    .ToArray()
-                : [];
-            if (weights.Length == split.Children.Count)
+            Dispatcher.UIThread.Post(() =>
             {
+                if (split.Children.Count != children.Count) return;
+                var weights = children
+                    .Select(control => horizontal ? control.Bounds.Width : control.Bounds.Height)
+                    .ToArray();
+                if (weights.Any(value => !double.IsFinite(value) || value <= 0)) return;
                 LayoutOperations.SetWeights(_page, split, weights);
                 LayoutChanged?.Invoke(this, EventArgs.Empty);
-            }
-        };
+                Debug($"[layout] splitter committed {split.Id} {string.Join('|', weights.Select(value => value.ToString("F1")))}");
+            });
+        }
+        splitter.DragCompleted += (_, _) => Commit();
+        splitter.PointerReleased += (_, _) => Commit();
     }
 
     public void SplitPanel(string panelId, SplitOrientation orientation)

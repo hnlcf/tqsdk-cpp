@@ -43,7 +43,7 @@ LayoutNode
 - `PanelLayoutNode` → `PanelFrame`（无标题栏；悬停显示 `×`，右键切分/浮动/清空/关闭）；
 - `SplitLayoutNode` 通过 4px 透明 `GridSplitter` 命中区保持深红 1px 分隔线；
 - 叶子内容由宿主实现 `IPanelComponentFactory` 创建；
-- 拖动 splitter 后把实际宽/高写回 `LayoutChild.Weight`；
+- 拖动 splitter 后在下一 UI tick 取最终宽/高并写回 `LayoutChild.Weight`，窗口关闭时再显式保存；
 - “浮动”把内容放入窗口内 `FloatingPanelCard`：标题条可拖动、右上角 `×` 关闭；
   卡片拖到空白 panel 中心后松开，调用 `DockFloating` 填入该 panel；
 - “清空（保留空位）”把 panel 变成 `empty` 槽位，供顶部“组件”菜单/浮动卡片停靠；

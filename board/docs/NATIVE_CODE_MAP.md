@@ -164,8 +164,9 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `TableLayoutStore.cs` | `SetWidth/SetOrder/GetSort/Save` | 列宽/显隐/顺序原子持久化 |
 | `MainWindow.Chart.cs` | `BuildScene` / `LatestSessionBars` / `BuildIntradayAverage` | 分时模式、单日初始视口、多日滚轮缩放 |
 | `ChartScene.cs` | `IsIntraday` | 分时场景标记；主图跳过蜡烛 |
-| `WatchlistView.cs` | `AddTab` / `SelectTab` / `AddQueryAsync` | 多标签自选、列偏好、滚轮切换 |
+| `WatchlistView.cs` | `AddTab` / `SelectTab` / `AddQueryAsync` / `SearchSuggestionsAsync` | 多标签自选、模糊补全、列偏好、滚轮切换 |
 | `WatchlistManager.cs` | `AddTab/RemoveTab/RenameTab/UpdateAll` | 全终端共享自选数据与持久化 |
+| `MainWindow.axaml.cs` | `SearchSymbols` / `AddWorkspaceTab` | 自选模糊搜索回调、动态顶层页恢复 |
 | `PanelLayoutView.cs` | `FloatPanel/ClosePanel/ClearPanel/TryDockFloatingCard` | MDI 浮动卡片、空 panel 停靠、关闭/清空 |
 | `AppLog.cs` | `Write` / `Flush` | 有界队列异步日志，调用线程不做磁盘 I/O |
 | `AppTheme.cs` | `Initialize` / `SetLight` | 颜色资源、Fluent/Dock/图表同步切换 |
@@ -316,6 +317,7 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TQSDK_SELFTEST_FLOAT_WATCHLIST_DOCK=1` | 浮动自选卡片→拖到空 panel 停靠自检 |
 | `TQSDK_SELFTEST_WATCHLIST=1` | 多标签/列顺序自检，结果写 `TQSDK_SELFTEST_OUTPUT` |
 | `TQSDK_SELFTEST_WATCHLIST_RESTORE=1` | 重启后标签/列顺序恢复自检 |
+| `TQSDK_SELFTEST_WATCHLIST_FUZZY=1` | 自选中文/拼音模糊搜索并加入合约自检 |
 | `TQSDK_SELFTEST_INTRADAY=1` | 分时图加载/单日视口自检 |
 | `TQSDK_SELFTEST_INTRADAY_ZOOM=1` | 分时滚轮缩小后可见多日自检 |
 | `TQSDK_SELFTEST_TRADE_COLLAPSE=1` | 空格折叠整个交易面板子树自检 |
