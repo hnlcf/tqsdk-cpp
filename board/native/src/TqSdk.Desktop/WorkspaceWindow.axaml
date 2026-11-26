@@ -8,6 +8,6 @@
         MinWidth="1300"
         MinHeight="680"
         Background="{StaticResource TqBackground}"
-        FontSize="12">
+        FontSize="{StaticResource TqFontBody}">
     <ContentControl x:Name="Host" />
 </Window>

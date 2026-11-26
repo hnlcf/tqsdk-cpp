@@ -46,6 +46,7 @@
     <ProjectReference Include="..\TqSdk.Chart.Core\TqSdk.Chart.Core.csproj" />
     <ProjectReference Include="..\TqSdk.MarketData.Client\TqSdk.MarketData.Client.csproj" />
     <ProjectReference Include="..\TqSdk.Contracts\TqSdk.Contracts.csproj" />
+    <ProjectReference Include="..\TqSdk.Ui\TqSdk.Ui.csproj" />
     <ProjectReference Include="..\TqSdk.Cache\TqSdk.Cache.csproj" />
     <ProjectReference Include="..\TqSdk.Catalog\TqSdk.Catalog.csproj" />
     <ProjectReference Include="..\TqSdk.MarketData\TqSdk.MarketData.csproj" />

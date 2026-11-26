@@ -1,4 +1,5 @@
 using Avalonia;
+using TqSdk.Ui;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -28,7 +29,7 @@ internal sealed class IndicatorSettingsWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = AppTheme.Surface;
         FontFamily = AppTheme.UiFontFamily;
-        FontSize = 12;
+        FontSize = UiTokens.Fonts.Body;
 
         _emaFast = PeriodInput(initial.EmaFast);
         _emaSlow = PeriodInput(initial.EmaSlow);
@@ -62,11 +63,11 @@ internal sealed class IndicatorSettingsWindow : Window
             Spacing = 4,
             Children =
             {
-                new TextBlock { Text = "指标参数", FontWeight = FontWeight.SemiBold, FontSize = 14 },
+                new TextBlock { Text = "指标参数", FontWeight = FontWeight.SemiBold, FontSize = UiTokens.Fonts.Section },
                 new TextBlock
                 {
                     Text = "周期范围 1–500；快线必须小于慢线，越界或反序会自动纠正。",
-                    FontSize = 10.5,
+                    FontSize = UiTokens.Fonts.Caption,
                     Foreground = AppTheme.Muted,
                     Margin = new Thickness(0, 0, 0, 10),
                     TextWrapping = TextWrapping.Wrap,

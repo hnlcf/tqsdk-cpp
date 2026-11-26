@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using TqSdk.Ui;
 using System.Globalization;
 using System.Text;
 using Avalonia;
@@ -73,7 +74,7 @@ public sealed class TradingTableView<T> : UserControl
         _table = new TableView
         {
             Background = Brushes.Transparent,
-            FontSize = 12,
+            FontSize = UiTokens.Fonts.Body,
             CanUserResizeColumns = true,
             SelectionMode = Avalonia.Controls.SelectionMode.Single,
         };
@@ -115,7 +116,7 @@ public sealed class TradingTableView<T> : UserControl
         _empty = new TextBlock
         {
             Text = "暂无数据",
-            FontSize = 12,
+            FontSize = UiTokens.Fonts.Body,
             Foreground = _theme.Muted,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
@@ -124,7 +125,7 @@ public sealed class TradingTableView<T> : UserControl
         };
         _count = new TextBlock
         {
-            FontSize = 11,
+            FontSize = UiTokens.Fonts.Label,
             Foreground = _theme.Muted,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(8, 0, 0, 0),
@@ -132,8 +133,8 @@ public sealed class TradingTableView<T> : UserControl
         var columnButton = new Button
         {
             Content = "列",
-            FontSize = 10,
-            Height = 19,
+            FontSize = UiTokens.Fonts.Caption,
+            Height = 22,
             Padding = new Thickness(7, 0),
             Margin = new Thickness(0, 0, 6, 0),
             VerticalAlignment = VerticalAlignment.Center,
@@ -158,7 +159,7 @@ public sealed class TradingTableView<T> : UserControl
         var toolbar = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-            Height = 22,
+            Height = 26,
         };
         toolbar.Children.Add(_count);
         toolbar.Children.Add(_tools);
@@ -306,8 +307,8 @@ public sealed class TradingTableView<T> : UserControl
         var button = new Button
         {
             Content = content,
-            FontSize = 10,
-            Height = 19,
+            FontSize = UiTokens.Fonts.Caption,
+            Height = 22,
             Padding = new Thickness(7, 0),
             Margin = new Thickness(0, 0, 6, 0),
             VerticalAlignment = VerticalAlignment.Center,
@@ -326,8 +327,8 @@ public sealed class TradingTableView<T> : UserControl
         var check = new CheckBox
         {
             Content = label,
-            FontSize = 10,
-            Height = 19,
+            FontSize = UiTokens.Fonts.Caption,
+            Height = 22,
             Margin = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -503,7 +504,7 @@ public sealed class TradingTableView<T> : UserControl
         var block = new TextBlock
         {
             Text = text,
-            FontSize = 11.5,
+            FontSize = UiTokens.Fonts.Body,
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = column.Alignment,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -586,7 +587,7 @@ public sealed class TradingTableView<T> : UserControl
         panel.Children.Add(new TextBlock
         {
             Text = "显示列",
-            FontSize = 11,
+            FontSize = UiTokens.Fonts.Label,
             Foreground = _theme.Muted,
             Margin = new Thickness(2, 0, 0, 4),
         });
@@ -596,7 +597,7 @@ public sealed class TradingTableView<T> : UserControl
             var check = new CheckBox
             {
                 Content = column.Header,
-                FontSize = 11,
+                FontSize = UiTokens.Fonts.Label,
                 IsChecked = viewColumn.IsVisible,
                 Margin = new Thickness(0),
             };

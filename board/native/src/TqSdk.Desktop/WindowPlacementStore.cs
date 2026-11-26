@@ -7,8 +7,8 @@ internal sealed class WindowPlacement
 {
     public int? X { get; set; }
     public int? Y { get; set; }
-    public double Width { get; set; } = 1600;
-    public double Height { get; set; } = 980;
+    public double Width { get; set; } = TqSdk.Ui.UiTokens.Sizes.WindowWidth;
+    public double Height { get; set; } = TqSdk.Ui.UiTokens.Sizes.WindowHeight;
     public string State { get; set; } = "Normal";
 }
 

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using TqSdk.Ui;
 using System.Collections.Specialized;
 using Avalonia;
 using Avalonia.Controls;
@@ -46,7 +47,8 @@ internal class WatchlistView : UserControl
         Func<string, Task<InstrumentSearchResult?>> resolve,
         Func<string, int, IReadOnlyList<InstrumentSearchResult>> searchSymbols,
         Action<string, string> openSymbol,
-        Func<string, QuoteSnapshot?> quoteLookup)
+        Func<string, QuoteSnapshot?> quoteLookup,
+        bool showSearch = true)
     {
         _manager = manager;
         _resolve = resolve;
@@ -58,8 +60,8 @@ internal class WatchlistView : UserControl
         _entry = new AutoCompleteBox
         {
             PlaceholderText = "合约代码 / 简称 / 拼音（模糊搜索）",
-            FontSize = 11,
-            Height = 26,
+            FontSize = UiTokens.Fonts.Label,
+            Height = 28,
             MinimumPrefixLength = 1,
             FilterMode = AutoCompleteFilterMode.None,
             IsTextCompletionEnabled = false,
@@ -73,13 +75,13 @@ internal class WatchlistView : UserControl
                     {
                         Text = instrument.InstrumentId,
                         FontFamily = AppTheme.UiFontFamily,
-                        FontSize = 11,
+                        FontSize = UiTokens.Fonts.Label,
                         Foreground = AppTheme.Text,
                     });
                     var name = new TextBlock
                     {
                         Text = instrument.Name,
-                        FontSize = 11,
+                        FontSize = UiTokens.Fonts.Label,
                         Foreground = AppTheme.Muted,
                         Margin = new Thickness(6, 0, 0, 0),
                     };
@@ -88,7 +90,7 @@ internal class WatchlistView : UserControl
                     var product = new TextBlock
                     {
                         Text = instrument.ProductName,
-                        FontSize = 10,
+                        FontSize = UiTokens.Fonts.Caption,
                         Foreground = AppTheme.Subtle,
                         Margin = new Thickness(6, 0, 0, 0),
                     };
@@ -98,8 +100,8 @@ internal class WatchlistView : UserControl
                 },
                 supportsRecycling: true),
         };
-        var add = new Button { Content = "加入", Height = 26, Padding = new Thickness(8, 0) };
-        var remove = new Button { Content = "移除", Height = 26, Padding = new Thickness(8, 0) };
+        var add = new Button { Content = "加入", Height = 28, Padding = new Thickness(8, 0) };
+        var remove = new Button { Content = "移除", Height = 28, Padding = new Thickness(8, 0) };
         add.Click += (_, _) => _ = AddFromEntryAsync();
         remove.Click += (_, _) => RemoveSelected();
         _entry.TextChanged += (_, _) => OnEntryTextChanged();
@@ -128,9 +130,9 @@ internal class WatchlistView : UserControl
         {
             Content = "+",
             Width = 24,
-            Height = 21,
+            Height = 24,
             Padding = new Thickness(0),
-            FontSize = 13,
+            FontSize = UiTokens.Fonts.Subtitle,
             VerticalAlignment = VerticalAlignment.Center,
         };
         ToolTip.SetTip(addTab, "新建自选标签");
@@ -142,27 +144,38 @@ internal class WatchlistView : UserControl
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        var tabBar = new DockPanel { Height = 26, Margin = new Thickness(0, 0, 0, 2) };
+        var tabBar = new DockPanel { Height = 28, Margin = new Thickness(0, 0, 0, 2) };
         DockPanel.SetDock(addTab, Avalonia.Controls.Dock.Right);
         tabBar.Children.Add(addTab);
         tabBar.Children.Add(tabScroll);
 
         _status = new TextBlock
         {
-            FontSize = 10,
+            FontSize = UiTokens.Fonts.Caption,
             Foreground = AppTheme.Muted,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(7, 0),
         };
-        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*") };
+        var root = new Grid
+        {
+            RowDefinitions = new RowDefinitions(showSearch ? "Auto,Auto,Auto,*" : "Auto,Auto,*"),
+        };
         root.Children.Add(tabBar);
-        root.Children.Add(addRow);
         _statusRow = new Grid { Children = { _status } };
         root.Children.Add(_statusRow);
         root.Children.Add(_tableHost);
-        Grid.SetRow(addRow, 1);
-        Grid.SetRow(_statusRow, 2);
-        Grid.SetRow(_tableHost, 3);
+        if (showSearch)
+        {
+            root.Children.Add(addRow);
+            Grid.SetRow(addRow, 1);
+            Grid.SetRow(_statusRow, 2);
+            Grid.SetRow(_tableHost, 3);
+        }
+        else
+        {
+            Grid.SetRow(_statusRow, 1);
+            Grid.SetRow(_tableHost, 2);
+        }
         Content = root;
 
         AttachedToVisualTree += (_, _) => HookManager();
@@ -482,7 +495,7 @@ internal class WatchlistView : UserControl
             var label = new TextBlock
             {
                 Text = tab.Name,
-                FontSize = 11,
+                FontSize = UiTokens.Fonts.Label,
                 Foreground = active ? AppTheme.Text : AppTheme.Muted,
                 VerticalAlignment = VerticalAlignment.Center,
             };
@@ -490,9 +503,9 @@ internal class WatchlistView : UserControl
             {
                 Content = "×",
                 Width = 16,
-                Height = 16,
+                Height = 20,
                 Padding = new Thickness(0),
-                FontSize = 10,
+                FontSize = UiTokens.Fonts.Caption,
                 Background = Brushes.Transparent,
                 Foreground = AppTheme.Muted,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -583,7 +596,7 @@ internal class WatchlistView : UserControl
                 var block = new TextBlock
                 {
                     DataContext = row,
-                    FontSize = compact ? 11 : 11.5,
+                    FontSize = compact ? UiTokens.Fonts.Caption : UiTokens.Fonts.Label,
                     FontFamily = AppTheme.UiFontFamily,
                     VerticalAlignment = VerticalAlignment.Center,
                     HorizontalAlignment = alignment,

@@ -8,4 +8,8 @@
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.0" />
   </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TqSdk.Ui\TqSdk.Ui.csproj" />
+  </ItemGroup>
 </Project>

@@ -1,7 +1,9 @@
 using Avalonia;
+using TqSdk.Ui;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
@@ -9,29 +11,45 @@ using TqSdk.MarketData.Client;
 
 namespace TqSdk.Desktop;
 
+/// <summary>T 型报价中一条腿的勾选状态：合约与买/卖方向。</summary>
+internal readonly record struct OptionLegSelection(string InstrumentId, bool IsLong);
+
 /// <summary>
 /// T 型期权报价：中间行权价，左侧 CALL、右侧 PUT，逐行对齐。
+/// CALL/PUT 两侧各有“买/卖”两个勾选列，用于同时构造多空期权组合；
 /// 不依赖第三方表格组件；行数按最近到期 + 最近 60 档行权价控制，
-/// 点击任一侧行打开对应期权图表。
+/// 点击数据区域打开对应期权图表。
 /// </summary>
 internal sealed class OptionTQuoteControl : UserControl
 {
+    private const double CheckColumnWidth = 32;
+    private const double StrikeColumnWidth = 76;
+    private const double RowHeight = 26;
     private static readonly string[] CallHeaders =
         ["Vega", "Theta", "Gamma", "Delta", "持仓", "成交量", "IV", "涨跌", "最新"];
     private static readonly string[] PutHeaders =
         ["最新", "涨跌", "IV", "成交量", "持仓", "Delta", "Gamma", "Theta", "Vega"];
     private static readonly string[] Columns =
-        ["*", "*", "*", "*", "*", "*", "*", "*", "*", "76", "*", "*", "*", "*", "*", "*", "*", "*", "*"];
+    [
+        "*", "*", "*", "*", "*", "*", "*", "*", "*",
+        "32", "32", "76", "32", "32",
+        "*", "*", "*", "*", "*", "*", "*", "*", "*",
+    ];
 
     private readonly Action<string> _openOption;
-    private readonly Action<OptionRow, bool, bool> _toggleOption;
+    private readonly Action<OptionRow, bool, bool, bool> _toggleOption;
     private readonly Grid _body;
+    private readonly ScrollViewer _scroll;
     private readonly List<RowUi> _rows = [];
-    private readonly HashSet<string> _selected = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, bool> _selected = new(StringComparer.Ordinal);
+    private int _atmRowIndex = -1;
+    private double? _pendingCenterStrike;
+    private bool _userScrolled;
+    private double _topPadding;
 
     public OptionTQuoteControl(
         Action<string> openOption,
-        Action<OptionRow, bool, bool> toggleOption)
+        Action<OptionRow, bool, bool, bool> toggleOption)
     {
         _openOption = openOption;
         _toggleOption = toggleOption;
@@ -41,22 +59,44 @@ internal sealed class OptionTQuoteControl : UserControl
             RowDefinitions = new RowDefinitions(),
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
-        var scroll = new ScrollViewer
+        _scroll = new ScrollViewer
         {
             Content = _body,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
+        _scroll.SizeChanged += (_, _) =>
+        {
+            UpdateCenterPadding();
+            CenterOnAtmIfNeeded();
+        };
+        _scroll.LayoutUpdated += (_, _) => CenterOnAtmIfNeeded();
+        _scroll.AddHandler(
+            InputElement.PointerWheelChangedEvent,
+            (_, _) => _userScrolled = true,
+            RoutingStrategies.Tunnel);
+        _scroll.PointerPressed += (_, args) =>
+        {
+            if (args.Source is Visual source
+                && source.GetVisualAncestors().Prepend(source).OfType<ScrollBar>().Any())
+            {
+                _userScrolled = true;
+            }
+        };
         var root = new Grid
         {
             RowDefinitions = new RowDefinitions("46,*"),
-            Children = { header, scroll },
+            Children = { header, _scroll },
         };
-        Grid.SetRow(scroll, 1);
+        Grid.SetRow(_scroll, 1);
         Content = root;
     }
 
-    public void SetChain(IReadOnlyList<OptionRow> calls, IReadOnlyList<OptionRow> puts)
+    /// <summary>
+    /// 重建期权链。centerStrike 为平值附近的行权价；构建完成后把该行滚动到
+    /// 可视区域中央，保证平值始终位于 T 型报价中轴。
+    /// </summary>
+    public void SetChain(IReadOnlyList<OptionRow> calls, IReadOnlyList<OptionRow> puts, double? centerStrike = null)
     {
         _rows.Clear();
         _body.Children.Clear();
@@ -67,6 +107,15 @@ internal sealed class OptionTQuoteControl : UserControl
             .Distinct()
             .OrderBy(value => value)
             .ToList();
+        _atmRowIndex = -1;
+        if (centerStrike is > 0 && strikes.Count > 0)
+        {
+            var nearest = strikes
+                .Select((strike, index) => (strike, index))
+                .OrderBy(item => Math.Abs(item.strike - centerStrike.Value))
+                .First();
+            _atmRowIndex = nearest.index;
+        }
         for (var index = 0; index < strikes.Count; index++)
         {
             var strike = strikes[index];
@@ -74,23 +123,74 @@ internal sealed class OptionTQuoteControl : UserControl
             putByStrike.TryGetValue(strike, out var put);
             var row = BuildRow(call, put, strike, index);
             Grid.SetRow(row.Border, index);
-            _body.RowDefinitions.Add(new RowDefinition(new GridLength(24)));
+            _body.RowDefinitions.Add(new RowDefinition(new GridLength(RowHeight)));
             _body.Children.Add(row.Border);
             _rows.Add(row);
         }
+        _pendingCenterStrike = centerStrike;
+        UpdateCenterPadding();
+        CenterOnAtmIfNeeded();
     }
 
-    public void SetSelected(IEnumerable<string> ids)
+    /// <summary>平值行是否已滚到可视区域中央；供自检使用。</summary>
+    internal bool? IsAtmCentered
+    {
+        get
+        {
+            if (_atmRowIndex < 0 || _scroll.Viewport.Height <= 0) return null;
+            if (_scroll.Extent.Height <= _scroll.Viewport.Height + 1) return true;
+            var rowCenter = _topPadding + _atmRowIndex * RowHeight + RowHeight / 2;
+            var viewCenter = _scroll.Offset.Y + _scroll.Viewport.Height / 2;
+            return Math.Abs(rowCenter - viewCenter) <= RowHeight;
+        }
+    }
+
+    internal int AtmRowIndex => _atmRowIndex;
+    internal double ScrollOffsetY => _scroll.Offset.Y;
+    internal double ScrollViewportHeight => _scroll.Viewport.Height;
+    internal double ScrollExtentHeight => _scroll.Extent.Height;
+
+    /// <summary>
+    /// 上下补半屏空白，使最顶部/最底部的行权价也能滚到视口中央。
+    /// </summary>
+    private void UpdateCenterPadding()
+    {
+        var viewport = _scroll.Viewport.Height;
+        if (viewport <= 1) return;
+        var padding = Math.Max(0, viewport / 2 - RowHeight / 2);
+        if (Math.Abs(_topPadding - padding) < 0.5) return;
+        _topPadding = padding;
+        _body.Margin = new Thickness(0, padding, 0, padding);
+    }
+
+    private void CenterOnAtmIfNeeded()
+    {
+        if (_pendingCenterStrike is null || _atmRowIndex < 0 || _userScrolled) return;
+        var viewport = _scroll.Viewport.Height;
+        if (viewport <= 1) return;
+        var maxOffset = Math.Max(0, _scroll.Extent.Height - viewport);
+        if (maxOffset <= 0) return;
+        var target = _topPadding + _atmRowIndex * RowHeight + RowHeight / 2 - viewport / 2;
+        _scroll.Offset = new Vector(_scroll.Offset.X, Math.Clamp(target, 0, maxOffset));
+    }
+
+    public void SetSelected(IEnumerable<OptionLegSelection> selections)
     {
         _selected.Clear();
-        foreach (var id in ids) _selected.Add(id);
+        foreach (var selection in selections) _selected[selection.InstrumentId] = selection.IsLong;
         foreach (var row in _rows)
         {
-            if (row.Call is not null && row.CallCheck is not null)
-                row.CallCheck.IsChecked = _selected.Contains(row.Call.InstrumentId);
-            if (row.Put is not null && row.PutCheck is not null)
-                row.PutCheck.IsChecked = _selected.Contains(row.Put.InstrumentId);
+            ApplySelection(row.Call, row.CallBuy, row.CallSell);
+            ApplySelection(row.Put, row.PutBuy, row.PutSell);
         }
+    }
+
+    private void ApplySelection(OptionRow? row, CheckBox? buy, CheckBox? sell)
+    {
+        if (row is null) return;
+        var hasSelection = _selected.TryGetValue(row.InstrumentId, out var isLong);
+        if (buy is not null) buy.IsChecked = hasSelection && isLong;
+        if (sell is not null) sell.IsChecked = hasSelection && !isLong;
     }
 
     public void UpdateQuotes(Func<string, QuoteSnapshot?> lookup)
@@ -139,6 +239,7 @@ internal sealed class OptionTQuoteControl : UserControl
 
     private RowUi BuildRow(OptionRow? call, OptionRow? put, double strike, int index)
     {
+        var isAtm = index == _atmRowIndex;
         var grid = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions(string.Join(',', Columns)),
@@ -148,47 +249,57 @@ internal sealed class OptionTQuoteControl : UserControl
         var putCells = new List<TextBlock>();
         for (var column = 0; column < 9; column++)
         {
-            var cell = Cell(call, column, isCall: true);
+            var cell = Cell(call, column, isCall: true, isAtm);
             callCells.Add(cell);
             grid.Children.Add(cell);
             Grid.SetColumn(cell, column);
+        }
+        var callSelection = call is null ? default : BuildSelectionPair(call, isCall: true);
+        if (callSelection.Buy is not null)
+        {
+            grid.Children.Add(callSelection.Buy);
+            Grid.SetColumn(callSelection.Buy, 9);
+        }
+        if (callSelection.Sell is not null)
+        {
+            grid.Children.Add(callSelection.Sell);
+            Grid.SetColumn(callSelection.Sell, 10);
         }
         var strikeCell = new TextBlock
         {
             Text = strike.ToString("0.###"),
             FontFamily = AppTheme.UiFontFamily,
-            FontSize = 11,
-            FontWeight = FontWeight.SemiBold,
+            FontSize = UiTokens.Fonts.Subtitle,
+            FontWeight = isAtm ? FontWeight.Bold : FontWeight.SemiBold,
             Foreground = AppTheme.Gold,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             Background = AppTheme.HeaderActive,
         };
         grid.Children.Add(strikeCell);
-        Grid.SetColumn(strikeCell, 9);
+        Grid.SetColumn(strikeCell, 11);
+        var putSelection = put is null ? default : BuildSelectionPair(put, isCall: false);
+        if (putSelection.Buy is not null)
+        {
+            grid.Children.Add(putSelection.Buy);
+            Grid.SetColumn(putSelection.Buy, 12);
+        }
+        if (putSelection.Sell is not null)
+        {
+            grid.Children.Add(putSelection.Sell);
+            Grid.SetColumn(putSelection.Sell, 13);
+        }
         for (var column = 0; column < 9; column++)
         {
-            var cell = Cell(put, column, isCall: false);
+            var cell = Cell(put, column, isCall: false, isAtm);
             putCells.Add(cell);
             grid.Children.Add(cell);
-            Grid.SetColumn(cell, 10 + column);
-        }
-        var callCheck = call is null ? null : SelectionCheck(call, isCall: true);
-        if (callCheck is not null)
-        {
-            grid.Children.Add(callCheck);
-            Grid.SetColumn(callCheck, 8);
-        }
-        var putCheck = put is null ? null : SelectionCheck(put, isCall: false);
-        if (putCheck is not null)
-        {
-            grid.Children.Add(putCheck);
-            Grid.SetColumn(putCheck, 10);
+            Grid.SetColumn(cell, 14 + column);
         }
         var border = new Border
         {
             Child = grid,
-            Height = 24,
+            Height = RowHeight,
             BorderBrush = AppTheme.Border,
             BorderThickness = new Thickness(0, 0, 0, 1),
         };
@@ -200,40 +311,68 @@ internal sealed class OptionTQuoteControl : UserControl
                 return;
             }
             var x = args.GetPosition(grid).X;
-            var wingWidth = Math.Max(0, (grid.Bounds.Width - 76) / 2);
-            var rowOption = x < wingWidth ? call : x > wingWidth + 76 ? put : null;
+            var centerWidth = 4 * CheckColumnWidth + StrikeColumnWidth;
+            var wingWidth = Math.Max(0, (grid.Bounds.Width - centerWidth) / 2);
+            var rowOption = x < wingWidth ? call : x > wingWidth + centerWidth ? put : null;
             if (rowOption is null) return;
             _openOption(rowOption.InstrumentId);
             args.Handled = true;
         };
-        return new RowUi(border, call, put, callCells, putCells, callCheck, putCheck);
+        return new RowUi(
+            border,
+            call,
+            put,
+            callCells,
+            putCells,
+            callSelection.Buy,
+            callSelection.Sell,
+            putSelection.Buy,
+            putSelection.Sell);
     }
 
-    private CheckBox SelectionCheck(OptionRow row, bool isCall)
+    private SelectionPair BuildSelectionPair(OptionRow row, bool isCall)
     {
+        var buy = SelectionCheck(row, isCall, isLong: true);
+        var sell = SelectionCheck(row, isCall, isLong: false);
+        buy.Click += (_, _) => OnSelectionClicked(row, isCall, isLong: true, buy, sell);
+        sell.Click += (_, _) => OnSelectionClicked(row, isCall, isLong: false, sell, buy);
+        return new SelectionPair(buy, sell);
+    }
+
+    private CheckBox SelectionCheck(OptionRow row, bool isCall, bool isLong)
+    {
+        var isSelected = _selected.TryGetValue(row.InstrumentId, out var selectedLong)
+                         && selectedLong == isLong;
         var check = new CheckBox
         {
-            IsChecked = _selected.Contains(row.InstrumentId),
-            FontSize = 10,
-            Width = 16,
-            Height = 18,
+            IsChecked = isSelected,
+            MinWidth = 20,
+            MinHeight = 20,
             Padding = new Thickness(0),
-            HorizontalAlignment = HorizontalAlignment.Left,
+            HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(3, 0, 0, 0),
         };
-        ToolTip.SetTip(check, isCall ? "勾选 CALL 加入收益曲线" : "勾选 PUT 加入收益曲线");
-        check.Click += (_, _) =>
-        {
-            var selected = check.IsChecked == true;
-            if (selected) _selected.Add(row.InstrumentId);
-            else _selected.Remove(row.InstrumentId);
-            _toggleOption(row, isCall, selected);
-        };
+        ToolTip.SetTip(
+            check,
+            $"{(isLong ? "买入" : "卖出")} {(isCall ? "CALL" : "PUT")} 加入收益曲线");
         return check;
     }
 
-    private static TextBlock Cell(OptionRow? row, int column, bool isCall)
+    private void OnSelectionClicked(
+        OptionRow row,
+        bool isCall,
+        bool isLong,
+        CheckBox current,
+        CheckBox sibling)
+    {
+        var selected = current.IsChecked == true;
+        if (selected) sibling.IsChecked = false;
+        if (selected) _selected[row.InstrumentId] = isLong;
+        else _selected.Remove(row.InstrumentId);
+        _toggleOption(row, isCall, isLong, selected);
+    }
+
+    private static TextBlock Cell(OptionRow? row, int column, bool isCall, bool isAtm)
     {
         // 行数据由 UpdateSide 写入；这里只创建可复用控件。
         var text = row is null
@@ -267,13 +406,15 @@ internal sealed class OptionTQuoteControl : UserControl
         {
             Text = text,
             FontFamily = AppTheme.UiFontFamily,
-            FontSize = 11,
+            FontSize = UiTokens.Fonts.Body,
+            FontWeight = isAtm ? FontWeight.Bold : FontWeight.Normal,
             Foreground = (isCall ? column is 7 or 8 : column is 0 or 1)
                 ? row?.Tone ?? AppTheme.Muted
                 : AppTheme.Text,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(5, 0, 7, 0),
+            Margin = new Thickness(4, 0, 4, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis,
         };
     }
 
@@ -282,7 +423,7 @@ internal sealed class OptionTQuoteControl : UserControl
         var grid = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions(string.Join(',', Columns)),
-            RowDefinitions = new RowDefinitions("18,26"),
+            RowDefinitions = new RowDefinitions("22,28"),
             Background = AppTheme.Header,
         };
         var callGroup = HeaderLabel("CALL 认购", AppTheme.Up);
@@ -290,16 +431,20 @@ internal sealed class OptionTQuoteControl : UserControl
         callGroup.FontWeight = FontWeight.Bold;
         grid.Children.Add(callGroup);
         Grid.SetColumnSpan(callGroup, 9);
+        AddSelectionHeader(grid, "买", 9, AppTheme.Up);
+        AddSelectionHeader(grid, "卖", 10, AppTheme.Down);
         var strikeGroup = HeaderLabel("行权价", AppTheme.Gold);
         strikeGroup.HorizontalAlignment = HorizontalAlignment.Center;
         strikeGroup.FontWeight = FontWeight.Bold;
         grid.Children.Add(strikeGroup);
-        Grid.SetColumn(strikeGroup, 9);
+        Grid.SetColumn(strikeGroup, 11);
+        AddSelectionHeader(grid, "买", 12, AppTheme.Up);
+        AddSelectionHeader(grid, "卖", 13, AppTheme.Down);
         var putGroup = HeaderLabel("PUT 认沽", AppTheme.Down);
         putGroup.HorizontalAlignment = HorizontalAlignment.Right;
         putGroup.FontWeight = FontWeight.Bold;
         grid.Children.Add(putGroup);
-        Grid.SetColumn(putGroup, 10);
+        Grid.SetColumn(putGroup, 14);
         Grid.SetColumnSpan(putGroup, 9);
         for (var i = 0; i < CallHeaders.Length; i++)
         {
@@ -311,27 +456,38 @@ internal sealed class OptionTQuoteControl : UserControl
         var strike = HeaderLabel("", AppTheme.Gold);
         Grid.SetRow(strike, 1);
         grid.Children.Add(strike);
-        Grid.SetColumn(strike, 9);
+        Grid.SetColumn(strike, 11);
         for (var i = 0; i < PutHeaders.Length; i++)
         {
             var label = HeaderLabel(PutHeaders[i], AppTheme.Down);
             Grid.SetRow(label, 1);
             grid.Children.Add(label);
-            Grid.SetColumn(label, 10 + i);
+            Grid.SetColumn(label, 14 + i);
         }
         return grid;
+    }
+
+    private static void AddSelectionHeader(Grid grid, string text, int column, IBrush foreground)
+    {
+        var label = HeaderLabel(text, foreground);
+        label.HorizontalAlignment = HorizontalAlignment.Center;
+        label.Margin = new Thickness(0);
+        grid.Children.Add(label);
+        Grid.SetColumn(label, column);
     }
 
     private static TextBlock HeaderLabel(string text, IBrush foreground) => new()
     {
         Text = text,
-        FontSize = 10,
+        FontSize = UiTokens.Fonts.Label,
         FontWeight = FontWeight.SemiBold,
         Foreground = foreground,
         HorizontalAlignment = HorizontalAlignment.Right,
         VerticalAlignment = VerticalAlignment.Center,
-        Margin = new Thickness(5, 0, 7, 0),
+        Margin = new Thickness(4, 0, 4, 0),
     };
+
+    private readonly record struct SelectionPair(CheckBox? Buy, CheckBox? Sell);
 
     private sealed record RowUi(
         Border Border,
@@ -339,6 +495,8 @@ internal sealed class OptionTQuoteControl : UserControl
         OptionRow? Put,
         IReadOnlyList<TextBlock> CallCells,
         IReadOnlyList<TextBlock> PutCells,
-        CheckBox? CallCheck,
-        CheckBox? PutCheck);
+        CheckBox? CallBuy,
+        CheckBox? CallSell,
+        CheckBox? PutBuy,
+        CheckBox? PutSell);
 }

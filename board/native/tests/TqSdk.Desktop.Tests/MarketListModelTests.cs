@@ -49,13 +49,16 @@ public sealed class MarketListModelTests
         {
             InstrumentId = "CFFEX.IO2612-C-4000",
             ImpliedVolatility = 0.2,
-            Greeks = new OptionGreeksDto { Delta = 0.5 },
+            Greeks = new OptionGreeksDto { Delta = 0.5, Gamma = 0.6214, Theta = -165.1, Vega = 1332.941 },
         });
 
         Assert.Equal("88.2", row.Last);
         Assert.Equal("+10.25%", row.Change);
         Assert.Equal("20.00%", row.Iv);
         Assert.Equal("0.500", row.Delta);
+        Assert.Equal("0.621", row.Gamma);
+        Assert.Equal("-165.100", row.Theta);
+        Assert.Equal("1332.9", row.Vega);
         Assert.Equal("88.0", row.Bid);
         Assert.Equal("88.4", row.Ask);
         Assert.Equal("12", row.Volume);

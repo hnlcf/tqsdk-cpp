@@ -85,6 +85,20 @@ LayoutNode
 4. 「新页面」动态创建顶层 TabItem，并通过 `workspaces/index.json` 重启恢复；
 5. 主页面布局已持久化到 `trade-page-layout.json`，内置标签为交易/合约列表/期权。
 
+## 7. 样式与初始布局的单一来源
+
+初始布局、尺寸和颜色不再散落在 XAML/控件里：
+
+- `TqSdk.Ui/UiTokens.cs` 是字体（Roboto/Inter/CJK fallback）、字号档位、
+  控件/表格/工具栏高度、明暗配色、指标颜色和期权页默认值的唯一来源；
+- `InitialLayouts.MainTradePage()` / `TradeRightPage()` 只引用 `UiTokens.Layout`
+  和比例常量构造 `PageLayout`，首页默认权重（自选 0.20、图表 0.72、
+  右栏行情 0.34/盘口 0.36/分笔 0.30、底部交易 0.72/下单 0.28）集中在此；
+- XAML 通过 `StaticResource TqFont*`/`Tq*Height` 使用 token，自绘控件通过
+  `AppTheme` / `UiPalette` 取色；主题切换只替换 palette，不重新写死颜色；
+- 新增页面或组件时先加 token（或复用已有档位），禁止在控件内新增尺寸字面量；
+  单测 `UiTokensTests` 校验字号档位有序、控件高度与表格行高关系。
+
 ## 6. 约束
 
 - 页面可以没有 panel；关闭最后一个 panel 时显示空页面提示；

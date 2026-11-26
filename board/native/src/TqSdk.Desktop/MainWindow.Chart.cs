@@ -1,4 +1,5 @@
 using Avalonia;
+using TqSdk.Ui;
 using Avalonia.Controls;
 using Avalonia.Input;
 using TqSdk.Chart.Core;
@@ -451,7 +452,7 @@ public partial class MainWindow
         var settingsButton = new Button
         {
             Content = "指标参数…",
-            FontSize = 11,
+            FontSize = UiTokens.Fonts.Label,
             HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
             Height = 26,
         };
@@ -463,7 +464,7 @@ public partial class MainWindow
     private static TextBlock MenuLabel(string text) => new()
     {
         Text = text,
-        FontSize = 10,
+        FontSize = UiTokens.Fonts.Caption,
         Foreground = AppTheme.Muted,
         Margin = new Thickness(2, 2, 0, 1),
     };
@@ -478,7 +479,7 @@ public partial class MainWindow
         {
             Content = label,
             IsChecked = initial,
-            FontSize = 11,
+            FontSize = UiTokens.Fonts.Label,
             Margin = new Thickness(0),
         };
         check.Click += (_, _) => changed(check.IsChecked == true);

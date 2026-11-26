@@ -1,4 +1,5 @@
 using Avalonia;
+using TqSdk.Ui;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -25,7 +26,7 @@ internal sealed class RollPositionWindow : Window
         _fromSymbol = fromSymbol;
         Title = "移仓";
         Width = 430;
-        Height = 260;
+        Height = 285;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = AppTheme.Surface;
@@ -44,7 +45,7 @@ internal sealed class RollPositionWindow : Window
             SelectedIndex = ids.Length > 0 ? 0 : -1,
             PlaceholderText = "选择目标合约",
             FontFamily = AppTheme.UiFontFamily,
-            FontSize = 13,
+            FontSize = UiTokens.Fonts.Subtitle,
             Height = 30,
         };
         _volume = new NumericUpDown
@@ -54,15 +55,15 @@ internal sealed class RollPositionWindow : Window
             Value = Math.Max(1, volume),
             Increment = 1,
             FormatString = "0",
-            FontSize = 13,
+            FontSize = UiTokens.Fonts.Subtitle,
             Height = 30,
         };
         _error = new TextBlock
         {
-            FontSize = 11,
+            FontSize = UiTokens.Fonts.Label,
             Foreground = ErrorBrush,
             TextWrapping = TextWrapping.Wrap,
-            MinHeight = 28,
+            MinHeight = 30,
             VerticalAlignment = VerticalAlignment.Center,
         };
 
@@ -70,21 +71,21 @@ internal sealed class RollPositionWindow : Window
         {
             Text = fromSymbol,
             FontFamily = AppTheme.UiFontFamily,
-            FontSize = 14,
+            FontSize = UiTokens.Fonts.Section,
             Foreground = AccentBrush,
             VerticalAlignment = VerticalAlignment.Center,
         };
         var heading = new TextBlock
         {
             Text = "移仓 / ROLL",
-            FontSize = 12,
+            FontSize = UiTokens.Fonts.Body,
             FontWeight = FontWeight.SemiBold,
             Foreground = TextBrush,
         };
         var tip = new TextBlock
         {
             Text = "先平掉源合约持仓，再在目标合约建立同方向持仓。",
-            FontSize = 11,
+            FontSize = UiTokens.Fonts.Label,
             Foreground = MutedBrush,
             TextWrapping = TextWrapping.Wrap,
         };
@@ -106,15 +107,15 @@ internal sealed class RollPositionWindow : Window
         var cancel = new Button
         {
             Content = "取消",
-            Height = 28,
-            FontSize = 12,
+            Height = 30,
+            FontSize = UiTokens.Fonts.Body,
             HorizontalContentAlignment = HorizontalAlignment.Center,
         };
         var confirm = new Button
         {
             Content = "确认移仓",
-            Height = 28,
-            FontSize = 12,
+            Height = 30,
+            FontSize = UiTokens.Fonts.Body,
             Background = AccentBrush,
             Foreground = AppTheme.OnAccent,
             HorizontalContentAlignment = HorizontalAlignment.Center,
@@ -152,7 +153,7 @@ internal sealed class RollPositionWindow : Window
         var hint = new TextBlock
         {
             Text = "源合约与目标合约不能相同；手数不能超过源合约持仓。",
-            FontSize = 10,
+            FontSize = UiTokens.Fonts.Caption,
             Foreground = MutedBrush,
             TextWrapping = TextWrapping.Wrap,
         };
@@ -209,7 +210,7 @@ internal sealed class RollPositionWindow : Window
         var caption = new TextBlock
         {
             Text = label,
-            FontSize = 11,
+            FontSize = UiTokens.Fonts.Label,
             Foreground = MutedBrush,
             VerticalAlignment = VerticalAlignment.Center,
             Width = 58,

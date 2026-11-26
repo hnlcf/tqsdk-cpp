@@ -180,6 +180,34 @@ public sealed class ChartRendererTests(ITestOutputHelper output)
         Assert.True(foundLine, "intraday price line was not drawn");
     }
 
+    [Fact]
+    public void HoverInfoFormatsOhlcvAndChange()
+    {
+        var scene = new ChartScene
+        {
+            Symbol = "TEST.rb",
+            PeriodLabel = "1m",
+            PriceDecimals = 1,
+            Bars =
+            [
+                new Bar(0, 100, 102, 99, 101, 10_000),
+                new Bar(60_000, 101, 105, 100, 104, 25_000),
+            ],
+            Panes = [new ChartPane("main", "主图", ChartPaneKind.Main, 1)],
+            Series = [],
+        };
+
+        var info = ChartHoverInfo.Build(scene, 1);
+
+        Assert.NotNull(info);
+        Assert.Equal("01-01 08:01", info.Time);
+        Assert.Equal("开 101.0  高 105.0  低 100.0  收 104.0", info.Ohlc);
+        Assert.Equal("涨 +2.97%  振幅 4.95%  量 2.5万", info.Stats);
+        Assert.True(info.IsUp);
+        Assert.Null(ChartHoverInfo.Build(scene, -1));
+        Assert.Null(ChartHoverInfo.Build(scene, 2));
+    }
+
     private static bool FindUpColor(SKBitmap bitmap, ChartRect rect)
     {
         for (var y = (int)rect.Y; y < (int)rect.Bottom; y++)

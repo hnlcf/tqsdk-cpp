@@ -1,7 +1,12 @@
 using System.Collections.ObjectModel;
+using TqSdk.Ui;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
+using TqSdk.Chart.Core;
 using TqSdk.Contracts;
 using TqSdk.MarketData.Client;
 
@@ -27,13 +32,27 @@ public partial class MainWindow
         ("1h", 3_600_000_000_000),
         ("1d", 86_400_000_000_000),
     ];
-    private readonly List<(OptionRow Row, bool IsCall)> _payoffLegs = [];
+    private readonly List<PayoffLeg> _payoffLegs = [];
+    private bool _rebuildingPayoffLegs;
+    private bool _comboOrdering;
+    private readonly List<OptionProductDto> _optionProducts = [];
+    private bool _optionSelectorsUpdating;
+    private ContractScope _contractScope = ContractScope.All;
+    private string? _contractExchange;
+    private string? _contractProduct;
     private OptionPayoffControl _payoff = null!;
     private string _optionUnderlying = "";
     private double _optionSpot;
     private string? _optionChartSymbol;
     private int _optionChartGeneration;
     private int _underlyingChartGeneration;
+    private readonly OptionsPageStateStore _optionsStore = new();
+    private OptionsPageState _optionsState = new();
+    private readonly DispatcherTimer _optionsSaveTimer = new()
+    {
+        Interval = TimeSpan.FromMilliseconds(500),
+    };
+    private bool _optionsChainLoaded;
     private readonly DispatcherTimer _contractSearchTimer = new()
     {
         Interval = TimeSpan.FromMilliseconds(120),
@@ -45,12 +64,100 @@ public partial class MainWindow
         _contractSearchTimer.Start();
     }
 
+    private void RebuildContractScopeTabs()
+    {
+        if (_catalog is not { IsReady: true }) return;
+        ContractScopeTabs.Children.Clear();
+        AddContractScopeButton("全部合约", ContractScope.All, null);
+        AddContractScopeButton("主连", ContractScope.Main, null);
+        AddContractScopeButton("指数", ContractScope.Index, null);
+        foreach (var exchange in ContractBrowser.Exchanges(_catalog.All))
+        {
+            AddContractScopeButton(
+                ContractBrowser.ExchangeLabel(exchange), ContractScope.Exchange, exchange);
+        }
+    }
+
+    private void AddContractScopeButton(string label, ContractScope scope, string? exchange)
+    {
+        var active = _contractScope == scope
+                     && string.Equals(_contractExchange, exchange, StringComparison.Ordinal);
+        var button = new Button
+        {
+            Content = label,
+            Height = 26,
+            Padding = new Thickness(12, 0),
+            FontSize = UiTokens.Fonts.Label,
+        };
+        button.Classes.Add("period");
+        if (active) button.Classes.Add("active");
+        button.Click += (_, _) => SelectContractScope(scope, exchange);
+        ContractScopeTabs.Children.Add(button);
+    }
+
+    private void SelectContractScope(ContractScope scope, string? exchange)
+    {
+        _contractScope = scope;
+        _contractExchange = exchange;
+        _contractProduct = null;
+        RebuildContractScopeTabs();
+        RebuildContractProductTabs();
+        RefreshContractList(ContractSearchBox.Text ?? "");
+    }
+
+    private void RebuildContractProductTabs()
+    {
+        ContractProductTabs.Children.Clear();
+        if (_contractScope != ContractScope.Exchange
+            || _catalog is not { IsReady: true }
+            || string.IsNullOrWhiteSpace(_contractExchange))
+        {
+            ContractProductTabsScroll.IsVisible = false;
+            return;
+        }
+        var products = ContractBrowser.Products(_catalog.All, _contractExchange);
+        if (products.Count == 0)
+        {
+            ContractProductTabsScroll.IsVisible = false;
+            return;
+        }
+        if (_contractProduct is null
+            || products.All(product => !string.Equals(product.Product, _contractProduct, StringComparison.Ordinal)))
+        {
+            _contractProduct = products[0].Product;
+        }
+        foreach (var product in products)
+        {
+            var active = string.Equals(product.Product, _contractProduct, StringComparison.Ordinal);
+            var button = new Button
+            {
+                Content = product.Label,
+                Height = 26,
+                Padding = new Thickness(10, 0),
+                FontSize = UiTokens.Fonts.Label,
+            };
+            button.Classes.Add("period");
+            if (active) button.Classes.Add("active");
+            var selectedProduct = product.Product;
+            button.Click += (_, _) =>
+            {
+                _contractProduct = selectedProduct;
+                RebuildContractProductTabs();
+                RefreshContractList(ContractSearchBox.Text ?? "");
+            };
+            ContractProductTabs.Children.Add(button);
+        }
+        ContractProductTabsScroll.IsVisible = true;
+    }
+
     private void RefreshContractList(string query)
     {
         if (_catalog is not { IsReady: true }) return;
-        IReadOnlyList<InstrumentDto> items = string.IsNullOrWhiteSpace(query)
+        IEnumerable<InstrumentDto> source = string.IsNullOrWhiteSpace(query)
             ? _catalog.All
-            : _catalog.Search(query, 5_000).Select(result => result.Instrument).ToList();
+            : _catalog.Search(query, 5_000).Select(result => result.Instrument);
+        var items = ContractBrowser.Apply(
+            source, _contractScope, _contractExchange, _contractProduct);
         _contractRows.Clear();
         foreach (var instrument in items)
         {
@@ -59,7 +166,7 @@ public partial class MainWindow
                 LookupQuote(instrument.InstrumentId),
                 instrument.PriceDecs ?? 1));
         }
-        ContractCountText.Text = $"{items.Count:N0} 个合约";
+        ContractCountText.Text = $"{_contractRows.Count:N0} 个合约";
     }
 
     private void OnContractTableDoubleTapped(object? sender, TappedEventArgs e)
@@ -69,10 +176,136 @@ public partial class MainWindow
         _ = OpenSymbolAsync(row.InstrumentId, row.Name);
     }
 
-    private async void OnOptionProductChanged(object? sender, SelectionChangedEventArgs e)
+    private void OnOptionExchangeChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (OptionProductBox.SelectedItem is not OptionProductDto product) return;
-        await LoadOptionChainAsync(product.UnderlyingSymbol);
+        if (_optionSelectorsUpdating) return;
+        PopulateOptionProductChoices(load: true);
+    }
+
+    private void OnOptionProductChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_optionSelectorsUpdating) return;
+        PopulateOptionContractChoices(load: true);
+    }
+
+    private async void OnOptionContractChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_optionSelectorsUpdating) return;
+        if (OptionContractBox.SelectedItem is OptionProductDto product)
+        {
+            await LoadOptionChainAsync(product.UnderlyingSymbol);
+        }
+    }
+
+    private void PopulateOptionProductChoices(bool load)
+    {
+        var exchange = OptionExchangeBox.SelectedItem as string;
+        var products = _optionProducts
+            .Where(item => string.IsNullOrEmpty(exchange)
+                           || string.Equals(item.Exchange, exchange, StringComparison.Ordinal))
+            .GroupBy(item => item.Product, StringComparer.Ordinal)
+            .Select(group => group.First().Product)
+            .OrderBy(product => product, StringComparer.Ordinal)
+            .ToArray();
+        _optionSelectorsUpdating = true;
+        OptionProductBox.ItemsSource = products;
+        var productIndex = Array.FindIndex(products, item =>
+            string.Equals(item, _optionsState.Product, StringComparison.Ordinal));
+        OptionProductBox.SelectedIndex = productIndex >= 0 ? productIndex : products.Length > 0 ? 0 : -1;
+        _optionSelectorsUpdating = false;
+        PopulateOptionContractChoices(load);
+    }
+
+    private void PopulateOptionContractChoices(bool load)
+    {
+        var exchange = OptionExchangeBox.SelectedItem as string;
+        var product = OptionProductBox.SelectedItem as string;
+        var contracts = _optionProducts
+            .Where(item => (string.IsNullOrEmpty(exchange)
+                            || string.Equals(item.Exchange, exchange, StringComparison.Ordinal))
+                           && (string.IsNullOrEmpty(product)
+                               || string.Equals(item.Product, product, StringComparison.Ordinal)))
+            .OrderBy(item => item.ExpireDatetime ?? 0)
+            .ThenBy(item => item.UnderlyingSymbol, StringComparer.Ordinal)
+            .ToArray();
+        _optionSelectorsUpdating = true;
+        OptionContractBox.ItemsSource = contracts;
+        var contractIndex = Array.FindIndex(contracts, item =>
+            string.Equals(item.UnderlyingSymbol, _optionsState.Underlying, StringComparison.Ordinal));
+        OptionContractBox.SelectedIndex = contractIndex >= 0 ? contractIndex : contracts.Length > 0 ? 0 : -1;
+        _optionSelectorsUpdating = false;
+        if (load && contracts.Length > 0)
+        {
+            _ = LoadOptionChainAsync(contracts[0].UnderlyingSymbol);
+        }
+    }
+
+    /// <summary>读取本地状态并套用布局比例、周期与收益曲线参数。</summary>
+    private void ApplyOptionsPageState()
+    {
+        _optionsState = _optionsStore.Load();
+        _optionsSaveTimer.Tick += (_, _) =>
+        {
+            _optionsSaveTimer.Stop();
+            SaveOptionsPageState();
+        };
+        OptionTopSplitter.PointerReleased += (_, _) => QueueOptionsPageStateSave();
+        OptionVerticalSplitter.PointerReleased += (_, _) => QueueOptionsPageStateSave();
+        OptionChartSplitter.PointerReleased += (_, _) => QueueOptionsPageStateSave();
+        OptionPageGrid.RowDefinitions = new RowDefinitions(
+            $"34,{_optionsState.TopRatio:0.###}*,4,{1 - _optionsState.TopRatio:0.###}*");
+        OptionTopGrid.ColumnDefinitions = new ColumnDefinitions(
+            $"*,4,{_optionsState.QuoteWidth:0.###}");
+        OptionChartsGrid.ColumnDefinitions = new ColumnDefinitions(
+            $"{_optionsState.ChartRatio:0.###}*,4,{1 - _optionsState.ChartRatio:0.###}*");
+        OptionPayoffRangeBox.Value = (decimal)_optionsState.PayoffRange;
+        OptionPayoffIvBox.Value = (decimal)_optionsState.PayoffIv;
+        OptionPayoffDaysBox.Value = (decimal)_optionsState.PayoffDays;
+        OptionChartPeriodBox.SelectedIndex =
+            Math.Clamp(_optionsState.PeriodIndex, 0, OptionChartPeriods.Length - 1);
+        AppLog.Info("Options", $"page state loaded exchange={_optionsState.Exchange} product={_optionsState.Product} underlying={_optionsState.Underlying} period={_optionsState.PeriodIndex}");
+    }
+
+    private void QueueOptionsPageStateSave()
+    {
+        _optionsSaveTimer.Stop();
+        _optionsSaveTimer.Start();
+    }
+
+    private void SaveOptionsPageState()
+    {
+        if (OptionPageGrid.Bounds.Width > 1 && OptionPageGrid.RowDefinitions.Count >= 4)
+        {
+            var top = OptionPageGrid.RowDefinitions[1].ActualHeight;
+            var bottom = OptionPageGrid.RowDefinitions[3].ActualHeight;
+            if (double.IsFinite(top) && double.IsFinite(bottom) && top + bottom > 1)
+                _optionsState.TopRatio = Math.Clamp(top / (top + bottom), 0.25, 0.8);
+        }
+        if (OptionTopGrid.Bounds.Width > 1 && OptionTopGrid.ColumnDefinitions.Count >= 3)
+        {
+            var width = OptionTopGrid.ColumnDefinitions[2].ActualWidth;
+            if (double.IsFinite(width) && width > 1)
+                _optionsState.QuoteWidth = Math.Clamp(width, 240, 700);
+        }
+        if (OptionChartsGrid.Bounds.Width > 1 && OptionChartsGrid.ColumnDefinitions.Count >= 3)
+        {
+            var left = OptionChartsGrid.ColumnDefinitions[0].ActualWidth;
+            var right = OptionChartsGrid.ColumnDefinitions[2].ActualWidth;
+            if (double.IsFinite(left) && double.IsFinite(right) && left + right > 1)
+                _optionsState.ChartRatio = Math.Clamp(left / (left + right), 0.25, 0.75);
+        }
+        AppLog.Info("Options", $"state save quote={_optionsState.QuoteWidth:0.#} quoteActual={OptionTopGrid.ColumnDefinitions[2].ActualWidth:0.#} grid={OptionTopGrid.Bounds.Width:0.#} top={_optionsState.TopRatio:0.###} chart={_optionsState.ChartRatio:0.###}");
+        if (_optionsChainLoaded)
+        {
+            _optionsState.Exchange = OptionExchangeBox.SelectedItem as string;
+            _optionsState.Product = OptionProductBox.SelectedItem as string;
+            _optionsState.Underlying = (OptionContractBox.SelectedItem as OptionProductDto)?.UnderlyingSymbol;
+        }
+        _optionsState.PeriodIndex = Math.Clamp(OptionChartPeriodBox.SelectedIndex, 0, OptionChartPeriods.Length - 1);
+        _optionsState.PayoffRange = (double)(OptionPayoffRangeBox.Value ?? 20m);
+        _optionsState.PayoffIv = (double)(OptionPayoffIvBox.Value ?? 20m);
+        _optionsState.PayoffDays = (double)(OptionPayoffDaysBox.Value ?? 30m);
+        _optionsStore.Save(_optionsState);
     }
 
     private async Task LoadOptionProductsAsync()
@@ -81,8 +314,26 @@ public partial class MainWindow
         try
         {
             var response = await _rest.GetOptionProductsAsync();
-            OptionProductBox.ItemsSource = response.Products;
-            if (response.Products.Count > 0) OptionProductBox.SelectedIndex = 0;
+            _optionProducts.Clear();
+            _optionProducts.AddRange(response.Products);
+            var exchanges = _optionProducts
+                .Select(item => item.Exchange)
+                .Where(exchange => !string.IsNullOrWhiteSpace(exchange))
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(exchange => exchange, StringComparer.Ordinal)
+                .ToArray();
+            _optionSelectorsUpdating = true;
+            OptionExchangeBox.ItemsSource = exchanges;
+            var exchangeIndex = Array.FindIndex(exchanges, item =>
+                string.Equals(item, _optionsState.Exchange, StringComparison.Ordinal));
+            OptionExchangeBox.SelectedIndex = exchangeIndex >= 0 ? exchangeIndex : exchanges.Length > 0 ? 0 : -1;
+            _optionSelectorsUpdating = false;
+            PopulateOptionProductChoices(load: false);
+            PopulateOptionContractChoices(load: false);
+            if (OptionContractBox.SelectedItem is OptionProductDto first)
+            {
+                await LoadOptionChainAsync(first.UnderlyingSymbol);
+            }
             OptionStatusText.Text = $"已加载 {response.Products.Count} 个期权品种";
             AppLog.Info("Options", $"loaded {response.Products.Count} option products");
         }
@@ -161,16 +412,30 @@ public partial class MainWindow
                     AppLog.Warn("Options", $"analytics {underlying} unavailable", analyticsException);
                 }
             }
-            _optionTQuote.SetChain(_callRows, _putRows);
+            _optionTQuote.SetChain(_callRows, _putRows, center);
             if (!string.Equals(_optionUnderlying, underlying, StringComparison.Ordinal))
             {
                 _payoffLegs.Clear();
+                RebuildPayoffLegChips();
             }
             _optionUnderlying = underlying;
             _optionSpot = LookupQuote(underlying)?.LastPrice
                           ?? chain.UnderlyingQuote?.LastPrice
                           ?? 0;
-            _optionTQuote.SetSelected(_payoffLegs.Select(leg => leg.Row.InstrumentId));
+            if (_optionSpot <= 0)
+            {
+                var strikesForSpot = calls.Select(item => item.StrikePrice ?? 0)
+                    .Concat(puts.Select(item => item.StrikePrice ?? 0))
+                    .Where(value => value > 0)
+                    .OrderBy(value => value)
+                    .ToArray();
+                if (strikesForSpot.Length > 0)
+                {
+                    _optionSpot = strikesForSpot[strikesForSpot.Length / 2];
+                }
+            }
+            _optionTQuote.SetSelected(_payoffLegs.Select(
+                leg => new OptionLegSelection(leg.Row.InstrumentId, leg.IsLong)));
             UpdatePayoff();
             _ = LoadUnderlyingChartAsync();
             if (_optionChartSymbol is null)
@@ -191,6 +456,8 @@ public partial class MainWindow
                 "Options",
                 $"chain {underlying} calls={_callRows.Count} puts={_putRows.Count} "
                 + $"subscribed={_optionSymbols.Count} expiry={expiry}");
+            _optionsChainLoaded = true;
+            SaveOptionsPageState();
         }
         catch (Exception exception)
         {
@@ -223,26 +490,167 @@ public partial class MainWindow
         _ = LoadOptionPanelChartAsync(optionSide: true);
     }
 
-    private void TogglePayoffLeg(OptionRow row, bool isCall, bool selected)
+    private void TogglePayoffLeg(OptionRow row, bool isCall, bool isLong, bool selected)
     {
         _payoffLegs.RemoveAll(leg => leg.Row.InstrumentId == row.InstrumentId);
-        if (selected) _payoffLegs.Add((row, isCall));
+        if (selected) _payoffLegs.Add(new PayoffLeg(row, isCall, isLong));
+        RebuildPayoffLegChips();
         UpdatePayoff();
+    }
+
+    /// <summary>重建收益曲线下方的每条腿数量控件。</summary>
+    private void RebuildPayoffLegChips()
+    {
+        _rebuildingPayoffLegs = true;
+        OptionPayoffLegsPanel.Children.Clear();
+        foreach (var leg in _payoffLegs.ToArray())
+        {
+            var label = new TextBlock
+            {
+                Text = $"{(leg.IsLong ? "买" : "卖")}{(leg.IsCall ? "C" : "P")} {leg.Row.Strike:0.###}",
+                FontSize = UiTokens.Fonts.Caption,
+                FontWeight = Avalonia.Media.FontWeight.SemiBold,
+                Foreground = leg.IsCall ? AppTheme.Up : AppTheme.Down,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var quantity = new NumericUpDown
+            {
+                Value = leg.Quantity,
+                Minimum = 1,
+                Maximum = 999,
+                Increment = 1,
+                FormatString = "0",
+                ShowButtonSpinner = false,
+                Width = 56,
+                Height = 24,
+                FontSize = UiTokens.Fonts.Caption,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            quantity.ValueChanged += (_, _) =>
+            {
+                if (_rebuildingPayoffLegs) return;
+                leg.Quantity = (int)(quantity.Value ?? 1);
+                UpdatePayoff();
+            };
+            var remove = new Button
+            {
+                Content = "×",
+                Width = 22,
+                Height = 22,
+                Padding = new Thickness(0),
+                FontSize = UiTokens.Fonts.Caption,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            ToolTip.SetTip(remove, "移除该腿");
+            remove.Click += (_, _) =>
+            {
+                _payoffLegs.Remove(leg);
+                RebuildPayoffLegChips();
+                UpdatePayoff();
+            };
+            var content = new StackPanel
+            {
+                Orientation = Avalonia.Layout.Orientation.Horizontal,
+                Spacing = 4,
+                Children = { label, quantity, remove },
+            };
+            var chip = new Border
+            {
+                Background = AppTheme.PanelAlt,
+                BorderBrush = AppTheme.Border,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new Avalonia.CornerRadius(3),
+                Padding = new Thickness(5, 1),
+                Child = content,
+            };
+            OptionPayoffLegsPanel.Children.Add(chip);
+        }
+        OptionPayoffLegsScroll.IsVisible = _payoffLegs.Count > 0;
+        _rebuildingPayoffLegs = false;
+        _optionTQuote.SetSelected(_payoffLegs.Select(
+            leg => new OptionLegSelection(leg.Row.InstrumentId, leg.IsLong)));
+    }
+
+    private void OnOptionPayoffParameterChanged(object? sender, NumericUpDownValueChangedEventArgs e)
+    {
+        UpdatePayoff();
+        QueueOptionsPageStateSave();
     }
 
     private void UpdatePayoff()
     {
-        _payoff.SetData(_payoffLegs, _optionSpot);
+        _payoff.SetData(
+            _payoffLegs,
+            _optionSpot,
+            (double)(OptionPayoffRangeBox.Value ?? 20m),
+            (double)(OptionPayoffIvBox.Value ?? 20m),
+            (double)(OptionPayoffDaysBox.Value ?? 30m));
         OptionPayoffTitle.Text = $"到期收益 · {_payoffLegs.Count} 条腿";
+        var lots = _payoffLegs.Sum(leg => leg.Quantity);
         OptionPayoffStats.Text = _payoffLegs.Count == 0
-            ? "勾选合约查看收益曲线"
-            : $"标的 {_optionSpot:F2} · 每手乘数 10 · 组合 {_payoffLegs.Count} 条腿";
+            ? "勾选买入/卖出合约查看收益曲线"
+            : $"标的 {_optionSpot:F2} · 乘数 10 · 组合 {_payoffLegs.Count} 条腿 / {lots} 手";
+        var allLong = _payoffLegs.Count > 0 && _payoffLegs.All(leg => leg.IsLong);
+        OptionComboBuyButton.Content = _payoffLegs.Count > 0 && !allLong
+            ? "一键建仓"
+            : "一键买入";
+        OptionComboBuyButton.IsEnabled =
+            _payoffLegs.Count > 0 && _trading is not null && !_comboOrdering;
+    }
+
+    /// <summary>
+    /// 一键组合报单：按腿的买/卖方向以对价报开仓；先整体规划，缺交易所/盘口时不下任何单。
+    /// 各腿独立成交，结果如实汇总，不把部分成功当全部成功。
+    /// </summary>
+    private async void OnOptionComboBuyClick(object? sender, RoutedEventArgs e)
+    {
+        if (_comboOrdering) return;
+        var legs = _payoffLegs
+            .Select(leg => new OptionComboLeg(leg.Row.InstrumentId, leg.IsLong, leg.Quantity))
+            .ToArray();
+        var plan = OptionComboOrderPlanner.Build(
+            legs,
+            LookupQuote,
+            instrumentId => _catalog?.Find(instrumentId)?.ExchangeId);
+        if (plan.Error is not null)
+        {
+            OptionStatusText.Text = plan.Error;
+            return;
+        }
+        _comboOrdering = true;
+        UpdatePayoff();
+        var succeeded = 0;
+        var failures = new List<string>();
+        try
+        {
+            foreach (var order in plan.Orders)
+            {
+                var (success, message) = await SubmitOrderRequestCoreAsync(order);
+                if (success) succeeded++;
+                else failures.Add($"{order.InstrumentId}: {message}");
+            }
+            var allBuy = plan.Orders.All(order => order.Direction == "BUY");
+            OptionStatusText.Text = failures.Count == 0
+                ? $"组合{(allBuy ? "买入" : "建仓")}已报 {succeeded} 笔"
+                : $"组合报单 {succeeded}/{plan.Orders.Count} 成功；"
+                  + string.Join("；", failures.Take(2));
+            AppLog.Info(
+                "Trading",
+                $"combo orders {succeeded}/{plan.Orders.Count} legs={legs.Length} "
+                + $"allBuy={allBuy} failures={failures.Count}");
+        }
+        finally
+        {
+            _comboOrdering = false;
+            UpdatePayoff();
+        }
     }
 
     private void OnOptionChartPeriodChanged(object? sender, SelectionChangedEventArgs e)
     {
         _ = LoadOptionPanelChartAsync(optionSide: true);
         _ = LoadOptionPanelChartAsync(optionSide: false);
+        QueueOptionsPageStateSave();
     }
 
     private Task LoadUnderlyingChartAsync() => LoadOptionPanelChartAsync(optionSide: false);
@@ -269,8 +677,22 @@ public partial class MainWindow
             }
             else if (generation != Volatile.Read(ref _underlyingChartGeneration)) return;
             var bars = result.Bars.Select(ToBar).ToArray();
+            var baseScene = BuildScene(symbol, period, bars);
+            var plainScene = new ChartScene
+            {
+                Symbol = baseScene.Symbol,
+                PeriodLabel = baseScene.PeriodLabel,
+                PriceDecimals = baseScene.PriceDecimals,
+                Bars = baseScene.Bars,
+                Panes =
+                [
+                    new ChartPane("main", "K线", ChartPaneKind.Main, 4.2),
+                    new ChartPane("volume", "成交量", ChartPaneKind.Volume, 1.1),
+                ],
+                Series = [],
+            };
             chart.InitialVisibleBars = 180;
-            chart.SetScene(BuildScene(symbol, period, bars), fit: true);
+            chart.SetScene(plainScene, fit: true);
             title.Text = $"{symbol} · {period} · {bars.Length} bars";
         }
         catch (Exception exception)

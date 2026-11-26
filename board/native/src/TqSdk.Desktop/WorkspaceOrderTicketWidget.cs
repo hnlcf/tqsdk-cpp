@@ -1,4 +1,5 @@
 using Avalonia;
+using TqSdk.Ui;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
@@ -32,40 +33,40 @@ internal sealed class WorkspaceOrderTicketWidget : UserControl
         _symbol = new TextBlock
         {
             FontFamily = AppTheme.UiFontFamily,
-            FontSize = 12,
+            FontSize = UiTokens.Fonts.Body,
             Foreground = WorkspaceText.Accent,
         };
-        _account = new TextBlock { FontSize = 11, Foreground = WorkspaceText.Muted };
-        _position = new TextBlock { FontSize = 11, Foreground = WorkspaceText.Muted };
+        _account = new TextBlock { FontSize = UiTokens.Fonts.Label, Foreground = WorkspaceText.Muted };
+        _position = new TextBlock { FontSize = UiTokens.Fonts.Label, Foreground = WorkspaceText.Muted };
         _message = new TextBlock
         {
-            FontSize = 11,
+            FontSize = UiTokens.Fonts.Label,
             Foreground = WorkspaceText.Muted,
             TextWrapping = TextWrapping.Wrap,
         };
-        _price = new TextBox { FontFamily = AppTheme.UiFontFamily, FontSize = 12, Height = 26 };
+        _price = new TextBox { FontFamily = AppTheme.UiFontFamily, FontSize = UiTokens.Fonts.Body, Height = 28 };
         _price.TextChanged += (_, _) => _priceTouched = true;
-        _volume = new TextBox { Text = "1", FontSize = 12, Height = 26 };
+        _volume = new TextBox { Text = "1", FontSize = UiTokens.Fonts.Body, Height = 28 };
         _priceType = new ComboBox
         {
             ItemsSource = new[] { "限价", "对价", "市价", "五档价" },
             SelectedIndex = 1,
-            Height = 26,
-            FontSize = 12,
+            Height = 28,
+            FontSize = UiTokens.Fonts.Body,
         };
         _advanced = new ComboBox
         {
             ItemsSource = new[] { "普通", "FAK", "FOK" },
             SelectedIndex = 0,
-            Height = 26,
-            FontSize = 12,
+            Height = 28,
+            FontSize = UiTokens.Fonts.Body,
         };
         _closeOffset = new ComboBox
         {
             ItemsSource = new[] { "平仓", "平今", "平昨" },
             SelectedIndex = 0,
-            Height = 26,
-            FontSize = 11,
+            Height = 28,
+            FontSize = UiTokens.Fonts.Label,
         };
         ToolTip.SetTip(_closeOffset, "平仓方式：平仓 / 平今 / 平昨");
         _buy = MakeButton("买开", AppTheme.Up, AppTheme.OnAccent);
@@ -113,8 +114,8 @@ internal sealed class WorkspaceOrderTicketWidget : UserControl
         var preflight = new Button
         {
             Content = "预检",
-            Height = 22,
-            FontSize = 10,
+            Height = 24,
+            FontSize = UiTokens.Fonts.Caption,
             Padding = new Thickness(6, 0),
             HorizontalAlignment = HorizontalAlignment.Right,
         };
@@ -145,8 +146,8 @@ internal sealed class WorkspaceOrderTicketWidget : UserControl
         var algo = new Button
         {
             Content = "算法",
-            Height = 22,
-            FontSize = 10,
+            Height = 24,
+            FontSize = UiTokens.Fonts.Caption,
             Padding = new Thickness(4, 0),
             HorizontalAlignment = HorizontalAlignment.Right,
         };
@@ -359,13 +360,13 @@ internal sealed class WorkspaceOrderTicketWidget : UserControl
     private static Button MakeButton(string text, IBrush background, IBrush foreground) => new()
     {
         Content = text,
-        Height = 26,
+        Height = 30,
         Padding = new Thickness(0),
         HorizontalAlignment = HorizontalAlignment.Stretch,
         HorizontalContentAlignment = HorizontalAlignment.Center,
         Background = background,
         Foreground = foreground,
-        FontSize = 12,
+        FontSize = UiTokens.Fonts.Body,
         FontWeight = FontWeight.SemiBold,
     };
 }

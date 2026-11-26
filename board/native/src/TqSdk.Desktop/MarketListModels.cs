@@ -137,13 +137,13 @@ internal sealed class OptionRow : INotifyPropertyChanged
             ? delta.ToString("0.000")
             : "--";
         Gamma = analytics?.Greeks?.Gamma is { } gamma
-            ? gamma.ToString("0.0000")
+            ? gamma.ToString("0.000")
             : "--";
         Theta = analytics?.Greeks?.Theta is { } theta
             ? theta.ToString("0.000")
             : "--";
         Vega = analytics?.Greeks?.Vega is { } vega
-            ? vega.ToString("0.000")
+            ? vega.ToString("0.0")
             : "--";
     }
 

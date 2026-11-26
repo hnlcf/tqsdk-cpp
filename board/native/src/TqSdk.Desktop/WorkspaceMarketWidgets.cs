@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using TqSdk.Ui;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -29,7 +30,7 @@ internal static class WorkspaceText
             ? "--"
             : value.Value.ToString("N2");
 
-    public static TextBlock Label(string text, double size = 11) => new()
+    public static TextBlock Label(string text, double size = UiTokens.Fonts.Label) => new()
     {
         Text = text,
         FontSize = size,
@@ -56,9 +57,9 @@ internal sealed class WorkspaceQuoteWidget : UserControl
 
     public WorkspaceQuoteWidget()
     {
-        _symbol = new TextBlock { FontFamily = AppTheme.UiFontFamily, FontSize = 12, Foreground = WorkspaceText.Accent };
-        _last = new TextBlock { FontFamily = AppTheme.UiFontFamily, FontSize = 22, FontWeight = FontWeight.Bold, Foreground = WorkspaceText.Text };
-        _change = new TextBlock { FontFamily = AppTheme.UiFontFamily, FontSize = 12, Foreground = WorkspaceText.Text };
+        _symbol = new TextBlock { FontFamily = AppTheme.UiFontFamily, FontSize = UiTokens.Fonts.Body, Foreground = WorkspaceText.Accent };
+        _last = new TextBlock { FontFamily = AppTheme.UiFontFamily, FontSize = UiTokens.Fonts.Price, FontWeight = FontWeight.Bold, Foreground = WorkspaceText.Text };
+        _change = new TextBlock { FontFamily = AppTheme.UiFontFamily, FontSize = UiTokens.Fonts.Body, Foreground = WorkspaceText.Text };
         _open = Cell("今开");
         _high = Cell("最高");
         _low = Cell("最低");
@@ -149,7 +150,7 @@ internal sealed class WorkspaceQuoteWidget : UserControl
     {
         Text = label + "  --",
         FontFamily = AppTheme.UiFontFamily,
-        FontSize = 11,
+        FontSize = UiTokens.Fonts.Label,
         Foreground = WorkspaceText.Muted,
         Margin = new Thickness(4, 2),
     };
@@ -193,7 +194,7 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
         _spread = new TextBlock
         {
             Text = "价差  --",
-            FontSize = 10,
+            FontSize = UiTokens.Fonts.Caption,
             Foreground = WorkspaceText.Muted,
             FontFamily = AppTheme.UiFontFamily,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -259,7 +260,7 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
         var header = new Grid
         {
             ColumnDefinitions = HeaderColumns(),
-            Height = 20,
+            Height = 22,
             Margin = new Thickness(8, 0),
         };
         header.Children.Add(HeaderLabel("档位", 0));
@@ -272,7 +273,7 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
 
     private static TextBlock HeaderLabel(string text, int column)
     {
-        var label = WorkspaceText.Label(text, 10);
+        var label = WorkspaceText.Label(text, UiTokens.Fonts.Caption);
         label.HorizontalAlignment = HorizontalAlignment.Center;
         label.TextAlignment = TextAlignment.Center;
         label.VerticalAlignment = VerticalAlignment.Center;
@@ -361,7 +362,7 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
         var label = new TextBlock
         {
             Text = (isAsk ? "卖" : "买") + level,
-            FontSize = 10.5,
+            FontSize = UiTokens.Fonts.Caption,
             Foreground = isAsk ? WorkspaceText.Down : WorkspaceText.Up,
             HorizontalAlignment = HorizontalAlignment.Center,
             TextAlignment = TextAlignment.Center,
@@ -370,7 +371,7 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
         var price = new TextBlock
         {
             FontFamily = AppTheme.UiFontFamily,
-            FontSize = 10.5,
+            FontSize = UiTokens.Fonts.Caption,
             Foreground = isAsk ? WorkspaceText.Down : WorkspaceText.Up,
             HorizontalAlignment = HorizontalAlignment.Center,
             TextAlignment = TextAlignment.Center,
@@ -379,7 +380,7 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
         var volume = new TextBlock
         {
             FontFamily = AppTheme.UiFontFamily,
-            FontSize = 10.5,
+            FontSize = UiTokens.Fonts.Caption,
             Foreground = WorkspaceText.Muted,
             HorizontalAlignment = HorizontalAlignment.Center,
             TextAlignment = TextAlignment.Center,
@@ -411,7 +412,7 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
             Padding = new Thickness(4, 0),
-            Height = 20,
+            Height = 22,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
         };
         button.Click += (_, _) =>
@@ -460,7 +461,7 @@ internal sealed class WorkspaceTapeWidget : UserControl
                             Text = row.Time,
                             Foreground = WorkspaceText.Muted,
                             FontFamily = AppTheme.UiFontFamily,
-                            FontSize = 10.5,
+                            FontSize = UiTokens.Fonts.Caption,
                             HorizontalAlignment = HorizontalAlignment.Center,
                             TextAlignment = TextAlignment.Center,
                             VerticalAlignment = VerticalAlignment.Center,
@@ -470,7 +471,7 @@ internal sealed class WorkspaceTapeWidget : UserControl
                             Text = row.Price.ToString("F2"),
                             Foreground = row.IsBuy ? WorkspaceText.Up : WorkspaceText.Down,
                             FontFamily = AppTheme.UiFontFamily,
-                            FontSize = 10.5,
+                            FontSize = UiTokens.Fonts.Caption,
                             HorizontalAlignment = HorizontalAlignment.Center,
                             TextAlignment = TextAlignment.Center,
                             VerticalAlignment = VerticalAlignment.Center,
@@ -482,7 +483,7 @@ internal sealed class WorkspaceTapeWidget : UserControl
                             Foreground = row.IsLarge ? WorkspaceText.Text : WorkspaceText.Muted,
                             FontWeight = row.IsLarge ? FontWeight.Bold : FontWeight.Normal,
                             FontFamily = AppTheme.UiFontFamily,
-                            FontSize = 10.5,
+                            FontSize = UiTokens.Fonts.Caption,
                             HorizontalAlignment = HorizontalAlignment.Center,
                             TextAlignment = TextAlignment.Center,
                             VerticalAlignment = VerticalAlignment.Center,
@@ -494,7 +495,7 @@ internal sealed class WorkspaceTapeWidget : UserControl
         _empty = new TextBlock
         {
             Text = "等待成交",
-            FontSize = 10.5,
+            FontSize = UiTokens.Fonts.Caption,
             Foreground = WorkspaceText.Muted,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
@@ -556,7 +557,7 @@ internal sealed class WorkspaceTapeWidget : UserControl
         var header = new Grid
         {
             ColumnDefinitions = HeaderColumns(),
-            Height = 20,
+            Height = 22,
             Margin = new Thickness(0, 1, 0, 1),
         };
         header.Children.Add(HeaderLabel("时间", 0));
@@ -569,7 +570,7 @@ internal sealed class WorkspaceTapeWidget : UserControl
 
     private static TextBlock HeaderLabel(string text, int column)
     {
-        var label = WorkspaceText.Label(text, 10);
+        var label = WorkspaceText.Label(text, UiTokens.Fonts.Caption);
         label.HorizontalAlignment = HorizontalAlignment.Center;
         label.TextAlignment = TextAlignment.Center;
         label.VerticalAlignment = VerticalAlignment.Center;

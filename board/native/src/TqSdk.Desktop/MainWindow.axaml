@@ -6,32 +6,35 @@
         Title="TQSDK Native Terminal"
         WindowStartupLocation="CenterScreen"
         UseLayoutRounding="True"
-        Width="1600"
-        Height="980"
-        MinWidth="1180"
-        MinHeight="720"
+        Width="{StaticResource TqWindowWidth}"
+        Height="{StaticResource TqWindowHeight}"
+        MinWidth="{StaticResource TqWindowMinWidth}"
+        MinHeight="{StaticResource TqWindowMinHeight}"
         Background="{StaticResource TqBackground}"
         FontFamily="{StaticResource TqFontFamily}"
-        FontSize="12">
+        FontSize="{StaticResource TqFontSubtitle}">
     <Window.Styles>
         <Style Selector="TableView">
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontSize" Value="{StaticResource TqFontBody}" />
             <Setter Property="BorderThickness" Value="0" />
         </Style>
         <Style Selector="TableViewRow">
-            <Setter Property="Height" Value="29" />
-            <Setter Property="MinHeight" Value="29" />
+            <Setter Property="Height" Value="{StaticResource TqTableRowHeight}" />
+            <Setter Property="MinHeight" Value="{StaticResource TqTableRowHeight}" />
             <Setter Property="Background" Value="{StaticResource TqPanel}" />
         </Style>
         <Style Selector="TableViewRow:pointerover">
             <Setter Property="Background" Value="{StaticResource TqRowHover}" />
         </Style>
+        <Style Selector="TableViewCell TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
         <Style Selector="TableViewColumnHeader">
-            <Setter Property="Height" Value="27" />
+            <Setter Property="Height" Value="{StaticResource TqTableHeaderHeight}" />
             <Setter Property="Background" Value="{StaticResource TqHeader}" />
             <Setter Property="Foreground" Value="{StaticResource TqMuted}" />
-            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontSize" Value="{StaticResource TqFontBody}" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
         <Style Selector="Border.panel">
@@ -52,14 +55,14 @@
             <Setter Property="Foreground" Value="{StaticResource TqSubtle}" />
         </Style>
         <Style Selector="TextBlock.section">
-            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontSize" Value="{StaticResource TqFontBody}" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Foreground" Value="{StaticResource TqText}" />
         </Style>
         <Style Selector="Button">
-            <Setter Property="Height" Value="26" />
+            <Setter Property="Height" Value="30" />
             <Setter Property="Padding" Value="10,0" />
-            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontSize" Value="{StaticResource TqFontBody}" />
             <Setter Property="CornerRadius" Value="3" />
             <Setter Property="Background" Value="{StaticResource TqButton}" />
             <Setter Property="Foreground" Value="{StaticResource TqText}" />
@@ -67,11 +70,22 @@
         <Style Selector="Button:pointerover">
             <Setter Property="Background" Value="{StaticResource TqButtonHover}" />
         </Style>
+        <Style Selector="Button.combo-buy">
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="FontSize" Value="{StaticResource TqFontCaption}" />
+            <Setter Property="Background" Value="{StaticResource TqAccent}" />
+            <Setter Property="Foreground" Value="{StaticResource TqOnAccent}" />
+        </Style>
+        <Style Selector="Button.combo-buy:pointerover">
+            <Setter Property="Background" Value="{StaticResource TqGold}" />
+            <Setter Property="Foreground" Value="{StaticResource TqOnAccent}" />
+        </Style>
         <Style Selector="Button.period">
-            <Setter Property="Height" Value="22" />
+            <Setter Property="Height" Value="{StaticResource TqSmallControlHeight}" />
             <Setter Property="MinWidth" Value="38" />
             <Setter Property="Padding" Value="7,0" />
-            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontSize" Value="{StaticResource TqFontLabel}" />
             <Setter Property="FontFamily" Value="{StaticResource TqFontFamily}" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{StaticResource TqMuted}" />
@@ -86,19 +100,19 @@
             <Setter Property="Foreground" Value="{StaticResource TqGold}" />
         </Style>
         <Style Selector="ComboBox">
-            <Setter Property="MinHeight" Value="26" />
-            <Setter Property="Height" Value="26" />
-            <Setter Property="FontSize" Value="12" />
+            <Setter Property="MinHeight" Value="{StaticResource TqControlHeight}" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="FontSize" Value="{StaticResource TqFontBody}" />
             <Setter Property="Padding" Value="8,0" />
         </Style>
         <Style Selector="NumericUpDown">
-            <Setter Property="MinHeight" Value="28" />
-            <Setter Property="Height" Value="28" />
-            <Setter Property="FontSize" Value="12" />
+            <Setter Property="MinHeight" Value="{StaticResource TqControlHeight}" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="FontSize" Value="{StaticResource TqFontBody}" />
         </Style>
         <Style Selector="TabItem">
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="FontSize" Value="{StaticResource TqFontBody}" />
+            <Setter Property="MinHeight" Value="{StaticResource TqTabHeight}" />
             <Setter Property="Padding" Value="12,0" />
             <Setter Property="Foreground" Value="{StaticResource TqMuted}" />
         </Style>
@@ -116,7 +130,7 @@
         <Border Grid.Row="0" Padding="12,7" Background="{StaticResource TqSurface}" BorderBrush="{StaticResource TqBorder}" BorderThickness="0,0,0,1">
             <DockPanel LastChildFill="False">
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
-                    <TextBlock Text="TQ" FontWeight="Bold" FontSize="18" Foreground="{StaticResource TqGold}" />
+                    <TextBlock Text="TQ" FontWeight="Bold" FontSize="{StaticResource TqFontTitle}" Foreground="{StaticResource TqGold}" />
                     <TextBlock Text="原生终端" FontWeight="SemiBold" Foreground="{StaticResource TqText}" />
                     <AutoCompleteBox x:Name="SearchBox"
                                      Width="330"
@@ -163,7 +177,7 @@
                               MinWidth="96"
                               MinHeight="28"
                               Padding="8,0"
-                              FontSize="11"
+                              FontSize="{StaticResource TqFontLabel}"
                               VerticalAlignment="Center"
                               IsVisible="False"
                               ToolTip.Tip="切换交易账户"
@@ -207,9 +221,9 @@
                     <Border Padding="10,0" Classes="header">
                         <Grid ColumnDefinitions="*,Auto">
                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                <TextBlock x:Name="ChartSymbolText" Text="--" FontFamily="{StaticResource TqFontFamily}" FontSize="15" Foreground="{StaticResource TqText}" />
+                                <TextBlock x:Name="ChartSymbolText" Text="--" FontFamily="{StaticResource TqFontFamily}" FontSize="{StaticResource TqFontSection}" Foreground="{StaticResource TqText}" />
                                 <TextBlock x:Name="ChartPeriodText" Text="1m" Classes="mono muted" />
-                                <TextBlock x:Name="DataSourceText" Text="离线" FontSize="10" Foreground="{StaticResource TqSubtle}" />
+                                <TextBlock x:Name="DataSourceText" Text="离线" FontSize="{StaticResource TqFontCaption}" Foreground="{StaticResource TqSubtle}" />
                                 <TextBlock x:Name="ChartQuoteText" Text="" FontFamily="{StaticResource TqFontFamily}" Foreground="{StaticResource TqGold}" />
                             </StackPanel>
                             <TextBlock Grid.Column="1" Text="Ctrl+滚轮切周期 · 滚轮缩放 · 拖动平移 · 左拖加载历史" Classes="muted" VerticalAlignment="Center" Margin="12,0,0,0" />
@@ -219,7 +233,7 @@
                         <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
                             <StackPanel x:Name="PeriodStrip" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" />
                         </ScrollViewer>
-                        <Button x:Name="PaneMenuButton" Grid.Column="1" Content="指标 / 副图" Height="22" Padding="8,0" FontSize="11" />
+                        <Button x:Name="PaneMenuButton" Grid.Column="1" Content="指标 / 副图" Height="{StaticResource TqSmallControlHeight}" Padding="8,0" FontSize="{StaticResource TqFontLabel}" />
                     </Grid>
                     <chart:TqChartControl Grid.Row="2" x:Name="Chart" />
                 </Grid>
@@ -248,13 +262,21 @@
         </TabItem>
 
         <TabItem Header="合约列表">
-            <Grid Margin="0,6,0,6" RowDefinitions="34,*">
-                <Grid ColumnDefinitions="340,Auto,*" Margin="0,0,0,4">
-                    <TextBox x:Name="ContractSearchBox" PlaceholderText="搜索合约 / 代码 / 中文 / 拼音" TextChanged="OnContractSearchChanged" />
-                    <TextBlock x:Name="ContractCountText" Grid.Column="1" Text="0 个合约" Classes="muted mono" VerticalAlignment="Center" Margin="10,0" />
-                    <TextBlock Grid.Column="2" Text="双击合约打开图表" Classes="muted" VerticalAlignment="Center" HorizontalAlignment="Right" />
-                </Grid>
-                <TableView x:Name="ContractTable" Grid.Row="1" CanUserResizeColumns="True" DoubleTapped="OnContractTableDoubleTapped">
+            <Grid Margin="0,6,0,6" RowDefinitions="Auto,Auto,*">
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Margin="0,0,0,4">
+                    <StackPanel x:Name="ContractScopeTabs" Orientation="Horizontal" Spacing="4" />
+                </ScrollViewer>
+                <ScrollViewer x:Name="ContractProductTabsScroll" Grid.Row="1" IsVisible="False"
+                              HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Margin="0,0,0,4">
+                    <StackPanel x:Name="ContractProductTabs" Orientation="Horizontal" Spacing="4" />
+                </ScrollViewer>
+                <Grid Grid.Row="2" RowDefinitions="34,*">
+                    <Grid ColumnDefinitions="340,Auto,*" Margin="0,0,0,4">
+                        <TextBox x:Name="ContractSearchBox" PlaceholderText="搜索合约 / 代码 / 中文 / 拼音" TextChanged="OnContractSearchChanged" />
+                        <TextBlock x:Name="ContractCountText" Grid.Column="1" Text="0 个合约" Classes="muted mono" VerticalAlignment="Center" Margin="10,0" />
+                        <TextBlock Grid.Column="2" Text="双击合约打开图表" Classes="muted" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                    </Grid>
+                    <TableView x:Name="ContractTable" Grid.Row="1" CanUserResizeColumns="True" DoubleTapped="OnContractTableDoubleTapped">
                     <TableView.Columns>
                         <TableViewColumn Header="合约" Binding="{Binding InstrumentId}" Width="180" />
                         <TableViewColumn Header="名称" Binding="{Binding Name}" Width="130" />
@@ -265,43 +287,72 @@
                         <TableViewColumn Header="最新价" Binding="{Binding LastText}" Width="90" HorizontalContentAlignment="Right" />
                         <TableViewColumn Header="持仓量" Binding="{Binding OpenInterestText}" Width="90" HorizontalContentAlignment="Right" />
                         <TableViewColumn Header="保证金率" Binding="{Binding MarginRateText}" Width="90" HorizontalContentAlignment="Right" />
-                    </TableView.Columns>
-                </TableView>
+                        </TableView.Columns>
+                    </TableView>
+                </Grid>
             </Grid>
         </TabItem>
 
         <TabItem Header="期权">
-            <Grid Margin="0,6,0,6" RowDefinitions="34,3*,4,2*">
-                <Grid ColumnDefinitions="320,Auto,*" Margin="0,0,0,4">
-                    <ComboBox x:Name="OptionProductBox" PlaceholderText="选择期权品种" SelectionChanged="OnOptionProductChanged" />
-                    <TextBlock x:Name="OptionStatusText" Grid.Column="1" Text="选择品种后加载期权链" Classes="muted mono" VerticalAlignment="Center" Margin="10,0" />
-                    <TextBlock Grid.Column="2" Text="勾选合约叠加收益曲线；点击合约加载下方 K 线" Classes="muted" VerticalAlignment="Center" HorizontalAlignment="Right" />
+            <Grid x:Name="OptionPageGrid" Margin="0,6,0,6" RowDefinitions="34,3*,4,2*">
+                <Grid ColumnDefinitions="Auto,110,10,Auto,110,10,Auto,170,10,*,Auto" Margin="0,0,0,4">
+                    <TextBlock Text="交易所" Classes="muted" VerticalAlignment="Center" Margin="0,0,4,0" />
+                    <ComboBox x:Name="OptionExchangeBox" Grid.Column="1" Height="{StaticResource TqControlHeight}" FontSize="{StaticResource TqFontLabel}" SelectionChanged="OnOptionExchangeChanged" />
+                    <TextBlock Grid.Column="3" Text="品种" Classes="muted" VerticalAlignment="Center" Margin="0,0,4,0" />
+                    <ComboBox x:Name="OptionProductBox" Grid.Column="4" Height="{StaticResource TqControlHeight}" FontSize="{StaticResource TqFontLabel}" SelectionChanged="OnOptionProductChanged" />
+                    <TextBlock Grid.Column="6" Text="合约" Classes="muted" VerticalAlignment="Center" Margin="0,0,4,0" />
+                    <ComboBox x:Name="OptionContractBox" Grid.Column="7" Height="{StaticResource TqControlHeight}" FontSize="{StaticResource TqFontLabel}" SelectionChanged="OnOptionContractChanged" />
+                    <TextBlock x:Name="OptionStatusText" Grid.Column="9" Text="选择交易所/品种/合约" Classes="muted mono" VerticalAlignment="Center" Margin="10,0" />
+                    <TextBlock Grid.Column="10" Text="勾选叠加 · 点击加载K线" Classes="muted" VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" MaxWidth="220" />
                 </Grid>
-                <Grid Grid.Row="1" ColumnDefinitions="*,4,380">
+                <Grid x:Name="OptionTopGrid" Grid.Row="1" ColumnDefinitions="*,4,380">
                     <ContentControl x:Name="OptionTQuoteHost" Grid.Column="0" />
-                    <GridSplitter Grid.Column="1" ResizeDirection="Columns" Background="{StaticResource TqBorder}" />
-                    <Border Grid.Column="2" Classes="panel" Margin="4,0,0,0">
-                        <Grid RowDefinitions="30,*">
-                            <TextBlock x:Name="OptionPayoffTitle" Text="到期收益曲线" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TqGold}" VerticalAlignment="Center" Margin="8,0" />
-                            <ContentControl x:Name="OptionPayoffHost" Grid.Row="1" />
+                    <GridSplitter x:Name="OptionTopSplitter" Grid.Column="1" ResizeDirection="Columns" Background="{StaticResource TqBorder}" />
+                    <Border Grid.Column="2" Classes="panel" Background="{StaticResource TqChartBackground}" Margin="4,0,0,0">
+                        <Grid RowDefinitions="28,28,Auto,*">
+                            <Grid ColumnDefinitions="*,Auto,Auto">
+                                <TextBlock x:Name="OptionPayoffTitle" Text="到期收益曲线" FontSize="{StaticResource TqFontLabel}" FontWeight="SemiBold" Foreground="{StaticResource TqGold}" VerticalAlignment="Center" Margin="8,0" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" Margin="0,0,8,0" VerticalAlignment="Center">
+                                    <TextBlock Text="━ 到期损益" FontSize="{StaticResource TqFontCaption}" Foreground="{StaticResource TqAccent}" />
+                                    <TextBlock Text="┅ 估值" FontSize="{StaticResource TqFontCaption}" Foreground="{StaticResource TqGold}" />
+                                </StackPanel>
+                                <Button x:Name="OptionComboBuyButton" Grid.Column="2" Content="一键买入"
+                                        Classes="combo-buy" IsEnabled="False" Margin="0,0,8,0"
+                                        Click="OnOptionComboBuyClick"
+                                        ToolTip.Tip="按每条腿的买/卖方向，以对价报开仓单" />
+                            </Grid>
+                            <Grid Grid.Row="1" ColumnDefinitions="Auto,58,8,Auto,58,8,Auto,58,*" Margin="8,0">
+                                <TextBlock Text="波动%" Classes="muted" FontSize="{StaticResource TqFontCaption}" VerticalAlignment="Center" />
+                                <NumericUpDown x:Name="OptionPayoffRangeBox" ShowButtonSpinner="False" MinWidth="46" Grid.Column="1" Minimum="5" Maximum="80" Increment="1" Value="20" FormatString="0" Height="{StaticResource TqSmallControlHeight}" FontSize="{StaticResource TqFontCaption}" ValueChanged="OnOptionPayoffParameterChanged" />
+                                <TextBlock Grid.Column="3" Text="IV%" Classes="muted" FontSize="{StaticResource TqFontCaption}" VerticalAlignment="Center" />
+                                <NumericUpDown x:Name="OptionPayoffIvBox" ShowButtonSpinner="False" MinWidth="46" Grid.Column="4" Minimum="1" Maximum="500" Increment="1" Value="20" FormatString="0" Height="{StaticResource TqSmallControlHeight}" FontSize="{StaticResource TqFontCaption}" ValueChanged="OnOptionPayoffParameterChanged" />
+                                <TextBlock Grid.Column="6" Text="剩余天" Classes="muted" FontSize="{StaticResource TqFontCaption}" VerticalAlignment="Center" />
+                                <NumericUpDown x:Name="OptionPayoffDaysBox" ShowButtonSpinner="False" MinWidth="46" Grid.Column="7" Minimum="0" Maximum="3650" Increment="1" Value="30" FormatString="0" Height="{StaticResource TqSmallControlHeight}" FontSize="{StaticResource TqFontCaption}" ValueChanged="OnOptionPayoffParameterChanged" />
+                            </Grid>
+                            <ScrollViewer x:Name="OptionPayoffLegsScroll" Grid.Row="2" IsVisible="False"
+                                          HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                                          MaxHeight="34" Margin="8,0,8,2">
+                                <StackPanel x:Name="OptionPayoffLegsPanel" Orientation="Horizontal" Spacing="5" />
+                            </ScrollViewer>
+                            <ContentControl x:Name="OptionPayoffHost" Grid.Row="3" />
                         </Grid>
                     </Border>
                 </Grid>
-                <GridSplitter Grid.Row="2" ResizeDirection="Rows" Background="{StaticResource TqBorder}" Margin="0,2" />
+                <GridSplitter x:Name="OptionVerticalSplitter" Grid.Row="2" ResizeDirection="Rows" Background="{StaticResource TqBorder}" Margin="0,2" />
                 <Grid Grid.Row="3" RowDefinitions="28,*">
                     <Grid ColumnDefinitions="Auto,10,150,10,*,Auto">
                         <TextBlock Text="周期" Classes="muted" VerticalAlignment="Center" />
-                        <ComboBox x:Name="OptionChartPeriodBox" Grid.Column="2" Height="24" FontSize="11" SelectionChanged="OnOptionChartPeriodChanged" />
-                        <TextBlock x:Name="OptionPayoffStats" Grid.Column="4" Classes="muted" FontSize="10.5" VerticalAlignment="Center" HorizontalAlignment="Right" Text="勾选合约查看收益曲线" />
+                        <ComboBox x:Name="OptionChartPeriodBox" Grid.Column="2" Height="{StaticResource TqControlHeight}" FontSize="{StaticResource TqFontLabel}" SelectionChanged="OnOptionChartPeriodChanged" />
+                        <TextBlock x:Name="OptionPayoffStats" Grid.Column="4" Classes="muted" FontSize="{StaticResource TqFontCaption}" VerticalAlignment="Center" HorizontalAlignment="Right" Text="勾选合约查看收益曲线" />
                     </Grid>
-                    <Grid Grid.Row="1" ColumnDefinitions="*,4,*">
+                    <Grid x:Name="OptionChartsGrid" Grid.Row="1" ColumnDefinitions="*,4,*">
                         <DockPanel Grid.Column="0">
-                            <TextBlock x:Name="OptionChartTitle" DockPanel.Dock="Top" Text="期权 K 线" FontSize="11" Foreground="{StaticResource TqMuted}" Margin="2,1" />
+                            <TextBlock x:Name="OptionChartTitle" DockPanel.Dock="Top" Text="期权 K 线" FontSize="{StaticResource TqFontLabel}" Foreground="{StaticResource TqMuted}" Margin="2,1" />
                             <chart:TqChartControl x:Name="OptionChart" />
                         </DockPanel>
-                        <GridSplitter Grid.Column="1" ResizeDirection="Columns" Background="{StaticResource TqBorder}" />
+                        <GridSplitter x:Name="OptionChartSplitter" Grid.Column="1" ResizeDirection="Columns" Background="{StaticResource TqBorder}" />
                         <DockPanel Grid.Column="2">
-                            <TextBlock x:Name="UnderlyingChartTitle" DockPanel.Dock="Top" Text="标的 K 线" FontSize="11" Foreground="{StaticResource TqMuted}" Margin="2,1" />
+                            <TextBlock x:Name="UnderlyingChartTitle" DockPanel.Dock="Top" Text="标的 K 线" FontSize="{StaticResource TqFontLabel}" Foreground="{StaticResource TqMuted}" Margin="2,1" />
                             <chart:TqChartControl x:Name="UnderlyingChart" />
                         </DockPanel>
                     </Grid>

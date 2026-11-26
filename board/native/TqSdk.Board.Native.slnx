@@ -17,6 +17,7 @@
     <Project Path="src/TqSdk.Supervisor/TqSdk.Supervisor.csproj" />
     <Project Path="src/TqSdk.Table/TqSdk.Table.csproj" />
     <Project Path="src/TqSdk.Trading.Client/TqSdk.Trading.Client.csproj" />
+    <Project Path="src/TqSdk.Ui/TqSdk.Ui.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/TqSdk.Cache.Tests/TqSdk.Cache.Tests.csproj" />

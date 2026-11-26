@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using SkiaSharp;
 using TqSdk.Chart.Core;
+using TqSdk.Ui;
 
 namespace TqSdk.Chart.Skia;
 
@@ -29,8 +30,8 @@ public sealed class TqChartRenderer
         using var mutedPaint = Paint(theme.Muted, strokeWidth: 1);
         using var textPaint = TextPaint(theme.Text);
         using var mutedTextPaint = TextPaint(theme.Muted);
-        using var labelFont = new SKFont(LatinTypeface, 10.5f, 1, 0);
-        using var titleFont = new SKFont(LatinTypeface, 12.5f, 1, 0);
+        using var labelFont = new SKFont(LatinTypeface, (float)UiTokens.Fonts.Caption, 1, 0);
+        using var titleFont = new SKFont(LatinTypeface, (float)UiTokens.Fonts.Subtitle, 1, 0);
 
         DrawTimeGridAndVerticalLines(canvas, scene, viewport, layout, gridPaint);
 
@@ -502,7 +503,52 @@ public sealed class TqChartRenderer
         {
             var text = ChartTimeText.DateTime(scene.Bars[crosshair.BarIndex].TimeMs);
             DrawTimeLabelAt(canvas, text, x, layout.TimeAxis, theme, font);
+            DrawHoverBarInfo(canvas, scene, layout, crosshair.BarIndex, theme, font);
         }
+    }
+
+    /// <summary>
+    /// 主图左上角显示光标所在 K 线的 OHLCV、涨跌和振幅；标题下方两行，
+    /// 背景半透明，避免文字压在蜡烛上不可读。
+    /// </summary>
+    private static void DrawHoverBarInfo(
+        SKCanvas canvas,
+        ChartScene scene,
+        ChartLayoutResult layout,
+        int barIndex,
+        ChartTheme theme,
+        SKFont font)
+    {
+        var info = ChartHoverInfo.Build(scene, barIndex);
+        if (info is null) return;
+        var main = layout.Panes.FirstOrDefault(pane => pane.Pane.Kind == ChartPaneKind.Main);
+        if (main.Pane is null || main.Plot.Height < 60) return;
+        var line1 = $"{info.Time}  {info.Ohlc}";
+        var line2 = info.Stats;
+        using var textPaint = TextPaint(theme.Text);
+        using var tonePaint = TextPaint(info.IsUp ? theme.Up : theme.Down);
+        var width = MathF.Min(
+            (float)main.Plot.Width - 8,
+            Math.Max(MeasureText(line1, font.Size, textPaint), MeasureText(line2, font.Size, textPaint)) + 10);
+        if (width <= 20) return;
+        var left = (float)main.Plot.X + 3;
+        var top = (float)main.Plot.Y + 20;
+        using var background = new SKPaint
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Fill,
+            Color = ToColor(theme.Panel).WithAlpha(232),
+        };
+        canvas.Save();
+        canvas.ClipRect(new SKRect(
+            (float)main.Plot.X,
+            (float)main.Plot.Y,
+            (float)main.Plot.Right,
+            (float)main.Plot.Bottom));
+        canvas.DrawRoundRect(new SKRect(left, top, left + width, top + 34), 3, 3, background);
+        DrawText(canvas, line1, left + 5, top + 12, SKTextAlign.Left, font, textPaint);
+        DrawText(canvas, line2, left + 5, top + 27, SKTextAlign.Left, font, tonePaint);
+        canvas.Restore();
     }
 
     private static void DrawTimeLabelAt(

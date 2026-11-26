@@ -1,4 +1,5 @@
 using Avalonia;
+using TqSdk.Ui;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -51,7 +52,7 @@ internal sealed class AlgoOrderDialog : Window
         RequestedThemeVariant = AppTheme.IsLight ? ThemeVariant.Light : ThemeVariant.Dark;
         Background = AppTheme.Surface;
         FontFamily = AppTheme.UiFontFamily;
-        FontSize = 12;
+        FontSize = UiTokens.Fonts.Body;
         _volume = PeriodInput(initialVolume, 1, 100_000, 1);
         _displayVolume = PeriodInput(Math.Min(initialVolume, 1), 1, 100_000, 1);
         _levels = PeriodInput(2, 1, 8, 1);
@@ -69,7 +70,7 @@ internal sealed class AlgoOrderDialog : Window
         _maxChildren = PeriodInput(1000, 1, 100_000, 10);
         _hint = new TextBlock
         {
-            FontSize = 10.5,
+            FontSize = UiTokens.Fonts.Caption,
             Foreground = AppTheme.Muted,
             TextWrapping = TextWrapping.Wrap,
         };
@@ -94,12 +95,12 @@ internal sealed class AlgoOrderDialog : Window
                 {
                     Text = $"算法下单 · {symbol}",
                     FontWeight = FontWeight.SemiBold,
-                    FontSize = 14,
+                    FontSize = UiTokens.Fonts.Section,
                 },
                 new TextBlock
                 {
                     Text = "算法任务由 node 在服务端拆单；总量、显示量、时长等参数会写入任务快照。",
-                    FontSize = 10.5,
+                    FontSize = UiTokens.Fonts.Caption,
                     Foreground = AppTheme.Muted,
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(0, 0, 0, 8),
@@ -275,7 +276,7 @@ internal sealed class AlgoOrdersWindow : Window
     private readonly StackPanel _rows = new() { Spacing = 3 };
     private readonly TextBlock _status = new()
     {
-        FontSize = 11,
+        FontSize = UiTokens.Fonts.Label,
         Foreground = AppTheme.Muted,
         Margin = new Thickness(0, 6, 0, 0),
     };
@@ -290,13 +291,13 @@ internal sealed class AlgoOrdersWindow : Window
         _cancel = cancel;
         Title = "算法任务";
         Width = 940;
-        Height = 420;
+        Height = 455;
         CanResize = true;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         RequestedThemeVariant = AppTheme.IsLight ? ThemeVariant.Light : ThemeVariant.Dark;
         Background = AppTheme.Surface;
         FontFamily = AppTheme.UiFontFamily;
-        FontSize = 12;
+        FontSize = UiTokens.Fonts.Body;
         Content = new ScrollViewer
         {
             Content = new StackPanel
@@ -308,13 +309,13 @@ internal sealed class AlgoOrdersWindow : Window
                     {
                         Text = "算法任务",
                         FontWeight = FontWeight.SemiBold,
-                        FontSize = 14,
+                        FontSize = UiTokens.Fonts.Section,
                         Margin = new Thickness(0, 0, 0, 2),
                     },
                     new TextBlock
                     {
                         Text = "每秒刷新 /algos；撤销会同时取消该任务的活动子单。",
-                        FontSize = 10.5,
+                        FontSize = UiTokens.Fonts.Caption,
                         Foreground = AppTheme.Muted,
                         Margin = new Thickness(0, 0, 0, 8),
                     },
@@ -354,7 +355,7 @@ internal sealed class AlgoOrdersWindow : Window
         control ??= new TextBlock
         {
             Text = text,
-            FontSize = 10.5,
+            FontSize = UiTokens.Fonts.Caption,
             Foreground = bold ? AppTheme.Text : AppTheme.Muted,
             FontWeight = bold ? FontWeight.SemiBold : FontWeight.Normal,
             VerticalAlignment = VerticalAlignment.Center,
@@ -379,7 +380,7 @@ internal sealed class AlgoOrdersWindow : Window
                 _rows.Children.Add(new TextBlock
                 {
                     Text = "暂无算法任务",
-                    FontSize = 11,
+                    FontSize = UiTokens.Fonts.Label,
                     Foreground = AppTheme.Muted,
                     Margin = new Thickness(4, 12),
                 });
@@ -397,7 +398,7 @@ internal sealed class AlgoOrdersWindow : Window
                 var cancel = new Button
                 {
                     Content = "撤销",
-                    FontSize = 10,
+                    FontSize = UiTokens.Fonts.Caption,
                     Height = 20,
                     Padding = new Thickness(6, 0),
                 };

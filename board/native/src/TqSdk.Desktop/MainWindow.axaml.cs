@@ -6,6 +6,7 @@ using Avalonia.Controls.Documents;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using TqSdk.Cache;
 using TqSdk.Catalog;
 using TqSdk.Chart.Core;
@@ -76,6 +77,7 @@ public partial class MainWindow : Window
     private readonly System.Diagnostics.Stopwatch _frameClock = new();
     private TimeSpan? _lastFrameTimestamp;
     private bool _updatingSearch;
+    private bool _searchAddsToWatchlist;
     private bool _loaded;
     private readonly WorkspacePageStore _workspaceStore = new();
     private readonly WindowPlacementStore _windowPlacementStore = new();
@@ -83,8 +85,8 @@ public partial class MainWindow : Window
     private WindowPlacement? _restoredPlacement;
     private bool _windowPlacementReady;
     private PixelPoint _normalWindowPosition;
-    private double _normalWindowWidth = 1600;
-    private double _normalWindowHeight = 980;
+    private double _normalWindowWidth = TqSdk.Ui.UiTokens.Sizes.WindowWidth;
+    private double _normalWindowHeight = TqSdk.Ui.UiTokens.Sizes.WindowHeight;
     private readonly Dictionary<string, TabItem> _workspaceTabs = new(StringComparer.Ordinal);
     private bool _workspaceTabsLoaded;
     private bool _resizeSuspended;
@@ -304,6 +306,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        AddHandler(PointerPressedEvent, OnGlobalPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(KeyDownEvent, OnGlobalSearchKeyDown, RoutingStrategies.Tunnel);
         _windowPlacementTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
         _windowPlacementTimer.Tick += (_, _) =>
         {
@@ -333,7 +337,8 @@ public partial class MainWindow : Window
             ResolveSymbolAsync,
             SearchSymbols,
             (symbol, name) => _ = OpenSymbolAsync(symbol, name),
-            LookupQuote);
+            LookupQuote,
+            showSearch: false);
         _watchlist = _mainWatchlist.ActiveItems;
         WatchlistHost.Content = _mainWatchlist;
         _mainWatchlist.ActiveTabChanged += (_, _) =>
@@ -343,6 +348,7 @@ public partial class MainWindow : Window
         };
         _watchlistManager.Changed += (_, _) => UpdateStreamSubscription();
         SearchBox.ItemsSource = _searchResults;
+        SearchBox.KeyDown += OnSearchBoxKeyDown;
         ContractTable.ItemsSource = _contractRows;
         _optionTQuote = new OptionTQuoteControl(SelectOptionForChart, TogglePayoffLeg);
         OptionTQuoteHost.Content = _optionTQuote;
@@ -352,6 +358,7 @@ public partial class MainWindow : Window
         UnderlyingChart.Palette = AppTheme.Chart;
         OptionChartPeriodBox.ItemsSource = OptionChartPeriods.Select(period => period.Label).ToArray();
         OptionChartPeriodBox.SelectedIndex = 0;
+        ApplyOptionsPageState();
         UpdatePayoff();
         _tradePanelFactory = new MainTradePanelFactory(CreateWorkspaceContext());
         _tradeBlotterComponents = new WorkspaceComponentFactory(CreateWorkspaceContext());
@@ -516,24 +523,226 @@ public partial class MainWindow : Window
             DispatcherTimer.RunOnce(() =>
             {
                 MainTabs.SelectedIndex = 2;
-                if (_callRows.Count > 0)
+                if (_callRows.Count > 0 && _putRows.Count > 0)
                 {
-                    TogglePayoffLeg(_callRows[0], isCall: true, selected: true);
-                    _optionTQuote.SetSelected(
-                        _payoffLegs.Select(leg => leg.Row.InstrumentId));
+                    TogglePayoffLeg(_callRows[0], isCall: true, isLong: true, selected: true);
+                    TogglePayoffLeg(_putRows[0], isCall: false, isLong: false, selected: true);
+                    _payoffLegs[^1].Quantity = 2;
+                    RebuildPayoffLegChips();
+                    UpdatePayoff();
                 }
-                WriteSelftest("options-page", new
+                DispatcherTimer.RunOnce(() =>
                 {
-                    ok = _callRows.Count > 0 && _putRows.Count > 0 && _payoffLegs.Count > 0,
-                    calls = _callRows.Count,
-                    puts = _putRows.Count,
-                    underlying = _optionUnderlying,
-                    spot = _optionSpot,
-                    chartSymbol = _optionChartSymbol,
-                    optionTitle = OptionChartTitle.Text,
-                    underlyingTitle = UnderlyingChartTitle.Text,
-                    payoff = OptionPayoffStats.Text,
+                    var atmCentered = _optionTQuote.IsAtmCentered;
+                    WriteSelftest("options-page", new
+                    {
+                        ok = _callRows.Count > 0 && _putRows.Count > 0 && _payoffLegs.Count == 2
+                             && _payoffLegs.Sum(leg => leg.Quantity) == 3
+                             && _payoffLegs.Any(leg => !leg.IsLong)
+                             && OptionPayoffStats.Text?.Contains("3 手", StringComparison.Ordinal) == true
+                             && OptionComboBuyButton.IsEnabled
+                             && OptionComboBuyButton.Content?.ToString() == "一键建仓"
+                             && atmCentered == true,
+                        calls = _callRows.Count,
+                        puts = _putRows.Count,
+                        underlying = _optionUnderlying,
+                        spot = _optionSpot,
+                        atmRow = _optionTQuote.AtmRowIndex,
+                        atmCentered,
+                        chartSymbol = _optionChartSymbol,
+                        optionTitle = OptionChartTitle.Text,
+                        underlyingTitle = UnderlyingChartTitle.Text,
+                        payoff = OptionPayoffStats.Text,
+                        comboButton = OptionComboBuyButton.Content?.ToString(),
+                        scrollOffset = _optionTQuote.ScrollOffsetY,
+                        scrollViewport = _optionTQuote.ScrollViewportHeight,
+                        scrollExtent = _optionTQuote.ScrollExtentHeight,
+                        comboButtonEnabled = OptionComboBuyButton.IsEnabled,
+                        legs = _payoffLegs
+                            .Select(leg => $"{(leg.IsLong ? "买" : "卖")}{(leg.IsCall ? "C" : "P")}@{leg.Row.Strike:0.###}x{leg.Quantity}")
+                            .ToArray(),
+                    });
+                }, TimeSpan.FromMilliseconds(900));
+            }, TimeSpan.FromSeconds(8));
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_CONTRACT_BROWSER") == "1")
+        {
+            DispatcherTimer.RunOnce(() =>
+            {
+                MainTabs.SelectedIndex = 1;
+                SelectContractScope(ContractScope.All, null);
+                var allRows = _contractRows.ToArray();
+                var allCount = allRows.Length;
+                var allAreFutures = allRows.All(row =>
+                    string.IsNullOrWhiteSpace(row.Instrument.ClassName)
+                    || row.Instrument.ClassName is "FUTURE" or "FUTURE_CONT" or "FUTURE_INDEX");
+                SelectContractScope(ContractScope.Main, null);
+                var mainOk = _contractRows.Count > 0
+                             && _contractRows.All(row => row.InstrumentId.StartsWith("KQ.m@", StringComparison.Ordinal));
+                SelectContractScope(ContractScope.Index, null);
+                var indexOk = _contractRows.Count > 0
+                              && _contractRows.All(row => row.InstrumentId.StartsWith("KQ.i@", StringComparison.Ordinal));
+                SelectContractScope(ContractScope.Exchange, "DCE");
+                var dceProductTabs = ContractProductTabs.Children.Count;
+                var dceMonthlyAverage = _contractRows.Count(row =>
+                    row.Instrument.Name.StartsWith("月均", StringComparison.Ordinal)
+                    || row.Instrument.ProductName.StartsWith("月均", StringComparison.Ordinal));
+                SelectContractScope(ContractScope.Exchange, "SHFE");
+                var productTabs = ContractProductTabs.Children.Count;
+                var product = _contractProduct;
+                var exchangeOk = _contractRows.Count > 0
+                                 && _contractRows.All(row => row.ExchangeId == "SHFE"
+                                                             && row.Instrument.ClassName is "FUTURE"
+                                                             && !row.InstrumentId.Contains('-')
+                                                             && string.Equals(row.Instrument.Product, product, StringComparison.Ordinal));
+                var visibleOptions = allRows.Count(row => row.Instrument.ClassName is "OPTION" or "FUTURE_OPTION");
+                var visibleSpreads = allRows.Count(row => row.InstrumentId.Contains('-'));
+                var visibleMonthlyAverage = allRows.Count(row =>
+                    row.Instrument.Name.StartsWith("月均", StringComparison.Ordinal)
+                    || row.Instrument.ProductName.StartsWith("月均", StringComparison.Ordinal));
+                WriteSelftest("contract-browser", new
+                {
+                    ok = allCount > 900 && allAreFutures && mainOk && indexOk
+                         && productTabs > 0 && exchangeOk
+                         && visibleOptions == 0 && visibleSpreads == 0
+                         && visibleMonthlyAverage == 0
+                         && dceProductTabs is > 0 and < 26 && dceMonthlyAverage == 0,
+                    allCount,
+                    mainCount = _contractRows.Count,
+                    productTabs,
+                    product,
+                    exchangeRows = _contractRows.Count,
+                    exchange = "SHFE",
+                    classes = (_catalog?.All ?? [])
+                        .GroupBy(item => item.ClassName, StringComparer.Ordinal)
+                        .Select(group => $"{group.Key}:{group.Count()}")
+                        .OrderBy(text => text, StringComparer.Ordinal)
+                        .ToArray(),
+                    visibleClasses = allRows
+                        .GroupBy(row => row.Instrument.ClassName, StringComparer.Ordinal)
+                        .Select(group => $"{group.Key}:{group.Count()}")
+                        .OrderBy(text => text, StringComparer.Ordinal)
+                        .ToArray(),
+                    visibleOptions,
+                    visibleSpreads,
+                    visibleMonthlyAverage,
+                    dceProductTabs,
+                    dceMonthlyAverage,
+                    optionsInAll = (_catalog?.All ?? [])
+                        .Count(item => item.ClassName is "OPTION" or "FUTURE_OPTION"),
                 });
+            }, TimeSpan.FromSeconds(9));
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_GLOBAL_SEARCH") == "1")
+        {
+            DispatcherTimer.RunOnce(async () =>
+            {
+                var before = _mainWatchlist.ActiveItems.Count;
+                var switchedWithoutAdd = await SearchFirstAndOpenForTest("SHFE.rb2701", addToWatchlist: false);
+                var afterNoAdd = _mainWatchlist.ActiveItems.Count;
+                var alreadyPresent = _mainWatchlist.ActiveItems
+                    .Any(item => string.Equals(item.Symbol, "DCE.m2701", StringComparison.Ordinal));
+                var switchedWithAdd = await SearchFirstAndOpenForTest("DCE.m2701", addToWatchlist: true);
+                var afterAdd = _mainWatchlist.ActiveItems.Count;
+                var expectedAdd = alreadyPresent ? afterNoAdd : afterNoAdd + 1;
+                WriteSelftest("global-search", new
+                {
+                    ok = switchedWithoutAdd && switchedWithAdd
+                         && afterNoAdd == before
+                         && afterAdd == expectedAdd
+                         && MainTabs.SelectedIndex == 0,
+                    symbol = _symbol,
+                    before,
+                    afterNoAdd,
+                    afterAdd,
+                    alreadyPresent,
+                });
+            }, TimeSpan.FromSeconds(10));
+        }
+        var optionsStateMode = Environment.GetEnvironmentVariable("TQSDK_SELFTEST_OPTIONS_STATE");
+        if (optionsStateMode is "save" or "verify")
+        {
+            DispatcherTimer.RunOnce(() =>
+            {
+                MainTabs.SelectedIndex = 2;
+                if (optionsStateMode == "save")
+                {
+                    OptionPageGrid.RowDefinitions = new RowDefinitions("34,0.55*,4,0.45*");
+                    OptionTopGrid.ColumnDefinitions = new ColumnDefinitions("*,4,430");
+                    OptionChartsGrid.ColumnDefinitions = new ColumnDefinitions("0.42*,4,0.58*");
+                    OptionChartPeriodBox.SelectedIndex = 2;
+                    OptionPayoffRangeBox.Value = 33;
+                    OptionPayoffIvBox.Value = 25;
+                    OptionPayoffDaysBox.Value = 60;
+                }
+                DispatcherTimer.RunOnce(() =>
+                {
+                    if (optionsStateMode == "save") SaveOptionsPageState();
+                    var quoteWidth = OptionTopGrid.ColumnDefinitions[2].ActualWidth;
+                    var topHeight = OptionPageGrid.RowDefinitions[1].ActualHeight;
+                    var bottomHeight = OptionPageGrid.RowDefinitions[3].ActualHeight;
+                    var leftWidth = OptionChartsGrid.ColumnDefinitions[0].ActualWidth;
+                    var rightWidth = OptionChartsGrid.ColumnDefinitions[2].ActualWidth;
+                    var exchange = OptionExchangeBox.SelectedItem as string;
+                    var product = OptionProductBox.SelectedItem as string;
+                    var underlying = (OptionContractBox.SelectedItem as OptionProductDto)?.UnderlyingSymbol;
+                    var ok = optionsStateMode == "save"
+                        ? quoteWidth is > 100 and < 700 && topHeight > 10 && bottomHeight > 10
+                          && leftWidth > 10 && rightWidth > 10
+                        : Math.Abs(quoteWidth - 430) < 2
+                          && OptionChartPeriodBox.SelectedIndex == 2
+                          && OptionPayoffRangeBox.Value == 33
+                          && OptionPayoffIvBox.Value == 25
+                          && OptionPayoffDaysBox.Value == 60
+                          && exchange == "CFFEX"
+                          && product == "CSI.000300"
+                          && underlying == "CSI.000300";
+                    WriteSelftest("options-state-" + optionsStateMode, new
+                    {
+                        ok,
+                        quoteWidth,
+                        topHeight,
+                        bottomHeight,
+                        leftWidth,
+                        rightWidth,
+                        period = OptionChartPeriodBox.SelectedIndex,
+                        range = OptionPayoffRangeBox.Value,
+                        iv = OptionPayoffIvBox.Value,
+                        days = OptionPayoffDaysBox.Value,
+                        exchange,
+                        product,
+                        underlying,
+                    });
+                }, TimeSpan.FromMilliseconds(800));
+            }, TimeSpan.FromSeconds(7));
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_OPTION_THEME") == "1")
+        {
+            DispatcherTimer.RunOnce(() =>
+            {
+                MainTabs.SelectedIndex = 2;
+                AppTheme.SetLight(true);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    var expected = AppTheme.Chart;
+                    var payoffBefore = _payoff.ThemeRefreshes;
+                    var ok = AppTheme.IsLight
+                             && OptionChart.Palette.Background.Equals(expected.Background)
+                             && UnderlyingChart.Palette.Background.Equals(expected.Background)
+                             && Chart.Palette.Background.Equals(expected.Background)
+                             && payoffBefore > 0
+                             && string.Equals(ThemeButton.Content as string, "深色", StringComparison.Ordinal);
+                    WriteSelftest("option-theme", new
+                    {
+                        ok,
+                        light = AppTheme.IsLight,
+                        optionChart = OptionChart.Palette.Background.ToString(),
+                        underlyingChart = UnderlyingChart.Palette.Background.ToString(),
+                        expected = expected.Background.ToString(),
+                        payoffRefreshes = payoffBefore,
+                        button = ThemeButton.Content,
+                    });
+                }, Avalonia.Threading.DispatcherPriority.Background);
             }, TimeSpan.FromSeconds(8));
         }
         if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_ALGO") == "1")
@@ -1060,6 +1269,7 @@ public partial class MainWindow : Window
                 StatusText.Text =
                     $"catalog {catalog.InstrumentCount:N0} · {catalog.UpdatedAt:HH:mm:ss} · {_source}";
                 AppLog.Info("Catalog", $"loaded {catalog.InstrumentCount:N0} instruments, fromApi={catalog.FromApi}");
+                RebuildContractScopeTabs();
                 RefreshContractList("");
                 await LoadOptionProductsAsync();
             }
@@ -1511,14 +1721,14 @@ public partial class MainWindow : Window
             if (File.Exists(_mainLayoutPath))
             {
                 var restored = PageLayout.FromJson(File.ReadAllText(_mainLayoutPath));
-                if (restored?.Root is not null && restored.Id == "main-trade-v3")
+                if (restored?.Root is not null && restored.Id == TqSdk.Ui.UiTokens.Layout.MainTradePageId)
                 {
                     AppLog.Info("Panel", "main page layout restored");
                     return restored;
                 }
                 if (restored?.Root is not null)
                 {
-                    AppLog.Info("Panel", $"main page layout migrated from {restored.Id} to main-trade-v3");
+                    AppLog.Info("Panel", $"main page layout migrated from {restored.Id} to {TqSdk.Ui.UiTokens.Layout.MainTradePageId}");
                 }
             }
         }
@@ -1526,76 +1736,7 @@ public partial class MainWindow : Window
         {
             AppLog.Warn("Panel", "main page layout load failed; using default", exception);
         }
-        static PanelLayoutNode Panel(string id, string component, string title) => new()
-        {
-            Id = id,
-            Component = component,
-            Title = title,
-        };
-        return new PageLayout
-        {
-            Id = "main-trade-v3",
-            Name = "交易首页",
-            Root = new SplitLayoutNode
-            {
-                Orientation = SplitOrientation.Horizontal,
-                Children =
-                {
-                    new LayoutChild { Node = Panel("watchlist", "watchlist", "自选"), Weight = 0.20 },
-                    new LayoutChild
-                    {
-                        Node = new SplitLayoutNode
-                        {
-                            Orientation = SplitOrientation.Vertical,
-                            Children =
-                            {
-                                new LayoutChild
-                                {
-                                    Node = new SplitLayoutNode
-                                    {
-                                        Orientation = SplitOrientation.Horizontal,
-                                        Children =
-                                        {
-                                            new LayoutChild { Node = Panel("chart", "chart", "图表"), Weight = 0.72 },
-                                            new LayoutChild
-                                            {
-                                                Node = new SplitLayoutNode
-                                                {
-                                                    Orientation = SplitOrientation.Vertical,
-                                                    Children =
-                                                    {
-                                                        new LayoutChild { Node = Panel("quote-main", "quote", "行情信息"), Weight = 0.34 },
-                                                        new LayoutChild { Node = Panel("book-main", "order-book", "盘口"), Weight = 0.36 },
-                                                        new LayoutChild { Node = Panel("tape-main", "tape", "分笔成交"), Weight = 0.30 },
-                                                    },
-                                                },
-                                                Weight = 0.28,
-                                            },
-                                        },
-                                    },
-                                    Weight = 0.72,
-                                },
-                                new LayoutChild
-                                {
-                                    Node = new SplitLayoutNode
-                                    {
-                                        Id = "trade-bottom",
-                                        Orientation = SplitOrientation.Horizontal,
-                                        Children =
-                                        {
-                                            new LayoutChild { Node = Panel("trade", "trade", "交易面板"), Weight = 0.72 },
-                                            new LayoutChild { Node = Panel("ticket-main", "order-ticket", "三键下单"), Weight = 0.28 },
-                                        },
-                                    },
-                                    Weight = 0.28,
-                                },
-                            },
-                        },
-                        Weight = 0.80,
-                    },
-                },
-            },
-        };
+        return InitialLayouts.MainTradePage();
     }
 
     private void SaveMainPageLayout()
@@ -1631,28 +1772,7 @@ public partial class MainWindow : Window
             AppLog.Warn("Panel", "trade layout load failed; using default", exception);
         }
 
-        static PanelLayoutNode Panel(string id, string component, string title) => new()
-        {
-            Id = id,
-            Component = component,
-            Title = title,
-        };
-        return new PageLayout
-        {
-            Id = "trade-right",
-            Name = "交易右栏",
-            Root = new SplitLayoutNode
-            {
-                Orientation = SplitOrientation.Vertical,
-                Children =
-                {
-                    new LayoutChild { Node = Panel("quote", "quote", "行情信息"), Weight = 0.24 },
-                    new LayoutChild { Node = Panel("tape", "tape", "分笔成交"), Weight = 0.18 },
-                    new LayoutChild { Node = Panel("book", "order-book", "盘口"), Weight = 0.31 },
-                    new LayoutChild { Node = Panel("ticket", "order-ticket", "三键下单"), Weight = 0.27 },
-                },
-            },
-        };
+        return InitialLayouts.TradeRightPage();
     }
 
     private void SaveTradeRightLayout()
@@ -2326,6 +2446,9 @@ public partial class MainWindow : Window
         ThemeButton.Content = AppTheme.IsLight ? "深色" : "浅色";
         TextElement.SetFontWeight(this, AppTheme.UiFontWeight);
         Chart.Palette = AppTheme.Chart;
+        OptionChart.Palette = AppTheme.Chart;
+        UnderlyingChart.Palette = AppTheme.Chart;
+        _payoff.RefreshTheme();
         if (_bars is { Length: > 0 })
         {
             Chart.SetScene(BuildScene(_symbol, _periodLabel, _bars), fit: false);
@@ -2372,6 +2495,22 @@ public partial class MainWindow : Window
     private void OnSearchSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (_updatingSearch || SearchBox.SelectedItem is not InstrumentSearchResult result) return;
+        CommitSearchResult(result);
+    }
+
+    private void OnSearchBoxKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        var result = SearchBox.SelectedItem as InstrumentSearchResult
+                     ?? _searchResults.FirstOrDefault();
+        if (result is null) return;
+        e.Handled = true;
+        CommitSearchResult(result);
+    }
+
+    /// <summary>回车/点选搜索结果：切换交易页图表与下单板，按需加入当前自选。</summary>
+    private void CommitSearchResult(InstrumentSearchResult result)
+    {
         _searchTimer.Stop();
         Interlocked.Increment(ref _searchGeneration);
         _updatingSearch = true;
@@ -2379,7 +2518,70 @@ public partial class MainWindow : Window
         SearchBox.Text = "";
         _searchResults.Clear();
         _updatingSearch = false;
-        _ = OpenSymbolAsync(result.Instrument.InstrumentId, result.Instrument.Name);
+        var addToWatchlist = _searchAddsToWatchlist;
+        _searchAddsToWatchlist = false;
+        MainTabs.SelectedIndex = 0;
+        _ = OpenSymbolAsync(
+            result.Instrument.InstrumentId,
+            result.Instrument.Name,
+            addToWatchlist: addToWatchlist);
+    }
+
+    private void OnGlobalPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        _searchAddsToWatchlist = IsWithin(e.Source as Visual, WatchlistBorder);
+    }
+
+    /// <summary>
+    /// 任意可打印字符直达全局搜索框；文本/数字输入控件获得焦点时不抢占，
+    /// 避免影响下单价格、搜索框和参数输入。
+    /// </summary>
+    private void OnGlobalSearchKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Handled) return;
+        if (e.KeyModifiers is not (KeyModifiers.None or KeyModifiers.Shift)) return;
+        var focused = FocusManager?.GetFocusedElement() as Control;
+        if (focused is TextBox or AutoCompleteBox or NumericUpDown or ComboBox
+            || focused?.FindAncestorOfType<TextBox>() is not null
+            || focused?.FindAncestorOfType<AutoCompleteBox>() is not null)
+        {
+            return;
+        }
+        var symbol = e.KeySymbol;
+        if (string.IsNullOrEmpty(symbol)
+            || symbol.Length != 1
+            || char.IsControl(symbol[0])
+            || char.IsWhiteSpace(symbol[0]))
+        {
+            return;
+        }
+        SearchBox.Focus();
+        SearchBox.SelectedItem = null;
+        SearchBox.Text = symbol;
+        var editor = SearchBox.GetVisualDescendants().OfType<TextBox>().FirstOrDefault();
+        if (editor is not null) editor.CaretIndex = editor.Text?.Length ?? 0;
+        e.Handled = true;
+    }
+
+    private static bool IsWithin(Visual? source, Visual? ancestor)
+    {
+        if (ancestor is null) return false;
+        for (var current = source; current is not null; current = current.GetVisualParent())
+        {
+            if (ReferenceEquals(current, ancestor)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>自检入口：用第一条搜索结果验证切换合约与“是否加入自选”的行为。</summary>
+    internal async Task<bool> SearchFirstAndOpenForTest(string query, bool addToWatchlist)
+    {
+        var result = SearchSymbols(query, 5).FirstOrDefault();
+        if (result is null) return false;
+        _searchAddsToWatchlist = addToWatchlist;
+        CommitSearchResult(result);
+        await Task.Delay(600);
+        return string.Equals(_symbol, result.Instrument.InstrumentId, StringComparison.Ordinal);
     }
 
     private async void OnWatchlistAddClick(object? sender, RoutedEventArgs e) =>
@@ -2413,9 +2615,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task OpenSymbolAsync(string symbol, string name)
+    private async Task OpenSymbolAsync(string symbol, string name, bool addToWatchlist = true)
     {
-        AddWatchlist(symbol, name);
+        if (addToWatchlist) AddWatchlist(symbol, name);
         await LoadChartAsync(symbol, name, fit: true);
         SelectWatchlist(symbol);
     }

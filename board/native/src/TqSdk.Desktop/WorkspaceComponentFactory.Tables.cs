@@ -1,4 +1,5 @@
 using Avalonia;
+using TqSdk.Ui;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -369,7 +370,7 @@ internal sealed partial class WorkspaceComponentFactory
         var button = new Button
         {
             Content = row.IsDead ? "已结束" : "撤单",
-            FontSize = 10,
+            FontSize = UiTokens.Fonts.Caption,
             Height = 21,
             Padding = new Thickness(6, 0),
             Margin = new Thickness(0, 0, 4, 0),
@@ -390,7 +391,7 @@ internal sealed partial class WorkspaceComponentFactory
         var button = new Button
         {
             Content = text,
-            FontSize = 10,
+            FontSize = UiTokens.Fonts.Caption,
             Height = 21,
             Padding = new Thickness(6, 0),
         };

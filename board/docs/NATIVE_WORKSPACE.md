@@ -283,6 +283,10 @@ Desktop 已新增「布局」入口，打开独立 `WorkspaceWindow`：
 
 - 主窗口新增 `MainTabs`：交易 / 合约列表 / 期权 + 动态自定义页，支持 `Ctrl+1..4`；
 - 合约列表支持 28k 合约搜索、到期/类型/持仓格式化、双击打开图表；
+- 合约列表为两级标签（全部合约/主连/指数/交易所 → 品种），仅展示期货；
+  期权（含 FUTURE_OPTION）、组合、现货、标的指数和大商所月均合约（`DCE.*F`）统一隐藏；
+- 合约列表 `TableViewCell` 统一设置 `VerticalAlignment=Center`，英文合约代码/月份
+  不再贴顶；
 - 期权页加载 411 个品种，按最近到期与标的价附近 60 档行权价展示**原生 T 型报价**
   （CALL 左 / 行权价中 / PUT 右，含最新/涨跌/IV/成交量/持仓/Delta），
   并自动把链内合约加入 WS 订阅；
@@ -337,9 +341,14 @@ Desktop 已新增「布局」入口，打开独立 `WorkspaceWindow`：
   例如 `mazs`、`mazl`、`jczs`、`jczl`、`ma705`、`ma2705`、`jiachun705`；
   普通合约也支持从 `InsId` 的 701 与中文名 2701 两种月份写法。
 
+- K 线十字光标移到某根 K 线时，主图左上角标题下方显示该 K 线的
+  时间、开/高/低/收、涨跌、振幅和成交量；左键拖动/缩放时随光标更新，
+  移出图表后消失；格式化逻辑在 `ChartHoverInfo`，渲染在 `DrawHoverBarInfo`。
 - 字体资源随 Desktop 程序集内嵌：`Assets/Fonts/Roboto-Regular.ttf`、
   `Roboto-Medium.ttf`、`NotoSansCJK-Regular.ttc`；Inter 由
   `Avalonia.Fonts.Inter` 提供。目标机不需要预装 Roboto/Noto 才能显示中文。
+  字体族回退顺序为 `Roboto, Inter, Noto Sans CJK SC`，不使用 monospace；
+  字号/控件高度等统一来自 `TqSdk.Ui.UiTokens`，深色主题用 Regular、浅色用 Medium。
 - 盘口/分笔表头列分隔条为 4px 透明命中区；列宽只保存在当前运行实例，
   后续可接入 `TableLayoutStore` 做跨重启持久化。
 
@@ -350,3 +359,21 @@ Desktop 已新增「布局」入口，打开独立 `WorkspaceWindow`：
 - NativeAOT：`scripts/publish_native_aot.sh` 产出 self-contained ELF；
   窗口/自选/页面/表格/主题 JSON 使用 source-generated metadata，避免 AOT
   下的 reflection serialization 被禁用。
+
+## 13. 期权页持久化与合约列表过滤（本轮）
+
+- 期权页顶部 T 型报价与收益曲线宽度、上下比例、双 K 线比例、周期索引、
+  收益范围/IV/天数、标的与腿的选择都写入 `options-page.json`；
+  可用 `TQSDK_OPTIONS_PAGE_PATH` 覆盖。启动后在期权链加载完成时恢复选择项，
+  避免在空链上按索引恢复导致错位；
+- T 型报价 CALL/PUT 两侧各有“买/卖”两列，可构造多空期权组合；复选框列宽 32px，
+  行内字号统一调大一档，平值行整行加粗；上下补半屏空白，使平值行真正滚到视口中央，
+  用户滚轮/拖动滚动条后不再自动回中；
+- 收益曲线支持逐腿手数、多空方向、最大亏损水平线和 0 轴上的盈亏平衡点；
+  面板右上角“一键买入”（全为多头）或“一键建仓”（含空头）按腿方向以对价报开仓单，
+  规划阶段缺价格/交易所则整组拒绝，执行后按成功腿数汇总，不伪装成全部成功；
+- 合约列表的 `ContractBrowser` 只保留 `FUTURE`/`FUTURE_CONT`/`FUTURE_INDEX`
+  （空 class 兼容旧缓存），并在 `Exchanges`/`Products`/`Apply` 三处统一应用，
+  防止组合、期权、现货和月均合约从任一入口泄漏；
+- 全局键盘输入直接进入顶栏搜索：Enter 搜索并切换图表/下单板；
+  若按下前焦点在自选面板内，则同时把合约加入当前自选标签。

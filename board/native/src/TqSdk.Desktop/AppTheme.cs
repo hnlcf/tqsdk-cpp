@@ -5,6 +5,7 @@ using Avalonia.Media;
 using Avalonia.Styling;
 using TqSdk.Chart.Core;
 using TqSdk.Table;
+using TqSdk.Ui;
 
 namespace TqSdk.Desktop;
 
@@ -29,6 +30,7 @@ internal static class AppTheme
     public static SolidColorBrush Background { get; } = new(Color.Parse("#0a1118"));
     public static SolidColorBrush Surface { get; } = new(Color.Parse("#0d1620"));
     public static SolidColorBrush Panel { get; } = new(Color.Parse("#0c141d"));
+    public static SolidColorBrush ChartBackground { get; } = new(Color.Parse("#0a1118"));
     public static SolidColorBrush PanelAlt { get; } = new(Color.Parse("#151c25"));
     public static SolidColorBrush Header { get; } = new(Color.Parse("#101a24"));
     public static SolidColorBrush HeaderActive { get; } = new(Color.Parse("#142235"));
@@ -62,51 +64,38 @@ internal static class AppTheme
 
     public static event Action? ThemeChanged;
 
-    private static readonly ChartTheme DarkChart = new()
+    private static ChartTheme CreateChart(UiPalette palette) => new()
     {
-        Background = ChartColor.FromHex("#0a1118"),
-        Panel = ChartColor.FromHex("#0d1620"),
-        Grid = ChartColor.FromHex("#182430"),
-        Border = ChartColor.FromHex("#22303d"),
-        Text = ChartColor.FromHex("#d8e1ea"),
-        Muted = ChartColor.FromHex("#7f909f"),
-        Up = ChartColor.FromHex("#f6465d"),
-        Down = ChartColor.FromHex("#00f1f1"),
-        Crosshair = ChartColor.FromHex("#9fb2c5"),
-        CrosshairLabel = ChartColor.FromHex("#26384a"),
-        Accent = ChartColor.FromHex("#4f8cff"),
-        LastPriceLine = ChartColor.FromHex("#c8d2dd"),
+        Background = ChartColor.FromHex(palette.ChartBackground),
+        Panel = ChartColor.FromHex(palette.ChartPanel),
+        Grid = ChartColor.FromHex(palette.ChartGrid),
+        Border = ChartColor.FromHex(palette.ChartBorder),
+        Text = ChartColor.FromHex(palette.ChartText),
+        Muted = ChartColor.FromHex(palette.ChartMuted),
+        Up = ChartColor.FromHex(palette.ChartUp),
+        Down = ChartColor.FromHex(palette.ChartDown),
+        Crosshair = ChartColor.FromHex(palette.ChartCrosshair),
+        CrosshairLabel = ChartColor.FromHex(palette.ChartCrosshairLabel),
+        Accent = ChartColor.FromHex(palette.ChartAccent),
+        LastPriceLine = ChartColor.FromHex(palette.ChartLastPrice),
     };
 
-    private static readonly ChartTheme LightChart = new()
-    {
-        Background = ChartColor.FromHex("#f6f8fb"),
-        Panel = ChartColor.FromHex("#ffffff"),
-        Grid = ChartColor.FromHex("#e1e7ee"),
-        Border = ChartColor.FromHex("#c9d3df"),
-        Text = ChartColor.FromHex("#1c2733"),
-        Muted = ChartColor.FromHex("#697887"),
-        Up = ChartColor.FromHex("#d92d45"),
-        Down = ChartColor.FromHex("#009e9e"),
-        Crosshair = ChartColor.FromHex("#4c5f72"),
-        CrosshairLabel = ChartColor.FromHex("#dce5ef"),
-        Accent = ChartColor.FromHex("#2563eb"),
-        LastPriceLine = ChartColor.FromHex("#5f6f80"),
-    };
+    private static readonly ChartTheme DarkChart = CreateChart(UiTokens.Dark);
+    private static readonly ChartTheme LightChart = CreateChart(UiTokens.Light);
 
     public static ChartTheme Chart => IsLight ? LightChart : DarkChart;
 
     public static TableTheme TableTheme { get; } =
         new(Text, Muted, Accent, Up, Down, PanelAlt);
 
-    public static ChartColor EmaFast => ChartColor.FromHex(IsLight ? "#a76100" : "#f0b90b");
-    public static ChartColor EmaSlow => ChartColor.FromHex(IsLight ? "#2563eb" : "#53b7ff");
-    public static ChartColor Oscillator => ChartColor.FromHex(IsLight ? "#7c3aed" : "#a78bfa");
-    public static ChartColor Band => ChartColor.FromHex(IsLight ? "#7c8a9a" : "#7f909f");
-    public static ChartColor MacdDif => ChartColor.FromHex(IsLight ? "#a76100" : "#f0b90b");
-    public static ChartColor MacdDea => ChartColor.FromHex(IsLight ? "#2563eb" : "#53b7ff");
-    public static ChartColor IntradayAverage => ChartColor.FromHex(IsLight ? "#a76100" : "#f0b90b");
-    public static ChartColor AtrLine => ChartColor.FromHex(IsLight ? "#7c3aed" : "#a78bfa");
+    public static ChartColor EmaFast => ChartColor.FromHex(UiTokens.Indicators.EmaFast(IsLight));
+    public static ChartColor EmaSlow => ChartColor.FromHex(UiTokens.Indicators.EmaSlow(IsLight));
+    public static ChartColor Oscillator => ChartColor.FromHex(UiTokens.Indicators.Oscillator(IsLight));
+    public static ChartColor Band => ChartColor.FromHex(UiTokens.Indicators.Band(IsLight));
+    public static ChartColor MacdDif => ChartColor.FromHex(UiTokens.Indicators.MacdDif(IsLight));
+    public static ChartColor MacdDea => ChartColor.FromHex(UiTokens.Indicators.MacdDea(IsLight));
+    public static ChartColor IntradayAverage => ChartColor.FromHex(UiTokens.Indicators.IntradayAverage(IsLight));
+    public static ChartColor AtrLine => ChartColor.FromHex(UiTokens.Indicators.AtrLine(IsLight));
 
     public static void Initialize(Application application)
     {
@@ -146,6 +135,7 @@ internal static class AppTheme
         resources["TqBackground"] = Background;
         resources["TqSurface"] = Surface;
         resources["TqPanel"] = Panel;
+        resources["TqChartBackground"] = ChartBackground;
         resources["TqPanelAlt"] = PanelAlt;
         resources["TqHeader"] = Header;
         resources["TqHeaderActive"] = HeaderActive;
@@ -166,30 +156,52 @@ internal static class AppTheme
         resources["TqGrid"] = GridLine;
         resources["TqPanelSeparator"] = PanelSeparator;
 
+        // 字号、控件与窗口尺寸的唯一来源（XAML 通过 StaticResource 引用）。
+        resources["TqFontMicro"] = UiTokens.Fonts.Micro;
+        resources["TqFontCaption"] = UiTokens.Fonts.Caption;
+        resources["TqFontLabel"] = UiTokens.Fonts.Label;
+        resources["TqFontBody"] = UiTokens.Fonts.Body;
+        resources["TqFontSubtitle"] = UiTokens.Fonts.Subtitle;
+        resources["TqFontSection"] = UiTokens.Fonts.Section;
+        resources["TqFontTitle"] = UiTokens.Fonts.Title;
+        resources["TqFontPrice"] = UiTokens.Fonts.Price;
+        resources["TqWindowWidth"] = UiTokens.Sizes.WindowWidth;
+        resources["TqWindowHeight"] = UiTokens.Sizes.WindowHeight;
+        resources["TqWindowMinWidth"] = UiTokens.Sizes.WindowMinWidth;
+        resources["TqWindowMinHeight"] = UiTokens.Sizes.WindowMinHeight;
+        resources["TqControlHeight"] = UiTokens.Sizes.ControlHeight;
+        resources["TqSmallControlHeight"] = UiTokens.Sizes.SmallControlHeight;
+        resources["TqTableRowHeight"] = UiTokens.Sizes.TableRowHeight;
+        resources["TqTableHeaderHeight"] = UiTokens.Sizes.TableHeaderHeight;
+        resources["TqTabHeight"] = UiTokens.Sizes.TabHeight;
+        resources["TqToolbarHeight"] = UiTokens.Sizes.ToolbarHeight;
     }
 
     private static void ApplyBrushColors(bool light)
     {
-        Set(Background, light ? "#f3f6fa" : "#0a1118");
-        Set(Surface, light ? "#ffffff" : "#0d1620");
-        Set(Panel, light ? "#ffffff" : "#0c141d");
-        Set(PanelAlt, light ? "#eef3f8" : "#151c25");
-        Set(Header, light ? "#eef3f8" : "#101a24");
-        Set(HeaderActive, light ? "#e1e9f2" : "#142235");
-        Set(RowHover, light ? "#e8f0f8" : "#12202e");
-        Set(Border, light ? "#d6dfe9" : "#1b2b3a");
-        Set(BorderStrong, light ? "#b9c7d6" : "#26384a");
-        Set(Text, light ? "#18232f" : "#d8e1ea");
-        Set(Muted, light ? "#4e5f70" : "#9fb2c5");
-        Set(Subtle, light ? "#6f7d8c" : "#697887");
-        Set(Accent, light ? "#2563eb" : "#4f8cff");
-        Set(Gold, light ? "#a86800" : "#f0b90b");
-        Set(Up, light ? "#d92d45" : "#f6465d");
-        Set(Down, light ? "#0a9e63" : "#0ecb81");
-        Set(Button, light ? "#e8eef5" : "#172432");
-        Set(ButtonHover, light ? "#dbe5f0" : "#213447");
-        Set(Input, light ? "#ffffff" : "#0c141d");
-        Set(GridLine, light ? "#e5ebf2" : "#182430");
+        var palette = light ? UiTokens.Light : UiTokens.Dark;
+        Set(Background, palette.Background);
+        Set(Surface, palette.Surface);
+        Set(Panel, palette.Panel);
+        Set(ChartBackground, palette.ChartBackground);
+        Set(PanelAlt, palette.PanelAlt);
+        Set(Header, palette.Header);
+        Set(HeaderActive, palette.HeaderActive);
+        Set(RowHover, palette.RowHover);
+        Set(Border, palette.Border);
+        Set(BorderStrong, palette.BorderStrong);
+        Set(Text, palette.Text);
+        Set(Muted, palette.Muted);
+        Set(Subtle, palette.Subtle);
+        Set(Accent, palette.Accent);
+        Set(Gold, palette.Gold);
+        Set(Up, palette.Up);
+        Set(Down, palette.Down);
+        Set(Button, palette.Button);
+        Set(ButtonHover, palette.ButtonHover);
+        Set(Input, palette.Input);
+        Set(GridLine, palette.GridLine);
+        Set(PanelSeparator, palette.PanelSeparator);
         SetFaint(UpFaint, Up.Color);
         SetFaint(DownFaint, Down.Color);
     }

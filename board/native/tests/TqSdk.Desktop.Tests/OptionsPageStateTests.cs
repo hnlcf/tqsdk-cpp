@@ -1,0 +1,102 @@
+using TqSdk.Desktop;
+
+namespace TqSdk.Desktop.Tests;
+
+public sealed class OptionsPageStateTests : IDisposable
+{
+    private readonly string _directory =
+        Path.Combine(Path.GetTempPath(), "tqsdk-options-" + Guid.NewGuid().ToString("N"));
+
+    public OptionsPageStateTests() => Directory.CreateDirectory(_directory);
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_directory, recursive: true);
+        }
+        catch (IOException)
+        {
+            // Temp cleanup is best effort.
+        }
+    }
+
+    [Fact]
+    public void NormalizedClampsOutOfRangeValues()
+    {
+        var state = new OptionsPageState
+        {
+            TopRatio = 0.1,
+            QuoteWidth = 100,
+            ChartRatio = 0.99,
+            PeriodIndex = 42,
+            PayoffRange = -5,
+            PayoffIv = 9000,
+            PayoffDays = -1,
+        }.Normalized();
+
+        Assert.Equal(0.25, state.TopRatio);
+        Assert.Equal(240, state.QuoteWidth);
+        Assert.Equal(0.75, state.ChartRatio);
+        Assert.Equal(5, state.PeriodIndex);
+        Assert.Equal(5, state.PayoffRange);
+        Assert.Equal(500, state.PayoffIv);
+        Assert.Equal(0, state.PayoffDays);
+    }
+
+    [Fact]
+    public void SavesAndRestoresAllFields()
+    {
+        var path = Path.Combine(_directory, "options-page.json");
+        var store = new OptionsPageStateStore(path);
+        store.Save(new OptionsPageState
+        {
+            TopRatio = 0.55,
+            QuoteWidth = 420,
+            ChartRatio = 0.4,
+            Exchange = "DCE",
+            Product = "m",
+            Underlying = "DCE.m2701",
+            PeriodIndex = 3,
+            PayoffRange = 12,
+            PayoffIv = 28,
+            PayoffDays = 45,
+        });
+
+        var loaded = new OptionsPageStateStore(path).Load();
+
+        Assert.Equal(0.55, loaded.TopRatio, 3);
+        Assert.Equal(420, loaded.QuoteWidth, 3);
+        Assert.Equal(0.4, loaded.ChartRatio, 3);
+        Assert.Equal("DCE", loaded.Exchange);
+        Assert.Equal("m", loaded.Product);
+        Assert.Equal("DCE.m2701", loaded.Underlying);
+        Assert.Equal(3, loaded.PeriodIndex);
+        Assert.Equal(12, loaded.PayoffRange, 3);
+        Assert.Equal(28, loaded.PayoffIv, 3);
+        Assert.Equal(45, loaded.PayoffDays, 3);
+    }
+
+    [Fact]
+    public void CorruptFileFallsBackToDefaults()
+    {
+        var path = Path.Combine(_directory, "broken.json");
+        File.WriteAllText(path, "{ not json");
+
+        var loaded = new OptionsPageStateStore(path).Load();
+
+        Assert.Equal(new OptionsPageState().TopRatio, loaded.TopRatio);
+        Assert.Equal(0, loaded.PeriodIndex);
+        Assert.Null(loaded.Underlying);
+    }
+
+    [Fact]
+    public void MissingFileYieldsDefaults()
+    {
+        var loaded = new OptionsPageStateStore(Path.Combine(_directory, "none.json")).Load();
+
+        Assert.Equal(0.6, loaded.TopRatio, 3);
+        Assert.Equal(380, loaded.QuoteWidth, 3);
+        Assert.Equal(0.5, loaded.ChartRatio, 3);
+    }
+}

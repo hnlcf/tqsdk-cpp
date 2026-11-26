@@ -140,7 +140,11 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `IndicatorSettingsWindow.cs` | `ShowAsync` | EMA/BOLL/RSI/MACD/ATR 参数编辑对话框 |
 | `AlgoOrderWindow.cs` | `AlgoOrderDialog` / `AlgoOrdersWindow` | 冰山/增强冰山/TWAP 参数与任务列表/撤销 |
 | `MainWindow.axaml.cs` | `SubmitAlgoCoreAsync` / `ListAlgosAsync` / `CancelAlgoCoreAsync` | 算法任务 REST 入口 |
-| `MainWindow.MarketTabs.cs` | `RefreshContractList` / `LoadOptionChainAsync` | 合约列表/期权链 |
+| `MainWindow.MarketTabs.cs` | `RefreshContractList` / `LoadOptionChainAsync` | 合约列表两级筛选、期权链/收益腿/双 K 线 |
+| `ContractBrowser.cs` | `Apply` / `Products` / `Exchanges` | 合约列表纯过滤：期货白名单、期权/组合/现货/指数与大商所月均合约隐藏、交易所→品种两级 |
+| `OptionsPageState.cs` | `Normalized` / `Load` / `Save` | 期权页尺寸、K 线周期、收益范围/IV/天数、选择项本地持久化 |
+| `InitialLayouts.cs` | `MainTradePage` / `TradeRightPage` | 首页与自研右栏初始布局/权重单一来源 |
+| `TqSdk.Ui/UiTokens.cs` | `Fonts` / `Sizes` / `Dark` / `Light` / `OptionsPage` | 字体、字号、尺寸、颜色、指标色、初始布局常量唯一来源 |
 | `WorkspaceView.axaml(.cs)` | `LoadAsync` / `ApplyPageAsync` | 自定义页面、PageLayout 持久化 |
 | `WorkspacePanelComponentFactory.cs` | `Create/Refresh` | 工作区组件适配自研布局 |
 | `WorkspaceComponentFactory.Tables.cs` | `CreatePositionsTable` 等 | 工作区交易表列与行操作 |
@@ -160,7 +164,8 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `TqChartControl.cs` | `OnPointerPressed/Moved/Released` | 平移、pane 分隔条拖拽 |
 | 同上 | `OnPointerWheelChanged` | 普通缩放 / Ctrl+周期切换 |
 | 同上 | `HitTestSeparator` | pane 分隔线命中（±4px） |
-| `TqChartRenderer.cs` | `Render` / `DrawCandles` / `DrawSeries` | Skia 绘制；涨 K 空心 |
+| `TqChartRenderer.cs` | `Render` / `DrawCandles` / `DrawSeries` / `DrawHoverBarInfo` | Skia 绘制；涨 K 空心；光标 K 线左上角 OHLCV 浮层 |
+| `ChartHoverInfo.cs` | `Build` | 光标 K 线的时间/OHLC/涨跌/振幅/成交量格式化（中国时区） |
 | `WorkspaceWindow.axaml.cs` | `ApplyPageAsync` / `SaveCurrentAsync` | PageLayout 加载/保存 |
 | `AccountSelection.cs` | `Ids` / `Resolve` / `ShouldShowPicker` | 多账户回退规则（当前→默认→首个） |
 | `MainWindow.axaml.cs` | `SwitchAccountAsync` / `UpdateAccountPicker` | 顶栏切换账户：重连 WS、清空交易簿、重载快照 |
@@ -168,9 +173,10 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `WorkspacePageStore.cs` | `LoadAsync` / `SaveLayoutAsync` / `MovePageAsync` | index/pages 持久化（写盘串行化） |
 | `WorkspaceTabReorder.cs` | `Resolve` | 自定义标签拖拽的索引计算（纯函数） |
 | `TradingDay.cs` | `Of` / `LatestSessionBars` / `BuildVwap` | 夜盘交易日归组、分时初始范围与均价线重置 |
-| `OptionTQuoteControl.cs` | `SetChain` / `SetSelected` | T 型报价与收益腿复选框 |
-| `OptionPayoffControl.cs` | `SetData` / `Render` | 组合到期收益曲线（每手乘数 10） |
-| `MainWindow.MarketTabs.cs` | `SelectOptionForChart` / `LoadOptionPanelChartAsync` | 期权/标的双 K 线、共享周期 |
+| `OptionTQuoteControl.cs` | `SetChain` / `CenterOnAtmIfNeeded` / `SetSelected` | T 型报价：CALL/PUT 两侧各有“买/卖”勾选列，平值行加粗并保持居中，行高 26 |
+| `OptionPayoffControl.cs` | `SetData` / `ExpiryProfit` / `CurrentProfit` / `RefreshTheme` | 组合收益曲线：多空腿方向、到期实线/估值虚线、0 轴、盈亏平衡点、最大亏损线、逐腿手数 |
+| `OptionComboOrderPlanner.cs` | `Build` | 组合一键报单规划：多头按卖一、空头按买一，缺价格/交易所时整组拒绝 |
+| `MainWindow.MarketTabs.cs` | `PopulateOptionProductChoices` / `LoadOptionPanelChartAsync` | 三级选择器、双纯 K 线、共享周期 |
 | `TradingTableView.cs` | `SetRows` / `ApplyView` / `MoveColumnBefore` / `BuildCsv` / `CopyToClipboardAsync` | 排序、筛选、列宽/列顺序拖拽、滚动/选中保持、TSV 复制/CSV 导出 |
 | `TableExport.cs` | `BuildCsv` / `BuildTsv` | CSV/TSV 转义与行列拼接（纯函数，可单测） |
 | `TableLayoutStore.cs` | `SetWidth/SetOrder/GetSort/Save` | 列宽/显隐/顺序原子持久化 |
@@ -291,10 +297,17 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 主窗口已有 `MainTabs`（`交易 / 合约列表 / 期权` + 动态自定义页）：
 
 - `Ctrl+1..4` 切换；Tab 头也可点击；
-- 合约列表数据来自 `CatalogRepository.All` / `Search`，双击打开图表；
+- 合约列表为两级标签：`全部合约 / 主连 / 指数 / 各交易所`；选中交易所后再出现品种页；
+- 合约列表只展示期货、主连、指数，期权（含 `FUTURE_OPTION`）、组合、现货、标的指数全部隐藏；
+  大商所月均合约（如 `DCE.l2701F`，名称为“月均聚乙烯”）也在 `ContractBrowser` 统一过滤；
+- 双击合约打开图表并同步下单板；
 - 期权页调用 `/catalog/options/products`、`/catalog/option-chain/{underlying}` 和
   `/option/analytics/{underlying}`；T 型报价由 `OptionTQuoteControl` 自绘（CALL 左/PUT 右/行权价居中），
   只展示最近到期、距标的最近的 60 档行权价，并把这些合约加入 WS 订阅；
+- T 型报价每一侧都有独立的“买/卖”两列，可同时构造多空腿；复选框列宽 32px，
+  数据字号 13、表头 12.5、行权价 14，平值行整行加粗；
+- 收益曲线面板右上角“一键买入/一键建仓”按每条腿方向以对价报开仓单，
+  先整体规划，任一腿缺少交易所或盘口价格时不下任何单，结果按实际成功腿数汇总；
 - 新增静态页：在 `MainWindow.axaml` 增加 TabItem + 控件，数据访问走现有 REST 仓库；
 - 自定义页面通过顶部“新页面”创建为顶层 TabItem（`WorkspaceView`，隐藏内部工具栏）；
 - 启动时读取 `workspaces/index.json` 恢复所有顶层自定义页；页面布局按 `page.Id` 保存。
@@ -313,8 +326,13 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | 文件 | 说明 |
 |---|---|
 | `MarketColumnStore.cs` | 盘口/分笔列宽 JSON 持久化，AOT-safe source-gen |
-| `DesktopJsonContext.cs` | 窗口/页面/自选/主题 source-generated JSON metadata |
+| `DesktopJsonContext.cs` | 窗口/页面/自选/主题/期权页状态 source-generated JSON metadata |
 | `WindowPlacementStore.cs` | 主窗口几何/最大化状态恢复 |
+| `TqSdk.Ui/UiTokens.cs` | 设计 token：字体、字号、控件/表格尺寸、明暗配色、指标色、期权页默认值 |
+| `TqSdk.Desktop/InitialLayouts.cs` | 首页/右栏默认布局，只引用 `UiTokens.Layout` 与比例常量 |
+| `TqSdk.Desktop/OptionsPageState.cs` | 期权页布局与选择项持久化（原子写、损坏回退默认） |
+| `TqSdk.Desktop/OptionComboOrderPlanner.cs` | 期权组合腿 → BEST 开仓报单的纯规划与整体校验 |
+| `TqSdk.Chart.Core/ChartHoverInfo.cs` | 图表十字光标 OHLCV 摘要，AOT 安全、可单测 |
 | `scripts/publish_native_aot.sh` | NativeAOT self-contained 发布入口 |
 
 ## 9. 环境变量速查
@@ -334,6 +352,7 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TQSDK_LOG_LEVEL` | 日志级别 |
 | `TQSDK_LOG_FILE` / `TQSDK_LOG_CONSOLE` / `TQSDK_LOG_QUEUE` | 异步日志输出目标/队列容量 |
 | `TQSDK_INDICATOR_SETTINGS` | 指标参数 JSON 路径 |
+| `TQSDK_OPTIONS_PAGE_PATH` | 期权页状态 JSON 路径，默认 `~/.local/share/tqsdk/board/options-page.json` |
 | `TQSDK_WATCHLIST_PATH` | 自选多标签 JSON 路径 |
 | `TQSDK_TABLE_LAYOUT_PATH` | 自选列宽/顺序 JSON 路径 |
 | `TQSDK_TRADE_PAGE_LAYOUT` / `TQSDK_TRADE_RIGHT_LAYOUT` | 主页面/右栏布局覆盖路径（隔离测试用） |
@@ -342,7 +361,11 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TQSDK_SELFTEST_TAB_DRAG=1` | 自定义标签重排 + 持久化自检 |
 | `TQSDK_SELFTEST_INDICATOR_SETTINGS=1` | 应用非默认指标参数并校验 series/pane/持久化 |
 | `TQSDK_SELFTEST_ALGO=1` | 创建冰山任务→列表→撤销的 node 集成自检 |
-| `TQSDK_SELFTEST_OPTIONS_PAGE=1` | 期权链/收益腿/双 K 线/共享周期自检 |
+| `TQSDK_SELFTEST_OPTIONS_PAGE=1` | 期权链/买腿+卖腿/一键建仓按钮/双 K 线/平值居中自检 |
+| `TQSDK_SELFTEST_OPTION_THEME=1` | 明暗主题切换后期权/标的 K 线背景色自检 |
+| `TQSDK_SELFTEST_OPTIONS_STATE=save\|verify` | 期权页尺寸/周期/范围/选择项保存与重启恢复自检 |
+| `TQSDK_SELFTEST_CONTRACT_BROWSER=1` | 合约列表期货白名单、两级标签、大商所月均合约隐藏自检 |
+| `TQSDK_SELFTEST_GLOBAL_SEARCH=1` | 全局输入直达搜索→切图表/下单板，判定是否加入自选 |
 | `TQSDK_TAB_DEBUG=1` | 输出标签拖拽命中/插入下标日志 |
 | `TQSDK_SELFTEST_LAYOUT=<path>` | 工作区启动后序列化布局用于验收 |
 | `TQSDK_SELFTEST_EMPTY_PANEL=1` | 清空 panel→选中→顶部组件填充自检 |

@@ -1,4 +1,5 @@
 using Avalonia;
+using TqSdk.Ui;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -14,17 +15,17 @@ internal sealed class TextPromptWindow : Window
     {
         Title = title;
         Width = 360;
-        Height = 150;
+        Height = 168;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = AppTheme.Surface;
         FontFamily = AppTheme.UiFontFamily;
-        FontSize = 12;
+        FontSize = UiTokens.Fonts.Body;
         _input = new TextBox
         {
             Text = initialValue,
             Margin = new Thickness(0, 0, 0, 12),
-            FontSize = 12,
+            FontSize = UiTokens.Fonts.Body,
         };
         var ok = new Button { Content = "确定", Width = 72, IsDefault = true };
         var cancel = new Button { Content = "取消", Width = 72, IsCancel = true };
