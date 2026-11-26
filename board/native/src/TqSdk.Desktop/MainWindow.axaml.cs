@@ -674,6 +674,14 @@ public partial class MainWindow : Window
                     OptionPayoffRangeBox.Value = 33;
                     OptionPayoffIvBox.Value = 25;
                     OptionPayoffDaysBox.Value = 60;
+                    if (_callRows.Count > 0 && _putRows.Count > 0)
+                    {
+                        TogglePayoffLeg(_callRows[0], isCall: true, isLong: true, selected: true);
+                        TogglePayoffLeg(_putRows[0], isCall: false, isLong: false, selected: true);
+                        _payoffLegs[^1].Quantity = 2;
+                        RebuildPayoffLegChips();
+                        UpdatePayoff();
+                    }
                 }
                 DispatcherTimer.RunOnce(() =>
                 {
@@ -686,9 +694,29 @@ public partial class MainWindow : Window
                     var exchange = OptionExchangeBox.SelectedItem as string;
                     var product = OptionProductBox.SelectedItem as string;
                     var underlying = (OptionContractBox.SelectedItem as OptionProductDto)?.UnderlyingSymbol;
+                    var persisted = new OptionsPageStateStore(_optionsStore.Path).Load();
+                    var legsMatch = persisted.SelectedLegs.Count == _payoffLegs.Count;
+                    if (legsMatch)
+                    {
+                        for (var index = 0; index < _payoffLegs.Count; index++)
+                        {
+                            var saved = persisted.SelectedLegs[index];
+                            var leg = _payoffLegs[index];
+                            legsMatch &= string.Equals(
+                                             saved.InstrumentId,
+                                             leg.Row.InstrumentId,
+                                             StringComparison.Ordinal)
+                                         && saved.IsLong == leg.IsLong
+                                         && saved.Quantity == leg.Quantity;
+                        }
+                    }
+                    var comboOk = _payoffLegs.Count == 2
+                                  && _payoffLegs.Sum(leg => leg.Quantity) == 3
+                                  && _payoffLegs.Any(leg => !leg.IsLong)
+                                  && legsMatch;
                     var ok = optionsStateMode == "save"
                         ? quoteWidth is > 100 and < 700 && topHeight > 10 && bottomHeight > 10
-                          && leftWidth > 10 && rightWidth > 10
+                          && leftWidth > 10 && rightWidth > 10 && comboOk
                         : Math.Abs(quoteWidth - 430) < 2
                           && OptionChartPeriodBox.SelectedIndex == 2
                           && OptionPayoffRangeBox.Value == 33
@@ -696,7 +724,8 @@ public partial class MainWindow : Window
                           && OptionPayoffDaysBox.Value == 60
                           && exchange == "CFFEX"
                           && product == "CSI.000300"
-                          && underlying == "CSI.000300";
+                          && underlying == "CSI.000300"
+                          && comboOk;
                     WriteSelftest("options-state-" + optionsStateMode, new
                     {
                         ok,
@@ -712,6 +741,13 @@ public partial class MainWindow : Window
                         exchange,
                         product,
                         underlying,
+                        comboOk,
+                        savedLegs = persisted.SelectedLegs
+                            .Select(leg => $"{(leg.IsLong ? "买" : "卖")} {leg.InstrumentId} x{leg.Quantity}")
+                            .ToArray(),
+                        legs = _payoffLegs
+                            .Select(leg => $"{(leg.IsLong ? "买" : "卖")} {leg.Row.InstrumentId} x{leg.Quantity}")
+                            .ToArray(),
                     });
                 }, TimeSpan.FromMilliseconds(800));
             }, TimeSpan.FromSeconds(7));

@@ -61,6 +61,11 @@ public sealed class OptionsPageStateTests : IDisposable
             PayoffRange = 12,
             PayoffIv = 28,
             PayoffDays = 45,
+            SelectedLegs =
+            [
+                new OptionLegState { InstrumentId = "CFFEX.IO2612-C-3900", IsLong = true, Quantity = 2 },
+                new OptionLegState { InstrumentId = "CFFEX.IO2612-P-3900", IsLong = false, Quantity = 3 },
+            ],
         });
 
         var loaded = new OptionsPageStateStore(path).Load();
@@ -75,6 +80,35 @@ public sealed class OptionsPageStateTests : IDisposable
         Assert.Equal(12, loaded.PayoffRange, 3);
         Assert.Equal(28, loaded.PayoffIv, 3);
         Assert.Equal(45, loaded.PayoffDays, 3);
+        Assert.Equal(2, loaded.SelectedLegs.Count);
+        Assert.Equal("CFFEX.IO2612-C-3900", loaded.SelectedLegs[0].InstrumentId);
+        Assert.True(loaded.SelectedLegs[0].IsLong);
+        Assert.Equal(2, loaded.SelectedLegs[0].Quantity);
+        Assert.Equal("CFFEX.IO2612-P-3900", loaded.SelectedLegs[1].InstrumentId);
+        Assert.False(loaded.SelectedLegs[1].IsLong);
+        Assert.Equal(3, loaded.SelectedLegs[1].Quantity);
+    }
+
+    [Fact]
+    public void NormalizedDeduplicatesAndClampsSelectedLegs()
+    {
+        var state = new OptionsPageState
+        {
+            SelectedLegs =
+            [
+                new OptionLegState { InstrumentId = " CFFEX.IO2612-C-3900 ", IsLong = true, Quantity = 0 },
+                new OptionLegState { InstrumentId = "CFFEX.IO2612-C-3900", IsLong = false, Quantity = 99 },
+                new OptionLegState { InstrumentId = "   ", IsLong = true, Quantity = 5 },
+                new OptionLegState { InstrumentId = "CFFEX.IO2612-P-3900", IsLong = false, Quantity = 1200 },
+            ],
+        }.Normalized();
+
+        Assert.Equal(2, state.SelectedLegs.Count);
+        Assert.Equal("CFFEX.IO2612-C-3900", state.SelectedLegs[0].InstrumentId);
+        Assert.True(state.SelectedLegs[0].IsLong);
+        Assert.Equal(1, state.SelectedLegs[0].Quantity);
+        Assert.Equal("CFFEX.IO2612-P-3900", state.SelectedLegs[1].InstrumentId);
+        Assert.Equal(999, state.SelectedLegs[1].Quantity);
     }
 
     [Fact]

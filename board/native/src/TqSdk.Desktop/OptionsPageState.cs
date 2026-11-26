@@ -3,7 +3,15 @@ using TqSdk.Ui;
 
 namespace TqSdk.Desktop;
 
-/// <summary>期权页布局、三级选择、周期与收益曲线参数的本地状态。</summary>
+/// <summary>期权组合中的一条腿；数量与买/卖方向需要在重启后恢复。</summary>
+internal sealed class OptionLegState
+{
+    public string InstrumentId { get; set; } = "";
+    public bool IsLong { get; set; } = true;
+    public int Quantity { get; set; } = 1;
+}
+
+/// <summary>期权页布局、三级选择、周期、收益曲线参数与已勾选组合的本地状态。</summary>
 internal sealed class OptionsPageState
 {
     public double TopRatio { get; set; } = UiTokens.OptionsPage.TopRatio;
@@ -16,6 +24,8 @@ internal sealed class OptionsPageState
     public double PayoffRange { get; set; } = UiTokens.OptionsPage.PayoffRange;
     public double PayoffIv { get; set; } = UiTokens.OptionsPage.PayoffIv;
     public double PayoffDays { get; set; } = UiTokens.OptionsPage.PayoffDays;
+    /// <summary>T 型报价中已勾选的组合腿；只在当前 Underlying 下恢复。</summary>
+    public List<OptionLegState> SelectedLegs { get; set; } = [];
 
     public OptionsPageState Normalized() => new()
     {
@@ -29,6 +39,17 @@ internal sealed class OptionsPageState
         PayoffRange = Math.Clamp(double.IsFinite(PayoffRange) ? PayoffRange : UiTokens.OptionsPage.PayoffRange, 5, 80),
         PayoffIv = Math.Clamp(double.IsFinite(PayoffIv) ? PayoffIv : UiTokens.OptionsPage.PayoffIv, 1, 500),
         PayoffDays = Math.Clamp(double.IsFinite(PayoffDays) ? PayoffDays : UiTokens.OptionsPage.PayoffDays, 0, 3650),
+        SelectedLegs = (SelectedLegs ?? [])
+            .Where(leg => !string.IsNullOrWhiteSpace(leg.InstrumentId))
+            .GroupBy(leg => leg.InstrumentId.Trim(), StringComparer.Ordinal)
+            .Select(group => new OptionLegState
+            {
+                InstrumentId = group.Key,
+                IsLong = group.First().IsLong,
+                Quantity = Math.Clamp(group.First().Quantity, 1, 999),
+            })
+            .Take(32)
+            .ToList(),
     };
 }
 

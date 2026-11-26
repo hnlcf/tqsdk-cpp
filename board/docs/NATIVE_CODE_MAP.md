@@ -142,7 +142,7 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `MainWindow.axaml.cs` | `SubmitAlgoCoreAsync` / `ListAlgosAsync` / `CancelAlgoCoreAsync` | 算法任务 REST 入口 |
 | `MainWindow.MarketTabs.cs` | `RefreshContractList` / `LoadOptionChainAsync` | 合约列表两级筛选、期权链/收益腿/双 K 线 |
 | `ContractBrowser.cs` | `Apply` / `Products` / `Exchanges` | 合约列表纯过滤：期货白名单、期权/组合/现货/指数与大商所月均合约隐藏、交易所→品种两级 |
-| `OptionsPageState.cs` | `Normalized` / `Load` / `Save` | 期权页尺寸、K 线周期、收益范围/IV/天数、选择项本地持久化 |
+| `OptionsPageState.cs` | `Normalized` / `Load` / `Save` | 期权页尺寸、K 线周期、收益范围/IV/天数、三级选择与已勾选组合腿（方向/手数）本地持久化 |
 | `InitialLayouts.cs` | `MainTradePage` / `TradeRightPage` | 首页与自研右栏初始布局/权重单一来源 |
 | `TqSdk.Ui/UiTokens.cs` | `Fonts` / `Sizes` / `Dark` / `Light` / `OptionsPage` | 字体、字号、尺寸、颜色、指标色、初始布局常量唯一来源 |
 | `WorkspaceView.axaml(.cs)` | `LoadAsync` / `ApplyPageAsync` | 自定义页面、PageLayout 持久化 |
@@ -330,7 +330,7 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `WindowPlacementStore.cs` | 主窗口几何/最大化状态恢复 |
 | `TqSdk.Ui/UiTokens.cs` | 设计 token：字体、字号、控件/表格尺寸、明暗配色、指标色、期权页默认值 |
 | `TqSdk.Desktop/InitialLayouts.cs` | 首页/右栏默认布局，只引用 `UiTokens.Layout` 与比例常量 |
-| `TqSdk.Desktop/OptionsPageState.cs` | 期权页布局与选择项持久化（原子写、损坏回退默认） |
+| `TqSdk.Desktop/OptionsPageState.cs` | 期权页布局、选择项与组合腿持久化（原子写、损坏回退默认） |
 | `TqSdk.Desktop/OptionComboOrderPlanner.cs` | 期权组合腿 → BEST 开仓报单的纯规划与整体校验 |
 | `TqSdk.Chart.Core/ChartHoverInfo.cs` | 图表十字光标 OHLCV 摘要，AOT 安全、可单测 |
 | `scripts/publish_native_aot.sh` | NativeAOT self-contained 发布入口 |
@@ -363,7 +363,7 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TQSDK_SELFTEST_ALGO=1` | 创建冰山任务→列表→撤销的 node 集成自检 |
 | `TQSDK_SELFTEST_OPTIONS_PAGE=1` | 期权链/买腿+卖腿/一键建仓按钮/双 K 线/平值居中自检 |
 | `TQSDK_SELFTEST_OPTION_THEME=1` | 明暗主题切换后期权/标的 K 线背景色自检 |
-| `TQSDK_SELFTEST_OPTIONS_STATE=save\|verify` | 期权页尺寸/周期/范围/选择项保存与重启恢复自检 |
+| `TQSDK_SELFTEST_OPTIONS_STATE=save\|verify` | 期权页尺寸/周期/范围/选择项/组合腿保存与重启恢复自检 |
 | `TQSDK_SELFTEST_CONTRACT_BROWSER=1` | 合约列表期货白名单、两级标签、大商所月均合约隐藏自检 |
 | `TQSDK_SELFTEST_GLOBAL_SEARCH=1` | 全局输入直达搜索→切图表/下单板，判定是否加入自选 |
 | `TQSDK_TAB_DEBUG=1` | 输出标签拖拽命中/插入下标日志 |

@@ -300,6 +300,14 @@ public partial class MainWindow
             _optionsState.Exchange = OptionExchangeBox.SelectedItem as string;
             _optionsState.Product = OptionProductBox.SelectedItem as string;
             _optionsState.Underlying = (OptionContractBox.SelectedItem as OptionProductDto)?.UnderlyingSymbol;
+            _optionsState.SelectedLegs = _payoffLegs
+                .Select(leg => new OptionLegState
+                {
+                    InstrumentId = leg.Row.InstrumentId,
+                    IsLong = leg.IsLong,
+                    Quantity = leg.Quantity,
+                })
+                .ToList();
         }
         _optionsState.PeriodIndex = Math.Clamp(OptionChartPeriodBox.SelectedIndex, 0, OptionChartPeriods.Length - 1);
         _optionsState.PayoffRange = (double)(OptionPayoffRangeBox.Value ?? 20m);
@@ -415,8 +423,7 @@ public partial class MainWindow
             _optionTQuote.SetChain(_callRows, _putRows, center);
             if (!string.Equals(_optionUnderlying, underlying, StringComparison.Ordinal))
             {
-                _payoffLegs.Clear();
-                RebuildPayoffLegChips();
+                RestorePayoffLegsFromState(underlying);
             }
             _optionUnderlying = underlying;
             _optionSpot = LookupQuote(underlying)?.LastPrice
@@ -488,6 +495,38 @@ public partial class MainWindow
     {
         _optionChartSymbol = symbol;
         _ = LoadOptionPanelChartAsync(optionSide: true);
+    }
+
+    /// <summary>
+    /// 首次加载/切换标的时恢复上次勾选的组合；只恢复与当前标的一致且仍存在于
+    /// 新期权链里的腿，避免把旧标的或已到期合约带进收益曲线。
+    /// </summary>
+    private void RestorePayoffLegsFromState(string underlying)
+    {
+        _payoffLegs.Clear();
+        if (!string.Equals(_optionsState.Underlying, underlying, StringComparison.Ordinal)
+            || _optionsState.SelectedLegs is not { Count: > 0 } savedLegs)
+        {
+            RebuildPayoffLegChips();
+            return;
+        }
+        var rows = _callRows.Concat(_putRows)
+            .GroupBy(row => row.InstrumentId, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+        var callIds = _callRows.Select(row => row.InstrumentId).ToHashSet(StringComparer.Ordinal);
+        foreach (var saved in savedLegs)
+        {
+            if (!rows.TryGetValue(saved.InstrumentId, out var row)) continue;
+            _payoffLegs.Add(new PayoffLeg(
+                row,
+                callIds.Contains(row.InstrumentId),
+                saved.IsLong,
+                saved.Quantity));
+        }
+        RebuildPayoffLegChips();
+        AppLog.Info(
+            "Options",
+            $"restore combo underlying={underlying} saved={savedLegs.Count} restored={_payoffLegs.Count}");
     }
 
     private void TogglePayoffLeg(OptionRow row, bool isCall, bool isLong, bool selected)
@@ -596,6 +635,7 @@ public partial class MainWindow
             : "一键买入";
         OptionComboBuyButton.IsEnabled =
             _payoffLegs.Count > 0 && _trading is not null && !_comboOrdering;
+        if (_optionsChainLoaded) QueueOptionsPageStateSave();
     }
 
     /// <summary>
