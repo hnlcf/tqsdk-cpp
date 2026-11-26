@@ -304,6 +304,7 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TQSDK_NODE_TOKEN` | 可选 Bearer token |
 | `TQSDK_CACHE_PATH` | 本地 K 线/目录缓存 SQLite |
 | `TQSDK_WORKSPACE_PATH` | 页面布局根目录 |
+| `TQSDK_WINDOW_PLACEMENT` | 窗口几何 JSON 路径，默认 `~/.local/share/tqsdk/board/window.json` |
 | `TQSDK_OPEN_WORKSPACE=1` | 启动后打开工作区 |
 | `TQSDK_THEME=light\|dark` | 覆盖启动主题 |
 | `TQSDK_FRAME_LOG=1` | 输出 UI 帧 p50/p95/p99 |

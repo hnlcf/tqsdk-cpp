@@ -53,6 +53,13 @@ internal static class AppTheme
 
     public static bool IsLight { get; private set; }
 
+    /// <summary>亮色主题用 Medium，避免 Inter 深色字在白色背景上显得过细。</summary>
+    public static FontWeight UiFontWeight => IsLight ? FontWeight.Medium : FontWeight.Normal;
+
+    /// <summary>全局 UI 字体：Latin 优先 Inter/Roboto，中文回退 Noto Sans CJK SC。</summary>
+    public static FontFamily UiFontFamily { get; } =
+        new("avares://TqSdk.Desktop/Assets/Fonts#Roboto, Inter, Noto Sans CJK SC");
+
     public static event Action? ThemeChanged;
 
     private static readonly ChartTheme DarkChart = new()
@@ -135,6 +142,7 @@ internal static class AppTheme
 
     private static void RegisterResources(IResourceDictionary resources)
     {
+        resources["TqFontFamily"] = UiFontFamily;
         resources["TqBackground"] = Background;
         resources["TqSurface"] = Surface;
         resources["TqPanel"] = Panel;
@@ -198,8 +206,8 @@ internal static class AppTheme
         Set(Border, light ? "#d6dfe9" : "#1b2b3a");
         Set(BorderStrong, light ? "#b9c7d6" : "#26384a");
         Set(Text, light ? "#18232f" : "#d8e1ea");
-        Set(Muted, light ? "#5f6f80" : "#9fb2c5");
-        Set(Subtle, light ? "#8592a1" : "#697887");
+        Set(Muted, light ? "#4e5f70" : "#9fb2c5");
+        Set(Subtle, light ? "#6f7d8c" : "#697887");
         Set(Accent, light ? "#2563eb" : "#4f8cff");
         Set(Gold, light ? "#a86800" : "#f0b90b");
         Set(Up, light ? "#d92d45" : "#f6465d");

@@ -21,6 +21,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <AvaloniaResource Include="Assets/Fonts/**" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\TqSdk.Chart.Avalonia\TqSdk.Chart.Avalonia.csproj" />
     <ProjectReference Include="..\TqSdk.Chart.Core\TqSdk.Chart.Core.csproj" />
     <ProjectReference Include="..\TqSdk.MarketData.Client\TqSdk.MarketData.Client.csproj" />

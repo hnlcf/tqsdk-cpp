@@ -41,6 +41,9 @@
 - 合约搜索接本地 SQLite catalog，支持代码/中文/拼音/别名/typo；产品名、月份和指数/主连类型会拆成可组合 token，例如 `mazs`、`mazl`、`jczs`；
 - 已接账户、持仓、委托、成交、下单、撤单（sim node 验证）；
 - 窗口拖动缩放时暂停高频 UI 更新并做 150ms debounce，避免 resize 期间布局/绘制抖动；
+- 主窗口启动位置/大小保存到 `~/.local/share/tqsdk/board/window.json`，可用 `TQSDK_WINDOW_PLACEMENT` 指向其它文件；
+  启动时恢复、显示后二次校正、关闭时保存最后正常几何；
+- 分笔每行 18px 紧凑显示，盘口/分笔数据列居中，表头分隔条可拖拽调列宽；
 - 搜索输入 90ms debounce，catalog 初始化和模糊检索移出 UI 线程；
 - 紧凑深/浅双主题：顶栏按钮或 `Ctrl+T` 实时切换，偏好持久化到 `~/.local/share/tqsdk/board/ui.json`；
 - 关键路径日志：`AppLog` 使用有界队列异步写 `~/.local/share/tqsdk/board/logs/desktop-YYYYMMDD.log`；
@@ -137,7 +140,7 @@ Avalonia Render(DrawingContext)
 环境要求：
 
 - .NET SDK 10.0.x（`net10.0`；Avalonia 12 模板默认 `net11.0` 会报 NETSDK1045）
-- Linux 桌面（Fedora/Wayland 已验证）；需要系统字体支持中文
+- Linux 桌面（Fedora/Wayland 已验证）；Roboto/Noto Sans CJK 已作为 Avalonia 资源内嵌，Inter 由 Avalonia.Fonts.Inter 提供
 - node 已启动，REST 和 WS 使用同一个端口
 
 ```bash

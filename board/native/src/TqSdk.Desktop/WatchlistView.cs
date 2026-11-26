@@ -72,7 +72,7 @@ internal class WatchlistView : UserControl
                     line.Children.Add(new TextBlock
                     {
                         Text = instrument.InstrumentId,
-                        FontFamily = new FontFamily("monospace"),
+                        FontFamily = AppTheme.UiFontFamily,
                         FontSize = 11,
                         Foreground = AppTheme.Text,
                     });
@@ -570,7 +570,7 @@ internal class WatchlistView : UserControl
         string property,
         bool tone,
         IBrush foreground,
-        bool monospace) => new()
+        bool compact) => new()
         {
             Key = key,
             Header = header,
@@ -583,8 +583,8 @@ internal class WatchlistView : UserControl
                 var block = new TextBlock
                 {
                     DataContext = row,
-                    FontSize = monospace ? 11 : 11.5,
-                    FontFamily = monospace ? new FontFamily("monospace") : FontFamily.Default,
+                    FontSize = compact ? 11 : 11.5,
+                    FontFamily = AppTheme.UiFontFamily,
                     VerticalAlignment = VerticalAlignment.Center,
                     HorizontalAlignment = alignment,
                     TextTrimming = TextTrimming.CharacterEllipsis,

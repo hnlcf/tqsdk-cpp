@@ -137,7 +137,7 @@ internal sealed class OptionTQuoteControl : UserControl
         var strikeCell = new TextBlock
         {
             Text = strike.ToString("0.###"),
-            FontFamily = new FontFamily("monospace"),
+            FontFamily = AppTheme.UiFontFamily,
             FontSize = 11,
             FontWeight = FontWeight.SemiBold,
             Foreground = AppTheme.Gold,
@@ -206,7 +206,7 @@ internal sealed class OptionTQuoteControl : UserControl
         return new TextBlock
         {
             Text = text,
-            FontFamily = new FontFamily("monospace"),
+            FontFamily = AppTheme.UiFontFamily,
             FontSize = 11,
             Foreground = (isCall ? column is 7 or 8 : column is 0 or 1)
                 ? row?.Tone ?? AppTheme.Muted

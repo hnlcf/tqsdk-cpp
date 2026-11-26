@@ -31,7 +31,7 @@ internal sealed class WorkspaceOrderTicketWidget : UserControl
         _context = context;
         _symbol = new TextBlock
         {
-            FontFamily = new FontFamily("monospace"),
+            FontFamily = AppTheme.UiFontFamily,
             FontSize = 12,
             Foreground = WorkspaceText.Accent,
         };
@@ -43,7 +43,7 @@ internal sealed class WorkspaceOrderTicketWidget : UserControl
             Foreground = WorkspaceText.Muted,
             TextWrapping = TextWrapping.Wrap,
         };
-        _price = new TextBox { FontFamily = new FontFamily("monospace"), FontSize = 12, Height = 26 };
+        _price = new TextBox { FontFamily = AppTheme.UiFontFamily, FontSize = 12, Height = 26 };
         _price.TextChanged += (_, _) => _priceTouched = true;
         _volume = new TextBox { Text = "1", FontSize = 12, Height = 26 };
         _priceType = new ComboBox

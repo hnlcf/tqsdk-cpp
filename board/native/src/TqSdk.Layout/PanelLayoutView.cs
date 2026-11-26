@@ -382,45 +382,13 @@ public sealed class PanelLayoutView : UserControl
         Debug($"[layout] panel={panel.Id} parent={content.Parent?.GetType().Name} visible={content.IsVisible}");
         content.ClipToBounds = true;
         content.ContextMenu = CreatePanelMenu(panel, content);
-        var close = new Button
-        {
-            Content = "×",
-            Width = 18,
-            Height = 18,
-            Padding = new Thickness(0),
-            FontSize = 11,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 4, 4, 0),
-            Background = _theme.Background,
-            Foreground = _theme.Text,
-            BorderBrush = _theme.Border,
-            BorderThickness = new Thickness(1),
-            Opacity = 0,
-            IsHitTestVisible = false,
-        };
-        ToolTip.SetTip(close, "关闭 panel（从布局移除）");
-        close.Click += (_, _) => ClosePanel(panel, content);
-        var canvas = new Grid();
-        canvas.Children.Add(content);
-        canvas.Children.Add(close);
         var frame = new Border
         {
-            Child = canvas,
+            Child = content,
             Background = Brushes.Transparent,
             ClipToBounds = true,
             BorderThickness = new Thickness(0),
             ContextMenu = CreatePanelMenu(panel, content),
-        };
-        frame.PointerEntered += (_, _) =>
-        {
-            close.Opacity = 1;
-            close.IsHitTestVisible = true;
-        };
-        frame.PointerExited += (_, _) =>
-        {
-            close.Opacity = 0;
-            close.IsHitTestVisible = false;
         };
         frame.PointerPressed += (_, args) =>
         {

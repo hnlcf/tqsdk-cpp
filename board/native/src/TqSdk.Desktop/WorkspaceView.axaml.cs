@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -46,6 +47,7 @@ public partial class WorkspaceView : UserControl
         InitializeComponent();
         if (!_showToolbar) WorkspaceToolbar.IsVisible = false;
         ThemeButton.Content = AppTheme.IsLight ? "深色" : "浅色";
+        TextElement.SetFontWeight(this, AppTheme.UiFontWeight);
         _tableLayouts = new TableLayoutStore(Path.Combine(_store.RootPath, "tables.json"));
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _refreshTimer.Tick += (_, _) => RefreshAll();
@@ -377,6 +379,7 @@ public partial class WorkspaceView : UserControl
     private void OnThemeChanged()
     {
         ThemeButton.Content = AppTheme.IsLight ? "深色" : "浅色";
+        TextElement.SetFontWeight(this, AppTheme.UiFontWeight);
         _components?.ApplyTheme();
         AppLog.Info("Theme", $"workspace theme now {(AppTheme.IsLight ? "light" : "dark")}");
     }

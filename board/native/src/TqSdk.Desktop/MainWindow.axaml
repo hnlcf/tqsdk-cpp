@@ -4,11 +4,14 @@
         x:Class="TqSdk.Desktop.MainWindow"
         x:CompileBindings="False"
         Title="TQSDK Native Terminal"
+        WindowStartupLocation="CenterScreen"
+        UseLayoutRounding="True"
         Width="1600"
         Height="980"
         MinWidth="1180"
         MinHeight="720"
         Background="{StaticResource TqBackground}"
+        FontFamily="{StaticResource TqFontFamily}"
         FontSize="12">
     <Window.Styles>
         <Style Selector="TableView">
@@ -43,7 +46,7 @@
             <Setter Property="BorderThickness" Value="0,0,0,1" />
         </Style>
         <Style Selector="TextBlock.mono">
-            <Setter Property="FontFamily" Value="monospace" />
+            <Setter Property="FontFamily" Value="{StaticResource TqFontFamily}" />
         </Style>
         <Style Selector="TextBlock.muted">
             <Setter Property="Foreground" Value="{StaticResource TqSubtle}" />
@@ -69,7 +72,7 @@
             <Setter Property="MinWidth" Value="38" />
             <Setter Property="Padding" Value="7,0" />
             <Setter Property="FontSize" Value="11" />
-            <Setter Property="FontFamily" Value="monospace" />
+            <Setter Property="FontFamily" Value="{StaticResource TqFontFamily}" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{StaticResource TqMuted}" />
             <Setter Property="CornerRadius" Value="2" />
@@ -126,7 +129,7 @@
                         <AutoCompleteBox.ItemTemplate>
                             <DataTemplate>
                                 <Grid ColumnDefinitions="150,120,*" Margin="4,1">
-                                    <TextBlock Text="{Binding Instrument.InstrumentId}" FontFamily="monospace" Foreground="{StaticResource TqText}" />
+                                    <TextBlock Text="{Binding Instrument.InstrumentId}" FontFamily="{StaticResource TqFontFamily}" Foreground="{StaticResource TqText}" />
                                     <TextBlock Grid.Column="1" Text="{Binding Instrument.Name}" Foreground="{StaticResource TqMuted}" Margin="8,0,0,0" />
                                     <TextBlock Grid.Column="2" Text="{Binding Instrument.ProductName}" Foreground="{StaticResource TqSubtle}" Margin="8,0,0,0" />
                                 </Grid>
@@ -193,10 +196,10 @@
                     <Border Padding="10,0" Classes="header">
                         <Grid ColumnDefinitions="*,Auto">
                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                <TextBlock x:Name="ChartSymbolText" Text="--" FontFamily="monospace" FontSize="15" Foreground="{StaticResource TqText}" />
+                                <TextBlock x:Name="ChartSymbolText" Text="--" FontFamily="{StaticResource TqFontFamily}" FontSize="15" Foreground="{StaticResource TqText}" />
                                 <TextBlock x:Name="ChartPeriodText" Text="1m" Classes="mono muted" />
                                 <TextBlock x:Name="DataSourceText" Text="离线" FontSize="10" Foreground="{StaticResource TqSubtle}" />
-                                <TextBlock x:Name="ChartQuoteText" Text="" FontFamily="monospace" Foreground="{StaticResource TqGold}" />
+                                <TextBlock x:Name="ChartQuoteText" Text="" FontFamily="{StaticResource TqFontFamily}" Foreground="{StaticResource TqGold}" />
                             </StackPanel>
                             <TextBlock Grid.Column="1" Text="Ctrl+滚轮切周期 · 滚轮缩放 · 拖动平移 · 左拖加载历史" Classes="muted" VerticalAlignment="Center" Margin="12,0,0,0" />
                         </Grid>
@@ -271,8 +274,8 @@
         <!-- footer -->
         <Border Grid.Row="2" Padding="12,3" Background="{StaticResource TqSurface}" BorderBrush="{StaticResource TqBorder}" BorderThickness="0,1,0,0">
             <Grid ColumnDefinitions="*,Auto">
-                <TextBlock x:Name="StatusText" Text="初始化..." Foreground="{StaticResource TqMuted}" FontFamily="monospace" />
-                <TextBlock x:Name="MetricsText" Grid.Column="1" Text="" Foreground="{StaticResource TqSubtle}" FontFamily="monospace" />
+                <TextBlock x:Name="StatusText" Text="初始化..." Foreground="{StaticResource TqMuted}" FontFamily="{StaticResource TqFontFamily}" />
+                <TextBlock x:Name="MetricsText" Grid.Column="1" Text="" Foreground="{StaticResource TqSubtle}" FontFamily="{StaticResource TqFontFamily}" />
             </Grid>
         </Border>
     </Grid>

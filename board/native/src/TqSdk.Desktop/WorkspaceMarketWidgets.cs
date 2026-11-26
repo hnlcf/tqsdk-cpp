@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using TqSdk.Contracts;
 using TqSdk.MarketData.Client;
 
@@ -55,9 +56,9 @@ internal sealed class WorkspaceQuoteWidget : UserControl
 
     public WorkspaceQuoteWidget()
     {
-        _symbol = new TextBlock { FontFamily = new FontFamily("monospace"), FontSize = 12, Foreground = WorkspaceText.Accent };
-        _last = new TextBlock { FontFamily = new FontFamily("monospace"), FontSize = 22, FontWeight = FontWeight.Bold, Foreground = WorkspaceText.Text };
-        _change = new TextBlock { FontFamily = new FontFamily("monospace"), FontSize = 12, Foreground = WorkspaceText.Text };
+        _symbol = new TextBlock { FontFamily = AppTheme.UiFontFamily, FontSize = 12, Foreground = WorkspaceText.Accent };
+        _last = new TextBlock { FontFamily = AppTheme.UiFontFamily, FontSize = 22, FontWeight = FontWeight.Bold, Foreground = WorkspaceText.Text };
+        _change = new TextBlock { FontFamily = AppTheme.UiFontFamily, FontSize = 12, Foreground = WorkspaceText.Text };
         _open = Cell("今开");
         _high = Cell("最高");
         _low = Cell("最低");
@@ -147,7 +148,7 @@ internal sealed class WorkspaceQuoteWidget : UserControl
     private static TextBlock Cell(string label) => new()
     {
         Text = label + "  --",
-        FontFamily = new FontFamily("monospace"),
+        FontFamily = AppTheme.UiFontFamily,
         FontSize = 11,
         Foreground = WorkspaceText.Muted,
         Margin = new Thickness(4, 2),
@@ -172,41 +173,32 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
     private static IBrush AskBarBrush => AppTheme.DownFaint;
     private static IBrush BidBarBrush => AppTheme.UpFaint;
     private readonly Action<double, string> _onPrice;
-    private readonly List<(Button Button, TextBlock Price, TextBlock Volume, Border Bar, bool IsAsk, int Level)> _rows = [];
+    private readonly StackPanel _panel;
+    private readonly Grid _header;
+    private readonly List<(Button Button, TextBlock Price, TextBlock Volume, Border Bar, bool IsAsk, int Level, Grid Grid)> _rows = [];
     private readonly TextBlock _spread;
+    private readonly double[] _widths = [48, 110, 72];
 
     public WorkspaceOrderBookWidget(Action<double, string> onPrice)
     {
         _onPrice = onPrice;
-        var panel = new StackPanel { Margin = new Thickness(4, 2, 4, 4) };
-        var head = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("42,*,64"),
-            Margin = new Thickness(8, 2),
-            Children =
-            {
-                WorkspaceText.Label("档位"),
-                WorkspaceText.Label("价格"),
-                WorkspaceText.Label("手数"),
-            },
-        };
-        Grid.SetColumn(head.Children[1], 1);
-        Grid.SetColumn(head.Children[2], 2);
-        panel.Children.Add(head);
+        _panel = new StackPanel { Margin = new Thickness(4, 2, 4, 4) };
+        _header = CreateHeader();
+        _panel.Children.Add(_header);
         for (var level = 5; level >= 1; level--)
         {
-            panel.Children.Add(CreateRow(level, true));
+            _panel.Children.Add(CreateRow(level, true));
         }
         _spread = new TextBlock
         {
             Text = "价差  --",
             FontSize = 10,
             Foreground = WorkspaceText.Muted,
-            FontFamily = new FontFamily("monospace"),
+            FontFamily = AppTheme.UiFontFamily,
             HorizontalAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(0, 2, 0, 2),
         };
-        panel.Children.Add(new Border
+        _panel.Children.Add(new Border
         {
             BorderBrush = AppTheme.Border,
             BorderThickness = new Thickness(0, 1, 0, 1),
@@ -215,12 +207,12 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
         });
         for (var level = 1; level <= 5; level++)
         {
-            panel.Children.Add(CreateRow(level, false));
+            _panel.Children.Add(CreateRow(level, false));
         }
         Content = new ScrollViewer
         {
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Content = panel,
+            Content = _panel,
         };
     }
 
@@ -244,7 +236,7 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
             row.Button.Tag = price;
             row.Button.IsEnabled = price is > 0;
             var ratio = maxVolume > 0 && volume is > 0 ? (double)volume.Value / maxVolume : 0;
-            row.Bar.Width = ratio > 0 ? 6 + 58 * ratio : 0;
+            row.Bar.Width = ratio > 0 ? 6 + Math.Max(0, _widths[2] - 14) * ratio : 0;
             row.Bar.IsVisible = ratio > 0;
             row.Bar.Background = row.IsAsk ? AskBarBrush : BidBarBrush;
         }
@@ -253,6 +245,77 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
         _spread.Text = bid is > 0 && ask is > 0
             ? $"价差  {(ask.Value - bid.Value).ToString("F" + decimals)}    {(ask.Value - bid.Value) / ask.Value * 100:F2}%"
             : "价差  --";
+    }
+
+    private ColumnDefinitions ContentColumns() =>
+        new($"{_widths[0]},{_widths[1]},{_widths[2]}");
+
+    private ColumnDefinitions HeaderColumns() =>
+        new($"{_widths[0]},4,{_widths[1]},4,{_widths[2]}");
+
+    private Grid CreateHeader()
+    {
+        var header = new Grid
+        {
+            ColumnDefinitions = HeaderColumns(),
+            Height = 20,
+            Margin = new Thickness(8, 0),
+        };
+        header.Children.Add(HeaderLabel("档位", 0));
+        header.Children.Add(HeaderLabel("价格", 2));
+        header.Children.Add(HeaderLabel("手数", 4));
+        AddHeaderSplitter(header, 1);
+        AddHeaderSplitter(header, 3);
+        return header;
+    }
+
+    private static TextBlock HeaderLabel(string text, int column)
+    {
+        var label = WorkspaceText.Label(text, 10);
+        label.HorizontalAlignment = HorizontalAlignment.Center;
+        label.TextAlignment = TextAlignment.Center;
+        label.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(label, column);
+        return label;
+    }
+
+    private void AddHeaderSplitter(Grid header, int column)
+    {
+        var splitter = new GridSplitter
+        {
+            Width = 4,
+            Background = Brushes.Transparent,
+            ResizeDirection = GridResizeDirection.Columns,
+            ResizeBehavior = GridResizeBehavior.PreviousAndNext,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        ToolTip.SetTip(splitter, "拖动调整列宽");
+        splitter.DragCompleted += (_, _) => CommitHeaderWidths(header);
+        splitter.PointerReleased += (_, _) => CommitHeaderWidths(header);
+        Grid.SetColumn(splitter, column);
+        header.Children.Add(splitter);
+    }
+
+    private void CommitHeaderWidths(Grid header)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (header.ColumnDefinitions.Count < 5) return;
+            var widths = new[]
+            {
+                header.ColumnDefinitions[0].Width.Value,
+                header.ColumnDefinitions[2].Width.Value,
+                header.ColumnDefinitions[4].Width.Value,
+            };
+            if (widths.Any(value => !double.IsFinite(value) || value < 12)) return;
+            _widths[0] = widths[0];
+            _widths[1] = widths[1];
+            _widths[2] = widths[2];
+            foreach (var row in _rows)
+            {
+                row.Grid.ColumnDefinitions = ContentColumns();
+            }
+        });
     }
 
     private static double? PriceAt(QuoteSnapshot? quote, bool isAsk, int level) => isAsk
@@ -296,23 +359,28 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
         var label = new TextBlock
         {
             Text = (isAsk ? "卖" : "买") + level,
-            FontSize = 11,
+            FontSize = 10.5,
             Foreground = isAsk ? WorkspaceText.Down : WorkspaceText.Up,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
         var price = new TextBlock
         {
-            FontFamily = new FontFamily("monospace"),
-            FontSize = 11,
+            FontFamily = AppTheme.UiFontFamily,
+            FontSize = 10.5,
             Foreground = isAsk ? WorkspaceText.Down : WorkspaceText.Up,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
         var volume = new TextBlock
         {
-            FontFamily = new FontFamily("monospace"),
-            FontSize = 11,
+            FontFamily = AppTheme.UiFontFamily,
+            FontSize = 10.5,
             Foreground = WorkspaceText.Muted,
-            HorizontalAlignment = HorizontalAlignment.Right,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
         var bar = new Border
@@ -328,7 +396,7 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
         };
         var grid = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("42,*,64"),
+            ColumnDefinitions = ContentColumns(),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Children = { label, bar, price, volume },
         };
@@ -341,7 +409,7 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
             Padding = new Thickness(4, 0),
-            Height = 21,
+            Height = 20,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
         };
         button.Click += (_, _) =>
@@ -351,7 +419,7 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
                 _onPrice(value, isAsk ? "BUY" : "SELL");
             }
         };
-        _rows.Add((button, price, volume, bar, isAsk, level));
+        _rows.Add((button, price, volume, bar, isAsk, level, grid));
         return button;
     }
 }
@@ -361,37 +429,47 @@ internal sealed record TapeRow(string Time, double Price, long Volume, bool IsBu
 internal sealed class WorkspaceTapeWidget : UserControl
 {
     private readonly ObservableCollection<TapeRow> _rows = [];
-    private readonly ListBox _list;
+    private readonly ItemsControl _list;
     private readonly TextBlock _empty;
+    private readonly Grid _header;
+    private readonly double[] _widths = [72, 110, 72];
     private string? _symbol;
     private long? _lastVolume;
     private double? _lastPrice;
 
     public WorkspaceTapeWidget()
     {
-        _list = new ListBox
+        _header = CreateHeader();
+        _list = new ItemsControl
         {
             ItemsSource = _rows,
-            Background = Brushes.Transparent,
-            FontSize = 11,
+            Margin = new Thickness(0),
             ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<TapeRow>((row, _) =>
                 new Grid
                 {
-                    ColumnDefinitions = new ColumnDefinitions("72,*,60"),
+                    ColumnDefinitions = ContentColumns(),
+                    Height = 18,
+                    MinHeight = 18,
                     Children =
                     {
                         new TextBlock
                         {
                             Text = row.Time,
                             Foreground = WorkspaceText.Muted,
-                            FontFamily = new FontFamily("monospace"),
+                            FontFamily = AppTheme.UiFontFamily,
+                            FontSize = 10.5,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            TextAlignment = TextAlignment.Center,
                             VerticalAlignment = VerticalAlignment.Center,
                         },
                         new TextBlock
                         {
                             Text = row.Price.ToString("F2"),
                             Foreground = row.IsBuy ? WorkspaceText.Up : WorkspaceText.Down,
-                            FontFamily = new FontFamily("monospace"),
+                            FontFamily = AppTheme.UiFontFamily,
+                            FontSize = 10.5,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            TextAlignment = TextAlignment.Center,
                             VerticalAlignment = VerticalAlignment.Center,
                             [Grid.ColumnProperty] = 1,
                         },
@@ -400,32 +478,20 @@ internal sealed class WorkspaceTapeWidget : UserControl
                             Text = row.Volume.ToString("N0"),
                             Foreground = row.IsLarge ? WorkspaceText.Text : WorkspaceText.Muted,
                             FontWeight = row.IsLarge ? FontWeight.Bold : FontWeight.Normal,
-                            FontFamily = new FontFamily("monospace"),
-                            HorizontalAlignment = HorizontalAlignment.Right,
+                            FontFamily = AppTheme.UiFontFamily,
+                            FontSize = 10.5,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            TextAlignment = TextAlignment.Center,
                             VerticalAlignment = VerticalAlignment.Center,
                             [Grid.ColumnProperty] = 2,
                         },
                     },
                 }, supportsRecycling: true),
         };
-        var head = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("72,*,60"),
-            Margin = new Thickness(10, 2, 10, 2),
-            Children =
-            {
-                WorkspaceText.Label("时间"),
-                WorkspaceText.Label("价格"),
-                WorkspaceText.Label("手数"),
-            },
-        };
-        Grid.SetColumn(head.Children[1], 1);
-        Grid.SetColumn(head.Children[2], 2);
-        head.Children[2].HorizontalAlignment = HorizontalAlignment.Right;
         _empty = new TextBlock
         {
             Text = "等待成交",
-            FontSize = 11,
+            FontSize = 10.5,
             Foreground = WorkspaceText.Muted,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
@@ -438,7 +504,7 @@ internal sealed class WorkspaceTapeWidget : UserControl
         var root = new Grid
         {
             RowDefinitions = new RowDefinitions("Auto,Auto,*"),
-            Children = { head, separator, body },
+            Children = { _header, separator, body },
         };
         Grid.SetRow(separator, 1);
         Grid.SetRow(body, 2);
@@ -474,5 +540,75 @@ internal sealed class WorkspaceTapeWidget : UserControl
         }
         _lastVolume = volume;
         _lastPrice = price;
+    }
+
+    private ColumnDefinitions ContentColumns() =>
+        new($"{_widths[0]},{_widths[1]},{_widths[2]}");
+
+    private ColumnDefinitions HeaderColumns() =>
+        new($"{_widths[0]},4,{_widths[1]},4,{_widths[2]}");
+
+    private Grid CreateHeader()
+    {
+        var header = new Grid
+        {
+            ColumnDefinitions = HeaderColumns(),
+            Height = 20,
+            Margin = new Thickness(0, 1, 0, 1),
+        };
+        header.Children.Add(HeaderLabel("时间", 0));
+        header.Children.Add(HeaderLabel("价格", 2));
+        header.Children.Add(HeaderLabel("手数", 4));
+        AddHeaderSplitter(header, 1);
+        AddHeaderSplitter(header, 3);
+        return header;
+    }
+
+    private static TextBlock HeaderLabel(string text, int column)
+    {
+        var label = WorkspaceText.Label(text, 10);
+        label.HorizontalAlignment = HorizontalAlignment.Center;
+        label.TextAlignment = TextAlignment.Center;
+        label.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(label, column);
+        return label;
+    }
+
+    private void AddHeaderSplitter(Grid header, int column)
+    {
+        var splitter = new GridSplitter
+        {
+            Width = 4,
+            Background = Brushes.Transparent,
+            ResizeDirection = GridResizeDirection.Columns,
+            ResizeBehavior = GridResizeBehavior.PreviousAndNext,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        ToolTip.SetTip(splitter, "拖动调整列宽");
+        splitter.DragCompleted += (_, _) => CommitHeaderWidths(header);
+        splitter.PointerReleased += (_, _) => CommitHeaderWidths(header);
+        Grid.SetColumn(splitter, column);
+        header.Children.Add(splitter);
+    }
+
+    private void CommitHeaderWidths(Grid header)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (header.ColumnDefinitions.Count < 5) return;
+            var widths = new[]
+            {
+                header.ColumnDefinitions[0].Width.Value,
+                header.ColumnDefinitions[2].Width.Value,
+                header.ColumnDefinitions[4].Width.Value,
+            };
+            if (widths.Any(value => !double.IsFinite(value) || value < 12)) return;
+            _widths[0] = widths[0];
+            _widths[1] = widths[1];
+            _widths[2] = widths[2];
+            // 模板行使用共享宽度；重建 ItemsSource 让可见行立即采用新列宽。
+            _list.ItemsSource = null;
+            _list.ItemsSource = _rows;
+        });
     }
 }

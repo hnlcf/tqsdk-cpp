@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -71,12 +72,102 @@ public partial class MainWindow : Window
     private bool _updatingSearch;
     private bool _loaded;
     private readonly WorkspacePageStore _workspaceStore = new();
+    private readonly WindowPlacementStore _windowPlacementStore = new();
+    private readonly DispatcherTimer _windowPlacementTimer;
+    private WindowPlacement? _restoredPlacement;
+    private bool _windowPlacementReady;
+    private PixelPoint _normalWindowPosition;
+    private double _normalWindowWidth = 1600;
+    private double _normalWindowHeight = 980;
     private readonly Dictionary<string, TabItem> _workspaceTabs = new(StringComparer.Ordinal);
     private bool _workspaceTabsLoaded;
     private bool _resizeSuspended;
     private string _pendingSearchText = "";
     private int _searchGeneration;
     private int _loadGeneration;
+
+    private void RestoreWindowPlacement()
+    {
+        var placement = _windowPlacementStore.Load();
+        if (placement is null) return;
+        _restoredPlacement = placement;
+        if (placement.Width >= MinWidth) Width = placement.Width;
+        if (placement.Height >= MinHeight) Height = placement.Height;
+        _normalWindowWidth = Width;
+        _normalWindowHeight = Height;
+        if (placement.X is not null && placement.Y is not null)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Position = new PixelPoint(placement.X.Value, placement.Y.Value);
+        }
+        _windowPlacementReady = false;
+        AppLog.Info("Window", $"placement loaded {placement.X},{placement.Y} {placement.Width:F0}x{placement.Height:F0} {placement.State}");
+    }
+
+    private void ApplyRestoredWindowPlacement()
+    {
+        var placement = _restoredPlacement;
+        if (placement is null) return;
+        _windowPlacementReady = false;
+        if (Enum.TryParse<WindowState>(placement.State, ignoreCase: true, out var state)
+            && state == WindowState.Normal)
+        {
+            WindowState = WindowState.Normal;
+        }
+        if (placement.Width >= MinWidth) Width = placement.Width;
+        if (placement.Height >= MinHeight) Height = placement.Height;
+        if (placement.X is not null && placement.Y is not null)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Position = new PixelPoint(placement.X.Value, placement.Y.Value);
+        }
+        if (Enum.TryParse<WindowState>(placement.State, ignoreCase: true, out var targetState)
+            && targetState != WindowState.Normal)
+        {
+            WindowState = targetState;
+        }
+        if (WindowState == WindowState.Normal)
+        {
+            CaptureNormalWindowGeometry();
+        }
+        AppLog.Info("Window", $"placement applied {Position} {Width:F0}x{Height:F0} {WindowState}");
+    }
+
+    private void ScheduleWindowPlacementSave()
+    {
+        if (!_windowPlacementReady) return;
+        CaptureNormalWindowGeometry();
+        _windowPlacementTimer.Stop();
+        _windowPlacementTimer.Start();
+    }
+
+    private void CaptureNormalWindowGeometry()
+    {
+        if (WindowState != WindowState.Normal) return;
+        if (Width < MinWidth || Height < MinHeight) return;
+        _normalWindowPosition = Position;
+        _normalWindowWidth = Width;
+        _normalWindowHeight = Height;
+    }
+
+    private void SaveWindowPlacement(bool capture = true)
+    {
+        if (!_windowPlacementReady) return;
+        if (capture) CaptureNormalWindowGeometry();
+        var state = WindowState;
+        var placement = new WindowPlacement
+        {
+            X = _normalWindowPosition.X,
+            Y = _normalWindowPosition.Y,
+            Width = _normalWindowWidth,
+            Height = _normalWindowHeight,
+            State = state.ToString(),
+        };
+        AppLog.Info(
+            "Window",
+            $"placement save {placement.X},{placement.Y} {placement.Width:F0}x{placement.Height:F0} {placement.State}");
+        _windowPlacementStore.Save(placement);
+    }
 
     private static string NativeDataPath(string environmentVariable, string fileName) =>
         Environment.GetEnvironmentVariable(environmentVariable)
@@ -112,7 +203,16 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _windowPlacementTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+        _windowPlacementTimer.Tick += (_, _) =>
+        {
+            _windowPlacementTimer.Stop();
+            SaveWindowPlacement(capture: false);
+        };
+        RestoreWindowPlacement();
+        PositionChanged += (_, _) => ScheduleWindowPlacementSave();
         ThemeButton.Content = AppTheme.IsLight ? "深色" : "浅色";
+        TextElement.SetFontWeight(this, AppTheme.UiFontWeight);
         Chart.Palette = AppTheme.Chart;
         AppTheme.ThemeChanged += OnThemeChanged;
         DataContext = _viewModel;
@@ -580,11 +680,20 @@ public partial class MainWindow : Window
             _resizeSuspended = true;
             _resizeTimer.Stop();
             _resizeTimer.Start();
+            ScheduleWindowPlacementSave();
         };
         KeyDown += OnWindowKeyDown;
         _frameLogEnabled = Environment.GetEnvironmentVariable("TQSDK_FRAME_LOG") == "1";
         Opened += async (_, _) =>
         {
+            ApplyRestoredWindowPlacement();
+            DispatcherTimer.RunOnce(ApplyRestoredWindowPlacement, TimeSpan.FromMilliseconds(250));
+            DispatcherTimer.RunOnce(() =>
+            {
+                _windowPlacementReady = true;
+                CaptureNormalWindowGeometry();
+                SaveWindowPlacement(capture: false);
+            }, TimeSpan.FromMilliseconds(1_200));
             if (_frameLogEnabled)
             {
                 _frameClock.Start();
@@ -599,6 +708,8 @@ public partial class MainWindow : Window
             _timer.Stop();
             _resizeTimer.Stop();
             _searchTimer.Stop();
+            _windowPlacementTimer.Stop();
+            SaveWindowPlacement(capture: false);
             SaveMainPageLayout();
             SaveTradeRightLayout();
             foreach (var tab in _workspaceTabs.Values)
@@ -1532,6 +1643,7 @@ public partial class MainWindow : Window
     private void OnThemeChanged()
     {
         ThemeButton.Content = AppTheme.IsLight ? "深色" : "浅色";
+        TextElement.SetFontWeight(this, AppTheme.UiFontWeight);
         Chart.Palette = AppTheme.Chart;
         if (_bars is { Length: > 0 })
         {

@@ -29,11 +29,12 @@ internal sealed class RollPositionWindow : Window
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = AppTheme.Surface;
+        FontFamily = AppTheme.UiFontFamily;
 
         _toSymbol = new TextBox
         {
             PlaceholderText = "目标合约，例如 SHFE.rb2705",
-            FontFamily = new FontFamily("monospace"),
+            FontFamily = AppTheme.UiFontFamily,
             FontSize = 13,
             Height = 30,
         };
@@ -59,7 +60,7 @@ internal sealed class RollPositionWindow : Window
         var from = new TextBlock
         {
             Text = fromSymbol,
-            FontFamily = new FontFamily("monospace"),
+            FontFamily = AppTheme.UiFontFamily,
             FontSize = 14,
             Foreground = AccentBrush,
             VerticalAlignment = VerticalAlignment.Center,

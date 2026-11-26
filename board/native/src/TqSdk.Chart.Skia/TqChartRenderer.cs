@@ -6,8 +6,10 @@ namespace TqSdk.Chart.Skia;
 
 public sealed class TqChartRenderer
 {
-    private static readonly SKTypeface Typeface =
-        SKFontManager.Default.MatchCharacter('中') ?? SKTypeface.Default;
+    private static readonly SKTypeface LatinTypeface =
+        SKFontManager.Default.MatchFamily("Roboto") ?? SKTypeface.Default;
+    private static readonly SKTypeface CjkTypeface =
+        SKFontManager.Default.MatchCharacter('中') ?? LatinTypeface;
 
     public ChartRenderMetrics Render(
         SKCanvas canvas,
@@ -27,8 +29,8 @@ public sealed class TqChartRenderer
         using var mutedPaint = Paint(theme.Muted, strokeWidth: 1);
         using var textPaint = TextPaint(theme.Text);
         using var mutedTextPaint = TextPaint(theme.Muted);
-        using var labelFont = new SKFont(Typeface, 10.5f, 1, 0);
-        using var titleFont = new SKFont(Typeface, 12.5f, 1, 0);
+        using var labelFont = new SKFont(LatinTypeface, 10.5f, 1, 0);
+        using var titleFont = new SKFont(LatinTypeface, 12.5f, 1, 0);
 
         DrawTimeGridAndVerticalLines(canvas, scene, viewport, layout, gridPaint);
 
@@ -129,7 +131,8 @@ public sealed class TqChartRenderer
             var label = pane.Pane.Kind == ChartPaneKind.Volume
                 ? FormatCompact(tick)
                 : tick.ToString($"F{scene.PriceDecimals}");
-            canvas.DrawText(
+            DrawText(
+                canvas,
                 label,
                 (float)(pane.PriceAxis.Right - 4),
                 y + 3.5f,
@@ -303,7 +306,7 @@ public sealed class TqChartRenderer
             ? $"{scene.Symbol}  {scene.PeriodLabel}"
               + (pane.Pane.Title is "" or "主图" ? "" : $"  ·  {pane.Pane.Title}")
             : pane.Pane.Title;
-        canvas.DrawText(title, (float)(pane.Plot.X + 5), (float)(pane.Plot.Y + 15), SKTextAlign.Left, font, textPaint);
+        DrawText(canvas, title, (float)(pane.Plot.X + 5), (float)(pane.Plot.Y + 15), SKTextAlign.Left, font, textPaint);
     }
 
     private static void DrawLatestPriceTags(
@@ -402,7 +405,7 @@ public sealed class TqChartRenderer
         using var textPaint = TextPaint(theme.Background);
         var width = Math.Min(
             (float)axis.Width - 2,
-            font.MeasureText(text, textPaint) + 8);
+            MeasureText(text, font.Size, textPaint) + 8);
         var left = (float)axis.X + 1;
         var top = Math.Clamp((float)y - 8, (float)axis.Y + 1, (float)axis.Bottom - 17);
         using var fill = new SKPaint
@@ -412,7 +415,8 @@ public sealed class TqChartRenderer
             Color = ToColor(color),
         };
         canvas.DrawRoundRect(new SKRect(left, top, left + width, top + 16), 3, 3, fill);
-        canvas.DrawText(
+        DrawText(
+            canvas,
             text,
             left + width / 2,
             top + 11.5f,
@@ -450,9 +454,9 @@ public sealed class TqChartRenderer
             var x = (float)viewport.IndexToX(tick.Index, layout.TimeAxis.X, layout.TimeAxis.Width);
             canvas.DrawLine(x, (float)layout.TimeAxis.Y, x, (float)layout.TimeAxis.Y + 3, mutedPaint);
             var text = ChartTimeText.Time(tick.TimeMs);
-            var measured = font.MeasureText(text, textPaint);
+            var measured = MeasureText(text, font.Size, textPaint);
             var left = Math.Clamp(x - measured / 2, (float)layout.TimeAxis.X, (float)(layout.TimeAxis.Right - measured));
-            canvas.DrawText(text, left, (float)layout.TimeAxis.Y + 17, SKTextAlign.Left, font, textPaint);
+            DrawText(canvas, text, left, (float)layout.TimeAxis.Y + 17, SKTextAlign.Left, font, textPaint);
         }
     }
 
@@ -510,7 +514,7 @@ public sealed class TqChartRenderer
         SKFont font)
     {
         using var textPaint = TextPaint(theme.Text);
-        var width = MathF.Min((float)area.Width - 2, font.MeasureText(text, textPaint) + 10);
+        var width = MathF.Min((float)area.Width - 2, MeasureText(text, font.Size, textPaint) + 10);
         var left = MathF.Max(
             (float)area.X + 1,
             MathF.Min(centerX - width / 2, (float)area.Right - width - 1));
@@ -522,7 +526,8 @@ public sealed class TqChartRenderer
             Color = ToColor(theme.CrosshairLabel),
         };
         canvas.DrawRoundRect(new SKRect(left, top, left + width, top + 17), 3, 3, background);
-        canvas.DrawText(
+        DrawText(
+            canvas,
             text,
             left + width / 2,
             top + 12,
@@ -544,7 +549,7 @@ public sealed class TqChartRenderer
     {
         var padding = 4f;
         using var textPaint = TextPaint(theme.Text);
-        var width = Math.Min(areaWidth - padding * 2, font.MeasureText(text, textPaint) + padding * 2);
+        var width = Math.Min(areaWidth - padding * 2, MeasureText(text, font.Size, textPaint) + padding * 2);
         var x = alignRight ? areaX + areaWidth - width - 1 : areaX + 1;
         var top = Math.Max(areaY + 1, y);
         using var background = new SKPaint
@@ -555,8 +560,73 @@ public sealed class TqChartRenderer
         };
         canvas.DrawRoundRect(new SKRect(x, top, x + width, top + 17), 3, 3, background);
         var textX = alignRight ? x + width - padding : x + padding;
-        canvas.DrawText(text, textX, top + 12, alignRight ? SKTextAlign.Right : SKTextAlign.Left, font, textPaint);
+        DrawText(canvas, text, textX, top + 12, alignRight ? SKTextAlign.Right : SKTextAlign.Left, font, textPaint);
     }
+
+    /// <summary>
+    /// Chart labels may mix Latin and Chinese. Skia has no automatic font fallback
+    /// for DrawText, so split into Latin (Roboto) and CJK (Noto Sans CJK) runs.
+    /// </summary>
+    private static void DrawText(
+        SKCanvas canvas,
+        string text,
+        float x,
+        float y,
+        SKTextAlign align,
+        SKFont font,
+        SKPaint paint)
+    {
+        var runs = SplitFontRuns(text);
+        if (runs.Count == 0) return;
+        var total = runs.Sum(run => MeasureRun(run.Text, run.Cjk, font.Size, paint));
+        var cursor = align switch
+        {
+            SKTextAlign.Center => x - total / 2,
+            SKTextAlign.Right => x - total,
+            _ => x,
+        };
+        foreach (var run in runs)
+        {
+            using var runFont = CreateFont(run.Cjk, font.Size);
+            canvas.DrawText(run.Text, cursor, y, SKTextAlign.Left, runFont, paint);
+            cursor += runFont.MeasureText(run.Text, paint);
+        }
+    }
+
+    private static float MeasureText(string text, float size, SKPaint paint) =>
+        SplitFontRuns(text).Sum(run => MeasureRun(run.Text, run.Cjk, size, paint));
+
+    private static float MeasureRun(string text, bool cjk, float size, SKPaint paint)
+    {
+        using var font = CreateFont(cjk, size);
+        return font.MeasureText(text, paint);
+    }
+
+    private static SKFont CreateFont(bool cjk, float size) =>
+        new(cjk ? CjkTypeface : LatinTypeface, size);
+
+    private static List<(string Text, bool Cjk)> SplitFontRuns(string text)
+    {
+        var runs = new List<(string Text, bool Cjk)>();
+        if (string.IsNullOrEmpty(text)) return runs;
+        var start = 0;
+        var cjk = IsCjk(text[0]);
+        for (var index = 1; index <= text.Length; index++)
+        {
+            var nextCjk = index < text.Length && IsCjk(text[index]);
+            if (index < text.Length && nextCjk == cjk) continue;
+            runs.Add((text[start..index], cjk));
+            start = index;
+            cjk = nextCjk;
+        }
+        return runs;
+    }
+
+    private static bool IsCjk(char value) =>
+        value is >= '\u2E80' and <= '\u9FFF'
+            or >= '\uF900' and <= '\uFAFF'
+            or >= '\uFE30' and <= '\uFE4F'
+            or >= '\uFF00' and <= '\uFFEF';
 
     private static string FormatCompact(double value)
     {

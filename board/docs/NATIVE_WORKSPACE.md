@@ -329,3 +329,9 @@ Desktop 已新增「布局」入口，打开独立 `WorkspaceWindow`：
 - 合约搜索增加 token 化：产品代码/中文名/拼音/月份/指数/主连后缀分别组合。
   例如 `mazs`、`mazl`、`jczs`、`jczl`、`ma705`、`ma2705`、`jiachun705`；
   普通合约也支持从 `InsId` 的 701 与中文名 2701 两种月份写法。
+
+- 字体资源随 Desktop 程序集内嵌：`Assets/Fonts/Roboto-Regular.ttf`、
+  `Roboto-Medium.ttf`、`NotoSansCJK-Regular.ttc`；Inter 由
+  `Avalonia.Fonts.Inter` 提供。目标机不需要预装 Roboto/Noto 才能显示中文。
+- 盘口/分笔表头列分隔条为 4px 透明命中区；列宽只保存在当前运行实例，
+  后续可接入 `TableLayoutStore` 做跨重启持久化。
