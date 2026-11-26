@@ -167,6 +167,7 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `WorkspaceComponentFactory.cs` | `CreateComponentContent` / `RefreshCharts` | 组件内容创建与定时刷新 |
 | `WorkspacePageStore.cs` | `LoadAsync` / `SaveLayoutAsync` / `MovePageAsync` | index/pages 持久化（写盘串行化） |
 | `WorkspaceTabReorder.cs` | `Resolve` | 自定义标签拖拽的索引计算（纯函数） |
+| `TradingDay.cs` | `Of` / `LatestSessionBars` / `BuildVwap` | 夜盘交易日归组、分时初始范围与均价线重置 |
 | `TradingTableView.cs` | `SetRows` / `ApplyView` / `MoveColumnBefore` / `BuildCsv` / `CopyToClipboardAsync` | 排序、筛选、列宽/列顺序拖拽、滚动/选中保持、TSV 复制/CSV 导出 |
 | `TableExport.cs` | `BuildCsv` / `BuildTsv` | CSV/TSV 转义与行列拼接（纯函数，可单测） |
 | `TableLayoutStore.cs` | `SetWidth/SetOrder/GetSort/Save` | 列宽/显隐/顺序原子持久化 |

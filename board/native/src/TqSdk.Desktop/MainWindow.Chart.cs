@@ -662,43 +662,12 @@ public partial class MainWindow
     }
 
     /// <summary>最新交易日的 1 分钟 bar 数；分时首次显示只看当天，滚轮缩小后自然展开多日。</summary>
-    private static int LatestSessionBars(IReadOnlyList<Bar> bars)
-    {
-        if (bars.Count == 0) return 0;
-        var latest = LocalDate(bars[^1].TimeMs);
-        var count = 0;
-        for (var index = bars.Count - 1; index >= 0; index--)
-        {
-            if (LocalDate(bars[index].TimeMs) != latest) break;
-            count++;
-        }
-        return count;
-    }
+    private static int LatestSessionBars(IReadOnlyList<Bar> bars) =>
+        TradingDay.LatestSessionBars(bars);
 
     /// <summary>按交易日重置的成交量加权均价，用于分时图均价线。</summary>
-    private static double[] BuildIntradayAverage(IReadOnlyList<Bar> bars)
-    {
-        var result = new double[bars.Count];
-        var date = default(DateOnly);
-        var amount = 0d;
-        var volume = 0d;
-        for (var index = 0; index < bars.Count; index++)
-        {
-            var bar = bars[index];
-            var current = LocalDate(bar.TimeMs);
-            if (index == 0 || current != date)
-            {
-                date = current;
-                amount = 0;
-                volume = 0;
-            }
-            var sample = bar.Close > 0 ? bar.Close : bar.Open;
-            amount += sample * Math.Max(0, bar.Volume);
-            volume += Math.Max(0, bar.Volume);
-            result[index] = volume > 0 ? amount / volume : sample;
-        }
-        return result;
-    }
+    private static double[] BuildIntradayAverage(IReadOnlyList<Bar> bars) =>
+        TradingDay.BuildVwap(bars);
 
     private static DateOnly LocalDate(long timeMs) =>
         DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds(timeMs).LocalDateTime);
