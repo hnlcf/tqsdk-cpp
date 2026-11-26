@@ -176,6 +176,79 @@ jobs:
       - name: WASM ABI smoke
         run: node scripts/check_wasm_plugins.mjs
 
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: board/native/global.json
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev libfontconfig1 libfreetype6 libicu-dev
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-native-${{ runner.os }}-${{ hashFiles('board/native/**/*.csproj', 'board/native/**/*.fsproj', 'board/native/global.json', 'board/native/Directory.Build.props') }}
+          restore-keys: |
+            nuget-native-${{ runner.os }}-
+
+      - name: Restore
+        working-directory: board/native
+        run: dotnet restore TqSdk.Board.Native.slnx
+
+      - name: Format check
+        working-directory: board/native
+        run: dotnet format TqSdk.Board.Native.slnx --verify-no-changes --no-restore
+
+      - name: Build (Release)
+        working-directory: board/native
+        run: dotnet build TqSdk.Board.Native.slnx -c Release --no-restore
+
+      - name: Unit and render tests
+        working-directory: board/native
+        run: |
+          dotnet test TqSdk.Board.Native.slnx -c Release --no-build --no-restore \
+            --filter "Category!=Performance" \
+            --logger "trx;LogFilePrefix=native" \
+            --results-directory artifacts/test-results
+
+      - name: Performance smoke (advisory)
+        continue-on-error: true
+        working-directory: board/native
+        run: |
+          dotnet test TqSdk.Board.Native.slnx -c Release --no-build --no-restore \
+            --filter "Category=Performance" \
+            --logger "trx;LogFilePrefix=native-perf" \
+            --results-directory artifacts/test-results
+
+      - name: Publish NativeAOT (linux-x64)
+        run: ./scripts/publish_native_aot.sh linux-x64 artifacts/native-aot/linux-x64
+
+      - name: Verify NativeAOT output
+        run: |
+          test -x artifacts/native-aot/linux-x64/TqSdk.Desktop
+          file artifacts/native-aot/linux-x64/TqSdk.Desktop
+
+      - name: Upload native test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-test-results
+          path: |
+            board/native/artifacts/test-results/
+          if-no-files-found: ignore
+
   desktop:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

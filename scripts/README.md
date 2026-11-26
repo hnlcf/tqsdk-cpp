@@ -7,7 +7,7 @@
 
 | 脚本 | 用途 |
 |---|---|
-| `ci_local.sh` | 本地完整回归：构建、CTest、Board、WASM ABI、部署检查 |
+| `ci_local.sh` | 本地完整回归：构建、CTest、Board、Native Avalonia、WASM ABI、部署检查；`--native-aot` 额外发布 NativeAOT |
 | `asan_job.sh` / `tsan_job.sh` / `ubsan_job.sh` | 独立 sanitizer 构建与测试 |
 | `sanitizer_job.sh` | sanitizer 公共驱动（离线 vcpkg / CTP 开关 / Python preload） |
 | `coverage.sh` | Clang coverage + line coverage gate |

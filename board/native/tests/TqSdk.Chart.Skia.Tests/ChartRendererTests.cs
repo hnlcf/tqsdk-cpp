@@ -8,6 +8,7 @@ namespace TqSdk.Chart.Skia.Tests;
 public sealed class ChartRendererTests(ITestOutputHelper output)
 {
     [Fact]
+    [Trait("Category", "Performance")]
     public void RendersTwentyThousandBarsAcrossFourPanes()
     {
         var scene = BuildScene(20_000);
@@ -49,6 +50,7 @@ public sealed class ChartRendererTests(ITestOutputHelper output)
     }
 
     [Fact]
+    [Trait("Category", "Performance")]
     public void RendersTwoThousandVisibleBarsWithinFrameBudget()
     {
         var scene = BuildScene(20_000);

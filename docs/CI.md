@@ -11,8 +11,17 @@
 1. 格式检查，构建 `tqsdk_tests` / `tqsdk-gw` / `tqsdk-node` / `tqsdk_backtest`；
 2. CTest 全量；
 3. Web `pnpm typecheck`、`pnpm test`、`pnpm build`；
-4. `node scripts/check_wasm_plugins.mjs`；
-5. `./scripts/verify_deploy.sh`。
+4. Native Avalonia：`dotnet restore`、`dotnet format --verify-no-changes`、
+   Release 全量构建与测试（166 项）；
+5. `node scripts/check_wasm_plugins.mjs`；
+6. `./scripts/verify_deploy.sh`。
+
+Native 检查默认启用，需要 .NET SDK 10；无 .NET 环境可显式跳过：
+
+```bash
+./scripts/ci_local.sh --no-native
+./scripts/ci_local.sh --native-aot   # 额外发布 linux-x64 NativeAOT
+```
 
 可选：
 
@@ -73,6 +82,7 @@ artifacts/ubsan/ubsan.log
   左拖历史分页并断言 200→500 根与 `before/limit` 请求、稀疏行情字段合并、
   K 线 pane/图例拖动、下单音效/异步拒单气泡、三张交易表排序/排序持久化、
   持仓线标签稳定 DOM 与固定行高）；Vitest 101 项；
+- Native Avalonia：166 项测试通过（164 项常规门禁 + 2 项性能用例在 GitHub runner 上为 advisory）；`dotnet format --verify-no-changes` 与 linux-x64 NativeAOT 发布通过；
 - Rust：`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`；
 - Desktop：`./scripts/check_desktop.sh`（扩展 host/Tauri 单测、clippy、Board typecheck、字体）；有 WebKitGTK 的 runner 可执行 `package_desktop.sh` 生成 DEB/RPM/AppImage；
 - 本地 Clang 与 GCC 构建均通过；
@@ -85,13 +95,14 @@ artifacts/ubsan/ubsan.log
 `.github/workflows/ci.yml`：
 
 - `cpp`：格式、Ubuntu 24.04 + GCC 14 + LLVM 21 工具链 + vcpkg 核心依赖、CTest、clang-tidy-21；
-- `desktop`：Rust host 8 个单测/clippy；Tauri 8 个单测/clippy；Linux 安装 WebKitGTK 4.1 后构建；
 - `sanitizer`：LLVM 21 ASan 独立构建，全量 C++ 测试和 PythonTests；
-- `board`：`pnpm --dir board typecheck/test/build` + WASM ABI 检查；
-- `python`：uv sync、策略注册表和 Python 绑定测试。
+- `python`：uv sync、策略注册表和 Python 绑定测试；
+- `web`：Board `pnpm typecheck/test/build` + WASM ABI 检查；
+- `native`：.NET 10 + Avalonia；`dotnet restore`、format、Release 构建、常规测试（性能用例 advisory）、linux-x64 NativeAOT 发布；
+- `desktop`：Rust host/Tauri 单测与 clippy；Linux 安装 WebKitGTK 4.1 后构建。
 
 GCC 14 直接提供 C++23 `std::expected`，避免旧 clang/libstdc++ 组合的兼容问题。
-CI 不安装 Qt/UI 依赖，Qt UI 不属于当前前端路线。
+CI 不安装 Qt 依赖；Qt UI 不属于当前前端路线，原生前端使用 Avalonia（.NET + Skia）。
 
 ## 5. 短 soak、Fuzz 与多账户
 
