@@ -66,6 +66,26 @@ public sealed class InstrumentSearchIndexTests
     }
 
     [Fact]
+    public void ProductCodePlusIndexAndContinuousTokensAreSearchable()
+    {
+        var index = InstrumentSearchIndex.Build(
+        [
+            Instrument("KQ.i@CZCE.MA", "KQ", "i@CZCE.MA", "甲醇指数", "MA", "甲醇", "FUTURE_INDEX"),
+            Instrument("KQ.m@CZCE.MA", "KQ", "m@CZCE.MA", "甲醇主连", "MA", "甲醇", "FUTURE_CONT"),
+            Instrument("CZCE.MA705", "CZCE", "MA705", "甲醇2705", "MA", "甲醇", "FUTURE"),
+        ]);
+
+        Assert.Equal("KQ.i@CZCE.MA", index.Search("mazs").First().Instrument.InstrumentId);
+        Assert.Equal("KQ.m@CZCE.MA", index.Search("mazl").First().Instrument.InstrumentId);
+        Assert.Equal("KQ.i@CZCE.MA", index.Search("jczs").First().Instrument.InstrumentId);
+        Assert.Equal("KQ.m@CZCE.MA", index.Search("jczl").First().Instrument.InstrumentId);
+        Assert.Equal("KQ.i@CZCE.MA", index.Search("jiachunzs").First().Instrument.InstrumentId);
+        Assert.Equal("CZCE.MA705", index.Search("ma705").First().Instrument.InstrumentId);
+        Assert.Equal("CZCE.MA705", index.Search("ma2705").First().Instrument.InstrumentId);
+        Assert.Equal("CZCE.MA705", index.Search("jiachun705").First().Instrument.InstrumentId);
+    }
+
+    [Fact]
     public void ExchangeAndClassFiltersAreApplied()
     {
         var dce = Index.Search("27", exchange: "DCE");

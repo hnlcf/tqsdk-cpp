@@ -94,6 +94,11 @@ public sealed record InstrumentDto
     public string Product { get; init; } = "";
     public string ProductId { get; init; } = "";
     public string ProductName { get; init; } = "";
+    [JsonPropertyName("product_short_name")]
+    public string ProductShortName { get; init; } = "";
+    /// <summary>node catalog 提供的搜索别名，例如 MAzs,jczs,jiachunzs。</summary>
+    [JsonPropertyName("py")]
+    public string? Py { get; init; }
     public string? UnderlyingProduct { get; init; }
     public string? UnderlyingSymbol { get; init; }
     public string? OptionClass { get; init; }

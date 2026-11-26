@@ -163,6 +163,7 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `TradingTableView.cs` | `SetRows` / `ApplyView` / `MoveColumnBefore` | 排序、筛选、列宽/列顺序拖拽、滚动/选中保持 |
 | `TableLayoutStore.cs` | `SetWidth/SetOrder/GetSort/Save` | 列宽/显隐/顺序原子持久化 |
 | `MainWindow.Chart.cs` | `BuildScene` / `LatestSessionBars` / `BuildIntradayAverage` | 分时模式、单日初始视口、多日滚轮缩放 |
+| `InstrumentSearchIndex.cs` | `BuildTokens` / `DeriveProductCode` | 产品代码 + 月份/指数/主连 token 化搜索 |
 | `ChartScene.cs` | `IsIntraday` | 分时场景标记；主图跳过蜡烛 |
 | `WatchlistView.cs` | `AddTab` / `SelectTab` / `AddQueryAsync` / `SearchSuggestionsAsync` | 多标签自选、模糊补全、列偏好、滚轮切换 |
 | `WatchlistManager.cs` | `AddTab/RemoveTab/RenameTab/UpdateAll` | 全终端共享自选数据与持久化 |

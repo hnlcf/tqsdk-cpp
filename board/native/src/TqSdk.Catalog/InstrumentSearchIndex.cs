@@ -179,6 +179,22 @@ public sealed class InstrumentSearchIndex
         if (entry.AliasPinyin.Contains(needle, StringComparison.Ordinal)) return (4_400, "alias_pinyin");
         if (entry.AliasInitials.Contains(needle, StringComparison.Ordinal)) return (4_200, "alias_initials");
 
+        // 产品名 + 合约月份/类型后缀的组合 token，例如 mazs / mazl /
+        // jiachun705 / ma2705。解决“产品代码 + 指数/主连简称”的灵活搜索。
+        foreach (var token in entry.Tokens)
+        {
+            if (token == needle) return (6_700, "token");
+        }
+        foreach (var token in entry.Tokens)
+        {
+            if (token.StartsWith(needle, StringComparison.Ordinal))
+                return (5_900 - LengthPenalty(token, needle), "token");
+        }
+        foreach (var token in entry.Tokens)
+        {
+            if (token.Contains(needle, StringComparison.Ordinal)) return (5_000, "token");
+        }
+
         if (needle.Length >= 4)
         {
             var maxDistance = needle.Length >= 8 ? 2 : 1;
@@ -265,18 +281,23 @@ public sealed class InstrumentSearchIndex
         string Pinyin,
         string Initials,
         string AliasPinyin,
-        string AliasInitials)
+        string AliasInitials,
+        string[] Tokens)
     {
         public static Entry Create(InstrumentDto instrument)
         {
             var product = Normalize(instrument.Product);
             var productId = Normalize(instrument.ProductId);
             var productName = Normalize(instrument.ProductName);
+            var shortName = Normalize(instrument.ProductShortName);
             var name = Normalize(instrument.Name);
             var pinyin = Normalize(PinyinHelper.GetPinyin(instrument.Name, ""));
             var initials = Normalize(PinyinHelper.GetPinyinInitials(instrument.Name));
-            var alias = ProductAliases.GetValueOrDefault(productId, "");
+            var productCode = DeriveProductCode(instrument, productId);
+            var alias = ProductAliases.GetValueOrDefault(productCode, "");
+            var displayProduct = DeriveProductName(instrument, productName, shortName, name, productCode);
             var contractDigits = new string(Normalize(instrument.InsId).Where(char.IsDigit).ToArray());
+            var nameDigits = new string(name.Where(char.IsDigit).ToArray());
             var aliasPinyin = alias.Length == 0
                 ? ""
                 : Normalize(PinyinHelper.GetPinyin(alias, "") + contractDigits);
@@ -294,7 +315,159 @@ public sealed class InstrumentSearchIndex
                 pinyin,
                 initials,
                 aliasPinyin,
-                aliasInitials);
+                aliasInitials,
+                BuildTokens(
+                    instrument,
+                    productCode,
+                    displayProduct,
+                    alias,
+                    contractDigits,
+                    nameDigits,
+                    name));
+        }
+
+        private static string DeriveProductCode(InstrumentDto instrument, string productId)
+        {
+            if (productId.Length > 0)
+            {
+                if (ProductAliases.ContainsKey(productId)) return productId;
+                if (productId.EndsWith('C') || productId.EndsWith('P'))
+                {
+                    var underlyingId = productId[..^1];
+                    if (ProductAliases.ContainsKey(underlyingId)) return underlyingId;
+                }
+            }
+            var underlying = Normalize(instrument.UnderlyingProduct);
+            if (underlying.Length > 0)
+            {
+                var tail = underlying.Split('.').LastOrDefault() ?? underlying;
+                var letters = new string(tail.TakeWhile(char.IsLetter).ToArray());
+                if (letters.Length > 0) return letters;
+            }
+            var ins = Normalize(instrument.InsId);
+            if (ins.Contains('@'))
+            {
+                var tail = ins.Split('@').LastOrDefault() ?? "";
+                var letters = new string(tail.Split('.').LastOrDefault()?.TakeWhile(char.IsLetter).ToArray() ?? []);
+                if (letters.Length > 0) return letters;
+            }
+            var insLetters = new string(ins.TakeWhile(char.IsLetter).ToArray());
+            return insLetters.Length > 0 ? insLetters : productId;
+        }
+
+        private static string DeriveProductName(
+            InstrumentDto instrument,
+            string productName,
+            string shortName,
+            string name,
+            string productCode)
+        {
+            var fromContractName = productName.Length == 0 && shortName.Length == 0;
+            var candidate = productName.Length > 0
+                ? productName
+                : shortName.Length > 0 ? shortName : name;
+            // 产品短名（如“沪深300”）不能剥掉尾部数字；只有从完整合约名
+            // （如“沪深3002701”“甲醇指数”）推导时才剥离合约月份/类型。
+            candidate = RemoveKnownSuffix(candidate, fromContractName);
+            var alias = ProductAliases.GetValueOrDefault(productCode, "");
+            var normalizedAlias = Normalize(alias);
+            if (fromContractName
+                && candidate.Length > 0
+                && normalizedAlias.Length > candidate.Length
+                && normalizedAlias.StartsWith(candidate, StringComparison.Ordinal))
+            {
+                // “沪深3002701”可能被误剥离为“沪深”，但别名表知道完整品种名。
+                return normalizedAlias;
+            }
+            if (candidate.Length > 0) return candidate;
+            return normalizedAlias.Length > 0 ? normalizedAlias : productCode;
+        }
+
+        private static string RemoveKnownSuffix(string value, bool stripContractTail)
+        {
+            var removedType = false;
+            foreach (var suffix in new[] { "指数", "主连", "期权", "连续" })
+            {
+                if (value.EndsWith(suffix, StringComparison.Ordinal))
+                {
+                    value = value[..^suffix.Length];
+                    removedType = true;
+                }
+            }
+            // “沪深300指数”去掉指数后仍保留 300；只有普通合约月份才剥离尾部数字。
+            if (removedType || !stripContractTail) return value;
+            var cut = value.Length;
+            while (cut > 0 && (char.IsDigit(value[cut - 1]) || char.IsLetter(value[cut - 1])))
+            {
+                cut--;
+            }
+            return cut > 0 ? value[..cut] : value;
+        }
+
+        private static string[] BuildTokens(
+            InstrumentDto instrument,
+            string productCode,
+            string displayProduct,
+            string alias,
+            string contractDigits,
+            string nameDigits,
+            string name)
+        {
+            var tokens = new HashSet<string>(StringComparer.Ordinal);
+            var productPinyin = Normalize(PinyinHelper.GetPinyin(displayProduct, ""));
+            var productInitials = Normalize(PinyinHelper.GetPinyinInitials(displayProduct));
+            var aliasPinyin = Normalize(PinyinHelper.GetPinyin(alias, ""));
+            var aliasInitials = Normalize(PinyinHelper.GetPinyinInitials(alias));
+            var suffixes = new List<string>();
+            if (name.Contains("指数", StringComparison.Ordinal)
+                || instrument.ClassName is "FUTURE_INDEX" or "INDEX")
+            {
+                suffixes.AddRange(["ZS", "ZHISHU", "指数"]);
+            }
+            if (name.Contains("主连", StringComparison.Ordinal)
+                || instrument.ClassName is "FUTURE_CONT" or "CONTINUOUS")
+            {
+                suffixes.AddRange(["ZL", "ZHULIAN", "主连"]);
+            }
+
+            foreach (var digits in new[] { contractDigits, nameDigits })
+            {
+                if (digits.Length == 0) continue;
+                Add(tokens, productCode + digits);
+                Add(tokens, productPinyin + digits);
+                Add(tokens, productInitials + digits);
+                Add(tokens, displayProduct + digits);
+                Add(tokens, aliasPinyin + digits);
+                Add(tokens, aliasInitials + digits);
+                Add(tokens, name);
+            }
+
+            foreach (var suffix in suffixes)
+            {
+                Add(tokens, productCode + suffix);
+                Add(tokens, productPinyin + suffix);
+                Add(tokens, productInitials + suffix);
+                Add(tokens, displayProduct + suffix);
+                Add(tokens, aliasPinyin + suffix);
+                Add(tokens, aliasInitials + suffix);
+            }
+
+            // node 的 py 字段本身包含 MAzs/jczs/jiachunzs 等组合，优先直接使用；
+            // 旧缓存没有该字段时，上面的组合 token 仍然可用。
+            if (!string.IsNullOrWhiteSpace(instrument.Py))
+            {
+                foreach (var raw in instrument.Py.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    Add(tokens, raw);
+                }
+            }
+            return tokens.ToArray();
+
+            static void Add(HashSet<string> set, string value)
+            {
+                var normalized = Normalize(value);
+                if (normalized.Length > 0) set.Add(normalized);
+            }
         }
     }
 }

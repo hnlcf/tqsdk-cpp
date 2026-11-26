@@ -447,6 +447,26 @@ public partial class MainWindow : Window
                 });
             }, TimeSpan.FromSeconds(7));
         }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_SEARCH_TOKENS") == "1")
+        {
+            DispatcherTimer.RunOnce(() =>
+            {
+                string[] queries = ["mazs", "mazl", "jczs", "jczl", "ma2705", "jiachun705"];
+                var result = queries.ToDictionary(
+                    query => query,
+                    query => SearchSymbols(query, 3)
+                        .Select(item => item.Instrument.InstrumentId)
+                        .ToArray());
+                WriteSelftest("search-tokens", new
+                {
+                    ok = result["mazs"].Contains("KQ.i@CZCE.MA")
+                         && result["mazl"].Contains("KQ.m@CZCE.MA")
+                         && result["jczs"].Contains("KQ.i@CZCE.MA")
+                         && result["jczl"].Contains("KQ.m@CZCE.MA"),
+                    results = result,
+                });
+            }, TimeSpan.FromSeconds(8));
+        }
         if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_WATCHLIST_FUZZY_UI") == "1")
         {
             DispatcherTimer.RunOnce(() => _mainWatchlist.SetSearchTextForTest("lwg2701"), TimeSpan.FromSeconds(8));

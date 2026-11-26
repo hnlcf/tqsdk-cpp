@@ -161,6 +161,32 @@ GET /catalog/option-chain/{underlying}
 - 每个期权的最新 quote
 - `expire_datetime` / product / product_name
 
+## 3.1 合约搜索 token 化
+
+`InstrumentSearchIndex` 会把合约拆成可组合的 token，而不是只做整串匹配：
+
+- 品种代码：`MA`、`RB`、`IF`
+- 品种中文名：`甲醇`、`螺纹钢`、`沪深300`
+- 品种全拼/简拼：`JIACHUN` / `JC`
+- 合约月份：`701`、`2701`、`705`、`2705`
+- 类型：指数 `ZS` / `ZHISHU` / `指数`，主连 `ZL` / `ZHULIAN` / `主连`
+
+因此以下查询都能命中甲醇指数/主连：
+
+```text
+mazs       -> KQ.i@CZCE.MA（甲醇指数）
+mazl       -> KQ.m@CZCE.MA（甲醇主连）
+jczs       -> KQ.i@CZCE.MA
+jczl       -> KQ.m@CZCE.MA
+jiachunzs  -> KQ.i@CZCE.MA
+mazhishu   -> KQ.i@CZCE.MA
+```
+
+普通合约同时生成产品 + `InsId` 月份、产品 + 中文月份、产品拼音 + 月份等组合，
+因此 `ma705`、`ma2705`、`jiachun705`、`甲醇705` 都能命中 `CZCE.MA705`。
+node catalog 提供的 `py` 字段（如 `MAzs,jczs,jiachunzs`）会直接加入 token；
+旧缓存没有该字段时，索引会根据产品代码/名称/类型后缀自行组合。
+
 ## 4. 实时行情
 
 目录只负责“合约是什么”，行情仍来自现有数据面：
