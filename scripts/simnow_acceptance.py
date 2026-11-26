@@ -496,6 +496,20 @@ class Acceptance:
         if not self.args.yes:
             self.check("orders", FAIL, "写检查需要显式 --yes；请确认是 SimNow 小单验收")
             return
+        ready = self.http.get("/readyz")
+        phase = None
+        if ready.status == 200 and isinstance(ready.body, dict):
+            td = ready.body.get("td")
+            if isinstance(td, dict):
+                phase = td.get("phase")
+        if phase in ("settlement", "closed", "auction", "non_trading"):
+            self.check(
+                "orders",
+                SKIP,
+                f"td.phase={phase}，非交易时段不提交订单；请在开盘后重跑",
+                ready.body,
+            )
+            return
         price = self.next_limit_price()
         if price is None or price <= 0:
             self.check("orders", SKIP, "没有可用 quote/tick，无法计算远月限价")

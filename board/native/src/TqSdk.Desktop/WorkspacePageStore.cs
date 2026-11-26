@@ -24,11 +24,6 @@ internal sealed class WorkspacePageInfo
 /// </summary>
 internal sealed class WorkspacePageStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-    };
 
     private readonly string _root;
     private WorkspaceIndex _index = new();
@@ -57,7 +52,7 @@ internal sealed class WorkspacePageStore
             if (File.Exists(indexPath))
             {
                 var json = await File.ReadAllTextAsync(indexPath, cancellationToken);
-                _index = JsonSerializer.Deserialize<WorkspaceIndex>(json, JsonOptions) ?? new WorkspaceIndex();
+                _index = JsonSerializer.Deserialize(json, DesktopJsonContext.Default.WorkspaceIndex) ?? new WorkspaceIndex();
             }
         }
         catch (Exception exception)
@@ -150,6 +145,18 @@ internal sealed class WorkspacePageStore
         await SaveIndexAsync(cancellationToken);
     }
 
+    public async Task MovePageAsync(string pageId, int delta, CancellationToken cancellationToken = default)
+    {
+        var from = _index.Pages.FindIndex(item => item.Id == pageId);
+        if (from < 0 || delta == 0) return;
+        var to = Math.Clamp(from + delta, 0, _index.Pages.Count - 1);
+        if (to == from) return;
+        var page = _index.Pages[from];
+        _index.Pages.RemoveAt(from);
+        _index.Pages.Insert(to, page);
+        await SaveIndexAsync(cancellationToken);
+    }
+
     public async Task SetActivePageAsync(string pageId, CancellationToken cancellationToken = default)
     {
         if (_index.Pages.All(page => page.Id != pageId)) return;
@@ -164,7 +171,7 @@ internal sealed class WorkspacePageStore
         Directory.CreateDirectory(_root);
         var indexPath = Path.Combine(_root, "index.json");
         var temporary = indexPath + ".tmp";
-        var json = JsonSerializer.Serialize(_index, JsonOptions);
+        var json = JsonSerializer.Serialize(_index, DesktopJsonContext.Default.WorkspaceIndex);
         await File.WriteAllTextAsync(temporary, json, cancellationToken);
         File.Move(temporary, indexPath, overwrite: true);
     }

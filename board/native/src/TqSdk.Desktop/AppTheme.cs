@@ -259,7 +259,9 @@ internal static class AppTheme
             var temporary = SettingsPath + ".tmp";
             File.WriteAllText(
                 temporary,
-                JsonSerializer.Serialize(new { theme = light ? "light" : "dark" }));
+                JsonSerializer.Serialize(
+                    new ThemePreference { Theme = light ? "light" : "dark" },
+                    DesktopJsonContext.Default.ThemePreference));
             File.Move(temporary, SettingsPath, overwrite: true);
         }
         catch

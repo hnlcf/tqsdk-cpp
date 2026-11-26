@@ -335,3 +335,11 @@ Desktop 已新增「布局」入口，打开独立 `WorkspaceWindow`：
   `Avalonia.Fonts.Inter` 提供。目标机不需要预装 Roboto/Noto 才能显示中文。
 - 盘口/分笔表头列分隔条为 4px 透明命中区；列宽只保存在当前运行实例，
   后续可接入 `TableLayoutStore` 做跨重启持久化。
+
+- 自定义顶层页签右键菜单支持重命名、上移/下移、删除；页面顺序写回
+  `index.json`，删除前先抑制已卸载 View 的延迟保存，避免复活已删除页。
+- `Ctrl+W` 关闭当前选中 panel；没有选中 panel 时不动作，避免误删。
+- 窗口几何恢复后按当前显示器工作区 clamp；`Screens.Changed` 时重新校正。
+- NativeAOT：`scripts/publish_native_aot.sh` 产出 self-contained ELF；
+  窗口/自选/页面/表格/主题 JSON 使用 source-generated metadata，避免 AOT
+  下的 reflection serialization 被禁用。

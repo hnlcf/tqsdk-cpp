@@ -18,6 +18,7 @@
 | `check_secrets.py` | 检查 tracked 文件中的疑似凭据 |
 | `verify_deploy.sh` | systemd/部署模板静态检查 |
 | `build_wasm_plugins.sh` | 构建 WASM 指标插件 |
+| `publish_native_aot.sh` | 发布 NativeAOT 原生 Avalonia 客户端 |
 | `check_wasm_plugins.mjs` | 校验 WASM 插件 ABI |
 | `bench_wasm_plugins.mjs` | WASM 指标基准 |
 
@@ -69,7 +70,7 @@ IPC 组在 `config/ipc/<key>.toml`，gw 用 `[gateway].ipc`、node 用
 
 | 脚本 | 用途 |
 |---|---|
-| `simnow_acceptance.py` | 单 SimNow/CTP 账户只读/限价/撤单验收 |
+| `simnow_acceptance.py` | 单 SimNow/CTP 账户只读/限价/撤单验收；结算/闭市自动 SKIP 写操作 |
 | `test_simnow_acceptance.py` | `simnow_acceptance.py` 的 hermetic smoke test |
 | `simnow_dual_acceptance.py` | 双 SimNow 账户进程级验收 |
 | `ctp_trade_matrix.sh` | CTP/SimNow OPEN/CLOSE/CLOSETODAY/CLOSEYESTERDAY 交易矩阵 |
@@ -139,3 +140,15 @@ python3 scripts/simnow_dual_acceptance.py --orders --yes --symbol DCE.v2701
 - `web_ui_acceptance.sh`：连接已有 node，启动隔离 Vite，执行只读 UI smoke，
   保存截图、视频和 `result.json`；
 - `web_ui_acceptance_loop.sh`：按间隔循环上述验收，用于真实 node 长跑观察。
+
+## Native AOT
+
+```bash
+./scripts/publish_native_aot.sh linux-x64 artifacts/native-aot/linux-x64
+./artifacts/native-aot/linux-x64/TqSdk.Desktop
+```
+
+- 输出为自包含原生 ELF，不依赖目标机安装 .NET 运行时。
+- 字体（Roboto/Noto CJK）已嵌入 `TqSdk.Desktop` 程序集，AOT 包无需额外复制。
+- 发布配置位于 `board/native/src/TqSdk.Desktop/TqSdk.Desktop.csproj`
+  （`TqSdkAot=true` 时启用 `PublishAot`、完整反射元数据和 JSON source-gen 路径）。

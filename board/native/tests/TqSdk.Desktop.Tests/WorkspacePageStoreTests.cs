@@ -50,6 +50,22 @@ public sealed class WorkspacePageStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task MovePageReordersAndPersists()
+    {
+        var store = new WorkspacePageStore(_root);
+        await store.LoadAsync();
+        var second = await store.CreatePageAsync("第二页");
+        var third = await store.CreatePageAsync("第三页");
+
+        await store.MovePageAsync(third.Id, -1);
+
+        Assert.Equal([store.Pages[0].Id, third.Id, second.Id], store.Pages.Select(page => page.Id));
+        var reloaded = new WorkspacePageStore(_root);
+        await reloaded.LoadAsync();
+        Assert.Equal([store.Pages[0].Id, third.Id, second.Id], reloaded.Pages.Select(page => page.Id));
+    }
+
+    [Fact]
     public async Task RenamePageUpdatesIndex()
     {
         var store = new WorkspacePageStore(_root);

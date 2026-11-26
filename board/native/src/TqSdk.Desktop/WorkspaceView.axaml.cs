@@ -28,6 +28,7 @@ public partial class WorkspaceView : UserControl
     private bool _pageSwitch;
     private bool _loaded;
     private bool _themeHooked;
+    private bool _suppressSave;
 
     private Window? OwnerWindow => TopLevel.GetTopLevel(this) as Window;
 
@@ -119,6 +120,14 @@ public partial class WorkspaceView : UserControl
     };
 
     internal Task SaveNowAsync() => SaveCurrentAsync();
+
+    /// <summary>顶层页签删除前先保存一次，并禁止随后的 Unloaded 重新写回页面索引。</summary>
+    internal async Task PrepareForDeleteAsync()
+    {
+        if (_suppressSave) return;
+        await SaveCurrentAsync();
+        _suppressSave = true;
+    }
 
     private void RefreshAll()
     {
@@ -250,7 +259,7 @@ public partial class WorkspaceView : UserControl
 
     private async Task SaveCurrentAsync()
     {
-        if (_currentPage is null || _pageLayout is null) return;
+        if (_suppressSave || _currentPage is null || _pageLayout is null) return;
         try
         {
             var json = _pageLayout.ToJson();
@@ -421,6 +430,8 @@ public partial class WorkspaceView : UserControl
     private void OnAddPositionsClick(object? sender, RoutedEventArgs e) => AddWidget("positions");
     private void OnAddOrdersClick(object? sender, RoutedEventArgs e) => AddWidget("orders");
     private void OnAddTradesClick(object? sender, RoutedEventArgs e) => AddWidget("trades");
+
+    internal bool CloseSelectedPanel() => _panelView?.CloseSelectedPanel() == true;
 
     /// <summary>顶部“组件”菜单在自定义页激活时调用的入口。</summary>
     internal void AddComponentFromHost(string kind, string title)

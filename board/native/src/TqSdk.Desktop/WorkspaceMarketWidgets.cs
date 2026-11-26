@@ -177,11 +177,12 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
     private readonly Grid _header;
     private readonly List<(Button Button, TextBlock Price, TextBlock Volume, Border Bar, bool IsAsk, int Level, Grid Grid)> _rows = [];
     private readonly TextBlock _spread;
-    private readonly double[] _widths = [48, 110, 72];
+    private readonly double[] _widths;
 
     public WorkspaceOrderBookWidget(Action<double, string> onPrice)
     {
         _onPrice = onPrice;
+        _widths = MarketColumnStore.Shared.Load("order-book", [48, 110, 72]);
         _panel = new StackPanel { Margin = new Thickness(4, 2, 4, 4) };
         _header = CreateHeader();
         _panel.Children.Add(_header);
@@ -311,6 +312,7 @@ internal sealed class WorkspaceOrderBookWidget : UserControl
             _widths[0] = widths[0];
             _widths[1] = widths[1];
             _widths[2] = widths[2];
+            MarketColumnStore.Shared.Save("order-book", _widths);
             foreach (var row in _rows)
             {
                 row.Grid.ColumnDefinitions = ContentColumns();
@@ -432,13 +434,14 @@ internal sealed class WorkspaceTapeWidget : UserControl
     private readonly ItemsControl _list;
     private readonly TextBlock _empty;
     private readonly Grid _header;
-    private readonly double[] _widths = [72, 110, 72];
+    private readonly double[] _widths;
     private string? _symbol;
     private long? _lastVolume;
     private double? _lastPrice;
 
     public WorkspaceTapeWidget()
     {
+        _widths = MarketColumnStore.Shared.Load("tape", [72, 110, 72]);
         _header = CreateHeader();
         _list = new ItemsControl
         {
@@ -606,6 +609,7 @@ internal sealed class WorkspaceTapeWidget : UserControl
             _widths[0] = widths[0];
             _widths[1] = widths[1];
             _widths[2] = widths[2];
+            MarketColumnStore.Shared.Save("tape", _widths);
             // 模板行使用共享宽度；重建 ItemsSource 让可见行立即采用新列宽。
             _list.ItemsSource = null;
             _list.ItemsSource = _rows;

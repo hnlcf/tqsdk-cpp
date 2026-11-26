@@ -19,6 +19,9 @@ public sealed class TableLayout
     public List<string>? ColumnOrder { get; set; }
 }
 
+[JsonSerializable(typeof(TableLayoutDocument))]
+internal partial class TableJsonContext : JsonSerializerContext;
+
 public sealed class TableLayoutDocument
 {
     public int SchemaVersion { get; set; } = 1;
@@ -33,6 +36,7 @@ public sealed class TableLayoutStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
+        TypeInfoResolver = TableJsonContext.Default,
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,

@@ -23,11 +23,6 @@ internal sealed class WatchlistState
 /// </summary>
 internal sealed class WatchlistStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNameCaseInsensitive = true,
-    };
 
     public WatchlistStore(string? path = null)
     {
@@ -52,7 +47,7 @@ internal sealed class WatchlistStore
             if (document.RootElement.ValueKind == JsonValueKind.Array)
             {
                 // 旧版文件：[{"Symbol":"...","Name":"..."}]
-                var legacy = JsonSerializer.Deserialize<List<WatchlistEntry>>(json, JsonOptions) ?? [];
+                var legacy = JsonSerializer.Deserialize(json, WatchlistJsonContext.Default.ListWatchlistEntry) ?? [];
                 return new WatchlistState
                 {
                     Tabs =
@@ -66,7 +61,7 @@ internal sealed class WatchlistStore
                     ],
                 };
             }
-            var state = JsonSerializer.Deserialize<WatchlistState>(json, JsonOptions) ?? new WatchlistState();
+            var state = JsonSerializer.Deserialize(json, WatchlistJsonContext.Default.WatchlistState) ?? new WatchlistState();
             state.Tabs = state.Tabs
                 .Where(tab => tab is not null)
                 .Select((tab, index) =>
@@ -116,7 +111,7 @@ internal sealed class WatchlistStore
         {
             var directory = System.IO.Path.GetDirectoryName(Path);
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-            var json = JsonSerializer.Serialize(state, JsonOptions);
+            var json = JsonSerializer.Serialize(state, WatchlistJsonContext.Default.WatchlistState);
             var temporary = Path + ".tmp";
             File.WriteAllText(temporary, json);
             File.Move(temporary, Path, overwrite: true);

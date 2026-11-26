@@ -54,7 +54,9 @@ FAIL。
 python3 scripts/simnow_acceptance.py --orders --dry-run
 ```
 
-`--orders` 必须同时带 `--yes`，否则拒绝执行。
+`--orders` 必须同时带 `--yes`，否则拒绝执行。若 `/readyz` 返回
+`td.phase=settlement/closed/auction/non_trading`，脚本会以 SKIP 结束写操作，
+不会在收盘/结算时段尝试报单。
 
 ### 3.1 CTP 交易偏移矩阵
 

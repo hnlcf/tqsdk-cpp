@@ -18,12 +18,6 @@ internal sealed class WindowPlacement
 /// </summary>
 internal sealed class WindowPlacementStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-    };
 
     public WindowPlacementStore(string? path = null)
     {
@@ -43,7 +37,7 @@ internal sealed class WindowPlacementStore
         try
         {
             if (!File.Exists(Path)) return null;
-            return JsonSerializer.Deserialize<WindowPlacement>(File.ReadAllText(Path), JsonOptions);
+            return JsonSerializer.Deserialize(File.ReadAllText(Path), DesktopJsonContext.Default.WindowPlacement);
         }
         catch (Exception exception)
         {
@@ -59,7 +53,7 @@ internal sealed class WindowPlacementStore
             var directory = System.IO.Path.GetDirectoryName(Path);
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
             var temporary = Path + ".tmp";
-            File.WriteAllText(temporary, JsonSerializer.Serialize(placement, JsonOptions));
+            File.WriteAllText(temporary, JsonSerializer.Serialize(placement, DesktopJsonContext.Default.WindowPlacement));
             File.Move(temporary, Path, overwrite: true);
         }
         catch (Exception exception)

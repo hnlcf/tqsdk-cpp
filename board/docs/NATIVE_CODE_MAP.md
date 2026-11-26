@@ -289,12 +289,21 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 
 ## 8. 当前未完成 / 已知问题
 
-- 顶层自定义页的删除/拖拽排序未做；主页面动态组件添加入口已接通；
+- 顶层自定义页已支持右键删除、上移/下移排序；拖拽排序尚未做；主页面动态组件添加入口已接通；
 - 合约列表/期权表尚未接入列偏好持久化与个股行情订阅（期权仅订阅最近档位）；
 - 交易表导出未实现；10k 行 Release 复测未做；
 - 浮动卡片跨页面/跨显示器停靠、长稳 2h/内存曲线未做；
 - 分时图当前按自然日聚合；夜盘跨日会拆成两个交易日，后续可按交易所交易日历聚合；
 - `TqSdk.Table` 的主题 fallback 只用于独立库测试，客户端实际配色来自 `AppTheme`。
+
+## 8.1 近期新增模块
+
+| 文件 | 说明 |
+|---|---|
+| `MarketColumnStore.cs` | 盘口/分笔列宽 JSON 持久化，AOT-safe source-gen |
+| `DesktopJsonContext.cs` | 窗口/页面/自选/主题 source-generated JSON metadata |
+| `WindowPlacementStore.cs` | 主窗口几何/最大化状态恢复 |
+| `scripts/publish_native_aot.sh` | NativeAOT self-contained 发布入口 |
 
 ## 9. 环境变量速查
 
@@ -305,6 +314,8 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TQSDK_CACHE_PATH` | 本地 K 线/目录缓存 SQLite |
 | `TQSDK_WORKSPACE_PATH` | 页面布局根目录 |
 | `TQSDK_WINDOW_PLACEMENT` | 窗口几何 JSON 路径，默认 `~/.local/share/tqsdk/board/window.json` |
+| `TQSDK_MARKET_COLUMNS_PATH` | 盘口/分笔列宽文件，默认 `~/.local/share/tqsdk/board/market-columns.json` |
+| `TqSdkAot=true` | 发布时启用 NativeAOT（由 `scripts/publish_native_aot.sh` 设置） |
 | `TQSDK_OPEN_WORKSPACE=1` | 启动后打开工作区 |
 | `TQSDK_THEME=light\|dark` | 覆盖启动主题 |
 | `TQSDK_FRAME_LOG=1` | 输出 UI 帧 p50/p95/p99 |

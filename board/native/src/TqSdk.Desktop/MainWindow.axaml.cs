@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Text.Json.Serialization.Metadata;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
@@ -133,6 +134,41 @@ public partial class MainWindow : Window
         AppLog.Info("Window", $"placement applied {Position} {Width:F0}x{Height:F0} {WindowState}");
     }
 
+    /// <summary>显示器拔插/分辨率变化后，保证窗口仍有足够区域落在某个工作区内。</summary>
+    private void ClampWindowToScreens()
+    {
+        if (Screens.All.Count == 0) return;
+        var scaling = RenderScaling > 0 ? RenderScaling : 1;
+        var width = (int)Math.Ceiling(Width * scaling);
+        var height = (int)Math.Ceiling(Height * scaling);
+        var current = Position;
+        var screen = Screens.All.FirstOrDefault(candidate =>
+        {
+            var area = candidate.WorkingArea;
+            var intersectionWidth = Math.Min(area.Right, current.X + width) - Math.Max(area.X, current.X);
+            var intersectionHeight = Math.Min(area.Bottom, current.Y + height) - Math.Max(area.Y, current.Y);
+            return intersectionWidth > 0 && intersectionHeight > 0;
+        });
+        if (screen is null)
+        {
+            screen = Screens.Primary ?? Screens.All[0];
+            var area = screen.WorkingArea;
+            var x = area.X + Math.Max(0, (area.Width - width) / 2);
+            var y = area.Y + Math.Max(0, (area.Height - height) / 2);
+            Position = new PixelPoint(x, y);
+            AppLog.Info("Window", $"placement moved to primary screen {Position}");
+            return;
+        }
+
+        var working = screen.WorkingArea;
+        var minVisible = 80;
+        var clampedX = Math.Clamp(current.X, working.X - width + minVisible, working.Right - minVisible);
+        var clampedY = Math.Clamp(current.Y, working.Y, Math.Max(working.Y, working.Bottom - 40));
+        if (clampedX == current.X && clampedY == current.Y) return;
+        Position = new PixelPoint(clampedX, clampedY);
+        AppLog.Info("Window", $"placement clamped {current} -> {Position}");
+    }
+
     private void ScheduleWindowPlacementSave()
     {
         if (!_windowPlacementReady) return;
@@ -189,6 +225,7 @@ public partial class MainWindow : Window
                     payload,
                     new System.Text.Json.JsonSerializerOptions
                     {
+                        TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
                         WriteIndented = true,
                         PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
                     }));
@@ -687,10 +724,13 @@ public partial class MainWindow : Window
         Opened += async (_, _) =>
         {
             ApplyRestoredWindowPlacement();
+            Screens.Changed += (_, _) => Dispatcher.UIThread.Post(ClampWindowToScreens);
             DispatcherTimer.RunOnce(ApplyRestoredWindowPlacement, TimeSpan.FromMilliseconds(250));
+            DispatcherTimer.RunOnce(ClampWindowToScreens, TimeSpan.FromMilliseconds(500));
             DispatcherTimer.RunOnce(() =>
             {
                 _windowPlacementReady = true;
+                ClampWindowToScreens();
                 CaptureNormalWindowGeometry();
                 SaveWindowPlacement(capture: false);
             }, TimeSpan.FromMilliseconds(1_200));
@@ -1297,6 +1337,10 @@ public partial class MainWindow : Window
             Tag = page.Id,
         };
         var menu = new ContextMenu();
+        var moveLeft = new MenuItem { Header = "上移一页" };
+        moveLeft.Click += async (_, _) => await MoveWorkspaceTabAsync(tab, page.Id, -1);
+        var moveRight = new MenuItem { Header = "下移一页" };
+        moveRight.Click += async (_, _) => await MoveWorkspaceTabAsync(tab, page.Id, 1);
         var rename = new MenuItem { Header = "重命名页面" };
         rename.Click += async (_, _) =>
         {
@@ -1305,11 +1349,50 @@ public partial class MainWindow : Window
             await _workspaceStore.RenamePageAsync(page.Id, name.Trim());
             header.Text = name.Trim();
         };
+        var delete = new MenuItem { Header = "删除页面" };
+        delete.Click += async (_, _) => await DeleteWorkspaceTabAsync(tab, page.Id);
+        menu.Items.Add(moveLeft);
+        menu.Items.Add(moveRight);
+        menu.Items.Add(new Separator());
         menu.Items.Add(rename);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(delete);
         tab.ContextMenu = menu;
         MainTabs.Items.Add(tab);
         _workspaceTabs[page.Id] = tab;
         if (select) MainTabs.SelectedItem = tab;
+    }
+
+    private async Task MoveWorkspaceTabAsync(TabItem tab, string pageId, int delta)
+    {
+        var current = MainTabs.Items.IndexOf(tab);
+        if (current < 0) return;
+        var firstCustom = _workspaceTabs.Values
+            .Select(candidate => MainTabs.Items.IndexOf(candidate))
+            .Where(index => index >= 0)
+            .DefaultIfEmpty(3)
+            .Min();
+        var target = Math.Clamp(current + delta, firstCustom, MainTabs.Items.Count - 1);
+        if (target == current) return;
+        MainTabs.Items.Remove(tab);
+        MainTabs.Items.Insert(target, tab);
+        await _workspaceStore.MovePageAsync(pageId, delta);
+        AppLog.Info("Workspace", $"top-level page moved id={pageId} delta={delta}");
+    }
+
+    private async Task DeleteWorkspaceTabAsync(TabItem tab, string pageId)
+    {
+        if (_workspaceStore.Pages.Count <= 1)
+        {
+            StatusText.Text = "至少保留一个自定义页面";
+            return;
+        }
+        if (tab.Content is WorkspaceView view) await view.PrepareForDeleteAsync();
+        MainTabs.Items.Remove(tab);
+        _workspaceTabs.Remove(pageId);
+        await _workspaceStore.DeletePageAsync(pageId);
+        if (MainTabs.SelectedIndex < 0) MainTabs.SelectedIndex = 0;
+        AppLog.Info("Workspace", $"top-level page deleted id={pageId}");
     }
 
     private void OpenWorkspace()
@@ -1612,6 +1695,14 @@ public partial class MainWindow : Window
             return;
         }
         if (!e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
+        if (e.Key == Key.W)
+        {
+            var closed = MainTabs.SelectedItem is TabItem { Content: WorkspaceView workspace }
+                ? workspace.CloseSelectedPanel()
+                : MainTabs.SelectedIndex == 0 && _mainPageLayout.CloseSelectedPanel();
+            if (closed) e.Handled = true;
+            return;
+        }
         if (e.Key == Key.T)
         {
             AppTheme.Toggle();

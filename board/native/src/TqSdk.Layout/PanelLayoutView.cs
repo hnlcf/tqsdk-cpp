@@ -205,6 +205,10 @@ public sealed class PanelLayoutView : UserControl
         return true;
     }
 
+    /// <summary>关闭当前选中的 panel；Ctrl+W 等宿主快捷键使用。</summary>
+    public bool CloseSelectedPanel() =>
+        _selectedPanelId is not null && ClosePanel(_selectedPanelId);
+
     /// <summary>按 panel id 清空内容但保留空 slot，供添加组件/拖放停靠。</summary>
     public bool ClearPanel(string panelId)
     {

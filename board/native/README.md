@@ -42,8 +42,9 @@
 - 已接账户、持仓、委托、成交、下单、撤单（sim node 验证）；
 - 窗口拖动缩放时暂停高频 UI 更新并做 150ms debounce，避免 resize 期间布局/绘制抖动；
 - 主窗口启动位置/大小保存到 `~/.local/share/tqsdk/board/window.json`，可用 `TQSDK_WINDOW_PLACEMENT` 指向其它文件；
-  启动时恢复、显示后二次校正、关闭时保存最后正常几何；
-- 分笔每行 18px 紧凑显示，盘口/分笔数据列居中，表头分隔条可拖拽调列宽；
+  启动时恢复、显示后二次校正、关闭时保存最后正常几何；多显示器/拔屏后自动 clamp；
+- 分笔每行 18px 紧凑显示，盘口/分笔数据列居中，表头分隔条可拖拽调列宽；列宽保存到 `market-columns.json`；
+- 自定义顶层页支持右键删除、上移/下移排序；`Ctrl+W` 关闭当前选中的 panel；
 - 搜索输入 90ms debounce，catalog 初始化和模糊检索移出 UI 线程；
 - 紧凑深/浅双主题：顶栏按钮或 `Ctrl+T` 实时切换，偏好持久化到 `~/.local/share/tqsdk/board/ui.json`；
 - 关键路径日志：`AppLog` 使用有界队列异步写 `~/.local/share/tqsdk/board/logs/desktop-YYYYMMDD.log`；
@@ -140,7 +141,7 @@ Avalonia Render(DrawingContext)
 环境要求：
 
 - .NET SDK 10.0.x（`net10.0`；Avalonia 12 模板默认 `net11.0` 会报 NETSDK1045）
-- Linux 桌面（Fedora/Wayland 已验证）；Roboto/Noto Sans CJK 已作为 Avalonia 资源内嵌，Inter 由 Avalonia.Fonts.Inter 提供
+- Linux 桌面（Fedora/Wayland 已验证）；Roboto/Noto Sans CJK 已作为 Avalonia 资源内嵌，Inter 由 Avalonia.Fonts.Inter 提供；支持 NativeAOT 发布
 - node 已启动，REST 和 WS 使用同一个端口
 
 ```bash
@@ -152,6 +153,10 @@ dotnet test  TqSdk.Board.Native.slnx
 # 真实 node；默认 http://127.0.0.1:18081
 TQSDK_NODE_URL=http://127.0.0.1:18091 \
   dotnet run --project src/TqSdk.Desktop
+
+# NativeAOT 发布（启动不经过 JIT）
+./scripts/publish_native_aot.sh linux-x64 artifacts/native-aot/linux-x64
+./artifacts/native-aot/linux-x64/TqSdk.Desktop
 ```
 
 如果需要 token：
@@ -234,8 +239,9 @@ p95 约 17.5ms。升级 .NET runtime 后应重新评估并移除该 workaround�
 | `QuoteBook` 100,000 次稀疏 diff 合并 | 约 37.9ms（约 2.6M 次/秒，不含解析/UI） |
 | 真实 node 28,486 合约刷新 + 索引构建 | 约 2.2s（含 REST/缓存/拼音索引） |
 | 28,486 合约 `lwg2701` 搜索 | 约 9ms，`SHFE.rb2701` 排第一 |
-| 单元/渲染测试 | 98 个全部通过 |
+| 单元/渲染测试 | 108 个全部通过 |
 | 压力测试：下单 + resize + 主题切换（16 轮） | 无崩溃，帧 p95 约 17.5ms |
+| NativeAOT 启动（真实 node） | 进程启动到首条行情约 0.34s，工作区恢复约 0.71s；ELF 69MB |
 
 首帧包含字体/绘制对象初始化；后续帧才是稳态。下一步会补 release 基准、
 接入 TableView 生产封装、1,000 ticks/s 端到端压测和长时间内存曲线。

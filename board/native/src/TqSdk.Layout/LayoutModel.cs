@@ -74,6 +74,7 @@ public sealed class PageLayout
 
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
+        TypeInfoResolver = LayoutJsonContext.Default,
         WriteIndented = true,
         PropertyNameCaseInsensitive = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
