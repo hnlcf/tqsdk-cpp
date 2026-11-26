@@ -21,7 +21,9 @@
 - `include/tqsdk/node/trading/algo_tasks.h`
 - `src/node/trading/algo_tasks.cpp`
 - `src/node/serve/http_routes_task_risk.cpp`
-- 前端 `board/apps/web/src/components/AlgoOrderDialog.tsx`
+- Web 前端 `board/apps/web/src/components/AlgoOrderDialog.tsx`
+- 原生桌面端 `board/native/src/TqSdk.Desktop/AlgoOrderWindow.cs`
+  （下单板「算法」按钮 + 「组件 → 算法任务」列表/撤销）
 
 ## 2. 支持的三类执行器
 
@@ -184,6 +186,13 @@ RUNNING ──成交总量达到目标──────────► COMPLETE
 
 前端在 `CLOSE` 模式下会用当前持仓做数量提示和前置校验；后端仍以网关/风控
 结果为准。
+
+原生桌面端入口：
+
+- 下单板底栏「算法」按钮打开参数弹窗（方向/开平、总量、算法、价格模式、
+  显示量、档位、TWAP 时长/间隔、偏移、最大子单）；
+- 「组件 → 算法任务」打开任务列表，每秒刷新 `/algos`，可撤销运行中任务；
+- 集成自检：`TQSDK_SELFTEST_ALGO=1` 创建冰山任务→列表确认→撤销，并写 JSON。
 
 ## 7. 测试
 

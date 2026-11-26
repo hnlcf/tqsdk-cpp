@@ -139,6 +139,60 @@ public sealed record TradingCommandResponseDto
     public IReadOnlyList<string>? Errors { get; init; }
 }
 
+public sealed record AlgoOrderRequestDto
+{
+    public InsertOrderRequestDto Order { get; init; } = new();
+    public string Algo { get; init; } = "ICEBERG";
+    public string PriceMode { get; init; } = "PASSIVE";
+    public long DisplayVolume { get; init; } = 1;
+    public int Levels { get; init; } = 2;
+    public int DurationSec { get; init; } = 300;
+    public int IntervalSec { get; init; } = 10;
+    public double PriceOffsetTicks { get; init; }
+    public int MaxChildren { get; init; } = 1000;
+}
+
+public sealed record AlgoSnapshotDto
+{
+    public string TaskId { get; init; } = "";
+    public string Account { get; init; } = "";
+    public string Algo { get; init; } = "";
+    public string Status { get; init; } = "";
+    public string Symbol { get; init; } = "";
+    public string Direction { get; init; } = "";
+    public string Offset { get; init; } = "";
+    public long TargetVolume { get; init; }
+    public long FilledVolume { get; init; }
+    public long ChildrenSent { get; init; }
+    public long ActiveVolume { get; init; }
+    public int ActiveChildren { get; init; }
+    public long ElapsedMs { get; init; }
+    public string Message { get; init; } = "";
+}
+
+public sealed record AlgoCreateResponseDto
+{
+    public bool? Success { get; init; }
+    public string? TaskId { get; init; }
+    public string? Account { get; init; }
+    public string? Algo { get; init; }
+    public AlgoSnapshotDto? Snapshot { get; init; }
+    public string? Error { get; init; }
+}
+
+public sealed record AlgoListResponseDto
+{
+    public string Account { get; init; } = "";
+    public IReadOnlyList<AlgoSnapshotDto> Algos { get; init; } = [];
+}
+
+public sealed record AlgoCancelResponseDto
+{
+    public bool? Success { get; init; }
+    public string? TaskId { get; init; }
+    public string? Error { get; init; }
+}
+
 public sealed record FlattenRequestDto
 {
     public string? Symbol { get; init; }

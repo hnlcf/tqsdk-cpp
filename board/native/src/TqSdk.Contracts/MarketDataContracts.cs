@@ -258,4 +258,9 @@ public sealed record OptionAnalyticsResponseDto
 [JsonSerializable(typeof(FlattenRequestDto))]
 [JsonSerializable(typeof(ReversePositionRequestDto))]
 [JsonSerializable(typeof(RollPositionRequestDto))]
+[JsonSerializable(typeof(AlgoOrderRequestDto))]
+[JsonSerializable(typeof(AlgoSnapshotDto))]
+[JsonSerializable(typeof(AlgoCreateResponseDto))]
+[JsonSerializable(typeof(AlgoListResponseDto))]
+[JsonSerializable(typeof(AlgoCancelResponseDto))]
 public partial class ContractsJsonContext : JsonSerializerContext;

@@ -508,6 +508,57 @@ public partial class MainWindow : Window
                 });
             }, TimeSpan.FromSeconds(4));
         }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_ALGO") == "1")
+        {
+            DispatcherTimer.RunOnce(async () =>
+            {
+                try
+                {
+                    if (_trading is null) throw new InvalidOperationException("trading not connected");
+                    var request = new AlgoOrderRequestDto
+                    {
+                        Order = new InsertOrderRequestDto
+                        {
+                            InstrumentId = _symbol,
+                            Direction = "BUY",
+                            Offset = "OPEN",
+                            PriceType = "LIMIT",
+                            Volume = 1,
+                        },
+                        Algo = "ICEBERG",
+                        PriceMode = "PASSIVE",
+                        DisplayVolume = 1,
+                        Levels = 1,
+                        MaxChildren = 10,
+                    };
+                    var created = await _trading.SubmitAlgoAsync(request, _account);
+                    var listed = await ListAlgosAsync();
+                    var found = created.TaskId is not null
+                                && listed.Algos.Any(algo => algo.TaskId == created.TaskId);
+                    var cancelled = created.TaskId is not null
+                        ? await CancelAlgoCoreAsync(created.TaskId)
+                        : (false, "no task id");
+                    var after = await ListAlgosAsync();
+                    var removed = created.TaskId is null
+                                  || after.Algos.All(algo => algo.TaskId != created.TaskId);
+                    WriteSelftest("algo", new
+                    {
+                        ok = created.Success == true && found && cancelled.Item1 && removed,
+                        created = created.Success,
+                        taskId = created.TaskId,
+                        found,
+                        listedCount = listed.Algos.Count,
+                        cancel = cancelled.Item1,
+                        cancelMessage = cancelled.Item2,
+                        removed,
+                    });
+                }
+                catch (Exception exception)
+                {
+                    WriteSelftest("algo", new { ok = false, error = exception.Message });
+                }
+            }, TimeSpan.FromSeconds(4));
+        }
         if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_PANEL_SPLIT") == "1")
         {
             DispatcherTimer.RunOnce(
@@ -1874,6 +1925,9 @@ public partial class MainWindow : Window
         FlattenPositions = FlattenPositionsCoreAsync,
         ReversePosition = ReversePositionCoreAsync,
         RollPosition = RollPositionCoreAsync,
+        SubmitAlgo = SubmitAlgoCoreAsync,
+        ListAlgos = ListAlgosAsync,
+        CancelAlgo = CancelAlgoCoreAsync,
     };
 
     private void OnPositionsPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -1974,6 +2028,65 @@ public partial class MainWindow : Window
             AppLog.Error("Trading", "insert order failed", exception);
             return (false, "下单失败: " + exception.Message);
         }
+    }
+
+    internal async Task<(bool Success, string Message)> SubmitAlgoCoreAsync(AlgoOrderRequestDto request)
+    {
+        if (_trading is null) return (false, "交易未连接");
+        try
+        {
+            var result = await _trading.SubmitAlgoAsync(request, _account);
+            var message = result.Success == true
+                ? $"算法任务 {result.TaskId} 已创建"
+                : result.Error ?? "算法下单失败";
+            AppLog.Info(
+                "Trading",
+                $"algo {request.Algo} {request.Order.InstrumentId} "
+                + $"{request.Order.Direction}/{request.Order.Offset} vol={request.Order.Volume} "
+                + $"display={request.DisplayVolume} mode={request.PriceMode} "
+                + $"ok={result.Success} task={result.TaskId ?? "-"} msg={message}");
+            return (result.Success == true, message);
+        }
+        catch (Exception exception)
+        {
+            AppLog.Error("Trading", "algo submit failed", exception);
+            return (false, "算法下单失败: " + exception.Message);
+        }
+    }
+
+    internal async Task<AlgoListResponseDto> ListAlgosAsync()
+    {
+        if (_trading is null) return new AlgoListResponseDto();
+        return await _trading.GetAlgosAsync(_account);
+    }
+
+    internal async Task<(bool Success, string Message)> CancelAlgoCoreAsync(string taskId)
+    {
+        if (_trading is null) return (false, "交易未连接");
+        try
+        {
+            var result = await _trading.CancelAlgoAsync(taskId, _account);
+            var message = result.Success == true
+                ? $"算法任务 {taskId} 已撤销"
+                : result.Error ?? "撤销算法任务失败";
+            AppLog.Info("Trading", $"algo cancel {taskId} ok={result.Success} msg={message}");
+            return (result.Success == true, message);
+        }
+        catch (Exception exception)
+        {
+            AppLog.Error("Trading", $"algo cancel {taskId} failed", exception);
+            return (false, "撤销算法任务失败: " + exception.Message);
+        }
+    }
+
+    private void OnAlgoOrdersClick(object? sender, RoutedEventArgs e)
+    {
+        if (_trading is null)
+        {
+            StatusText.Text = "交易未连接";
+            return;
+        }
+        new AlgoOrdersWindow(ListAlgosAsync, CancelAlgoCoreAsync).Show(this);
     }
 
     internal async Task<PreInsertCheckDto> PreflightOrderCoreAsync(InsertOrderRequestDto request)

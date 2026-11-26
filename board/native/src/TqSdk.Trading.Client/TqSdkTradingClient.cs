@@ -135,6 +135,39 @@ public sealed class TqSdkTradingClient : IDisposable
             ContractsJsonContext.Default.TradingCommandResponseDto,
             cancellationToken);
 
+    public Task<AlgoCreateResponseDto> SubmitAlgoAsync(
+        AlgoOrderRequestDto request,
+        string? account = null,
+        CancellationToken cancellationToken = default) =>
+        PostJsonAsync(
+            AccountPath("/algo", account),
+            request,
+            ContractsJsonContext.Default.AlgoOrderRequestDto,
+            ContractsJsonContext.Default.AlgoCreateResponseDto,
+            cancellationToken);
+
+    public Task<AlgoListResponseDto> GetAlgosAsync(
+        string? account = null,
+        CancellationToken cancellationToken = default) =>
+        GetAsync(
+            AccountPath("/algos", account),
+            ContractsJsonContext.Default.AlgoListResponseDto,
+            cancellationToken);
+
+    public async Task<AlgoCancelResponseDto> CancelAlgoAsync(
+        string taskId,
+        string? account = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await _http.DeleteAsync(
+            BuildUri(AccountPath($"/algo/{Uri.EscapeDataString(taskId)}", account)),
+            cancellationToken).ConfigureAwait(false);
+        return await ReadJsonAsync(
+            response,
+            ContractsJsonContext.Default.AlgoCancelResponseDto,
+            cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task<TradingCommandResponseDto> CancelOrderAsync(
         string orderId,
         string? account = null,

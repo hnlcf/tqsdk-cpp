@@ -138,6 +138,8 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `MainWindow.Chart.cs` | `LoadChartAsync` / `BuildScene` / `BuildPanes` / `ApplyIndicatorSettings` | 图表数据、指标参数、pane 配置 |
 | `IndicatorSettings.cs` | `Normalized` / `Load` / `Save` | 指标参数与叠加/副图开关持久化 |
 | `IndicatorSettingsWindow.cs` | `ShowAsync` | EMA/BOLL/RSI/MACD/ATR 参数编辑对话框 |
+| `AlgoOrderWindow.cs` | `AlgoOrderDialog` / `AlgoOrdersWindow` | 冰山/增强冰山/TWAP 参数与任务列表/撤销 |
+| `MainWindow.axaml.cs` | `SubmitAlgoCoreAsync` / `ListAlgosAsync` / `CancelAlgoCoreAsync` | 算法任务 REST 入口 |
 | `MainWindow.MarketTabs.cs` | `RefreshContractList` / `LoadOptionChainAsync` | 合约列表/期权链 |
 | `WorkspaceView.axaml(.cs)` | `LoadAsync` / `ApplyPageAsync` | 自定义页面、PageLayout 持久化 |
 | `WorkspacePanelComponentFactory.cs` | `Create/Refresh` | 工作区组件适配自研布局 |
@@ -335,6 +337,7 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TQSDK_SELFTEST_TABLE_EXPORT=watchlist\|orders\|positions\|trades` | 复制表格并导出 CSV，结果/CSV 写 `TQSDK_SELFTEST_OUTPUT` 同目录 |
 | `TQSDK_SELFTEST_TAB_DRAG=1` | 自定义标签重排 + 持久化自检 |
 | `TQSDK_SELFTEST_INDICATOR_SETTINGS=1` | 应用非默认指标参数并校验 series/pane/持久化 |
+| `TQSDK_SELFTEST_ALGO=1` | 创建冰山任务→列表→撤销的 node 集成自检 |
 | `TQSDK_TAB_DEBUG=1` | 输出标签拖拽命中/插入下标日志 |
 | `TQSDK_SELFTEST_LAYOUT=<path>` | 工作区启动后序列化布局用于验收 |
 | `TQSDK_SELFTEST_EMPTY_PANEL=1` | 清空 panel→选中→顶部组件填充自检 |

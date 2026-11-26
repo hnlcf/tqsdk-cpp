@@ -142,12 +142,44 @@ internal sealed class WorkspaceOrderTicketWidget : UserControl
                 preflight.IsEnabled = true;
             }
         };
+        var algo = new Button
+        {
+            Content = "算法",
+            Height = 22,
+            FontSize = 10,
+            Padding = new Thickness(4, 0),
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        ToolTip.SetTip(algo, "冰山 / 增强冰山 / TWAP 算法下单");
+        algo.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(this) is not Window owner) return;
+            var initialVolume = long.TryParse(_volume.Text, out var parsed) ? parsed : 1;
+            var request = await AlgoOrderDialog.ShowAsync(owner, _context.SymbolProvider(), initialVolume);
+            if (request is null) return;
+            algo.IsEnabled = false;
+            _message.Text = "提交算法任务...";
+            try
+            {
+                var result = await _context.SubmitAlgo(request);
+                _message.Text = result.Message;
+            }
+            catch (Exception exception)
+            {
+                _message.Text = exception.Message;
+            }
+            finally
+            {
+                algo.IsEnabled = true;
+            }
+        };
         var footer = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("*,6,48"),
-            Children = { _message, preflight },
+            ColumnDefinitions = new ColumnDefinitions("*,4,40,4,48"),
+            Children = { _message, algo, preflight },
         };
-        Grid.SetColumn(preflight, 2);
+        Grid.SetColumn(algo, 2);
+        Grid.SetColumn(preflight, 4);
         Grid.SetColumn(_sell, 2);
         Grid.SetColumn(_close, 4);
         Content = new ScrollViewer

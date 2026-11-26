@@ -152,6 +152,8 @@
                                 <MenuItem Header="持仓" Tag="positions" Click="OnAddMainComponentClick" />
                                 <MenuItem Header="委托" Tag="orders" Click="OnAddMainComponentClick" />
                                 <MenuItem Header="成交" Tag="trades" Click="OnAddMainComponentClick" />
+                                <Separator />
+                                <MenuItem Header="算法任务" Click="OnAlgoOrdersClick" />
                             </MenuFlyout>
                         </Button.Flyout>
                     </Button>

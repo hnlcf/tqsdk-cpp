@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using TqSdk.Catalog;
+using TqSdk.Contracts;
 using TqSdk.Chart.Core;
 using TqSdk.Layout;
 using TqSdk.Table;
@@ -119,6 +120,9 @@ public partial class WorkspaceView : UserControl
         FlattenPositions = _ => Task.FromResult((false, "设计模式")),
         ReversePosition = _ => Task.FromResult((false, "设计模式")),
         RollPosition = _ => Task.FromResult((false, "设计模式")),
+        SubmitAlgo = _ => Task.FromResult((false, "设计模式")),
+        ListAlgos = () => Task.FromResult(new AlgoListResponseDto()),
+        CancelAlgo = _ => Task.FromResult((false, "设计模式")),
     };
 
     internal Task SaveNowAsync() => SaveCurrentAsync();

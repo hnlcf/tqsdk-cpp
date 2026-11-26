@@ -245,6 +245,86 @@ public sealed class TqSdkTradingClientTests
         Assert.Equal(4, data.Positions?["SHFE.rb2701"].VolumeLong);
     }
 
+    [Fact]
+    public async Task AlgoEndpointsUseAccountAndSnakeCaseJson()
+    {
+        string? body = null;
+        var requests = new List<HttpRequestMessage>();
+        var handler = new StubHandler(request =>
+        {
+            requests.Add(request);
+            var path = request.RequestUri?.PathAndQuery ?? "";
+            if (request.Method == HttpMethod.Post && path == "/algo?account=beta")
+            {
+                body = request.Content?.ReadAsStringAsync().GetAwaiter().GetResult();
+                return JsonResponse(
+                    """
+                    {
+                      "success": true,
+                      "task_id": "algo-1",
+                      "account": "beta",
+                      "algo": "ICEBERG",
+                      "snapshot": {
+                        "algo": "ICEBERG",
+                        "status": "RUNNING",
+                        "symbol": "SHFE.rb2701",
+                        "direction": "BUY",
+                        "offset": "OPEN",
+                        "target_volume": 10,
+                        "filled_volume": 2,
+                        "children_sent": 2,
+                        "active_volume": 1,
+                        "active_children": 1,
+                        "elapsed_ms": 1500,
+                        "message": ""
+                      }
+                    }
+                    """);
+            }
+            if (request.Method == HttpMethod.Get && path == "/algos?account=beta")
+            {
+                return JsonResponse(
+                    """
+                    {"account":"beta","algos":[{"task_id":"algo-1","algo":"ICEBERG","status":"RUNNING","symbol":"SHFE.rb2701","direction":"BUY","offset":"OPEN","target_volume":10,"filled_volume":2}]}
+                    """);
+            }
+            return JsonResponse("""{"success":true,"task_id":"algo-1","account":"beta"}""");
+        });
+        using var http = new HttpClient(handler);
+        using var client = new TqSdkTradingClient(Options(), http);
+
+        var created = await client.SubmitAlgoAsync(
+            new AlgoOrderRequestDto
+            {
+                Order = new InsertOrderRequestDto
+                {
+                    InstrumentId = "SHFE.rb2701",
+                    Direction = "BUY",
+                    Offset = "OPEN",
+                    Volume = 10,
+                },
+                Algo = "ICEBERG",
+                PriceMode = "PASSIVE",
+                DisplayVolume = 2,
+                Levels = 2,
+            },
+            "beta");
+        var listed = await client.GetAlgosAsync("beta");
+        var cancelled = await client.CancelAlgoAsync("algo-1", "beta");
+
+        Assert.Equal("algo-1", created.TaskId);
+        Assert.Equal(10, created.Snapshot?.TargetVolume);
+        Assert.Equal("RUNNING", listed.Algos[0].Status);
+        Assert.True(cancelled.Success);
+        Assert.NotNull(body);
+        Assert.Contains("\"algo\":\"ICEBERG\"", body);
+        Assert.Contains("\"price_mode\":\"PASSIVE\"", body);
+        Assert.Contains("\"display_volume\":2", body);
+        Assert.Contains(requests, request =>
+            request.Method == HttpMethod.Delete
+            && request.RequestUri?.PathAndQuery == "/algo/algo-1?account=beta");
+    }
+
     private static TqSdkConnectionOptions Options() => new()
     {
         BaseUri = new Uri("http://127.0.0.1:18091"),
