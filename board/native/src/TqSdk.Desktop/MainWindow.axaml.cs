@@ -534,6 +534,10 @@ public partial class MainWindow : Window
                 DispatcherTimer.RunOnce(() =>
                 {
                     var atmCentered = _optionTQuote.IsAtmCentered;
+                    var payoffWidth = OptionTopGrid.ColumnDefinitions[2].ActualWidth;
+                    var quoteToPayoff = payoffWidth > 1
+                        ? OptionTQuoteHost.Bounds.Width / payoffWidth
+                        : 0;
                     WriteSelftest("options-page", new
                     {
                         ok = _callRows.Count > 0 && _putRows.Count > 0 && _payoffLegs.Count == 2
@@ -557,6 +561,11 @@ public partial class MainWindow : Window
                         scrollOffset = _optionTQuote.ScrollOffsetY,
                         scrollViewport = _optionTQuote.ScrollViewportHeight,
                         scrollExtent = _optionTQuote.ScrollExtentHeight,
+                        topGridWidth = OptionTopGrid.Bounds.Width,
+                        tQuoteHostWidth = OptionTQuoteHost.Bounds.Width,
+                        tQuoteWidth = _optionTQuote.Bounds.Width,
+                        payoffWidth,
+                        quoteToPayoff,
                         comboButtonEnabled = OptionComboBuyButton.IsEnabled,
                         legs = _payoffLegs
                             .Select(leg => $"{(leg.IsLong ? "买" : "卖")}{(leg.IsCall ? "C" : "P")}@{leg.Row.Strike:0.###}x{leg.Quantity}")
@@ -669,6 +678,7 @@ public partial class MainWindow : Window
                 {
                     OptionPageGrid.RowDefinitions = new RowDefinitions("34,0.55*,4,0.45*");
                     OptionTopGrid.ColumnDefinitions = new ColumnDefinitions("*,4,430");
+                    _optionTopWidthUserResized = true;
                     OptionChartsGrid.ColumnDefinitions = new ColumnDefinitions("0.42*,4,0.58*");
                     OptionChartPeriodBox.SelectedIndex = 2;
                     OptionPayoffRangeBox.Value = 33;

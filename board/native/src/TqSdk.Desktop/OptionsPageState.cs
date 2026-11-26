@@ -14,6 +14,8 @@ internal sealed class OptionLegState
 /// <summary>期权页布局、三级选择、周期、收益曲线参数与已勾选组合的本地状态。</summary>
 internal sealed class OptionsPageState
 {
+    /// <summary>2 = 新增自动 3:1 宽度与组合腿；旧文件迁移到自动宽度。</summary>
+    public int SchemaVersion { get; set; } = 1;
     public double TopRatio { get; set; } = UiTokens.OptionsPage.TopRatio;
     public double QuoteWidth { get; set; } = UiTokens.OptionsPage.PayoffWidth;
     public double ChartRatio { get; set; } = UiTokens.OptionsPage.ChartRatio;
@@ -29,8 +31,11 @@ internal sealed class OptionsPageState
 
     public OptionsPageState Normalized() => new()
     {
+        SchemaVersion = 2,
         TopRatio = Math.Clamp(double.IsFinite(TopRatio) ? TopRatio : UiTokens.OptionsPage.TopRatio, 0.25, 0.8),
-        QuoteWidth = Math.Clamp(double.IsFinite(QuoteWidth) ? QuoteWidth : UiTokens.OptionsPage.PayoffWidth, 240, 700),
+        QuoteWidth = double.IsFinite(QuoteWidth) && QuoteWidth > 1
+            ? Math.Clamp(QuoteWidth, UiTokens.OptionsPage.PayoffMinWidth, UiTokens.OptionsPage.PayoffMaxWidth)
+            : 0,
         ChartRatio = Math.Clamp(double.IsFinite(ChartRatio) ? ChartRatio : UiTokens.OptionsPage.ChartRatio, 0.25, 0.75),
         Exchange = Exchange,
         Product = Product,
@@ -70,15 +75,18 @@ internal sealed class OptionsPageStateStore
     {
         try
         {
-            if (!File.Exists(Path)) return new OptionsPageState();
-            return (JsonSerializer.Deserialize(
+            if (!File.Exists(Path)) return new OptionsPageState().Normalized();
+            var state = JsonSerializer.Deserialize(
                 File.ReadAllText(Path),
-                DesktopJsonContext.Default.OptionsPageState) ?? new OptionsPageState()).Normalized();
+                DesktopJsonContext.Default.OptionsPageState) ?? new OptionsPageState();
+            // 旧文件没有 schemaVersion；把旧版固定 380/430px 迁移到新的 3:1 自动宽度。
+            if (state.SchemaVersion < 2) state.QuoteWidth = 0;
+            return state.Normalized();
         }
         catch (Exception exception)
         {
             AppLog.Warn("Options", $"page state load failed {Path}", exception);
-            return new OptionsPageState();
+            return new OptionsPageState().Normalized();
         }
     }
 

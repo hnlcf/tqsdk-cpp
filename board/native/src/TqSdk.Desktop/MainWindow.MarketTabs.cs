@@ -48,6 +48,7 @@ public partial class MainWindow
     private int _underlyingChartGeneration;
     private readonly OptionsPageStateStore _optionsStore = new();
     private OptionsPageState _optionsState = new();
+    private bool _optionTopWidthUserResized;
     private readonly DispatcherTimer _optionsSaveTimer = new()
     {
         Interval = TimeSpan.FromMilliseconds(500),
@@ -249,13 +250,19 @@ public partial class MainWindow
             _optionsSaveTimer.Stop();
             SaveOptionsPageState();
         };
-        OptionTopSplitter.PointerReleased += (_, _) => QueueOptionsPageStateSave();
+        OptionTopSplitter.PointerPressed += (_, _) => _optionTopWidthUserResized = true;
+        OptionTopSplitter.PointerReleased += (_, _) =>
+        {
+            _optionTopWidthUserResized = true;
+            CaptureOptionTopWidth();
+            QueueOptionsPageStateSave();
+        };
         OptionVerticalSplitter.PointerReleased += (_, _) => QueueOptionsPageStateSave();
         OptionChartSplitter.PointerReleased += (_, _) => QueueOptionsPageStateSave();
         OptionPageGrid.RowDefinitions = new RowDefinitions(
             $"34,{_optionsState.TopRatio:0.###}*,4,{1 - _optionsState.TopRatio:0.###}*");
-        OptionTopGrid.ColumnDefinitions = new ColumnDefinitions(
-            $"*,4,{_optionsState.QuoteWidth:0.###}");
+        ApplyOptionTopWidthColumns();
+        OptionTopGrid.SizeChanged += (_, _) => OnOptionTopGridSizeChanged();
         OptionChartsGrid.ColumnDefinitions = new ColumnDefinitions(
             $"{_optionsState.ChartRatio:0.###}*,4,{1 - _optionsState.ChartRatio:0.###}*");
         OptionPayoffRangeBox.Value = (decimal)_optionsState.PayoffRange;
@@ -264,6 +271,85 @@ public partial class MainWindow
         OptionChartPeriodBox.SelectedIndex =
             Math.Clamp(_optionsState.PeriodIndex, 0, OptionChartPeriods.Length - 1);
         AppLog.Info("Options", $"page state loaded exchange={_optionsState.Exchange} product={_optionsState.Product} underlying={_optionsState.Underlying} period={_optionsState.PeriodIndex}");
+    }
+
+    /// <summary>默认按 T 型报价:payoff = 3:1；用户拖拽后切换为固定像素宽度。</summary>
+    private void ApplyOptionTopWidthColumns()
+    {
+        if (_optionsState.QuoteWidth > 1)
+        {
+            var width = ClampPayoffWidth(_optionsState.QuoteWidth, OptionTopGrid.Bounds.Width);
+            OptionTopGrid.ColumnDefinitions = new ColumnDefinitions($"*,4,{width:0.###}");
+            return;
+        }
+        if (OptionTopGrid.Bounds.Width > 1)
+        {
+            SetAutoOptionTopWidth();
+            return;
+        }
+        OptionTopGrid.ColumnDefinitions = new ColumnDefinitions(
+            $"*,4,{UiTokens.OptionsPage.PayoffMinWidth:0.###}");
+    }
+
+    /// <summary>自动模式：T 型报价:payoff = 3:1，窗口缩放后重新计算。</summary>
+    private void SetAutoOptionTopWidth()
+    {
+        if (OptionTopGrid.Bounds.Width <= 1) return;
+        var total = OptionTopGrid.Bounds.Width;
+        var width = (total - 4) / (UiTokens.OptionsPage.QuoteToPayoffRatio + 1);
+        width = ClampPayoffWidth(width, total);
+        OptionTopGrid.ColumnDefinitions = new ColumnDefinitions($"*,4,{width:0.###}");
+        AppLog.Debug("Options", $"auto payoff width {width:0.#} total={total:0.#}");
+    }
+
+    private void OnOptionTopGridSizeChanged()
+    {
+        if (_optionsState.QuoteWidth > 1)
+        {
+            ClampOptionTopWidth();
+            return;
+        }
+        if (!_optionTopWidthUserResized) SetAutoOptionTopWidth();
+    }
+
+    internal static double ClampPayoffWidth(double width, double totalWidth)
+    {
+        var max = UiTokens.OptionsPage.PayoffMaxWidth;
+        if (totalWidth > 1)
+        {
+            var available = totalWidth - 4 - UiTokens.OptionsPage.MinQuoteWidth;
+            max = Math.Min(max, Math.Max(UiTokens.OptionsPage.PayoffMinWidth, available));
+        }
+        return Math.Clamp(width, UiTokens.OptionsPage.PayoffMinWidth, max);
+    }
+
+    /// <summary>
+    /// 拖动结束/窗口变化时把 payoff 宽度夹到安全范围，保证 T 型报价至少保留
+    /// 可读的宽度；否则 18 个数据列会一起被压扁到只剩省略号。
+    /// </summary>
+    private void ClampOptionTopWidth()
+    {
+        if (_optionsState.QuoteWidth <= 1
+            || OptionTopGrid.Bounds.Width <= 1
+            || OptionTopGrid.ColumnDefinitions.Count < 3)
+        {
+            return;
+        }
+        var current = OptionTopGrid.ColumnDefinitions[2].ActualWidth;
+        if (!double.IsFinite(current) || current <= 1) return;
+        var clamped = ClampPayoffWidth(current, OptionTopGrid.Bounds.Width);
+        if (Math.Abs(clamped - current) < 0.5) return;
+        OptionTopGrid.ColumnDefinitions = new ColumnDefinitions($"*,4,{clamped:0.###}");
+    }
+
+    private void CaptureOptionTopWidth()
+    {
+        if (OptionTopGrid.ColumnDefinitions.Count < 3) return;
+        var current = OptionTopGrid.ColumnDefinitions[2].ActualWidth;
+        if (!double.IsFinite(current) || current <= 1) return;
+        _optionsState.QuoteWidth = ClampPayoffWidth(current, OptionTopGrid.Bounds.Width);
+        OptionTopGrid.ColumnDefinitions = new ColumnDefinitions($"*,4,{_optionsState.QuoteWidth:0.###}");
+        AppLog.Info("Options", $"payoff width fixed {_optionsState.QuoteWidth:0.#} total={OptionTopGrid.Bounds.Width:0.#}");
     }
 
     private void QueueOptionsPageStateSave()
@@ -281,11 +367,15 @@ public partial class MainWindow
             if (double.IsFinite(top) && double.IsFinite(bottom) && top + bottom > 1)
                 _optionsState.TopRatio = Math.Clamp(top / (top + bottom), 0.25, 0.8);
         }
-        if (OptionTopGrid.Bounds.Width > 1 && OptionTopGrid.ColumnDefinitions.Count >= 3)
+        if (_optionTopWidthUserResized
+            && OptionTopGrid.Bounds.Width > 1
+            && OptionTopGrid.ColumnDefinitions.Count >= 3)
         {
             var width = OptionTopGrid.ColumnDefinitions[2].ActualWidth;
             if (double.IsFinite(width) && width > 1)
-                _optionsState.QuoteWidth = Math.Clamp(width, 240, 700);
+            {
+                _optionsState.QuoteWidth = ClampPayoffWidth(width, OptionTopGrid.Bounds.Width);
+            }
         }
         if (OptionChartsGrid.Bounds.Width > 1 && OptionChartsGrid.ColumnDefinitions.Count >= 3)
         {

@@ -140,9 +140,9 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `IndicatorSettingsWindow.cs` | `ShowAsync` | EMA/BOLL/RSI/MACD/ATR 参数编辑对话框 |
 | `AlgoOrderWindow.cs` | `AlgoOrderDialog` / `AlgoOrdersWindow` | 冰山/增强冰山/TWAP 参数与任务列表/撤销 |
 | `MainWindow.axaml.cs` | `SubmitAlgoCoreAsync` / `ListAlgosAsync` / `CancelAlgoCoreAsync` | 算法任务 REST 入口 |
-| `MainWindow.MarketTabs.cs` | `RefreshContractList` / `LoadOptionChainAsync` | 合约列表两级筛选、期权链/收益腿/双 K 线 |
+| `MainWindow.MarketTabs.cs` | `RefreshContractList` / `LoadOptionChainAsync` / `ApplyOptionTopWidthColumns` | 合约列表两级筛选、期权链/收益腿/双 K 线、payoff 默认 3:1 与最小 T 型报价宽度 |
 | `ContractBrowser.cs` | `Apply` / `Products` / `Exchanges` | 合约列表纯过滤：期货白名单、期权/组合/现货/指数与大商所月均合约隐藏、交易所→品种两级 |
-| `OptionsPageState.cs` | `Normalized` / `Load` / `Save` | 期权页尺寸、K 线周期、收益范围/IV/天数、三级选择与已勾选组合腿（方向/手数）本地持久化 |
+| `OptionsPageState.cs` | `Normalized` / `Load` / `Save` | 期权页尺寸、K 线周期、收益范围/IV/天数、三级选择与组合腿持久化；`schemaVersion=2` 自动宽度迁移 |
 | `InitialLayouts.cs` | `MainTradePage` / `TradeRightPage` | 首页与自研右栏初始布局/权重单一来源 |
 | `TqSdk.Ui/UiTokens.cs` | `Fonts` / `Sizes` / `Dark` / `Light` / `OptionsPage` | 字体、字号、尺寸、颜色、指标色、初始布局常量唯一来源 |
 | `WorkspaceView.axaml(.cs)` | `LoadAsync` / `ApplyPageAsync` | 自定义页面、PageLayout 持久化 |

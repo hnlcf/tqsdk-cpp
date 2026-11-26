@@ -43,7 +43,14 @@ public static class UiTokens
     public static class OptionsPage
     {
         public const double TopRatio = 0.6;
-        public const double PayoffWidth = 380;
+        /// <summary>0 表示按 T 型报价:payoff = 3:1 自动分配；用户拖拽后保存为固定像素。</summary>
+        public const double PayoffWidth = 0;
+        public const double PayoffMinWidth = 240;
+        public const double PayoffMaxWidth = 1600;
+        /// <summary>T 型报价宽度 / payoff 面板宽度。</summary>
+        public const double QuoteToPayoffRatio = 3;
+        /// <summary>手动拖动时保底给 T 型报价的宽度，避免数据列被挤到不可读。</summary>
+        public const double MinQuoteWidth = 840;
         public const double ChartRatio = 0.5;
         public const int PeriodIndex = 0;
         public const double PayoffRange = 20;

@@ -27,7 +27,7 @@ public sealed class OptionsPageStateTests : IDisposable
         var state = new OptionsPageState
         {
             TopRatio = 0.1,
-            QuoteWidth = 100,
+            QuoteWidth = 200,
             ChartRatio = 0.99,
             PeriodIndex = 42,
             PayoffRange = -5,
@@ -42,6 +42,15 @@ public sealed class OptionsPageStateTests : IDisposable
         Assert.Equal(5, state.PayoffRange);
         Assert.Equal(500, state.PayoffIv);
         Assert.Equal(0, state.PayoffDays);
+        Assert.Equal(2, state.SchemaVersion);
+    }
+
+    [Fact]
+    public void NormalizedKeepsAutoWidthAndCapsLargeWidth()
+    {
+        Assert.Equal(0, new OptionsPageState { QuoteWidth = 0 }.Normalized().QuoteWidth);
+        Assert.Equal(0, new OptionsPageState { QuoteWidth = double.NaN }.Normalized().QuoteWidth);
+        Assert.Equal(1600, new OptionsPageState { QuoteWidth = 9000 }.Normalized().QuoteWidth);
     }
 
     [Fact]
@@ -125,12 +134,36 @@ public sealed class OptionsPageStateTests : IDisposable
     }
 
     [Fact]
-    public void MissingFileYieldsDefaults()
+    public void MissingFileYieldsAutoWidthDefaults()
     {
         var loaded = new OptionsPageStateStore(Path.Combine(_directory, "none.json")).Load();
 
         Assert.Equal(0.6, loaded.TopRatio, 3);
-        Assert.Equal(380, loaded.QuoteWidth, 3);
+        Assert.Equal(0, loaded.QuoteWidth, 3);
         Assert.Equal(0.5, loaded.ChartRatio, 3);
+        Assert.Equal(2, loaded.SchemaVersion);
+    }
+
+    [Fact]
+    public void LegacyStateMigratesFixedWidthToAuto()
+    {
+        var path = Path.Combine(_directory, "legacy.json");
+        File.WriteAllText(path, """
+            {
+              "topRatio": 0.55,
+              "quoteWidth": 380,
+              "underlying": "CFFEX.IO2612",
+              "selectedLegs": [
+                { "instrumentId": "CFFEX.IO2612-C-3900", "isLong": true, "quantity": 1 }
+              ]
+            }
+            """);
+
+        var loaded = new OptionsPageStateStore(path).Load();
+
+        Assert.Equal(0.55, loaded.TopRatio, 3);
+        Assert.Equal(0, loaded.QuoteWidth, 3);
+        Assert.Equal(2, loaded.SchemaVersion);
+        Assert.Single(loaded.SelectedLegs);
     }
 }
