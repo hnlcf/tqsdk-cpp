@@ -45,6 +45,8 @@ public sealed class PanelLayoutView : UserControl
     private static readonly List<PanelLayoutView> ActiveViews = [];
     private readonly ContentControl _layoutHost = new();
     private readonly Canvas _floatingLayer = new() { ClipToBounds = true };
+    private readonly Dictionary<string, FloatingPanelCard> _floatingCards = new(StringComparer.Ordinal);
+    private IReadOnlyList<(string Id, string Name)> _moveTargets = [];
     private FloatingPanelCard? _lastFloatingCard;
     private string? _selectedPanelId;
 
@@ -68,6 +70,7 @@ public sealed class PanelLayoutView : UserControl
 
     public event EventHandler? LayoutChanged;
     public event EventHandler<string?>? SelectedPanelChanged;
+    public event EventHandler<FloatingMoveRequestedEventArgs>? FloatingMoveRequested;
     public string? PanelComponent(string panelId) => _page.FindPanel(panelId)?.Component;
 
     /// <summary>自动化测试：把最后一个浮动卡片移到指定空 panel 中心并走一次停靠判定。</summary>
@@ -132,6 +135,17 @@ public sealed class PanelLayoutView : UserControl
             frame.BorderThickness = selected ? new Thickness(1) : new Thickness(0);
         }
         SelectedPanelChanged?.Invoke(this, _selectedPanelId);
+    }
+
+    public void SetFloatingMoveTargets(IReadOnlyList<(string Id, string Name)> targets)
+    {
+        _moveTargets = targets;
+        foreach (var card in _floatingCards.Values) card.SetMoveTargets(targets);
+    }
+
+    public void CompleteFloatingMove(object token)
+    {
+        if (token is FloatingPanelCard card) RemoveFloatingCard(card, disposeContent: true);
     }
 
     /// <summary>折叠/展开任意 panel 或 split 子树；折叠后不占布局空间。</summary>
@@ -312,6 +326,7 @@ public sealed class PanelLayoutView : UserControl
         var old = _layoutHost.Content;
         _layoutHost.Content = null;
         Debug($"[layout] rebuild old={old?.GetType().Name}");
+        RestoreFloatingCards();
         _layoutHost.Content = _page.Root is null
             ? new TextBlock
             {
@@ -626,25 +641,70 @@ public sealed class PanelLayoutView : UserControl
         panel.Collapsed = false;
         Rebuild();
         SelectPanel(panel.Id);
-        var card = new FloatingPanelCard(component, title, floating, _theme, _floatingLayer);
+        var floatingNode = new PanelLayoutNode
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Component = component,
+            Title = title,
+        };
+        _page.Floating.Add(floatingNode);
+        var card = CreateFloatingCard(floatingNode, floating);
+        LayoutChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void CloseFloatingCard(FloatingPanelCard card) =>
+        RemoveFloatingCard(card, disposeContent: true);
+
+    private void RemoveFloatingCard(FloatingPanelCard card, bool disposeContent)
+    {
+        _floatingLayer.Children.Remove(card);
+        _floatingCards.Remove(card.NodeId);
+        _page.Floating.RemoveAll(node => node.Id == card.NodeId);
+        if (ReferenceEquals(_lastFloatingCard, card)) _lastFloatingCard = null;
+        if (disposeContent)
+        {
+            _factory.Dispose(
+                new PanelLayoutNode { Component = card.Component, Title = card.Title },
+                card.PanelContent);
+        }
+        LayoutChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private FloatingPanelCard CreateFloatingCard(PanelLayoutNode node, Control content)
+    {
+        var card = new FloatingPanelCard(
+            node.Id, node.Component, node.Title, content, _theme, _floatingLayer);
         card.CloseRequested += CloseFloatingCard;
         card.DropRequested += dropped => _ = TryDockFloatingCard(dropped);
-        card.Loaded += (_, _) => Debug($"[layout] floating loaded pos={Canvas.GetLeft(card)},{Canvas.GetTop(card)} size={card.Bounds.Width:F0}x{card.Bounds.Height:F0} canvas={_floatingLayer.Bounds.Width:F0}x{_floatingLayer.Bounds.Height:F0} view={Bounds.Width:F0}x{Bounds.Height:F0}");
+        card.MoveToPageRequested += (source, pageId) =>
+            FloatingMoveRequested?.Invoke(
+                this,
+                new FloatingMoveRequestedEventArgs(
+                    source, source.Component, source.Title, pageId));
+        card.SetMoveTargets(_moveTargets);
+        card.Loaded += (_, _) => Debug(
+            $"[layout] floating loaded pos={Canvas.GetLeft(card)},{Canvas.GetTop(card)} "
+            + $"size={card.Bounds.Width:F0}x{card.Bounds.Height:F0} "
+            + $"canvas={_floatingLayer.Bounds.Width:F0}x{_floatingLayer.Bounds.Height:F0} "
+            + $"view={Bounds.Width:F0}x{Bounds.Height:F0}");
+        _floatingCards[node.Id] = card;
         _floatingLayer.Children.Add(card);
-        Debug($"[layout] floating added component={component} children={_floatingLayer.Children.Count} canvas={_floatingLayer.Bounds.Width:F0}x{_floatingLayer.Bounds.Height:F0}");
         var left = Math.Max(8, (Bounds.Width - card.Width) / 2);
         var top = Math.Max(8, (Bounds.Height - card.Height) / 2);
         card.MoveTo(double.IsNaN(left) ? 80 : left, double.IsNaN(top) ? 80 : top);
         _lastFloatingCard = card;
+        Debug($"[layout] floating added component={node.Component} children={_floatingLayer.Children.Count}");
+        return card;
     }
 
-    private void CloseFloatingCard(FloatingPanelCard card)
+    private void RestoreFloatingCards()
     {
-        _floatingLayer.Children.Remove(card);
-        if (ReferenceEquals(_lastFloatingCard, card)) _lastFloatingCard = null;
-        _factory.Dispose(
-            new PanelLayoutNode { Component = card.Component, Title = card.Title },
-            card.PanelContent);
+        foreach (var node in _page.Floating.ToArray())
+        {
+            if (_floatingCards.ContainsKey(node.Id)) continue;
+            var content = _factory.Create(node);
+            CreateFloatingCard(node, content);
+        }
     }
 
     private bool TryDockFloatingCard(FloatingPanelCard card)
@@ -668,8 +728,28 @@ public sealed class PanelLayoutView : UserControl
         {
             return false;
         }
-        _floatingLayer.Children.Remove(card);
-        if (ReferenceEquals(_lastFloatingCard, card)) _lastFloatingCard = null;
+        RemoveFloatingCard(card, disposeContent: false);
         return true;
     }
+}
+
+
+public sealed class FloatingMoveRequestedEventArgs : EventArgs
+{
+    public FloatingMoveRequestedEventArgs(
+        object token,
+        string component,
+        string title,
+        string targetPageId)
+    {
+        Token = token;
+        Component = component;
+        Title = title;
+        TargetPageId = targetPageId;
+    }
+
+    public object Token { get; }
+    public string Component { get; }
+    public string Title { get; }
+    public string TargetPageId { get; }
 }

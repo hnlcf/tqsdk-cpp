@@ -62,6 +62,32 @@ public sealed class LayoutTests
     }
 
     [Fact]
+    public void FloatingNodesRoundTripForCrossPageMove()
+    {
+        var page = new PageLayout
+        {
+            Root = new PanelLayoutNode { Id = "quote", Component = "quote", Title = "行情" },
+            Floating =
+            [
+                new PanelLayoutNode
+                {
+                    Id = "moved-chart",
+                    Component = "chart",
+                    Title = "图表",
+                },
+            ],
+        };
+
+        var restored = PageLayout.FromJson(page.ToJson());
+
+        Assert.NotNull(restored);
+        var floating = Assert.Single(restored!.Floating);
+        Assert.Equal("moved-chart", floating.Id);
+        Assert.Equal("chart", floating.Component);
+        Assert.Equal("图表", floating.Title);
+    }
+
+    [Fact]
     public void WeightNormalizationKeepsRatio()
     {
         var split = new SplitLayoutNode

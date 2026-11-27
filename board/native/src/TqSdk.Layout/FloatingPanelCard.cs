@@ -21,12 +21,14 @@ internal sealed class FloatingPanelCard : Border
     private double _startTop;
 
     public FloatingPanelCard(
+        string nodeId,
         string component,
         string title,
         Control content,
         PanelLayoutTheme theme,
         Canvas canvas)
     {
+        NodeId = nodeId;
         Component = component;
         Title = title;
         PanelContent = content;
@@ -61,8 +63,29 @@ internal sealed class FloatingPanelCard : Border
         };
         ToolTip.SetTip(close, "关闭组件");
         close.Click += (_, _) => CloseRequested?.Invoke(this);
+        var move = new Button
+        {
+            Content = "⇄",
+            Width = 22,
+            Height = 20,
+            Padding = new Thickness(0),
+            FontSize = 12,
+            Background = Brushes.Transparent,
+            Foreground = theme.Text,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 1, 0),
+            IsVisible = false,
+        };
+        ToolTip.SetTip(move, "移动到页面");
+        var moveMenu = new MenuFlyout();
+        move.Flyout = moveMenu;
+        _moveButton = move;
+        _moveMenu = moveMenu;
         var headerDock = new DockPanel();
         DockPanel.SetDock(close, Avalonia.Controls.Dock.Right);
+        DockPanel.SetDock(move, Avalonia.Controls.Dock.Right);
+        headerDock.Children.Add(move);
         headerDock.Children.Add(close);
         headerDock.Children.Add(titleText);
         _titleBar = new Border
@@ -84,11 +107,27 @@ internal sealed class FloatingPanelCard : Border
         Child = root;
     }
 
+    public string NodeId { get; }
     public string Component { get; }
     public string Title { get; }
     public Control PanelContent { get; }
+    private readonly Button _moveButton = null!;
+    private readonly MenuFlyout _moveMenu = null!;
     public event Action<FloatingPanelCard>? CloseRequested;
     public event Action<FloatingPanelCard>? DropRequested;
+    public event Action<FloatingPanelCard, string>? MoveToPageRequested;
+
+    public void SetMoveTargets(IReadOnlyList<(string Id, string Name)> targets)
+    {
+        _moveMenu.Items.Clear();
+        foreach (var (id, name) in targets)
+        {
+            var item = new MenuItem { Header = name };
+            item.Click += (_, _) => MoveToPageRequested?.Invoke(this, id);
+            _moveMenu.Items.Add(item);
+        }
+        _moveButton.IsVisible = targets.Count > 0;
+    }
 
     public void MoveTo(double left, double top)
     {

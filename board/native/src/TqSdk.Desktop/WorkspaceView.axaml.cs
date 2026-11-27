@@ -182,6 +182,7 @@ public partial class WorkspaceView : UserControl
         {
             PageTabs.ItemsSource = _pages.Select(page => page.Name).ToList();
             PageTabs.SelectedIndex = Math.Max(0, _pages.FindIndex(page => page.Id == activePageId));
+            RefreshFloatingMoveTargets();
         }
         finally
         {
@@ -211,11 +212,64 @@ public partial class WorkspaceView : UserControl
                 Button = AppTheme.Button,
             });
         view.LayoutChanged += (_, _) => SaveCurrentLayoutLater();
+        view.FloatingMoveRequested += (_, request) => _ = MoveFloatingToPageAsync(request);
+        view.SetFloatingMoveTargets(FloatingMoveTargets());
         _components = components;
         _panelView = view;
         _pageLayout = page;
         LayoutHost.Content = view;
         components.RefreshCharts();
+    }
+
+    private IReadOnlyList<(string Id, string Name)> FloatingMoveTargets() =>
+        _pages
+            .Where(page => page.Id != _currentPage?.Id)
+            .Select(page => (page.Id, page.Name))
+            .ToArray();
+
+    private async Task MoveFloatingToPageAsync(FloatingMoveRequestedEventArgs request)
+    {
+        if (_busy || _currentPage is null || request.TargetPageId == _currentPage.Id) return;
+        var target = _pages.FirstOrDefault(page => page.Id == request.TargetPageId);
+        if (target is null) return;
+        try
+        {
+            PageLayout targetLayout;
+            var json = await _store.LoadLayoutAsync(target.Id);
+            try
+            {
+                targetLayout = string.IsNullOrWhiteSpace(json)
+                    ? CreateDefaultPage(target.Id, target.Name)
+                    : PageLayout.FromJson(json) ?? CreateDefaultPage(target.Id, target.Name);
+            }
+            catch
+            {
+                targetLayout = CreateDefaultPage(target.Id, target.Name);
+            }
+            targetLayout.Floating.Add(new PanelLayoutNode
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Component = request.Component,
+                Title = request.Title,
+            });
+            await _store.SaveLayoutAsync(target.Id, targetLayout.ToJson());
+            _panelView?.CompleteFloatingMove(request.Token);
+            await SaveCurrentAsync();
+            StatusText.Text = $"已移动“{request.Title}”到页面：{target.Name}";
+            AppLog.Info(
+                "Workspace",
+                $"floating component '{request.Component}' moved to page '{target.Name}'");
+        }
+        catch (Exception exception)
+        {
+            StatusText.Text = "移动组件失败: " + exception.Message;
+            AppLog.Error("Workspace", "floating move failed", exception);
+        }
+    }
+
+    private void RefreshFloatingMoveTargets()
+    {
+        _panelView?.SetFloatingMoveTargets(FloatingMoveTargets());
     }
 
     private async Task ApplyPageAsync(WorkspacePageInfo page, bool saveCurrent)

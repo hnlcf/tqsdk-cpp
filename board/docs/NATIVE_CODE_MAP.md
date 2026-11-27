@@ -349,6 +349,8 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TqSdk.Chart.Core/ChartDrawings.cs` | 水平线/趋势线/斐波那契/文字绘图模型 |
 | `TqSdk.Chart.Avalonia/TqChartControl.cs` | 绘图工具/价格轴输入、命中测试和 `DrawingCreated` 事件 |
 | `TqSdk.Desktop/ChartDrawingStore.cs` | 按 symbol+period 持久化图表绘图（`TQSDK_CHART_DRAWINGS`） |
+| `TqSdk.Layout/PanelLayoutView.cs` | 浮动卡片持久化、跨页面移动事件与恢复 |
+| `TqSdk.Desktop/WorkspaceView.axaml.cs` | 浮动组件移动到其他页面并写入目标页布局 |
 | `TqSdk.Desktop/IndicatorConfigWindow.cs` | 单指标参数、输出样式（线型/粗细/颜色）和卸载 |
 | `TqSdk.Desktop/PluginIndicatorSettings.cs` | 插件/内置指标参数与输出配置规范化、原子持久化 |
 | `samples/indicators/IndicatorTemplate.fs` | 可直接导入的通用第三方指标模板 |
