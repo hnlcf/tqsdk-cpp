@@ -48,6 +48,10 @@ public sealed class TqChartControl : Control
     public event EventHandler<ChartDrawingEventArgs>? DrawingCreated;
 
     private DrawingAnchor? _drawingStart;
+    private readonly Dictionary<string, PriceRange> _priceOverrides = new(StringComparer.Ordinal);
+    private string? _priceAxisPane;
+    private double _priceAxisStartY;
+    private PriceRange _priceAxisStartRange;
 
     public TqChartControl()
     {
@@ -82,6 +86,12 @@ public sealed class TqChartControl : Control
 
     public void SetScene(ChartScene scene, bool fit = true)
     {
+        if (Scene is not null
+            && (!string.Equals(Scene.Symbol, scene.Symbol, StringComparison.Ordinal)
+                || !string.Equals(Scene.PeriodLabel, scene.PeriodLabel, StringComparison.Ordinal)))
+        {
+            _priceOverrides.Clear();
+        }
         Scene = scene;
         if (fit) Viewport.FitToEnd(scene.Bars.Count, InitialVisibleBars, RightPaddingBars);
         InvalidateVisual();
@@ -106,6 +116,7 @@ public sealed class TqChartControl : Control
             new ChartViewportSnapshot(Viewport.StartIndex, Viewport.VisibleCount),
             _crosshair,
             Palette,
+            _priceOverrides,
             metrics =>
             {
                 lock (_metricsGate) _lastMetrics = metrics;
@@ -118,6 +129,16 @@ public sealed class TqChartControl : Control
         var scene = Scene;
         if (scene is null) return;
         var point = e.GetPosition(this);
+        if (_priceAxisPane is not null && scene.Panes.Any(pane => pane.Id == _priceAxisPane))
+        {
+            var factor = Math.Clamp(Math.Exp((point.Y - _priceAxisStartY) / 120.0), 0.2, 5.0);
+            var center = (_priceAxisStartRange.Min + _priceAxisStartRange.Max) / 2;
+            var half = (_priceAxisStartRange.Max - _priceAxisStartRange.Min) * factor / 2;
+            _priceOverrides[_priceAxisPane] = new PriceRange(center - half, center + half);
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
         if (_drawingStart is not null)
         {
             _crosshair = HitTestCrosshair(scene, point);
@@ -157,7 +178,10 @@ public sealed class TqChartControl : Control
                 HistoryRequested?.Invoke(this, EventArgs.Empty);
             }
         }
-        Cursor = HitTestSeparator(scene, point, out _) ? ResizeCursor : Cursor.Default;
+        Cursor = HitTestSeparator(scene, point, out _)
+                 || HitTestPriceAxis(scene, point, out _)
+            ? ResizeCursor
+            : Cursor.Default;
         _crosshair = HitTestCrosshair(scene, point);
         InvalidateVisual();
     }
@@ -177,6 +201,18 @@ public sealed class TqChartControl : Control
         if (!point.Properties.IsLeftButtonPressed) return;
         Focus();
         var scene = Scene;
+        if (scene is not null && HitTestPriceAxis(scene, point.Position, out var axisPane))
+        {
+            _priceAxisPane = axisPane.Pane.Id;
+            _priceAxisStartY = point.Position.Y;
+            _priceAxisStartRange = RangeFor(
+                scene,
+                new ChartViewportSnapshot(Viewport.StartIndex, Viewport.VisibleCount),
+                axisPane);
+            e.Pointer.Capture(this);
+            e.Handled = true;
+            return;
+        }
         if (scene is not null
             && DrawingTool != ChartDrawingTool.None
             && TryResolveDrawingAnchor(scene, point.Position, out var drawingStart))
@@ -206,6 +242,14 @@ public sealed class TqChartControl : Control
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
+        if (_priceAxisPane is not null)
+        {
+            _priceAxisPane = null;
+            Cursor = Cursor.Default;
+            e.Pointer.Capture(null);
+            e.Handled = true;
+            return;
+        }
         if (_drawingStart is { } start)
         {
             _drawingStart = null;
@@ -297,6 +341,21 @@ public sealed class TqChartControl : Control
         return false;
     }
 
+    private bool HitTestPriceAxis(ChartScene scene, Point point, out PaneLayout pane)
+    {
+        var layout = ChartLayoutEngine.Compute(Bounds.Width, Bounds.Height, scene.Panes);
+        pane = layout.Panes.FirstOrDefault(item => item.PriceAxis.Contains(point.X, point.Y))!;
+        return pane.Pane is not null;
+    }
+
+    private PriceRange RangeFor(
+        ChartScene scene,
+        ChartViewportSnapshot snapshot,
+        PaneLayout pane) =>
+        _priceOverrides.TryGetValue(pane.Pane.Id, out var range)
+            ? range
+            : ChartRangeCalculator.ForPane(scene, snapshot, pane);
+
     private bool TryResolveDrawingAnchor(
         ChartScene scene,
         Point point,
@@ -309,7 +368,7 @@ public sealed class TqChartControl : Control
         var snapshot = new ChartViewportSnapshot(Viewport.StartIndex, Viewport.VisibleCount);
         var index = (int)Math.Round(snapshot.XToIndex(point.X, pane.Plot.X, pane.Plot.Width));
         index = Math.Clamp(index, 0, Math.Max(0, scene.Bars.Count - 1));
-        var range = ChartRangeCalculator.ForPane(scene, snapshot, pane);
+        var range = RangeFor(scene, snapshot, pane);
         var price = new PriceScale(pane.Plot, range).YToPrice(point.Y);
         anchor = new DrawingAnchor(pane.Pane.Id, index, price);
         return true;
@@ -325,7 +384,7 @@ public sealed class TqChartControl : Control
         var snapshot = new ChartViewportSnapshot(Viewport.StartIndex, Viewport.VisibleCount);
         var index = (int)Math.Round(snapshot.XToIndex(point.X, pane.Plot.X, pane.Plot.Width));
         index = Math.Clamp(index, 0, scene.Bars.Count - 1);
-        var range = ChartRangeCalculator.ForPane(scene, snapshot, pane);
+        var range = RangeFor(scene, snapshot, pane);
         var price = new PriceScale(pane.Plot, range).YToPrice(point.Y);
         return new ChartCrosshairSnapshot(true, index, price, point.X, point.Y);
     }
@@ -342,6 +401,7 @@ public sealed class TqChartControl : Control
         private readonly ChartViewportSnapshot _viewport;
         private readonly ChartCrosshairSnapshot _crosshair;
         private readonly ChartTheme _theme;
+        private readonly IReadOnlyDictionary<string, PriceRange> _priceOverrides;
         private readonly Action<ChartRenderMetrics> _onRendered;
 
         public ChartDrawOperation(
@@ -351,6 +411,7 @@ public sealed class TqChartControl : Control
             ChartViewportSnapshot viewport,
             ChartCrosshairSnapshot crosshair,
             ChartTheme theme,
+            IReadOnlyDictionary<string, PriceRange> priceOverrides,
             Action<ChartRenderMetrics> onRendered)
         {
             Bounds = bounds;
@@ -359,6 +420,7 @@ public sealed class TqChartControl : Control
             _viewport = viewport;
             _crosshair = crosshair;
             _theme = theme;
+            _priceOverrides = priceOverrides;
             _onRendered = onRendered;
         }
 
@@ -388,7 +450,8 @@ public sealed class TqChartControl : Control
                 _scene,
                 _viewport,
                 _crosshair,
-                _theme);
+                _theme,
+                _priceOverrides);
             _onRendered(metrics);
         }
 

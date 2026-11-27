@@ -299,6 +299,31 @@ public sealed class ChartRendererTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void RendersPriceRangeOverride()
+    {
+        var scene = BuildScene(200);
+        var viewport = new ChartViewportSnapshot(0, 200);
+        var overrides = new Dictionary<string, PriceRange>
+        {
+            ["main"] = new PriceRange(3700, 3900),
+        };
+        using var surface = SKSurface.Create(new SKImageInfo(1_200, 700));
+        new TqChartRenderer().Render(
+            surface.Canvas,
+            1_200,
+            700,
+            scene,
+            viewport,
+            default,
+            ChartTheme.Dark,
+            overrides);
+        using var image = surface.Snapshot();
+        using var png = image.Encode(SKEncodedImageFormat.Png, 90);
+        Assert.NotNull(png);
+        Assert.True(png.Size > 5_000);
+    }
+
+    [Fact]
     public void RendersUserDrawings()
     {
         var scene = BuildScene(200);

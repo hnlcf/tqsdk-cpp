@@ -20,7 +20,8 @@ public sealed class TqChartRenderer
         ChartScene scene,
         ChartViewportSnapshot viewport,
         ChartCrosshairSnapshot crosshair,
-        ChartTheme theme)
+        ChartTheme theme,
+        IReadOnlyDictionary<string, PriceRange>? priceOverrides = null)
     {
         var stopwatch = Stopwatch.StartNew();
         var layout = ChartLayoutEngine.Compute(width, height, scene.Panes);
@@ -38,7 +39,7 @@ public sealed class TqChartRenderer
 
         foreach (var pane in layout.Panes)
         {
-            var range = ChartRangeCalculator.ForPane(scene, viewport, pane);
+            var range = RangeFor(scene, viewport, pane, priceOverrides);
             var scale = new PriceScale(pane.Plot, range);
             DrawPaneGrid(canvas, pane, scale, scene, theme, gridPaint, mutedTextPaint, labelFont);
             var (start, end) = viewport.VisibleRange(scene.Bars.Count, 0);
@@ -72,7 +73,7 @@ public sealed class TqChartRenderer
             }
         }
 
-        DrawLatestPriceTags(canvas, scene, viewport, layout, theme, labelFont);
+        DrawLatestPriceTags(canvas, scene, viewport, layout, theme, labelFont, priceOverrides);
         DrawTimeAxis(canvas, scene, viewport, layout, mutedPaint, mutedTextPaint, labelFont);
         DrawCrosshair(canvas, scene, viewport, layout, crosshair, theme, labelFont);
 
@@ -411,20 +412,30 @@ public sealed class TqChartRenderer
         DrawText(canvas, title, (float)(pane.Plot.X + 5), (float)(pane.Plot.Y + 15), SKTextAlign.Left, font, textPaint);
     }
 
+    private static PriceRange RangeFor(
+        ChartScene scene,
+        ChartViewportSnapshot viewport,
+        PaneLayout pane,
+        IReadOnlyDictionary<string, PriceRange>? overrides) =>
+        overrides is not null && overrides.TryGetValue(pane.Pane.Id, out var range)
+            ? range
+            : ChartRangeCalculator.ForPane(scene, viewport, pane);
+
     private static void DrawLatestPriceTags(
         SKCanvas canvas,
         ChartScene scene,
         ChartViewportSnapshot viewport,
         ChartLayoutResult layout,
         ChartTheme theme,
-        SKFont font)
+        SKFont font,
+        IReadOnlyDictionary<string, PriceRange>? priceOverrides)
     {
         if (scene.Bars.Count == 0) return;
         var last = scene.Bars[^1];
         if (!last.IsValid) return;
         foreach (var pane in layout.Panes)
         {
-            var range = ChartRangeCalculator.ForPane(scene, viewport, pane);
+            var range = RangeFor(scene, viewport, pane, priceOverrides);
             var scale = new PriceScale(pane.Plot, range);
             var tags = new List<(double Y, string Text, ChartColor Color, bool Main)>();
             if (pane.Pane.Kind == ChartPaneKind.Main)
