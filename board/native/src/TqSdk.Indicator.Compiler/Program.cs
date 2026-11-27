@@ -1,7 +1,7 @@
 using System.Text.Json;
 using TqSdk.Indicator.Compiler;
 
-var source = (string?)null;
+var sources = new List<string>();
 var pluginId = (string?)null;
 var outputDirectory = (string?)null;
 var cacheDirectory = (string?)null;
@@ -14,7 +14,7 @@ for (var index = 0; index < args.Length; index++)
     {
         case "--source":
         case "-s":
-            source = Next(args, ref index);
+            sources.Add(Next(args, ref index));
             break;
         case "--id":
             pluginId = Next(args, ref index);
@@ -45,7 +45,7 @@ for (var index = 0; index < args.Length; index++)
             return 2;
     }
 }
-if (string.IsNullOrWhiteSpace(source))
+if (sources.Count == 0)
 {
     PrintUsage();
     return 2;
@@ -54,11 +54,11 @@ var compiler = new IndicatorCompilerService();
 IndicatorCompileResult result;
 if (directOutput is not null)
 {
-    result = await compiler.CompileAsync(source, directOutput);
+    result = await compiler.CompileAsync(sources, directOutput);
 }
 else
 {
-    pluginId ??= Path.GetFileNameWithoutExtension(source);
+    pluginId ??= Path.GetFileNameWithoutExtension(sources[0]);
     outputDirectory ??= Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "tqsdk",
@@ -70,7 +70,7 @@ else
         "cache",
         "indicator-compile");
     result = await compiler.CompileCachedAsync(
-        source,
+        sources,
         pluginId,
         cacheDirectory,
         outputDirectory);
@@ -107,8 +107,8 @@ static string Next(string[] args, ref int index)
 static void PrintUsage()
 {
     Console.Error.WriteLine(
-        "TqSdk.Indicator.Compiler --source <file.fs|file.fsx> --id <id> "
+        "TqSdk.Indicator.Compiler --source <file.fs|file.fsx> [--source ...] --id <id> "
         + "[--output-dir <dir>] [--cache-dir <dir>]\n"
-        + "  or: --source <file> --output <plugin.dll>\n"
+        + "  or: --source <file> [--source ...] --output <plugin.dll>\n"
         + "  optional: --sign-key <ec-private-key.pem> --key-id <id>");
 }

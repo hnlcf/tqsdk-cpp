@@ -13,7 +13,7 @@
   逐指标设置窗口、动态参数编辑、输出样式（线型/粗细/颜色）、参数持久化/卸载、
   NativeAOT 客户端 + 自包含 host/compiler 打包。
 - 已实现：内置指标与用户插件走同一 `IIndicatorPlugin`，Desktop 不再引用指标数学库。
-- 待实现：签名/信任 UI、每插件进程隔离、策略 host、多文件/NuGet 依赖。
+- 待实现：签名/信任 UI、每插件进程隔离、策略 host、NuGet 依赖。多文件源码已支持。
 - 模板：`board/native/samples/indicators/IndicatorTemplate.fs`（通用模板）和
   `MultiEma.fs`（6 条 EMA 示例），使用说明见同目录 `README.md`。
 
@@ -571,3 +571,11 @@ descriptor id 一致。
 - 指定 `trustedKeys` 后，清单的 ECDSA P-256 签名会验证；
 - compiler 支持 `--sign-key <pkcs8.pem> --key-id <id>` 给清单签名；
 - 该机制是完整性和来源信任，不是 OS 沙箱；不可信第三方代码仍需外部沙箱。
+
+
+## 多文件源码
+
+导入时可在文件选择器中选择多个 `.fs/.fsx`，客户端按选择顺序传给 FCS；
+F# 的模块/命名空间依赖顺序由用户负责。compiler 的缓存键和清单
+`sourceSha256` 都覆盖整组源文件及文件名，任一个文件变化都会重新编译。
+CLI 可重复传 `--source`：`--source helper.fs --source main.fs --id user.multi`。

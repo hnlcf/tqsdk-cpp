@@ -47,32 +47,52 @@ public sealed class IndicatorCompilerService
     private readonly FSharpChecker _checker = FSharpChecker.Create(
         null, null, null, null, null, null, null, null, null, null, null, null, null, null);
 
-    public async Task<IndicatorCompileResult> CompileAsync(
+    public Task<IndicatorCompileResult> CompileAsync(
         string sourcePath,
+        string outputDllPath,
+        CancellationToken cancellationToken = default) =>
+        CompileAsync([sourcePath], outputDllPath, cancellationToken);
+
+    public async Task<IndicatorCompileResult> CompileAsync(
+        IReadOnlyList<string> sourcePaths,
         string outputDllPath,
         CancellationToken cancellationToken = default)
     {
-        sourcePath = Path.GetFullPath(sourcePath);
         outputDllPath = Path.GetFullPath(outputDllPath);
-        if (!File.Exists(sourcePath))
+        if (sourcePaths.Count == 0)
         {
             return new IndicatorCompileResult(
                 false,
                 false,
                 null,
                 [],
-                $"source not found: {sourcePath}");
+                "at least one source file is required");
         }
-        var extension = Path.GetExtension(sourcePath);
-        if (!string.Equals(extension, ".fs", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(extension, ".fsx", StringComparison.OrdinalIgnoreCase))
+        var normalizedSources = new List<string>(sourcePaths.Count);
+        foreach (var sourcePath in sourcePaths)
         {
-            return new IndicatorCompileResult(
-                false,
-                false,
-                null,
-                [],
-                "source must be .fs or .fsx");
+            var fullPath = Path.GetFullPath(sourcePath);
+            if (!File.Exists(fullPath))
+            {
+                return new IndicatorCompileResult(
+                    false,
+                    false,
+                    null,
+                    [],
+                    $"source not found: {fullPath}");
+            }
+            var extension = Path.GetExtension(fullPath);
+            if (!string.Equals(extension, ".fs", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(extension, ".fsx", StringComparison.OrdinalIgnoreCase))
+            {
+                return new IndicatorCompileResult(
+                    false,
+                    false,
+                    null,
+                    [],
+                    "source must be .fs or .fsx");
+            }
+            normalizedSources.Add(fullPath);
         }
         var outputDirectory = Path.GetDirectoryName(outputDllPath);
         if (!string.IsNullOrWhiteSpace(outputDirectory))
@@ -94,7 +114,7 @@ public sealed class IndicatorCompilerService
             "-o:" + temporaryOutput,
         };
         argv.AddRange(references);
-        argv.Add(sourcePath);
+        argv.AddRange(normalizedSources);
         try
         {
             var compilation = _checker.Compile(argv.ToArray(), null);
@@ -141,8 +161,17 @@ public sealed class IndicatorCompilerService
     /// <summary>
     /// 内容哈希缓存；相同源码、编译器、契约和引用集合只编译一次。
     /// </summary>
-    public async Task<IndicatorCompileResult> CompileCachedAsync(
+    public Task<IndicatorCompileResult> CompileCachedAsync(
         string sourcePath,
+        string pluginId,
+        string cacheDirectory,
+        string installDirectory,
+        CancellationToken cancellationToken = default) =>
+        CompileCachedAsync(
+            [sourcePath], pluginId, cacheDirectory, installDirectory, cancellationToken);
+
+    public async Task<IndicatorCompileResult> CompileCachedAsync(
+        IReadOnlyList<string> sourcePaths,
         string pluginId,
         string cacheDirectory,
         string installDirectory,
@@ -157,13 +186,24 @@ public sealed class IndicatorCompilerService
                 [],
                 "plugin id may contain only letters, digits, '.', '_' and '-'");
         }
-        if (!File.Exists(sourcePath))
+        if (sourcePaths.Count == 0)
         {
             return new IndicatorCompileResult(false, false, null, [], "source not found");
         }
-        var bytes = await File.ReadAllBytesAsync(sourcePath, cancellationToken)
-            .ConfigureAwait(false);
-        var hash = ComputeCacheKey(bytes);
+        var sources = new List<(string Name, byte[] Bytes)>(sourcePaths.Count);
+        foreach (var sourcePath in sourcePaths)
+        {
+            if (!File.Exists(sourcePath))
+            {
+                return new IndicatorCompileResult(false, false, null, [], $"source not found: {sourcePath}");
+            }
+            sources.Add((
+                Path.GetFileName(sourcePath),
+                await File.ReadAllBytesAsync(sourcePath, cancellationToken)
+                    .ConfigureAwait(false)));
+        }
+        var hash = ComputeCacheKey(sources);
+        var sourceHash = ComputeSourceHash(sources);
         var cachePath = Path.Combine(cacheDirectory, hash);
         Directory.CreateDirectory(cachePath);
         var cachedDll = Path.Combine(cachePath, pluginId + ".dll");
@@ -171,24 +211,24 @@ public sealed class IndicatorCompilerService
         if (File.Exists(cachedDll))
         {
             Install(cachedDll, targetDll);
-            WriteManifest(targetDll, pluginId, bytes);
+            WriteManifest(targetDll, pluginId, sourceHash);
             return new IndicatorCompileResult(true, true, targetDll, [], null);
         }
-        var compiled = await CompileAsync(sourcePath, cachedDll, cancellationToken)
+        var compiled = await CompileAsync(sourcePaths, cachedDll, cancellationToken)
             .ConfigureAwait(false);
         if (!compiled.Success) return compiled;
         Install(cachedDll, targetDll);
-        WriteManifest(targetDll, pluginId, bytes);
+        WriteManifest(targetDll, pluginId, sourceHash);
         return compiled with { DllPath = targetDll };
     }
 
     public string CacheKeyFor(string sourcePath)
     {
         var bytes = File.ReadAllBytes(sourcePath);
-        return ComputeCacheKey(bytes);
+        return ComputeCacheKey([(Path.GetFileName(sourcePath), bytes)]);
     }
 
-    private static string ComputeCacheKey(byte[] source)
+    private static string ComputeCacheKey(IReadOnlyList<(string Name, byte[] Bytes)> sources)
     {
         using var sha = SHA256.Create();
         var header = Encoding.UTF8.GetBytes(
@@ -198,7 +238,26 @@ public sealed class IndicatorCompilerService
             + $"{typeof(Microsoft.FSharp.Core.FSharpOption<>).Assembly.GetName().Version}\n"
             + "net10.0\n");
         sha.TransformBlock(header, 0, header.Length, null, 0);
-        sha.TransformFinalBlock(source, 0, source.Length);
+        foreach (var source in sources)
+        {
+            var name = Encoding.UTF8.GetBytes(source.Name + "\n");
+            sha.TransformBlock(name, 0, name.Length, null, 0);
+            sha.TransformBlock(source.Bytes, 0, source.Bytes.Length, null, 0);
+        }
+        sha.TransformFinalBlock([], 0, 0);
+        return Convert.ToHexString(sha.Hash!).ToLowerInvariant();
+    }
+
+    private static string ComputeSourceHash(IReadOnlyList<(string Name, byte[] Bytes)> sources)
+    {
+        using var sha = SHA256.Create();
+        foreach (var source in sources)
+        {
+            var name = Encoding.UTF8.GetBytes(source.Name + "\n");
+            sha.TransformBlock(name, 0, name.Length, null, 0);
+            sha.TransformBlock(source.Bytes, 0, source.Bytes.Length, null, 0);
+        }
+        sha.TransformFinalBlock([], 0, 0);
         return Convert.ToHexString(sha.Hash!).ToLowerInvariant();
     }
 
@@ -209,14 +268,14 @@ public sealed class IndicatorCompilerService
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    private static void WriteManifest(string dllPath, string pluginId, byte[] source)
+    private static void WriteManifest(string dllPath, string pluginId, string sourceHash)
     {
         var manifest = new IndicatorPluginManifest(
             IndicatorPluginManifest.CurrentSchemaVersion,
             pluginId,
             "1.0.0",
             IndicatorPluginManifest.Sha256Hex(dllPath),
-            IndicatorPluginManifest.Sha256Hex(source));
+            sourceHash);
         var path = IndicatorPluginManifest.PathForDll(dllPath);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         File.WriteAllText(temporary, JsonSerializer.Serialize(manifest, ManifestJsonOptions));

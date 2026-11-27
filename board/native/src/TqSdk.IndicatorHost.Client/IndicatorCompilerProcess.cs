@@ -19,8 +19,16 @@ public sealed class IndicatorCompilerOptions
 /// </summary>
 public sealed class IndicatorCompilerProcess
 {
-    public static async Task<IndicatorCompileResultDto> CompileAndInstallAsync(
+    public static Task<IndicatorCompileResultDto> CompileAndInstallAsync(
         string sourcePath,
+        string? pluginId = null,
+        IndicatorCompilerOptions? options = null,
+        CancellationToken cancellationToken = default) =>
+        CompileAndInstallAsync(
+            [sourcePath], pluginId, options, cancellationToken);
+
+    public static async Task<IndicatorCompileResultDto> CompileAndInstallAsync(
+        IReadOnlyList<string> sourcePaths,
         string? pluginId = null,
         IndicatorCompilerOptions? options = null,
         CancellationToken cancellationToken = default)
@@ -31,9 +39,16 @@ public sealed class IndicatorCompilerProcess
         {
             return Failed("F# 编译器不存在；设置 TQSDK_INDICATOR_COMPILER");
         }
-        if (!File.Exists(sourcePath))
+        if (sourcePaths.Count == 0)
         {
-            return Failed("源码文件不存在");
+            return Failed("至少需要一个源码文件");
+        }
+        foreach (var sourcePath in sourcePaths)
+        {
+            if (!File.Exists(sourcePath))
+            {
+                return Failed($"源码文件不存在: {sourcePath}");
+            }
         }
         var cacheDirectory = options.CacheDirectory
                              ?? Path.Combine(
@@ -62,8 +77,11 @@ public sealed class IndicatorCompilerProcess
             WorkingDirectory = Path.GetDirectoryName(compilerPath) ?? AppContext.BaseDirectory,
         };
         if (isDll) startInfo.ArgumentList.Add(compilerPath);
-        startInfo.ArgumentList.Add("--source");
-        startInfo.ArgumentList.Add(Path.GetFullPath(sourcePath));
+        foreach (var sourcePath in sourcePaths)
+        {
+            startInfo.ArgumentList.Add("--source");
+            startInfo.ArgumentList.Add(Path.GetFullPath(sourcePath));
+        }
         if (!string.IsNullOrWhiteSpace(pluginId))
         {
             startInfo.ArgumentList.Add("--id");

@@ -732,8 +732,8 @@ public partial class MainWindow
         if (PaneMenuButton.Flyout is Flyout flyout) flyout.Hide();
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "导入指标源码",
-            AllowMultiple = false,
+            Title = "导入指标源码（多文件按选择顺序编译）",
+            AllowMultiple = true,
             FileTypeFilter =
             [
                 new FilePickerFileType("F# 指标源码")
@@ -742,9 +742,13 @@ public partial class MainWindow
                 },
             ],
         });
-        var sourcePath = files.FirstOrDefault()?.TryGetLocalPath();
-        if (string.IsNullOrWhiteSpace(sourcePath)) return;
-        var rawId = Path.GetFileNameWithoutExtension(sourcePath);
+        var sourcePaths = files
+            .Select(file => file.TryGetLocalPath())
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .Select(path => path!)
+            .ToArray();
+        if (sourcePaths.Length == 0) return;
+        var rawId = Path.GetFileNameWithoutExtension(sourcePaths[0]);
         var pluginId = new string(rawId
             .Select(character =>
                 char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-'
@@ -752,11 +756,13 @@ public partial class MainWindow
                     : '_')
             .ToArray());
         if (pluginId.Length == 0) pluginId = "user.plugin";
-        StatusText.Text = $"正在编译 {Path.GetFileName(sourcePath)}…";
+        StatusText.Text = sourcePaths.Length == 1
+            ? $"正在编译 {Path.GetFileName(sourcePaths[0])}…"
+            : $"正在编译 {sourcePaths.Length} 个源文件…";
         try
         {
             var result = await IndicatorCompilerProcess.CompileAndInstallAsync(
-                sourcePath,
+                sourcePaths,
                 pluginId);
             if (!result.Success)
             {
@@ -764,7 +770,9 @@ public partial class MainWindow
                              ?? result.Diagnostics.FirstOrDefault()?.Message
                              ?? "未知错误";
                 StatusText.Text = $"插件编译失败: {detail}";
-                AppLog.Warn("Indicator", $"source import failed {sourcePath}: {detail}");
+                AppLog.Warn(
+                    "Indicator",
+                    $"source import failed {string.Join(", ", sourcePaths)}: {detail}");
                 return;
             }
             await RestartIndicatorHostAsync();
@@ -791,7 +799,8 @@ public partial class MainWindow
                 : "插件已安装，等待 host 加载";
             AppLog.Info(
                 "Indicator",
-                $"source imported {sourcePath} -> {result.DllPath} cached={result.Cached}");
+                $"source imported {string.Join(", ", sourcePaths)} -> {result.DllPath} "
+                + $"cached={result.Cached}");
         }
         catch (Exception exception)
         {

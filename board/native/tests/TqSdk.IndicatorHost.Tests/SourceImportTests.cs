@@ -71,6 +71,67 @@ public sealed class SourceImportTests
     }
 
     [Fact]
+    public async Task CompilesMultipleSourceFilesInOrder()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"tqsdk-multi-{Guid.NewGuid():N}");
+        var helperPath = Path.Combine(root, "helper.fs");
+        var mainPath = Path.Combine(root, "main.fs");
+        var cacheDirectory = Path.Combine(root, "cache");
+        var installDirectory = Path.Combine(root, "plugins");
+        Directory.CreateDirectory(root);
+        await File.WriteAllTextAsync(
+            helperPath,
+            """
+            namespace MultiTest
+            module Helper =
+                let offset = 7.0
+            """);
+        await File.WriteAllTextAsync(
+            mainPath,
+            """
+            namespace MultiTest
+            open TqSdk.Indicator.Contracts
+            type MultiPlugin() =
+                let descriptor =
+                    IndicatorDescriptor(
+                        "test.multi", "多文件测试", "1.0.0", IndicatorApi.Version,
+                        [||],
+                        [| IndicatorOutputDescriptor("value", "值", "main", IndicatorPlotKind.Line) |])
+                interface IIndicatorPlugin with
+                    member _.Descriptor = descriptor
+                    member _.Compute(bars, parameters, cancellationToken) =
+                        cancellationToken.ThrowIfCancellationRequested()
+                        [| Array.init bars.Count (fun index -> bars.[index].Close + Helper.offset) |]
+            """);
+        var compiler = new IndicatorCompilerService();
+        var compiled = await compiler.CompileCachedAsync(
+            [helperPath, mainPath],
+            "test.multi",
+            cacheDirectory,
+            installDirectory);
+        Assert.True(compiled.Success, compiled.Error);
+        var installDll = Path.Combine(installDirectory, "test.multi.dll");
+        Assert.True(File.Exists(installDll));
+        Assert.True(File.Exists(IndicatorPluginManifest.PathForDll(installDll)));
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var host = await IndicatorHostProcess.StartAsync(
+            new IndicatorHostProcessOptions
+            {
+                Endpoint = TestEndpoint(root),
+                UserPluginDirectory = installDirectory,
+            },
+            timeout.Token);
+        var plugins = await host.Client!.ListAsync(timeout.Token);
+        var descriptor = Assert.Single(plugins, plugin => plugin.Id == "test.multi");
+        var bars = BuildBars(20);
+        var outputs = await host.Client.ComputeAsync(
+            descriptor, bars, new Dictionary<string, double>(), 1, timeout.Token);
+        Assert.Equal(bars[0].Close + 7.0, outputs[0][0], 6);
+        Directory.Delete(root, recursive: true);
+    }
+
+    [Fact]
     public async Task TrustPolicyRejectsUnsignedAndAllowsHashAllowlist()
     {
         var root = Path.Combine(Path.GetTempPath(), $"tqsdk-trust-{Guid.NewGuid():N}");
