@@ -258,6 +258,7 @@ public sealed class SourceImportTests
             timeout.Token);
         var plugins = await host.Client!.ListAsync(timeout.Token);
         Assert.Contains(plugins, plugin => plugin.Id == "test.signed");
+        await host.DisposeAsync();
         Directory.Delete(root, recursive: true);
     }
 

@@ -157,8 +157,10 @@ internal sealed class PluginCatalog
             error = "plugin is outside the user plugin directory";
             return false;
         }
+        var context = loaded.Context;
         _byId.Remove(pluginId);
-        loaded.Context.Unload();
+        loaded = null;
+        context.Unload();
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
@@ -171,13 +173,26 @@ internal sealed class PluginCatalog
 
     private static void TryDelete(string path)
     {
-        try
+        for (var attempt = 0; attempt < 12; attempt++)
         {
-            if (File.Exists(path)) File.Delete(path);
-        }
-        catch
-        {
-            // Best effort; the catalog has already removed the plugin.
+            try
+            {
+                if (!File.Exists(path)) return;
+                File.Delete(path);
+                return;
+            }
+            catch (IOException) when (attempt < 11)
+            {
+                Thread.Sleep(25 * (attempt + 1));
+            }
+            catch (UnauthorizedAccessException) when (attempt < 11)
+            {
+                Thread.Sleep(25 * (attempt + 1));
+            }
+            catch
+            {
+                return;
+            }
         }
     }
 

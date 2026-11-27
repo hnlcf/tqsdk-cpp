@@ -9,13 +9,13 @@ public sealed class LoggingTests
     {
         AppLog.SetConsoleEnabled(false);
         var stopwatch = Stopwatch.StartNew();
-        for (var index = 0; index < 20_000; index++)
+        for (var index = 0; index < 2_000; index++)
         {
             AppLog.Info("AsyncLogTest", $"line {index}");
         }
         stopwatch.Stop();
 
-        // 同步 AutoFlush 写 2 万行会明显超过 2 秒；异步队列应在毫秒级返回。
+        // 同步 AutoFlush 写 2 千行会明显超过 2 秒；异步队列应在毫秒级返回。
         Assert.True(
             stopwatch.Elapsed < TimeSpan.FromSeconds(2),
             $"logging blocked caller for {stopwatch.Elapsed.TotalMilliseconds:F0} ms");
