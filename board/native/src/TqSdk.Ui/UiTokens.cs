@@ -66,6 +66,23 @@ public static class UiTokens
 
     public static class Indicators
     {
+        /// <summary>指标输出颜色选择器中的经典色；顺序按常见色谱排列。</summary>
+        public static readonly UiColorToken[] Palette =
+        [
+            new("赤", "#e53935"),
+            new("橙", "#fb8c00"),
+            new("黄", "#f0b90b"),
+            new("绿", "#43a047"),
+            new("青", "#00bcd4"),
+            new("蓝", "#2563eb"),
+            new("靛", "#4f46e5"),
+            new("紫", "#8e24aa"),
+            new("粉", "#ec407a"),
+            new("白", "#ffffff"),
+            new("灰", "#9fb2c5"),
+            new("黑", "#000000"),
+        ];
+
         public static string EmaFast(bool light) => light ? "#a76100" : "#f0b90b";
         public static string EmaSlow(bool light) => light ? "#2563eb" : "#53b7ff";
         public static string Oscillator(bool light) => light ? "#7c3aed" : "#a78bfa";
@@ -182,3 +199,6 @@ public sealed record UiPalette(
     string ChartCrosshairLabel,
     string ChartAccent,
     string ChartLastPrice);
+
+/// <summary>调色板中的一个具名颜色。</summary>
+public sealed record UiColorToken(string Name, string Hex);

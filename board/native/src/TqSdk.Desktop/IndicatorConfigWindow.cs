@@ -27,7 +27,7 @@ internal sealed class IndicatorConfigWindow : Window
         TextBox? Pane,
         ComboBox Style,
         NumericUpDown Width,
-        TextBox Color)> _outputs = [];
+        IndicatorColorPicker Color)> _outputs = [];
     private readonly bool _allowUninstall;
 
     private IndicatorConfigWindow(
@@ -123,6 +123,7 @@ internal sealed class IndicatorConfigWindow : Window
             Foreground = AppTheme.Muted,
             Margin = new Thickness(0, 8, 0, 0),
         });
+        panel.Children.Add(BuildOutputHeader(allowPane));
         foreach (var output in descriptor.Outputs)
         {
             outputs.TryGetValue(output.Id, out var configured);
@@ -163,17 +164,15 @@ internal sealed class IndicatorConfigWindow : Window
                 Height = 24,
                 Margin = new Thickness(0, 0, 4, 0),
             };
-            var color = new TextBox
-            {
-                Text = configured?.Color ?? "",
-                PlaceholderText = "颜色(可选)",
-                FontSize = UiTokens.Fonts.Caption,
-                Height = 24,
-            };
+            ToolTip.SetTip(width, "线宽/粗细：0.5–4.0；右侧上下箭头用于微调");
+            var fallbackColor = AppTheme.IsLight
+                ? output.ColorLight ?? output.ColorDark
+                : output.ColorDark ?? output.ColorLight;
+            var color = new IndicatorColorPicker(configured?.Color, fallbackColor);
             var row = new Grid
             {
                 ColumnDefinitions = new ColumnDefinitions(
-                    allowPane ? "*,100,80,64,90" : "*,80,64,90"),
+                    allowPane ? "*,100,80,64,105" : "*,80,64,105"),
                 Margin = new Thickness(0, 2, 0, 2),
             };
             row.Children.Add(visible);
@@ -253,6 +252,32 @@ internal sealed class IndicatorConfigWindow : Window
         return dialog._result.Task;
     }
 
+    private static Grid BuildOutputHeader(bool allowPane)
+    {
+        var columns = allowPane ? "*,100,80,64,105" : "*,80,64,105";
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions(columns),
+            Margin = new Thickness(0, 2, 0, 0),
+        };
+        var labels = allowPane
+            ? new[] { "曲线", "面板", "线型", "粗细", "颜色" }
+            : new[] { "曲线", "线型", "粗细", "颜色" };
+        for (var index = 0; index < labels.Length; index++)
+        {
+            var label = new TextBlock
+            {
+                Text = labels[index],
+                FontSize = UiTokens.Fonts.Caption,
+                Foreground = AppTheme.Subtle,
+                Margin = new Thickness(4, 0, 4, 0),
+            };
+            grid.Children.Add(label);
+            Grid.SetColumn(label, index + 1);
+        }
+        return grid;
+    }
+
     private static Control BuildParameterControl(
         IndicatorParameterDescriptor parameter,
         double value)
@@ -296,7 +321,7 @@ internal sealed class IndicatorConfigWindow : Window
             {
                 Visible = visible.IsChecked == true,
                 Pane = string.IsNullOrWhiteSpace(pane?.Text) ? null : pane.Text,
-                Color = string.IsNullOrWhiteSpace(color.Text) ? null : color.Text,
+                Color = color.HexValue,
                 LineStyle = style.SelectedIndex switch
                 {
                     1 => ChartLineStyle.Dashed,
@@ -334,7 +359,7 @@ internal sealed class IndicatorConfigWindow : Window
             if (pane is not null) pane.Text = "";
             style.SelectedIndex = 0;
             width.Value = 1.1m;
-            color.Text = "";
+            color.ResetToDefault();
         }
     }
 
