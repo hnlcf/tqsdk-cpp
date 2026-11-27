@@ -257,7 +257,7 @@ Desktop 已新增「布局」入口，打开独立 `WorkspaceWindow`：
 
 - `TableSortState`：单列三态排序（升序 → 降序 → 取消），稳定排序，数值/字符串/null 统一比较；
 - `TableLayoutStore`：按表 id 持久化列宽、显隐、排序列到工作区根目录 `tables.json`，原子写入；
-- `TradingTableView<T>`：基于虚拟化 `TableView`，支持点击表头排序、列宽拖动、列显隐选择、行双击、右键菜单、工具栏筛选、空态；
+- `TradingTableView<T>`：基于虚拟化 `TableView`，支持点击表头排序、列宽拖动、列显隐选择、行双击、右键菜单、工具栏筛选、空态；可选行拖动排序（`CanReorderRows`）；
 - 表头使用纯文本 `Header` + 表级指针命中排序，不把 Control 塞进 Header，避免布局重排时 visual parent 冲突；
 - `TableTheme` 由 Desktop 注入，和 `AppTheme` 共享同一组刷子，主题切换时表格即时重绘。
 
@@ -318,6 +318,8 @@ Desktop 已新增「布局」入口，打开独立 `WorkspaceWindow`：
   - 新增、删除、重命名标签立即写入 `watchlist.json`（v2，兼容旧数组格式）；
   - 每个标签使用独立 `TableId = watchlist-<id>`，列宽、列顺序、排序、显隐写入
     `tables.json`；表头拖动换列、拖动列边界调宽；
+  - 合约行可直接上下拖动调整顺序，落点按目标行上半/下半判断插入位置，顺序
+    通过 `ObservableCollection.Move` 立即写入 `watchlist.json`；排序/筛选激活时行拖动关闭；
 - 客户端日志改为有界队列异步写入（`AppLog`）：单后台线程负责 stderr/文件，
   队列满丢弃并记录 dropped 计数；`TQSDK_LOG_QUEUE` 可调容量。
 

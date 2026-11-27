@@ -177,13 +177,14 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `OptionPayoffControl.cs` | `SetData` / `ExpiryProfit` / `CurrentProfit` / `RefreshTheme` | 组合收益曲线：多空腿方向、到期实线/估值虚线、0 轴、盈亏平衡点、最大亏损线、逐腿手数 |
 | `OptionComboOrderPlanner.cs` | `Build` | 组合一键报单规划：多头按卖一、空头按买一，缺价格/交易所时整组拒绝 |
 | `MainWindow.MarketTabs.cs` | `PopulateOptionProductChoices` / `LoadOptionPanelChartAsync` | 三级选择器、双纯 K 线、共享周期 |
-| `TradingTableView.cs` | `SetRows` / `ApplyView` / `MoveColumnBefore` / `BuildCsv` / `CopyToClipboardAsync` | 排序、筛选、列宽/列顺序拖拽、滚动/选中保持、TSV 复制/CSV 导出 |
+| `TradingTableView.cs` | `SetRows` / `ApplyView` / `MoveColumnBefore` / `CanReorderRows` / `RequestRowReorder` / `BuildCsv` / `CopyToClipboardAsync` | 排序、筛选、列宽/列顺序拖拽、可选行拖动排序、滚动/选中保持、TSV 复制/CSV 导出 |
+| `TableRowReorder.cs` | `TableRowReorderMath.InsertIndex` / `TableRowReorderEventArgs` | 行拖拽落点计算（先移除源行再插入） |
 | `TableExport.cs` | `BuildCsv` / `BuildTsv` | CSV/TSV 转义与行列拼接（纯函数，可单测） |
 | `TableLayoutStore.cs` | `SetWidth/SetOrder/GetSort/Save` | 列宽/显隐/顺序原子持久化 |
 | `MainWindow.Chart.cs` | `BuildScene` / `LatestSessionBars` / `BuildIntradayAverage` | 分时模式、单日初始视口、多日滚轮缩放 |
 | `InstrumentSearchIndex.cs` | `BuildTokens` / `DeriveProductCode` | 产品代码 + 月份/指数/主连 token 化搜索 |
 | `ChartScene.cs` | `IsIntraday` | 分时场景标记；主图跳过蜡烛 |
-| `WatchlistView.cs` | `AddTab` / `SelectTab` / `AddQueryAsync` / `SearchSuggestionsAsync` | 多标签自选、模糊补全、列偏好、滚轮切换 |
+| `WatchlistView.cs` | `AddTab` / `SelectTab` / `AddQueryAsync` / `SearchSuggestionsAsync` / `MoveWatchItem` | 多标签自选、模糊补全、列偏好、滚轮切换、合约行拖动排序 |
 | `WatchlistManager.cs` | `AddTab/RemoveTab/RenameTab/UpdateAll` | 全终端共享自选数据与持久化 |
 | `MainWindow.axaml.cs` | `SearchSymbols` / `AddWorkspaceTab` | 自选模糊搜索回调、动态顶层页恢复 |
 | `PanelLayoutView.cs` | `FloatPanel/ClosePanel/ClearPanel/TryDockFloatingCard` | MDI 浮动卡片、空 panel 停靠、关闭/清空 |
@@ -372,6 +373,7 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TQSDK_SELFTEST_PANEL_CLOSE=1` | 切分后关闭 panel 自检 |
 | `TQSDK_SELFTEST_FLOAT_WATCHLIST_DOCK=1` | 浮动自选卡片→拖到空 panel 停靠自检 |
 | `TQSDK_SELFTEST_WATCHLIST=1` | 多标签/列顺序自检，结果写 `TQSDK_SELFTEST_OUTPUT` |
+| `TQSDK_SELFTEST_WATCHLIST_REORDER=1` | 自选合约行重排 + `watchlist.json` 顺序持久化自检 |
 | `TQSDK_SELFTEST_WATCHLIST_RESTORE=1` | 重启后标签/列顺序恢复自检 |
 | `TQSDK_SELFTEST_WATCHLIST_FUZZY=1` | 自选中文/拼音模糊搜索并加入合约自检 |
 | `TQSDK_SELFTEST_INTRADAY=1` | 分时图加载/单日视口自检 |

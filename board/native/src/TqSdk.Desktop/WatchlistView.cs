@@ -354,6 +354,18 @@ internal class WatchlistView : UserControl
         UpdateStatus($"已移除 {item.Symbol}");
     }
 
+    /// <summary>把合约移动到 insertIndex（先移除源行再插入的下标）。</summary>
+    internal bool MoveWatchItem(WatchItem row, int insertIndex)
+    {
+        var from = _activeTab.Items.IndexOf(row);
+        if (from < 0 || _activeTab.Items.Count < 2) return false;
+        var to = Math.Clamp(insertIndex, 0, _activeTab.Items.Count - 1);
+        if (from == to) return false;
+        _activeTab.Items.Move(from, to);
+        UpdateStatus($"已调整 {row.Symbol} 的顺序");
+        return true;
+    }
+
     internal void SelectTabForTest(WatchlistTab tab) => SelectTab(tab, force: true);
 
     internal void AddTab()
@@ -424,6 +436,9 @@ internal class WatchlistView : UserControl
                 AppTheme.Up,
                 AppTheme.Down,
                 AppTheme.PanelAlt));
+        table.CanReorderRows = true;
+        table.RowReorderRequested += (_, args) => MoveWatchItem(args.Row, args.InsertIndex);
+        ToolTip.SetTip(table, "拖动合约行可调整顺序");
         table.SetRows(_activeTab.Items);
         table.SelectionChanged += (_, _) =>
         {

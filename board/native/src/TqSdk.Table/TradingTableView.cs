@@ -44,6 +44,11 @@ public sealed class TradingTableView<T> : UserControl
     private string? _pendingHeaderKey;
     private Point _pendingHeaderStart;
     private bool _headerDragging;
+    private T? _pendingRow;
+    private Point _pendingRowStart;
+    private bool _rowDragCandidate;
+    private bool _rowDragging;
+    private static readonly Cursor RowDragCursor = new(StandardCursorType.SizeNorthSouth);
 
     public TradingTableView(
         string tableId,
@@ -93,6 +98,21 @@ public sealed class TradingTableView<T> : UserControl
         _table.AddHandler(
             PointerReleasedEvent,
             OnHeaderPointerReleased,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
+        _table.AddHandler(
+            PointerPressedEvent,
+            OnRowPointerPressed,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
+        _table.AddHandler(
+            PointerMovedEvent,
+            OnRowPointerMoved,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
+        _table.AddHandler(
+            PointerReleasedEvent,
+            OnRowPointerReleased,
             RoutingStrategies.Tunnel,
             handledEventsToo: true);
         _table.DoubleTapped += (_, _) =>
@@ -185,6 +205,9 @@ public sealed class TradingTableView<T> : UserControl
 
     public event EventHandler<T>? RowActivated;
     public event EventHandler? SelectionChanged;
+    /// <summary>启用行拖动排序；宿主在事件里移动自己的集合。</summary>
+    public bool CanReorderRows { get; set; }
+    public event EventHandler<TableRowReorderEventArgs<T>>? RowReorderRequested;
     public Func<T, ContextMenu?>? ContextMenuFactory { get; set; }
     public Func<T, bool>? RowFilter { get; set; }
     public T? SelectedItem => _table.SelectedItem as T;
@@ -401,6 +424,96 @@ public sealed class TradingTableView<T> : UserControl
         var next = (current + offset + rows.Count) % rows.Count;
         _table.SelectedItem = rows[next];
         return true;
+    }
+
+    private void OnRowPointerPressed(object? sender, PointerPressedEventArgs args)
+    {
+        if (!CanReorderRows || _sort.Current is not null || RowFilter is not null) return;
+        if (!args.GetCurrentPoint(_table).Properties.IsLeftButtonPressed) return;
+        var point = args.GetPosition(_table);
+        if (RowAt(point)?.DataContext is not T row) return;
+        _pendingRow = row;
+        _pendingRowStart = point;
+        _rowDragCandidate = true;
+        _rowDragging = false;
+    }
+
+    private void OnRowPointerMoved(object? sender, PointerEventArgs args)
+    {
+        if (!_rowDragCandidate || _pendingRow is null) return;
+        if (!args.GetCurrentPoint(_table).Properties.IsLeftButtonPressed)
+        {
+            ResetRowDrag();
+            return;
+        }
+        var point = args.GetPosition(_table);
+        if (!_rowDragging)
+        {
+            var dx = point.X - _pendingRowStart.X;
+            var dy = point.Y - _pendingRowStart.Y;
+            if (dx * dx + dy * dy < 36) return;
+            _rowDragging = true;
+            _table.Cursor = RowDragCursor;
+            args.Pointer.Capture(_table);
+        }
+        args.Handled = true;
+    }
+
+    private void OnRowPointerReleased(object? sender, PointerReleasedEventArgs args)
+    {
+        if (!_rowDragCandidate) return;
+        var source = _pendingRow;
+        var dragging = _rowDragging;
+        var point = args.GetPosition(_table);
+        ResetRowDrag();
+        if (!dragging || source is null) return;
+        args.Pointer.Capture(null);
+        args.Handled = true;
+        var targetVisual = RowAt(point);
+        if (targetVisual?.DataContext is not T target || ReferenceEquals(source, target)) return;
+        var top = targetVisual.TranslatePoint(new Point(0, 0), _table)?.Y ?? point.Y;
+        var dropAfter = point.Y > top + Math.Max(1, targetVisual.Bounds.Height) / 2;
+        RequestRowReorder(source, target, dropAfter);
+    }
+
+    /// <summary>请求把 source 移到 target 前/后；拖拽与自动化测试共用。</summary>
+    public bool RequestRowReorder(T source, T target, bool dropAfter)
+    {
+        if (!CanReorderRows || _sort.Current is not null || RowFilter is not null) return false;
+        var sourceIndex = IndexOfRow(source);
+        var targetIndex = IndexOfRow(target);
+        if (sourceIndex < 0 || targetIndex < 0) return false;
+        var insertIndex = TableRowReorderMath.InsertIndex(
+            sourceIndex,
+            targetIndex,
+            dropAfter,
+            _rows.Count);
+        if (insertIndex < 0) return false;
+        RowReorderRequested?.Invoke(this, new TableRowReorderEventArgs<T>(source, insertIndex));
+        return true;
+    }
+
+    private void ResetRowDrag()
+    {
+        var wasDragging = _rowDragging;
+        _pendingRow = null;
+        _rowDragCandidate = false;
+        _rowDragging = false;
+        if (wasDragging) _table.Cursor = Cursor.Default;
+    }
+
+    private TableViewRow? RowAt(Point point) =>
+        _table.InputHitTest(point) is Visual visual
+            ? visual.GetVisualAncestors().Prepend(visual).OfType<TableViewRow>().FirstOrDefault()
+            : null;
+
+    private int IndexOfRow(T row)
+    {
+        for (var index = 0; index < _rows.Count; index++)
+        {
+            if (ReferenceEquals(_rows[index], row)) return index;
+        }
+        return -1;
     }
 
     private void OnHeaderPointerPressed(object? sender, PointerPressedEventArgs args)

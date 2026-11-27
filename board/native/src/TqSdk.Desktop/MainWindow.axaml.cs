@@ -1176,6 +1176,39 @@ public partial class MainWindow : Window
                 });
             }, TimeSpan.FromSeconds(2));
         }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_WATCHLIST_REORDER") == "1")
+        {
+            DispatcherTimer.RunOnce(() =>
+            {
+                _mainWatchlist.AddTab();
+                var tab = _mainWatchlist.ActiveTab;
+                _mainWatchlist.AddSymbol("SHFE.rb2701", "螺纹");
+                _mainWatchlist.AddSymbol("DCE.i2701", "铁矿");
+                _mainWatchlist.AddSymbol("CZCE.MA2701", "甲醇");
+                var moved = _mainWatchlist.Table?.RequestRowReorder(
+                    tab.Items[tab.Items.Count - 1],
+                    tab.Items[0],
+                    dropAfter: false) == true;
+                var expected = new[] { "CZCE.MA2701", "SHFE.rb2701", "DCE.i2701" };
+                var persisted = new WatchlistStore()
+                    .LoadState()
+                    .Tabs
+                    .FirstOrDefault(item => item.Id == tab.Id)
+                    ?.Items
+                    .Select(item => item.Symbol)
+                    .ToArray() ?? [];
+                WriteSelftest("watchlist-reorder", new
+                {
+                    ok = moved
+                         && _mainWatchlist.Table?.CanReorderRows == true
+                         && tab.Items.Select(item => item.Symbol).SequenceEqual(expected)
+                         && persisted.SequenceEqual(expected),
+                    order = tab.Items.Select(item => item.Symbol).ToArray(),
+                    persisted,
+                    canReorder = _mainWatchlist.Table?.CanReorderRows,
+                });
+            }, TimeSpan.FromSeconds(2));
+        }
         BuildPeriodStrip();
         LoadIndicatorSettings();
         BuildPaneMenu();
