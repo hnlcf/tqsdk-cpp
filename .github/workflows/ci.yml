@@ -251,6 +251,60 @@ jobs:
             board/native/artifacts/test-results/
           if-no-files-found: ignore
 
+  native-windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: board/native/global.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-native-windows-${{ hashFiles('board/native/**/*.csproj', 'board/native/**/*.fsproj', 'board/native/global.json', 'board/native/Directory.Build.props') }}
+          restore-keys: |
+            nuget-native-windows-
+
+      - name: Restore
+        working-directory: board/native
+        run: dotnet restore TqSdk.Board.Native.slnx
+
+      - name: Format check
+        working-directory: board/native
+        run: dotnet format TqSdk.Board.Native.slnx --verify-no-changes --no-restore
+
+      - name: Build (Release)
+        working-directory: board/native
+        run: dotnet build TqSdk.Board.Native.slnx -c Release --no-restore
+
+      - name: Unit and render tests
+        working-directory: board/native
+        run: |
+          dotnet test TqSdk.Board.Native.slnx -c Release --no-build --no-restore `
+            --filter "Category!=Performance" `
+            --logger "trx;LogFilePrefix=native-windows" `
+            --results-directory artifacts/test-results
+
+      - name: Upload native Windows test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-windows-test-results
+          path: board/native/artifacts/test-results/
+          if-no-files-found: ignore
+
   desktop:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

@@ -20,6 +20,8 @@
     <TqSdkRepoSqlDir>$(MSBuildThisFileDirectory)..\..\..\..\sql</TqSdkRepoSqlDir>
     <TqSdkSqlGenerator>$(MSBuildThisFileDirectory)..\..\..\..\tools\gen_sql_catalog.py</TqSdkSqlGenerator>
     <TqSdkSqlGeneratedFile>$(MSBuildProjectDirectory)\obj\SqlCatalog.g.cs</TqSdkSqlGeneratedFile>
+    <TqSdkPython Condition="'$(TqSdkPython)' == '' and '$(OS)' == 'Windows_NT'">python</TqSdkPython>
+    <TqSdkPython Condition="'$(TqSdkPython)' == ''">python3</TqSdkPython>
   </PropertyGroup>
 
   <ItemGroup>
@@ -31,7 +33,7 @@
           Inputs="@(TqSdkSqlFile);$(TqSdkSqlGenerator)"
           Outputs="$(TqSdkSqlGeneratedFile)">
     <MakeDir Directories="$(IntermediateOutputPath)" />
-    <Exec Command="python3 &quot;$(TqSdkSqlGenerator)&quot; --source &quot;$(TqSdkRepoSqlDir)&quot; --output &quot;$(TqSdkSqlGeneratedFile)&quot; --lang cs" />
+    <Exec Command="&quot;$(TqSdkPython)&quot; &quot;$(TqSdkSqlGenerator)&quot; --source &quot;$(TqSdkRepoSqlDir)&quot; --output &quot;$(TqSdkSqlGeneratedFile)&quot; --lang cs" />
   </Target>
 
   <Target Name="IncludeSqlCatalog"

@@ -95,6 +95,9 @@ artifacts/ubsan/ubsan.log
 
 `.github/workflows/ci.yml`：
 
+- `native`：Linux .NET 10 Release 单测、性能 advisory、NativeAOT；
+- `native-windows`：Windows runner 上的 SQL 生成、Release 单测和 Named Pipe 指标 host 回归；
+
 - `cpp`：格式、Ubuntu 24.04 + GCC 14 + LLVM 21 工具链 + vcpkg 核心依赖、CTest、clang-tidy-21；
 - `sanitizer`：LLVM 21 ASan 独立构建，全量 C++ 测试和 PythonTests；
 - `python`：uv sync、策略注册表和 Python 绑定测试；

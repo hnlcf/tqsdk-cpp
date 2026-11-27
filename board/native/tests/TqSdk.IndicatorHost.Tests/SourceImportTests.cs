@@ -34,9 +34,7 @@ public sealed class SourceImportTests
         Assert.True(second.Success, second.Error);
         Assert.True(second.Cached);
 
-        var endpoint = new TipEndpoint(
-            TipTransportKind.UnixDomainSocket,
-            Path.Combine(root, $"tip-{Guid.NewGuid():N}.sock"));
+        var endpoint = TestEndpoint(root);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var host = await IndicatorHostProcess.StartAsync(
             new IndicatorHostProcessOptions
@@ -89,9 +87,7 @@ public sealed class SourceImportTests
             installDirectory);
         Assert.True(compiled.Success, compiled.Error);
 
-        var endpoint = new TipEndpoint(
-            TipTransportKind.UnixDomainSocket,
-            Path.Combine(root, $"tip-{Guid.NewGuid():N}.sock"));
+        var endpoint = TestEndpoint(root);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var host = await IndicatorHostProcess.StartAsync(
             new IndicatorHostProcessOptions
@@ -139,6 +135,15 @@ public sealed class SourceImportTests
         Assert.True(File.Exists(result.DllPath));
         Directory.Delete(root, recursive: true);
     }
+
+    private static TipEndpoint TestEndpoint(string root) =>
+        OperatingSystem.IsWindows()
+            ? new TipEndpoint(
+                TipTransportKind.NamedPipe,
+                $"tqsdk-test-{Guid.NewGuid():N}")
+            : new TipEndpoint(
+                TipTransportKind.UnixDomainSocket,
+                Path.Combine(root, $"tip-{Guid.NewGuid():N}.sock"));
 
     private static IndicatorBar[] BuildBars(int count)
     {

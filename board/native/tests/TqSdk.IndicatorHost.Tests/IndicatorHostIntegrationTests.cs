@@ -8,6 +8,8 @@ public sealed class IndicatorHostIntegrationTests
     [Fact]
     public async Task HostListsAndComputesEmaOverUnixSocket()
     {
+        // Windows CI uses the named-pipe path below; AF_UNIX support varies by runner.
+        if (OperatingSystem.IsWindows()) return;
         var endpoint = new TipEndpoint(
             TipTransportKind.UnixDomainSocket,
             Path.Combine(Path.GetTempPath(), $"tq-tip-{Guid.NewGuid():N}.sock"));
