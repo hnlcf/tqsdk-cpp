@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using Avalonia.Media;
 using TqSdk.Contracts;
@@ -22,14 +23,14 @@ internal sealed record ContractRow(
     public static ContractRow From(InstrumentDto instrument, QuoteSnapshot? quote, int decimals)
     {
         var last = quote?.LastPrice is > 0
-            ? quote.LastPrice.Value.ToString("F" + Math.Clamp(decimals, 0, 4))
+            ? quote.LastPrice.Value.ToString("F" + Math.Clamp(decimals, 0, 4), CultureInfo.InvariantCulture)
             : instrument.LastPrice is > 0
-                ? instrument.LastPrice.Value.ToString("F" + Math.Clamp(decimals, 0, 4))
+                ? instrument.LastPrice.Value.ToString("F" + Math.Clamp(decimals, 0, 4), CultureInfo.InvariantCulture)
                 : "--";
         var openInterest = quote?.OpenInterest is > 0
-            ? quote.OpenInterest.Value.ToString("N0")
+            ? quote.OpenInterest.Value.ToString("N0", CultureInfo.InvariantCulture)
             : instrument.OpenInterest is > 0
-                ? instrument.OpenInterest.Value.ToString("N0")
+                ? instrument.OpenInterest.Value.ToString("N0", CultureInfo.InvariantCulture)
                 : "--";
         return new ContractRow(
             instrument.InstrumentId,
@@ -46,9 +47,12 @@ internal sealed record ContractRow(
             FormatExpire(instrument.ExpireDatetime),
             last,
             openInterest,
-            instrument.MarginRate is > 0 ? instrument.MarginRate.Value.ToString("P2") : "--",
+            instrument.MarginRate is > 0 ? FormatPercent(instrument.MarginRate.Value) : "--",
             instrument);
     }
+
+    internal static string FormatPercent(double value) =>
+        (value * 100).ToString("0.00", CultureInfo.InvariantCulture) + "%";
 
     internal static string FormatExpire(double? value)
     {
@@ -107,13 +111,13 @@ internal sealed class OptionRow : INotifyPropertyChanged
         Last = Format(quote?.LastPrice);
         Bid = Format(quote?.BidPrice1);
         Ask = Format(quote?.AskPrice1);
-        Volume = quote?.Volume is > 0 ? quote.Volume.Value.ToString("N0") : "--";
-        OpenInterest = quote?.OpenInterest is > 0 ? quote.OpenInterest.Value.ToString("N0") : "--";
+        Volume = quote?.Volume is > 0 ? quote.Volume.Value.ToString("N0", CultureInfo.InvariantCulture) : "--";
+        OpenInterest = quote?.OpenInterest is > 0 ? quote.OpenInterest.Value.ToString("N0", CultureInfo.InvariantCulture) : "--";
         var previous = quote?.PreSettlement ?? quote?.PreClose;
         if (quote?.LastPrice is > 0 && previous is > 0)
         {
             var delta = quote.LastPrice.Value - previous.Value;
-            Change = $"{delta / previous.Value * 100:+0.00;-0.00;0.00}%";
+            Change = (delta / previous.Value * 100).ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture) + "%";
             Tone = delta switch
             {
                 > 0 => AppTheme.Up,
@@ -131,26 +135,26 @@ internal sealed class OptionRow : INotifyPropertyChanged
     public void SetAnalytics(OptionAnalyticsRowDto? analytics)
     {
         Iv = analytics?.ImpliedVolatility is > 0
-            ? analytics.ImpliedVolatility.Value.ToString("P2")
+            ? ContractRow.FormatPercent(analytics.ImpliedVolatility.Value)
             : "--";
         Delta = analytics?.Greeks?.Delta is { } delta
-            ? delta.ToString("0.000")
+            ? delta.ToString("0.000", CultureInfo.InvariantCulture)
             : "--";
         Gamma = analytics?.Greeks?.Gamma is { } gamma
-            ? gamma.ToString("0.000")
+            ? gamma.ToString("0.000", CultureInfo.InvariantCulture)
             : "--";
         Theta = analytics?.Greeks?.Theta is { } theta
-            ? theta.ToString("0.000")
+            ? theta.ToString("0.000", CultureInfo.InvariantCulture)
             : "--";
         Vega = analytics?.Greeks?.Vega is { } vega
-            ? vega.ToString("0.0")
+            ? vega.ToString("0.0", CultureInfo.InvariantCulture)
             : "--";
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
     private string Format(double? value) =>
-        value is > 0 ? value.Value.ToString("F" + Decimals) : "--";
+        value is > 0 ? value.Value.ToString("F" + Decimals, CultureInfo.InvariantCulture) : "--";
 
     private void Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
     {
