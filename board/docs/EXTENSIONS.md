@@ -1,5 +1,8 @@
 # WASM 扩展系统
 
+原生 Avalonia 端的插件运行时方案见 [NATIVE_PLUGINS.md](NATIVE_PLUGINS.md)；
+本文档定义 Web/Tauri 侧已有的 ABI 与安全边界。
+
 TQSDK 的扩展分为两层：
 
 1. **Tauri 原生插件**：可信的系统能力，随应用编译；

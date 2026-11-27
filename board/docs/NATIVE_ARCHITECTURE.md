@@ -4,6 +4,7 @@
 - 相关决策：[ADR-0001](../../docs/ADR-0001-NATIVE-AVALONIA.md)
 - 相关计划：[NATIVE_POC.md](NATIVE_POC.md)
 - 表格选型：[NATIVE_TABLE_SPIKE.md](NATIVE_TABLE_SPIKE.md)
+- 插件系统提案：[NATIVE_PLUGINS.md](NATIVE_PLUGINS.md)
 
 ## 1. v1 范围
 
@@ -16,7 +17,8 @@ v1 只做期货交易核心：
 - 连接配置（node 地址、token、账号）；
 - Linux 优先，代码路径保持 Windows/macOS 可移植。
 
-期权、Ops、算法单、策略扫描、回测、F# DSL、第三方 WASM 插件放到 v1 之后。
+期权、Ops、算法单、策略扫描、回测、F# DSL、第三方 WASM 插件放到 v1 之后；
+插件运行时与 ABI 方案见 [NATIVE_PLUGINS.md](NATIVE_PLUGINS.md)。
 
 ## 2. 项目边界
 

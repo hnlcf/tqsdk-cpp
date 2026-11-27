@@ -7,6 +7,7 @@
 > 代码地图/日志/排查：[../docs/NATIVE_CODE_MAP.md](../docs/NATIVE_CODE_MAP.md)
 > 自研页面布局抽象：[../docs/NATIVE_LAYOUT.md](../docs/NATIVE_LAYOUT.md)
 > PoC 计划与通过标准：[../docs/NATIVE_POC.md](../docs/NATIVE_POC.md)
+> 插件系统设计提案：[../docs/NATIVE_PLUGINS.md](../docs/NATIVE_PLUGINS.md)
 
 ## 1. 当前能做什么
 
