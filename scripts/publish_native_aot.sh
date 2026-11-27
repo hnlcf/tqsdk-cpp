@@ -15,8 +15,10 @@ HOST_PROJECT="$ROOT/board/native/src/TqSdk.IndicatorHost/TqSdk.IndicatorHost.csp
 HOST_OUT="$OUT/host"
 COMPILER_PROJECT="$ROOT/board/native/src/TqSdk.Indicator.Compiler/TqSdk.Indicator.Compiler.csproj"
 COMPILER_OUT="$HOST_OUT/compiler"
+STRATEGY_PROJECT="$ROOT/board/native/src/TqSdk.StrategyHost/TqSdk.StrategyHost.csproj"
+STRATEGY_OUT="$HOST_OUT/strategy"
 
-mkdir -p "$OUT" "$HOST_OUT" "$COMPILER_OUT"
+mkdir -p "$OUT" "$HOST_OUT" "$COMPILER_OUT" "$STRATEGY_OUT"
 dotnet publish "$PROJECT" \
     -c Release \
     -r "$RID" \
@@ -45,5 +47,16 @@ dotnet publish "$COMPILER_PROJECT" \
     -p:DebugType=None \
     -o "$COMPILER_OUT"
 
+# Strategy host is a separate process so strategy crashes cannot take down
+# the chart/trading client or the indicator host.
+dotnet publish "$STRATEGY_PROJECT" \
+    -c Release \
+    -r "$RID" \
+    --self-contained true \
+    -p:PublishSingleFile=false \
+    -p:DebugType=None \
+    -o "$STRATEGY_OUT"
+
 echo "native AOT output: $OUT"
-ls -lh "$OUT/TqSdk.Desktop" "$HOST_OUT/TqSdk.IndicatorHost" "$COMPILER_OUT/TqSdk.Indicator.Compiler"
+ls -lh "$OUT/TqSdk.Desktop" "$HOST_OUT/TqSdk.IndicatorHost" \
+    "$COMPILER_OUT/TqSdk.Indicator.Compiler" "$STRATEGY_OUT/TqSdk.StrategyHost"

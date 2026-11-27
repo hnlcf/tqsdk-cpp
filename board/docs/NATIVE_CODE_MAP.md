@@ -148,6 +148,10 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `MainWindow.axaml.cs` | `SubmitAlgoCoreAsync` / `ListAlgosAsync` / `CancelAlgoCoreAsync` | 算法任务 REST 入口 |
 | `MainWindow.MarketTabs.cs` | `RefreshContractList` / `LoadOptionChainAsync` / `ApplyOptionTopWidthColumns` | 合约列表两级筛选、期权链/收益腿/双 K 线、payoff 默认 3:1 与最小 T 型报价宽度 |
 | `ContractBrowser.cs` | `Apply` / `Products` / `Exchanges` | 合约列表纯过滤：期货白名单、期权/组合/现货/指数与大商所月均合约隐藏、交易所→品种两级 |
+| `TqSdk.StrategyHost/Program.cs` | 独立策略进程：list/start/event/stop，只返回意图 |
+| `TqSdk.StrategyHost.Client/StrategyHostClient.cs` | 策略 host IPC 客户端 |
+| `TqSdk.Strategy.Contracts/StrategyContracts.cs` | StrategyEvent/Decision/Intent 和 IStrategyPlugin |
+| `TqSdk.Strategies.BuiltIn/SmaCrossStrategy.cs` | 内置均线交叉示例策略 |
 | `TqSdk.IndicatorHost/PluginTrustSettings.cs` | 清单哈希、未签名策略、哈希白名单和 ECDSA 公钥信任 |
 | `TqSdk.Indicator.Contracts/PluginManifest.cs` | 插件完整性清单和签名载荷 |
 | `OptionTermStructureWindow.cs` | 调用 `/option/surface` 绘制 ATM IV 期限结构 |

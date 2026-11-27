@@ -22,6 +22,10 @@
     <Project Path="src/TqSdk.Supervisor/TqSdk.Supervisor.csproj" />
     <Project Path="src/TqSdk.Table/TqSdk.Table.csproj" />
     <Project Path="src/TqSdk.Trading.Client/TqSdk.Trading.Client.csproj" />
+    <Project Path="src/TqSdk.Strategy.Contracts/TqSdk.Strategy.Contracts.csproj" />
+    <Project Path="src/TqSdk.StrategyHost/TqSdk.StrategyHost.csproj" />
+    <Project Path="src/TqSdk.StrategyHost.Client/TqSdk.StrategyHost.Client.csproj" />
+    <Project Path="src/TqSdk.Strategies.BuiltIn/TqSdk.Strategies.BuiltIn.csproj" />
     <Project Path="src/TqSdk.Ui/TqSdk.Ui.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -38,5 +42,6 @@
     <Project Path="tests/TqSdk.Supervisor.Tests/TqSdk.Supervisor.Tests.csproj" />
     <Project Path="tests/TqSdk.Table.Tests/TqSdk.Table.Tests.csproj" />
     <Project Path="tests/TqSdk.Trading.Client.Tests/TqSdk.Trading.Client.Tests.csproj" />
+    <Project Path="tests/TqSdk.StrategyHost.Tests/TqSdk.StrategyHost.Tests.csproj" />
   </Folder>
 </Solution>
