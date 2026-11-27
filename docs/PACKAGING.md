@@ -345,3 +345,26 @@ F# 编译器和策略 host。它可用 `scripts/package_native.sh` 打成 tar/de
 
 安装布局为 `/opt/tqsdk-native`，附带 `tqsdk-native.desktop`。deb 需要
 `dpkg-deb`，rpm 需要 `rpmbuild`；缺失工具时该格式明确失败。
+
+
+## Windows 原生客户端
+
+```powershell
+./scripts/publish_native_aot.ps1 -Rid win-x64 -Out artifacts/native-aot/win-x64
+./scripts/package_native.ps1 -AotDir artifacts/native-aot/win-x64     -Version 0.5.0 -OutputDir dist-native
+```
+
+输出 `tqsdk-native-<version>-win-x64.zip`，包含 NativeAOT 客户端和独立的
+indicator host、compiler、strategy host。
+
+## Release 自动发布
+
+`.github/workflows/release.yml` 在 `v*` tag 推送时并行构建：
+
+- C++ 后端 DEB/RPM/TGZ/容器/Python wheel；
+- Board Tauri DEB/RPM/AppImage；
+- Linux x64 NativeAOT 客户端 tar/deb/rpm；
+- Windows x64 NativeAOT 客户端 zip。
+
+最终 `publish` job 下载全部 artifact、生成总 `SHA256SUMS`，并上传到对应
+GitHub Release tag。

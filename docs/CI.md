@@ -146,3 +146,11 @@ Fuzz：
   18081 已启动；测试只读，不下单；
 - 24h/72h 必须使用带 `tqsdk-soak` 标签的 self-hosted runner，短 soak 不能替代；
 - 版本由 CMake 注入，`tqsdk-node --version` 和 `/healthz` 可确认构建版本。
+
+
+## Release workflow
+
+`release.yml` 由 `v*` tag 触发，拆成 `backend`、`native-linux`、
+`native-windows` 和 `publish` 四个 job。前三个分别产出 C++/Web/桌面包、
+Linux NativeAOT 包和 Windows NativeAOT zip；`publish` 等待全部成功后在
+同一 tag 下生成 GitHub Release 和 `SHA256SUMS`。

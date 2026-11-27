@@ -240,6 +240,7 @@ jobs:
           test -x artifacts/native-aot/linux-x64/TqSdk.Desktop
           test -x artifacts/native-aot/linux-x64/host/TqSdk.IndicatorHost
           test -x artifacts/native-aot/linux-x64/host/compiler/TqSdk.Indicator.Compiler
+          test -x artifacts/native-aot/linux-x64/host/strategy/TqSdk.StrategyHost
           file artifacts/native-aot/linux-x64/TqSdk.Desktop
 
       - name: Upload native test results
@@ -296,6 +297,25 @@ jobs:
             --filter "Category!=Performance" `
             --logger "trx;LogFilePrefix=native-windows" `
             --results-directory artifacts/test-results
+
+      - name: Publish Windows NativeAOT client
+        shell: pwsh
+        run: ./scripts/publish_native_aot.ps1 -Rid win-x64 -Out artifacts/native-aot/win-x64
+
+      - name: Package Windows native client
+        shell: pwsh
+        run: |
+          ./scripts/package_native.ps1 `
+            -AotDir artifacts/native-aot/win-x64 `
+            -Version "ci" `
+            -OutputDir artifacts/native-packages
+
+      - name: Upload Windows native package
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-windows-package
+          path: artifacts/native-packages/tqsdk-native-*.zip
+          if-no-files-found: error
 
       - name: Upload native Windows test results
         if: always()
