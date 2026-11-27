@@ -1,414 +1,444 @@
-# 原生插件系统设计（提案）
+# 原生插件系统设计（v2 方向）
 
-- 状态：Proposed，尚未实现
+- 状态：方向已确认，细节待定；尚未实现
 - 日期：2026-11-27
 - 适用：`board/native` 原生 Avalonia 客户端
-- 相关：[WASM 扩展系统](EXTENSIONS.md)、[指标 ABI](INDICATORS.md)、
-  [原生架构](NATIVE_ARCHITECTURE.md)、[ADR-0001](../../docs/ADR-0001-NATIVE-AVALONIA.md)
+- 相关：[原生架构](NATIVE_ARCHITECTURE.md)、[ADR-0001](../../docs/ADR-0001-NATIVE-AVALONIA.md)、
+  [Web WASM 扩展](EXTENSIONS.md)（仅作历史参考）
 
-## 1. 目标
+## 0. 2026-11-27 方向变更
+
+本客户端不再采用 Rust/WASM sidecar，改为：
+
+1. 指标/策略实现使用 **.NET + F#**；
+2. 指标实现放在**独立 .NET 进程**，与 Avalonia 客户端通过 IPC 通信；
+3. F# DSL 暂不考虑；插件是编译好的 F# 实现，不是脚本语言；
+4. 先完成指标插件框架、流程和接口边界，再只做策略框架；
+5. 内置指标与第三方指标**不区分**，全部通过新插件接口重新实现。
+
+因此本文替换此前“复用 Web TQW1/WASM + Rust wasmtime”的原生方案。
+Web 端现有 WASM 扩展体系保持不动，但原生日后不加载 `.wasm`。
+
+## 1. 范围
 
 ### 1.1 v1 目标
 
-- 支持第三方 **指标插件**：用户安装后不出应用即可在原生图表上显示。
-- 复用 Web 已有的 TQW1 指标 ABI、manifest schema 2 和 Rust SDK，尽量做到
-  **同一份 `.wasm` 同时服务 Web 和原生端**。
-- 插件只能计算数值，不能访问文件、网络、UI、交易接口。
-- 插件计算不阻塞 UI 线程；单个插件失败、超时或崩溃不能拖垮主程序。
-- 与 NativeAOT 发布兼容。
-- 内置指标继续使用编译进程序的 F# 实现，不因插件系统引入启动开销。
+- 定义稳定的 F# 指标插件契约；
+- 启动独立的 `TqSdk.IndicatorHost` 进程；
+- 内置指标（EMA/BOLL/MACD/RSI/ATR 等）与第三方指标使用同一套接口、加载流程和 UI；
+- 客户端只负责取数、缓存、调度、把输出转成 `ChartSeries`；
+- 插件计算不阻塞 UI 线程；host 崩溃可恢复；
+- 与 NativeAOT 客户端兼容；
+- 完成接口边界后再复制到策略框架，不在指标阶段混入下单逻辑。
 
-### 1.2 非目标（v1）
+### 1.2 非目标（当前阶段）
 
-- 不允许加载任意 `.dll` / `.so` / `.dylib` 作为第三方插件。
-- 不允许插件直接创建 Avalonia 控件、窗口或任意绘制像素。
-- 不做插件市场、自动下载、远程更新和支付；先支持本地安装目录。
-- 暂不把策略插件接入实盘交易；TQW2 留到指标链路稳定后。
-- 暂不做任意 UI 面板插件；如需要，先用声明式 manifest 扩展。
+- 不做 F# DSL、公式编辑器或运行时脚本编译；
+- 不加载 WASM；
+- 不允许插件直接创建 Avalonia 控件或窗口；
+- 不做插件市场、在线下载和自动更新；
+- 暂不实现策略插件；只预留独立 `StrategyHost` 的位置；
+- 暂不承诺对不可信第三方代码的强安全沙箱（见第 7 节，需要确认）。
 
 ## 2. 关键约束
 
-### 2.1 NativeAOT
+### 2.1 NativeAOT 客户端
 
-原生客户端使用 `PublishAot=true`。NativeAOT 没有 JIT，不能安全地动态加载
-任意托管程序集；即使关闭 AOT，跨版本托管插件也会把异常、GC 和依赖冲突带进
-主进程。因此第三方插件不能走“C#/.NET DLL 插件”路线。
+客户端继续使用 NativeAOT。客户端可以引用**契约 DTO/接口描述**，但不能加载
+任意插件程序集。插件加载、JIT、依赖解析全部发生在独立 host 进程中。
 
-### 2.2 安全边界
+### 2.2 插件 host 必须可重启
 
-插件是不可信代码。无论用哪种运行时，都必须满足：
+独立进程解决的是**崩溃隔离和运行时隔离**，不是安全沙箱：
 
-- 不能读写文件、环境变量、网络；
-- 不能调用交易/下单 API；
-- 不能无限分配内存或无限循环；
-- 不能通过 manifest 路径穿越读取任意文件；
-- 计算错误只能影响该插件，不影响图表和其他插件。
+- 插件死循环、栈溢出、`Environment.FailFast` 只会杀死 host；
+- 客户端 supervisor 重启 host，重新拉取指标描述；
+- 指标 host 不能访问交易客户端；策略 host 后续单独进程。
+- .NET 线程无法安全强杀，因此超时/取消需要契约支持或进程级隔离（待定，见问题 3/4）。
 
 ### 2.3 性能目标
 
-- 指标请求异步执行，UI 线程只接收结果并更新不可变 scene；
-- 20,000 bars 的 TQW1 计算不应造成可见卡顿；
-- 同一标的/周期/参数组合的结果应缓存；
-- bar 追加时优先做增量或短窗口重算，禁止每 tick 全量重算。
+- 客户端 UI 线程不等待插件计算；
+- 20,000 bars 初次计算不应造成图表卡顿；
+- 实时更新不得每个 tick 全量 IPC；优先在 bar close 或节流后计算；
+- 同一标的/周期/参数/bar 版本结果必须缓存；
+- host 启动和内置指标预热要在后台完成，不能阻塞窗口显示。
 
-## 3. 方案对比
-
-| 方案 | NativeAOT | 安全隔离 | 复用 Web 插件 | 复杂度 | 结论 |
-|---|---|---|---|---|---|
-| 托管 `.dll` 插件 | 不支持/不可靠 | 无 | 否 | 中 | 否决 |
-| 原生 `.so` C ABI 插件 | 可行 | 无，崩溃即主进程崩溃 | 否 | 高（ABI/平台） | 只允许内部受信模块，不让第三方使用 |
-| 主进程内嵌 Wasmtime | 可行但原生库依赖重 | 中（同一进程） | 是 | 中高 | 备选，不作为第一版 |
-| Rust WASM sidecar | 完全兼容 | 强（进程 + WASM 双重） | 是 | 中 | **推荐** |
-| F# 脚本/DSL 主进程执行 | 可行（解释 IR） | 取决于 IR 白名单 | 否 | 中 | 用于内置/用户公式，不作为第三方任意代码运行时 |
-| .NET JIT sidecar + F# 脚本 | 主进程兼容 | 中（独立进程） | 否 | 高（第二运行时） | 不建议作为 v1 |
-
-### 3.1 推荐组合
-
-1. **第三方插件：Rust `tqsdk-plugin-host` sidecar + WebAssembly/TQW1。**
-   - 直接复用 `board/extensions/host/crates/tqsdk-wasm-host` 的 manifest、
-     wasmtime、fuel/epoch、签名校验和 TQW1 编解码。
-   - 插件崩溃只影响 sidecar，supervisor 重启；主程序仍可继续交易和画图。
-   - Web 和原生共用插件包，减少双实现。
-
-2. **内置指标：继续使用 `TqSdk.Indicators`（F# 编译进程序）。**
-   - 启动快、调试直接、无 IPC 开销。
-   - 与第三方插件在 UI 中统一显示为“指标”，但注册来源不同。
-
-3. **F# DSL：作为“公式指标”层，不替代第三方插件沙箱。**
-   - 解析为受限表达式 IR，在 C#/F# 内解释执行；
-   - 只允许白名单算子（SMA/EMA/rolling/highest/lowest/shift/cross 等）；
-   - 不生成/加载程序集，不访问 IO。
-   - 适合内置指标作者和高级用户写简单公式；不作为不可信插件运行时。
-
-## 4. 总体架构
+## 3. 总体架构
 
 ```text
-Avalonia Desktop
-  ├─ PluginRegistry
-  │    ├─ bundled manifests (只读)
-  │    └─ user manifests (可安装/删除)
+Avalonia Desktop (NativeAOT)
   ├─ IndicatorManager
-  │    ├─ built-in F# indicators
-  │    └─ PluginIndicatorProvider
-  │          ├─ result cache (symbol|period|plugin|params|barVersion)
-  │          └─ PluginHostClient
-  │                │  TPH1 framed IPC (UDS / named pipe)
-  │                ▼
-  │          tqsdk-plugin-host (Rust)
-  │                ├─ manifest/signature/path 校验
-  │                ├─ wasmtime Engine
-  │                ├─ TQW1 indicator
-  │                └─ TQW2 strategy（后续）
+  │    ├─ descriptor cache
+  │    ├─ result cache (symbol|period|plugin|params|barVersion)
+  │    └─ IndicatorHostClient
+  │          │  TIP1 framed IPC
+  │          ▼
+  │    TqSdk.IndicatorHost (.NET 10, JIT/ReadyToRun)
+  │          ├─ PluginLoader (AssemblyLoadContext)
+  │          ├─ built-in F# indicator assemblies (只读)
+  │          ├─ user F# indicator assemblies
+  │          ├─ scheduler / cancellation
+  │          └─ TIP1 server (UDS / named pipe)
   │
-  └─ ChartScene ← ChartSeries（主线程应用结果）
+  └─ ChartScene ← ChartSeries（UI 线程应用结果）
 ```
 
-### 4.1 新增项目/模块
+后续策略：
+
+```text
+Desktop ── TIP1-style IPC ── TqSdk.StrategyHost (.NET/F#)
+                                   └─ 事件/意图 → 客户端风控/交易接口
+```
+
+### 3.1 为什么内置指标也走 host
+
+按确认的方向，内置和第三方不区分。好处是：
+
+- 只有一套发现、参数、输出、缓存和错误处理；
+- 内置指标也使用第三方插件将要使用的契约，边界更早被验证；
+- 客户端不再保留第二套指标计算路径。
+
+代价是启动和实时计算增加 IPC 开销，因此性能策略是 v1 的核心验收项。
+
+### 3.2 新增模块
 
 | 模块 | 语言 | 职责 |
 |---|---|---|
-| `TqSdk.Plugins` | C# | manifest 模型、注册表、插件描述、结果缓存、错误状态；不引用 Avalonia |
-| `TqSdk.PluginHost.Client` | C# | TPH1 帧协议、连接/重连、请求超时、取消 |
-| `tqsdk-plugin-host` | Rust | wasmtime 沙箱、TQW1/TQW2、插件目录、签名校验 |
-| `TqSdk.Desktop` | C# | 插件列表 UI、指标开关、把输出映射为 ChartSeries |
-| `TqSdk.Indicators` | F# | 内置指标与 F# DSL/IR 实现（DSL 可另拆） |
+| `TqSdk.Indicator.Contracts` | C#/F# | 插件接口、Bar、参数/输出描述、API 版本；客户端和 host 共享 |
+| `TqSdk.IndicatorHost` | C#/.NET | host 进程、插件加载、调度、IPC server、日志 |
+| `TqSdk.IndicatorHost.Client` | C# | TIP1 客户端、连接/重连、请求超时、结果缓存协作 |
+| `TqSdk.Indicators.BuiltIn` | F# | 内置指标插件程序集，走同一接口 |
+| `TqSdk.Desktop` | C# | 指标列表/设置 UI、图表适配、host 生命周期 |
+| `TqSdk.StrategyHost` | C#/F# | 后续策略进程，暂不实现 |
 
-边界规则：
+边界：
 
-- `TqSdk.Plugins` 不引用 Avalonia、SkiaSharp、网络和交易层；
-- `TqSdk.PluginHost.Client` 不引用 UI；
-- `TqSdk.Desktop` 负责把插件结果转成 `ChartSeries`，不得让插件结果直接操作控件；
-- 插件 host 是独立进程，不共享主程序的日志/配置/交易对象。
+- Client 不引用 `TqSdk.Indicators.BuiltIn` 或任何用户插件实现；
+- Contracts 不引用 Avalonia、SkiaSharp、网络、交易层；
+- Host 不引用 Desktop；只引用 Contracts 和 F# 运行时；
+- Host 不能持有 node/交易客户端；策略动作只能回到客户端再走现有风控/下单链路。
 
-## 5. 插件包与目录
+## 4. F# 指标插件契约
 
-### 5.1 目录
+### 4.1 形态
+
+v1 采用**预编译 F# 程序集**，而不是运行时脚本：
 
 ```text
-<app-data>/tqsdk/plugins/
-  <id>@<version>/
-    manifest.json
-    plugin.wasm
-    signature.ed25519   # 可选
+<tqsdk>/plugins/indicators/<id>/
+  <id>.dll
+  <id>.deps.json        # 可选
+  manifest.json         # 身份/入口/版本/来源
+  signature.ed25519     # 可选
 ```
 
-内置插件位于安装包的只读资源目录，例如：
+- 目标框架：`net10.0`；
+- 引用 `TqSdk.Indicator.Contracts`；
+- `FSharp.Core` 由 host 提供固定版本，插件包不应重复携带不同版本；
+- host 为每个插件创建 `AssemblyLoadContext`，契约程序集共享到默认上下文；
+- 同一程序集可以声明多个指标类型，但 v1 建议一个插件包一个指标，降低依赖冲突。
 
-```text
-<install>/plugins/
-  ema6/{manifest.json, ema6.wasm, sha256.txt}
+### 4.2 接口草案
+
+```fsharp
+namespace TqSdk.Indicator.Contracts
+
+type Bar = {
+    TimeMs: int64
+    Open: float
+    High: float
+    Low: float
+    Close: float
+    Volume: float
+}
+
+type IndicatorParameter = {
+    Id: string
+    Label: string
+    Kind: ParameterKind   // Int | Float | Bool | Enum
+    Default: float
+    Min: float
+    Max: float
+    Step: float
+}
+
+type IndicatorOutput = {
+    Id: string
+    Title: string
+    Pane: string          // "main" or sub pane id
+    Plot: PlotKind        // Line | Histogram | Band
+    ColorDark: string option
+    ColorLight: string option
+}
+
+type IndicatorDescriptor = {
+    Id: string
+    Name: string
+    Version: string
+    ApiVersion: int
+    Parameters: IndicatorParameter list
+    Outputs: IndicatorOutput list
+}
+
+type IIndicatorPlugin =
+    abstract Descriptor: IndicatorDescriptor
+    abstract Compute:
+        bars: Bar[] *
+        parameters: IReadOnlyDictionary<string, float> *
+        cancellationToken: CancellationToken ->
+        float[][]
 ```
 
-### 5.2 包格式
+- 输出通道与 `bars` 等长；`NaN` 表示不绘制。
+- 插件不负责颜色主题最终决定，host/客户端可做明暗主题兜底。
+- v1 只支持 `Line`/`Histogram`/`Band`；`Area`/`Markers` 后续增加。
+- 一个插件最多输出 16 个通道、2 个副图；host 校验后返回。
+- `Compute` 是同步纯计算；host 在后台线程执行，并传入 cancellation token。
+  插件必须定期检查 token；不合作的插件只能通过 host 重启处理。
 
-v1 支持两种安装方式：
+### 4.3 元数据：代码优先 + manifest
 
-- 解压目录：便于开发和本地测试；
-- `.tqplugin`（zip）：包含 manifest、wasm、可选签名，安装时解压到 staging 后
-  原子 rename。
+建议：
 
-安装校验顺序：
+- **代码**提供 `Descriptor`（参数、输出、pane、颜色、默认值）；
+- **manifest** 只保存安装/身份信息：id、version、entry assembly、entry type、
+  apiVersion、来源/签名；
+- host 加载程序集后校验 manifest 与 `Descriptor` 的 id/version 是否一致；
+- 客户端不直接反射插件程序集，只通过 host 的 `list` 获取描述。
 
-1. manifest JSON schema、id/version/kind/abi；
-2. entry 路径必须是包内相对路径，禁止 `..` 和绝对路径；
-3. `.wasm` 的 SHA-256；
-4. 有签名时用 Ed25519 验证；
-5. 拒绝任何 WASM import；
-6. 写入 staging，`fsync` 后原子移动到 `<id>@<version>`。
+这样可以避免 manifest 和代码中的参数/输出定义漂移。
 
-### 5.3 兼容性
+### 4.4 内置指标
 
-- 复用现有 manifest schema 2 和 TQW1 ABI v1；
-- Web 的 `schema:1` 旧 manifest 继续读取并归一化为 `entry`；
-- 原生 host 的 IPC 协议单独版本化为 `TPH1`；
-- 插件 ABI 不兼容时在 UI 中标记“不支持”，不加载、不影响其他插件。
+`TqSdk.Indicators.BuiltIn` 使用同一 `IIndicatorPlugin`：
 
-## 6. Host 进程与 TPH1 IPC
+- EMA、SMA、BOLL、MACD、RSI、ATR、Donchian 逐个迁移；
+- 打包在安装目录 `plugins/indicators/builtin/`，只读、默认启用；
+- UI 仍可看到“内置”标签，但加载路径与用户插件一致；
+- 用户不能卸载内置指标，但可以关闭显示。
 
-### 6.1 进程模型
+现有 `TqSdk.Indicators` 的计算函数可作为迁移参考；迁移完成后客户端不再直接调用
+这些函数。
 
-- 主程序启动时按需启动一个 `tqsdk-plugin-host`，而不是每个插件一个进程；
-- host 内部每个插件一个 wasmtime `Module`，按请求串行或小并发执行；
-- host 崩溃/退出时 supervisor 自动重启，主程序把相关插件标记为“暂时不可用”；
-- 插件目录、日志路径、socket 路径通过命令行/环境变量传入；
-- 第一版 Linux 使用 Unix domain socket；Windows/macOS 后续用 named pipe。
+## 5. Host 进程与 TIP1 IPC
 
-可以复用 `TqSdk.Supervisor.ChildProcessSupervisor` 的启动/重启/日志能力；
-host 的 ready 使用一次 `hello` 握手，不依赖 HTTP 健康检查。
+### 5.1 进程与启动
 
-### 6.2 帧格式
+- 客户端启动时后台拉起 `TqSdk.IndicatorHost`，不阻塞主窗口；
+- host 参数：插件根目录、用户插件目录、socket 路径、认证 token、日志路径；
+- Linux 使用 `$XDG_RUNTIME_DIR/tqsdk/indicator-host.sock`；Windows/macOS 后续
+  使用 named pipe；
+- socket 文件权限 `0600`，hello 时校验随机 token；
+- host 通过 stdout 输出 `READY <socket>` 供 supervisor 判定就绪；业务数据只走 socket，
+  stdout/stderr 只放日志；
+- 退出/崩溃由 supervisor 重启；客户端保留最后一次成功结果并标记 stale。
 
-每条消息：
+可以复用 `TqSdk.Supervisor.ChildProcessSupervisor`，增加“stdout ready pattern”
+或自定义 handshake；不引入 HTTP 健康检查。
+
+### 5.2 帧格式 `TIP1`
 
 ```text
-u32 magic      = "TPH1"
-u16 version    = 1
-u16 kind       = REQUEST | RESPONSE | EVENT
+u32 magic       = "TIP1"
+u16 version     = 1
+u16 kind        = REQUEST | RESPONSE | EVENT
 u32 request_id
 u32 header_len
-u8  header[header_len]   // UTF-8 JSON
+u8  header[header_len]    // UTF-8 JSON
 u32 payload_len
-u8  payload[payload_len] // 二进制 f64 / bytes
+u8  payload[payload_len]  // little-endian binary
 ```
 
-- JSON 头只放小型元数据（op、plugin_id、bars、params、error code）；
-- OHLCV、参数、输出数组放二进制 payload，避免 20k bars 的 JSON 膨胀；
-- 所有整数小端序；
-- 单帧最大 `8 MiB`，超限直接断开；
-- request_id 支持乱序响应，v1 客户端对每个插件最多一个在途请求。
+- JSON header：`op`、`plugin_id`、bar count、param count、output count、错误码；
+- 二进制 payload：参数、OHLCV、输出通道，全部 `f64` 小端序；
+- 单帧上限 8 MiB；超限断开连接；
+- v1 客户端每个插件最多一个在途 compute，避免旧结果覆盖新结果；
+- 每个响应带 `bar_version`，客户端丢弃过期结果。
 
-### 6.3 操作
+### 5.3 操作
 
 ```text
-hello                 host 版本、支持 ABI、插件根目录
-list                 扫描/校验插件目录，返回 descriptor
-load                 加载 module（校验 hash/签名/imports）
-unload               释放 module
-compute_indicator    TQW1 bars + params -> output channels
-strategy_event       TQW2（后续）
-shutdown
+hello         协议版本、host 版本、API 版本、token
+list          扫描插件目录，返回 descriptor 列表
+reload        重新扫描用户插件（后续热加载）
+compute       bars + params -> output channels
+cancel        请求协作取消（可选）
+shutdown      正常退出
 ```
 
-错误码至少包括：`BAD_MANIFEST`、`UNSUPPORTED_ABI`、`INTEGRITY`、
-`IMPORT_NOT_ALLOWED`、`LIMIT`、`TIMEOUT`、`CRASH`、`INTERNAL`。
+v1 不需要 `load/unload` 显式操作：host 在第一次 compute 时懒加载并在空闲时卸载；
+程序集加载错误在 `list`/`compute` 响应中返回。
 
-### 6.4 生命周期
+### 5.4 错误码
 
 ```text
-Desktop start
-  → PluginRegistry 扫描 manifest（不执行 wasm）
-  → 用户启用插件/打开指标设置
-  → 懒启动 plugin-host
-  → hello → list → load(plugin)
-  → compute_indicator（每次图表数据变化）
-  → 结果写 cache → UI 线程读 cache → ChartScene
-  → 应用退出：shutdown → host exit
+BAD_MANIFEST
+API_VERSION_MISMATCH
+ASSEMBLY_LOAD
+PLUGIN_TYPE
+DESCRIPTOR_MISMATCH
+LIMIT
+CANCELLED
+TIMEOUT
+HOST_CRASH
+INTERNAL
 ```
 
-### 6.5 超时和取消
+## 6. 指标接入原生图表
 
-- 每次 compute 默认 `epoch_ms=500`、`fuel=50_000_000`；
-- 客户端请求超时 `1s`；超时后取消该请求并把插件标记为 degraded；
-- 新请求覆盖旧请求时，旧请求结果必须带 bar version，过期结果丢弃；
-- host 重启后客户端重新 `hello/list/load`，不阻塞 UI。
-
-## 7. 指标接入原生图表
-
-### 7.1 数据与缓存
-
-请求键：
+### 6.1 数据流
 
 ```text
-symbol | period | plugin_id | plugin_version | params_hash | first_bar_time | last_bar_time
+bar close / period change / params change
+  → client builds TIP1 compute request
+  → host computes outputs
+  → client validates (length, NaN/Inf, pane limits)
+  → cache result
+  → Dispatcher.UIThread.Post / timer applies ChartSeries
 ```
 
-- 全量 20k bars 只在首次/切周期/参数变化时计算；
-- 实时最后一根 bar 变化时，优先只传最近窗口（例如最近 512 根）；
-- 输出与输入等长；`NaN` 表示不绘制；
-- 结果不可变，UI 线程只做 `ChartScene` 构建，不等待 IPC。
+### 6.2 计算触发策略（待确认）
 
-### 7.2 输出映射
+建议 v1：
 
-manifest 的输出类型映射到现有图表能力：
+- 首次加载/切周期/参数变化：全量 bars 计算；
+- 实时行情：**bar close 时计算**；最后一根未完成 bar 的指标线最多延迟到下一次
+  bar close；
+- 若需要“最后一根 bar 实时预览”，额外做 200–250ms 节流，而不是每 tick；
+- 客户端先画 K 线，指标结果到达后增量替换 series，不重建整个窗口。
 
-| manifest plot | 原生渲染 |
-|---|---|
-| `line` | `ChartSeriesKind.Line` |
-| `histogram` | `ChartSeriesKind.Histogram` |
-| `band` | 两条 line，主图/副图共用 pane |
-| `area` | 第一版可降级为 line + fill，或暂不支持 |
-| `markers` | 第一版暂不支持，后续加 marker overlay |
+如果产品要求每条 quote 都更新指标，需要重新评估 IPC 和 host 调度成本。
 
-pane：
+### 6.3 缓存与并发
 
-- `main`：叠加主图；
-- 其他 pane id：与现有 RSI/MACD 一样创建 `ChartPaneKind.Sub`；
-- 插件输出不得动态增加无限 pane；每个插件最多 2 个副图；
-- 颜色优先 `colorDark/colorLight`，没有则使用 host 分配的固定调色板，
-  避免亮色主题下低对比度。
-
-### 7.3 失败隔离
-
-- 单个插件 load/compute 失败：图表继续显示其他指标，状态栏给出插件名和错误码；
-- host 不可用：插件指标隐藏并标记“host 离线”，内置指标不受影响；
-- 输出长度、NaN/Inf 数量、pane 数量超限：拒绝该次结果，不修改现有 scene；
-- 同一插件连续失败 3 次自动禁用，可在插件设置中手动重试。
-
-## 8. F# DSL / 公式指标
-
-### 8.1 定位
-
-F# DSL 不运行任意第三方代码，而是提供一个**受限公式编译器**：
+缓存键：
 
 ```text
-ema(close, 20)
-sma(close, 60) > sma(close, 120)
-highest(high, 20) - lowest(low, 20)
-cross_above(fast, slow)
+symbol | period | plugin_id | plugin_version | params_hash | last_closed_bar_time
 ```
 
-### 8.2 执行模型
+- 插件输出不可变；同一键只计算一次；
+- 切换标的保留最近 N 个结果；
+- 新请求取消旧的同类请求；
+- 图表 UI 线程只读取已完成结果，不等待 socket。
 
-- 解析为 AST；
-- 类型检查（序列/标量/布尔）；
-- 编译为受限 IR（`Lag`、`Rolling`、`Ema`、`Sma`、`Highest`、`Lowest`、
-  `Shift`、`Cross`、`Add`、`Sub`、`Mul`、`Div`、`Compare`）；
-- 由原生解释器在 bar 数组上执行；
-- 不生成程序集、不 `Assembly.Load`、不访问 IO；
-- 限制：表达式深度、节点数、窗口上限、输出数量、执行时间。
+### 6.4 失败隔离
 
-### 8.3 与 WASM 插件的区别
+- 单个插件加载/计算失败：其他指标继续显示；设置页显示错误；
+- host 整体崩溃：图表保留最后成功结果并标记 stale，supervisor 重启 host；
+- 连续失败 3 次：自动禁用该插件，允许手动重试；
+- 输出长度或通道数超限：拒绝结果，不污染当前 `ChartScene`。
 
-- F# DSL 面向“可信公式”，默认只在本地编辑，不参与插件市场；
-- WASM 面向“不可信第三方”，必须走 sidecar 沙箱；
-- 两者共用 `IndicatorManager` 和 `ChartSeries` 输出模型，但运行时完全分离。
+## 7. 安全与信任模型（必须确认）
 
-## 9. 策略插件（后续）
+这是新方案最重要的未决点：**独立 .NET 进程并不等于安全沙箱**。
 
-策略使用现有 TQW2 事件/动作 ABI：
+第三方 F#/.NET 插件可以：
 
-```text
-INIT/BAR/TICK/ORDER_UPDATE/TIMER/SHUTDOWN
-  → plugin actions
-  → 宿主风控/权限/账户校验
-  → node order task / 撤单接口
-```
+- 读写用户文件；
+- 打开网络连接；
+- P/Invoke 任意系统 API；
+- 读取环境变量、token 或交易账户配置；
+- 消耗 CPU/内存。
 
-硬性规则：
+进程隔离只能保证崩溃不拖垮客户端，不能防止恶意代码。可选策略：
 
-- 插件不能直接持有交易客户端；
-- 所有 `PLACE_ORDER`/`CANCEL_ORDER` 由主程序转换为现有交易请求；
-- 必须经过预检、风控、账户权限和审计；
-- 策略插件默认不自动启动，需要用户显式授权；
-- v1 不接实盘，只在 sim/回放环境验证。
+| 策略 | 安全级别 | 成本 | 建议 |
+|---|---|---|---|
+| 只允许本地可信插件 | 低（用户自负） | 低 | v1 可接受 |
+| 只允许签名/白名单插件 | 中 | 中 | 推荐的产品策略 |
+| OS 沙箱 + 进程隔离 | 高 | 高 | 若发行第三方插件市场则必需 |
+| 保留 WASM 作为不可信插件运行时 | 高 | 中 | 与本次方向冲突，暂不选 |
 
-## 10. 声明式 UI 插件边界
+v1 建议：
 
-v1 不支持任意 Avalonia 控件插件。后续若需要扩展面板：
+- 不自动下载插件；
+- 安装时显示“插件以当前用户权限运行”的警告；
+- 支持 SHA-256 和 Ed25519 签名元数据，但先不做强制市场；
+- 交易 host 与指标 host 分离，指标插件永远拿不到交易客户端。
 
-- manifest 只声明组件类型和数据源；
-- 宿主提供有限组件集（曲线、表格、标签、按钮）；
-- 插件不能直接拿到 `Window`/`Control`/`Dispatcher`；
-- 任何布局变更仍由原生 `PanelLayoutView` 管理。
+如果第三方插件是面向外部开发者的分发生态，需要在本方案实施前确定 OS 沙箱方案。
 
-这样可以避免 AOT 动态 UI 加载、XAML 注入和布局系统被插件破坏。
+## 8. 打包与部署
 
-## 11. 安全模型
+- `TqSdk.IndicatorHost` 使用 **self-contained .NET 10**（非 AOT）发布，随客户端安装；
+  - 这样不要求用户预装 .NET，且插件可以 JIT 加载；
+  - 代价是安装包增加运行时体积；
+- 客户端仍是 NativeAOT，只引用契约程序集；
+- 内置 F# 插件程序集随安装包发布到只读目录；
+- 用户插件放在 `~/.local/share/tqsdk/plugins/indicators/`（或平台等价路径）；
+- Linux x64 优先；Windows/macOS 在 IPC 和 F# 加载验证后补齐；
+- host 缺失或启动失败时，K 线/交易继续工作，指标菜单显示“指标 host 离线”；
+- F# 运行时和 `FSharp.Core` 由 host 固定，插件通过契约编译，不各自携带冲突版本。
 
-| 风险 | 控制 |
-|---|---|
-| 恶意 wasm 读文件/网络 | 无 import；host 不提供 WASI/文件/网络接口 |
-| 无限循环 | fuel + epoch 超时 |
-| 内存爆炸 | wasmtime 内存上限 + 输出容量校验 |
-| 路径穿越 | manifest 只允许包内相对路径 |
-| 供应链篡改 | SHA-256 + Ed25519；trust store |
-| 插件崩溃拖垮 UI | 独立 host 进程 + supervisor 重启 |
-| 插件输出污染 UI | 只接受长度/范围校验后的 f64 通道；不执行插件绘制代码 |
-| 交易越权 | 策略动作必须在主程序经过预检/风控/审计 |
+## 9. 后续策略框架
 
-信任等级：
+指标框架稳定后，再复制边界做独立 `TqSdk.StrategyHost`：
 
-```text
-bundled      随安装包发布，默认启用
-verified     有受信发布者签名，安装时提示权限
-unsigned     用户手动安装，默认禁用，需显式启用并显示警告
-```
+- 策略插件实现 F# 契约，接收 `INIT/BAR/TICK/ORDER_UPDATE/TIMER/SHUTDOWN`；
+- 插件只产生意图（下单、撤单、日志、信号），不直接访问交易客户端；
+- 客户端统一做预检、风控、账户权限、审计，再调用现有交易接口；
+- 策略 host 与指标 host 分开进程：指标崩溃不能影响策略，策略也不能读取指标插件内存；
+- v1 只在 sim/回放验证，不接实盘。
 
-## 12. 打包与跨平台
+## 10. 分阶段落地
 
-- `tqsdk-plugin-host` 作为独立可执行文件随安装包发布；
-- Linux x64 首先支持；Windows/macOS 在 host 的 wasmtime 依赖验证后补齐；
-- host 缺失或平台不支持时，第三方插件功能禁用，内置 F# 指标和交易功能不受影响；
-- 插件目录不放进主程序集，避免 AOT 链接和升级耦合；
-- 第一方 WASM 插件可由现有
-  `scripts/build_wasm_plugins.sh` 生成并复制到安装包；
-- 原生安装包需要同时包含 host 二进制和内置插件目录。
+### Phase 0：契约与 host 骨架
 
-## 13. 分阶段落地
+- `TqSdk.Indicator.Contracts`：Bar、descriptor、IIndicatorPlugin、API version；
+- `TqSdk.IndicatorHost` 启动、插件目录扫描、F# 程序集发现；
+- 单元测试：descriptor 校验、API 版本、程序集加载失败、路径穿越。
 
-### Phase 0：契约与只读注册表
+### Phase 1：内置指标走 IPC
 
-- 新增 `TqSdk.Plugins`：manifest/descriptor/registry、路径校验、错误模型；
-- 扫描内置/用户插件目录，设置页显示插件列表和兼容状态；
-- 单元测试：manifest、路径穿越、ABI/版本拒绝、损坏文件回退。
+- 迁移 EMA（先一个）；
+- TIP1 客户端/host、hello/list/compute；
+- 客户端把结果映射为 line；
+- 后台启动、缓存、超时、host 重启；
+- 验证 20k bars 初次计算与 bar close 更新；
+- 再迁移 BOLL/MACD/RSI/ATR。
 
-### Phase 1：TQW1 指标 host
+### Phase 2：第三方指标安装
 
-- 新增 Rust `tqsdk-plugin-host`（复用 `tqsdk-wasm-host`）；
-- 实现 `hello/list/load/compute_indicator`；
-- 原生 `PluginHostClient` + `PluginIndicatorProvider`；
-- 用 `ema6.wasm` 在原生图表显示至少 1 个主图指标；
-- 超时/崩溃/输出长度校验/缓存测试。
+- 用户插件目录、manifest、程序集加载上下文；
+- 参数/输出/颜色设置 UI；
+- 安装/卸载/禁用/错误详情；
+- 签名/哈希/信任提示；
+- 插件 SDK 模板与示例。
 
-### Phase 2：安装与策略
+### Phase 3：策略框架
 
-- `.tqplugin` 解压安装、SHA-256/Ed25519、staging 原子安装；
-- 插件设置 UI：启用/禁用、参数、颜色、卸载、错误详情；
-- 策略 TQW2 事件循环，仅 sim/回放。
+- 独立 `TqSdk.StrategyHost`、事件/意图契约、sim 调度；
+- 交易 host 边界和审计。
 
-### Phase 3：F# DSL
+F# DSL 明确不在当前路线；如未来重启，应单独做 ADR，不影响 v1 契约。
 
-- AST/IR/解释器、白名单算子、错误诊断；
-- 公式编辑器、保存到指标配置；
-- 与 WASM 插件共用 UI 注册和输出适配。
+## 11. 验收标准
 
-### v1 通过标准
+- 客户端启动后自动拉起指标 host，窗口不被阻塞；
+- 内置 EMA/BOLL/MACD/RSI/ATR 全部通过 IPC 显示，客户端不再直接调用指标数学；
+- 20k bars 初次计算 + 图表应用不造成可见卡顿；
+- bar close 后指标在可接受延迟内更新；
+- host 被 kill 后自动重启，客户端不崩溃，其他功能可用；
+- 插件死循环/异常不会挂死 UI；至少能通过 host 重启恢复；
+- 同一标的/周期/参数结果缓存命中，避免重复 IPC；
+- NativeAOT 客户端 + self-contained host 的安装包在 Linux x64 启动通过。
 
-- 安装一个第三方 TQW1 插件，图表显示正确曲线；
-- 20k bars 计算不阻塞 UI，结果可缓存；
-- 恶意 wasm（import/死循环/超大内存/坏输出）被拒绝且主程序不崩溃；
-- host 被杀后自动重启，内置指标和交易不受影响；
-- AOT 安装包在 Linux x64 启动并加载内置 WASM 插件；
-- Web 与原生对同一 manifest/params 输出数值一致（容差测试）。
+## 12. 需要确认的问题
 
-## 14. 待确认决策
-
-1. **第三方插件范围**：v1 是否只做指标，策略 TQW2 延后？
-2. **F# DSL 定位**：只做内置/可信公式，还是希望用户也能编写并保存公式？
-3. **Host 形态**：是否接受独立 Rust sidecar（推荐），还是坚持主进程内嵌
-   wasmtime？
-4. **插件 UI**：未来是否需要自定义面板？如果需要，是否接受只做声明式组件？
-5. **分发**：第一版只支持本地目录/文件安装，还是必须做在线插件市场？
-
-在以上决策确认前，不建议直接实现插件执行链路；先把 Phase 0 的 manifest/
-registry 契约做出来，风险最低。
+1. **第三方插件信任模型**：用户插件是否视为“可信本地代码”，还是必须做签名
+   白名单/OS 沙箱？如果要做外部插件市场，必须先决定沙箱方案。
+2. **插件形态**：是否确认只支持预编译 F# `.dll`（推荐），不需要运行时 F# 源码/脚本？
+3. **元数据方式**：接受“代码 Descriptor + 轻量 manifest（身份/入口/版本）”，
+   还是必须保留纯 manifest 驱动？
+4. **进程隔离粒度**：一个指标 host 托管全部插件（简单、共享崩溃风险），还是
+   每个第三方插件一个进程（强隔离、资源开销高）？
+5. **实时性**：指标是否允许只在 bar close 或 250ms 节流后更新？如果必须每条
+   quote 更新，需要重新设计增量接口和性能预算。
+6. **打包**：接受随客户端附带 self-contained .NET 指标 host（包体增大），
+   还是要求用户安装 .NET 运行时？
+7. **内置指标失败行为**：host 离线时允许指标全部隐藏/保留最后结果，
+   还是需要客户端内保留 F# 计算作为 fallback？如果保留 fallback，就又出现
+   两套实现，和“内置/第三方不区分”冲突。
+8. **策略 host**：确认后续策略使用独立进程，且插件只能产生意图，不能直接下单。
