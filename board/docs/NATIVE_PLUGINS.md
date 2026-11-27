@@ -14,7 +14,9 @@
 2. 指标实现放在**独立 .NET 进程**，与 Avalonia 客户端通过 IPC 通信；
 3. F# DSL 暂不考虑；插件是编译好的 F# 实现，不是脚本语言；
 4. 先完成指标插件框架、流程和接口边界，再只做策略框架；
-5. 内置指标与第三方指标**不区分**，全部通过新插件接口重新实现。
+5. 内置指标与第三方指标**不区分**，全部通过新插件接口重新实现；
+6. 运行时只加载预编译 DLL；用户导入源码时由客户端使用
+   **FSharp.Compiler.Service 编译 + 缓存**，不需要用户手动编译。
 
 因此本文替换此前“复用 Web TQW1/WASM + Rust wasmtime”的原生方案。
 Web 端现有 WASM 扩展体系保持不动，但原生日后不加载 `.wasm`。
@@ -108,6 +110,7 @@ Desktop ── TIP1-style IPC ── TqSdk.StrategyHost (.NET/F#)
 | `TqSdk.Indicator.Contracts` | C#/F# | 插件接口、Bar、参数/输出描述、API 版本；客户端和 host 共享 |
 | `TqSdk.IndicatorHost` | C#/.NET | host 进程、插件加载、调度、IPC server、日志 |
 | `TqSdk.IndicatorHost.Client` | C# | TIP1 客户端、连接/重连、请求超时、结果缓存协作 |
+| `TqSdk.Indicator.Compiler` | C#/.NET | 独立短生命周期进程：FCS 编译 `.fs`/`.fsx`、诊断、缓存、校验 |
 | `TqSdk.Indicators.BuiltIn` | F# | 内置指标插件程序集，走同一接口 |
 | `TqSdk.Desktop` | C# | 指标列表/设置 UI、图表适配、host 生命周期 |
 | `TqSdk.StrategyHost` | C#/F# | 后续策略进程，暂不实现 |
@@ -121,23 +124,39 @@ Desktop ── TIP1-style IPC ── TqSdk.StrategyHost (.NET/F#)
 
 ## 4. F# 指标插件契约
 
-### 4.1 形态
+### 4.1 形态：生产加载 DLL，导入时可编译源码
 
-v1 采用**预编译 F# 程序集**，而不是运行时脚本：
+运行时契约始终是**预编译 F# 程序集**：
 
 ```text
 <tqsdk>/plugins/indicators/<id>/
   <id>.dll
   <id>.deps.json        # 可选
-  manifest.json         # 身份/入口/版本/来源
+  manifest.json         # 身份/入口/版本/来源/源码哈希
   signature.ed25519     # 可选
+```
+
+同时提供两种导入方式：
+
+1. **DLL 包直接安装**：插件作者/CI 已经编译好，适合正式分发；
+2. **源码包导入**：用户提交 `.fs`/`.fsx` 源码，客户端调用
+   `TqSdk.Indicator.Compiler`（FSharp.Compiler.Service）编译、校验、安装 DLL；
+   运行时仍然只加载编译后的 DLL，不直接执行源码。
+
+```text
+源码导入
+  → FCS 编译（隔离的 compiler 进程）
+  → 编译诊断 / ABI / descriptor 校验
+  → 写入编译缓存并安装 <id>.dll
+  → IndicatorHost 运行时只加载 DLL
 ```
 
 - 目标框架：`net10.0`；
 - 引用 `TqSdk.Indicator.Contracts`；
 - `FSharp.Core` 由 host 提供固定版本，插件包不应重复携带不同版本；
 - host 为每个插件创建 `AssemblyLoadContext`，契约程序集共享到默认上下文；
-- 同一程序集可以声明多个指标类型，但 v1 建议一个插件包一个指标，降低依赖冲突。
+- 同一程序集可以声明多个指标类型，但 v1 建议一个插件包一个指标，降低依赖冲突；
+- 源码导入是“安装时编译”，不是每次启动执行 `.fsx`；编译产物按内容哈希缓存。
 
 ### 4.2 接口草案
 
@@ -220,6 +239,58 @@ type IIndicatorPlugin =
 
 现有 `TqSdk.Indicators` 的计算函数可作为迁移参考；迁移完成后客户端不再直接调用
 这些函数。
+
+### 4.5 源码导入与编译缓存
+
+源码导入不改变运行时契约，只增加一个“安装时编译”步骤：
+
+```text
+用户选择 .fs/.fsx 源码包
+  → TqSdk.Indicator.Compiler（独立短生命周期进程）
+  → FCS 编译为 net10.0 DLL
+  → 校验 IIndicatorPlugin/Descriptor/API 版本
+  → 写入编译缓存
+  → 原子安装到用户插件目录
+  → IndicatorHost 只加载安装后的 DLL
+```
+
+编译缓存键：
+
+```text
+sha256(
+  source files +
+  compiler version +
+  FSharp.Compiler.Service version +
+  FSharp.Core version +
+  contract version +
+  target framework +
+  allowed reference set
+)
+```
+
+缓存目录建议：
+
+```text
+~/.cache/tqsdk/indicator-compile/<hash>/
+  <id>.dll
+  <id>.pdb
+  compile.log
+```
+
+实现要求：
+
+- compiler 进程按需启动，导入完成即退出；host 启动和日常图表运行不加载 FCS；
+- 编译在独立进程执行，设置 wall-clock/内存上限，超时可终止整个 compiler 进程；
+- 只允许引用 host 提供的契约程序集、FSharp.Core 和受控 BCL 集合；`#r` 外部路径
+  默认拒绝，后续需要依赖时再扩展白名单；
+- 禁止 type provider、MSBuild、`dotnet build` 和任意编译期代码执行；
+- 编译诊断（文件/行/错误码）原样显示到导入 UI，不把失败插件写进正式目录；
+- 编译成功后先做一次最小 smoke compute，再安装；
+- 源码哈希变化会生成新缓存；编译器/契约升级会使旧缓存失效；
+- 内置指标只使用构建期预编译 DLL，不在用户机器上编译。
+
+源码包 v1 建议先支持单个 `.fs`/`.fsx` 文件；多文件项目、NuGet 依赖和
+`.tqplugin` 压缩包放到后续阶段。
 
 ## 5. Host 进程与 TIP1 IPC
 
@@ -399,9 +470,13 @@ v1 建议：
 - 验证 20k bars 初次计算与 bar close 更新；
 - 再迁移 BOLL/MACD/RSI/ATR。
 
-### Phase 2：第三方指标安装
+### Phase 2：第三方指标安装与源码导入
 
 - 用户插件目录、manifest、程序集加载上下文；
+- DLL 包直接安装；
+- `TqSdk.Indicator.Compiler`：FCS 编译 `.fs`/`.fsx`、独立进程超时、缓存键；
+- 源码导入 UI：选择文件、错误诊断、编译成功后原子安装；
+- 编译后 smoke compute 与 descriptor/API 校验；
 - 参数/输出/颜色设置 UI；
 - 安装/卸载/禁用/错误详情；
 - 签名/哈希/信任提示；
@@ -429,7 +504,8 @@ F# DSL 明确不在当前路线；如未来重启，应单独做 ADR，不影响
 
 1. **第三方插件信任模型**：用户插件是否视为“可信本地代码”，还是必须做签名
    白名单/OS 沙箱？如果要做外部插件市场，必须先决定沙箱方案。
-2. **插件形态**：是否确认只支持预编译 F# `.dll`（推荐），不需要运行时 F# 源码/脚本？
+2. **源码包格式**：v1 是否只支持单文件 `.fs`/`.fsx`？是否需要
+   `.fsproj`/多文件项目或 `.tqplugin` 压缩包？
 3. **元数据方式**：接受“代码 Descriptor + 轻量 manifest（身份/入口/版本）”，
    还是必须保留纯 manifest 驱动？
 4. **进程隔离粒度**：一个指标 host 托管全部插件（简单、共享崩溃风险），还是
