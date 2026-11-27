@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using SkiaSharp;
 using TqSdk.Chart.Core;
 using TqSdk.Ui;
@@ -56,6 +57,7 @@ public sealed class TqChartRenderer
             {
                 DrawSeries(canvas, scene, viewport, pane.Plot, scale, series, start, end);
             }
+            DrawDrawings(canvas, scene, viewport, pane, scale, theme, labelFont);
             canvas.Restore();
 
             DrawPaneTitle(canvas, pane, scene, theme, titleFont, textPaint);
@@ -304,6 +306,95 @@ public sealed class TqChartRenderer
             ChartLineStyle.Dotted => SKPathEffect.CreateDash([1.5f, 3f], 0f),
             _ => null,
         };
+
+    private static void DrawDrawings(
+        SKCanvas canvas,
+        ChartScene scene,
+        ChartViewportSnapshot viewport,
+        PaneLayout pane,
+        PriceScale scale,
+        ChartTheme theme,
+        SKFont font)
+    {
+        foreach (var drawing in scene.Drawings.Where(item => item.PaneId == pane.Pane.Id))
+        {
+            var color = drawing.Color ?? theme.Accent;
+            using var paint = Paint(color, (float)Math.Max(1, drawing.LineWidth));
+            using var textPaint = TextPaint(theme.Text);
+            switch (drawing.Kind)
+            {
+                case ChartDrawingKind.HorizontalLine:
+                    {
+                        var y = (float)scale.PriceToY(drawing.StartPrice);
+                        canvas.DrawLine(
+                            (float)pane.Plot.X, y, (float)pane.Plot.Right, y, paint);
+                        if (!string.IsNullOrWhiteSpace(drawing.Text))
+                        {
+                            DrawText(
+                                canvas,
+                                drawing.Text,
+                                (float)pane.Plot.X + 5,
+                                y - 4,
+                                SKTextAlign.Left,
+                                font,
+                                textPaint);
+                        }
+                        break;
+                    }
+                case ChartDrawingKind.TrendLine:
+                    {
+                        var x1 = (float)viewport.IndexToX(
+                            drawing.StartIndex, pane.Plot.X, pane.Plot.Width);
+                        var y1 = (float)scale.PriceToY(drawing.StartPrice);
+                        var x2 = (float)viewport.IndexToX(
+                            drawing.EndIndex, pane.Plot.X, pane.Plot.Width);
+                        var y2 = (float)scale.PriceToY(drawing.EndPrice);
+                        canvas.DrawLine(x1, y1, x2, y2, paint);
+                        break;
+                    }
+                case ChartDrawingKind.Fibonacci:
+                    {
+                        ReadOnlySpan<double> levels =
+                            [0.0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0];
+                        var delta = drawing.EndPrice - drawing.StartPrice;
+                        for (var index = 0; index < levels.Length; index++)
+                        {
+                            var level = levels[index];
+                            var price = drawing.StartPrice + delta * level;
+                            var y = (float)scale.PriceToY(price);
+                            using var fibPaint = Paint(color, (float)Math.Max(1, drawing.LineWidth * 0.8));
+                            using var effect = SKPathEffect.CreateDash(
+                                index == 0 || index == levels.Length - 1
+                                    ? [2f, 2f]
+                                    : [4f, 3f],
+                                0f);
+                            fibPaint.PathEffect = effect;
+                            canvas.DrawLine((float)pane.Plot.X, y, (float)pane.Plot.Right, y, fibPaint);
+                            var label = $"{level * 100:0.0}% "
+                                + price.ToString($"F{scene.PriceDecimals}", CultureInfo.InvariantCulture);
+                            DrawText(
+                                canvas,
+                                label,
+                                (float)pane.Plot.X + 5,
+                                y - 3,
+                                SKTextAlign.Left,
+                                font,
+                                textPaint);
+                        }
+                        break;
+                    }
+                case ChartDrawingKind.Text:
+                    {
+                        if (string.IsNullOrWhiteSpace(drawing.Text)) break;
+                        var x = (float)viewport.IndexToX(
+                            drawing.StartIndex, pane.Plot.X, pane.Plot.Width);
+                        var y = (float)scale.PriceToY(drawing.StartPrice);
+                        DrawText(canvas, drawing.Text, x + 4, y - 4, SKTextAlign.Left, font, textPaint);
+                        break;
+                    }
+            }
+        }
+    }
 
     private static void DrawPaneTitle(
         SKCanvas canvas,

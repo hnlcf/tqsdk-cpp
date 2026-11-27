@@ -1210,10 +1210,12 @@ public partial class MainWindow : Window
         }
         BuildPeriodStrip();
         LoadIndicatorSettings();
+        LoadChartDrawings();
         BuildPaneMenu();
         Chart.PaneResizeRequested += (_, args) => ResizeChartPanes(args.Heights);
         Chart.PeriodStepRequested += (_, direction) => StepPeriod(direction);
         Chart.HistoryRequested += async (_, _) => await LoadOlderBarsAsync();
+        Chart.DrawingCreated += (_, args) => AddChartDrawing(args.Drawing);
         TradeBlotterHost.AddHandler(
             PointerPressedEvent,
             OnPositionsPointerPressed,

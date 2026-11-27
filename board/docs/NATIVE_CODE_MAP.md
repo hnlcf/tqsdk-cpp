@@ -346,6 +346,9 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TqSdk.IndicatorHost.Client/IndicatorCompilerProcess.cs` | 启动 FCS 编译工具并解析安装结果 |
 | `TqSdk.Indicator.Contracts/TipTransport.cs` | UDS 与命名管道统一 Stream 传输 |
 | `TqSdk.Desktop/MainWindow.Indicators.cs` | 异步指标缓存、源码导入、插件面板/曲线映射 |
+| `TqSdk.Chart.Core/ChartDrawings.cs` | 水平线/趋势线/斐波那契/文字绘图模型 |
+| `TqSdk.Chart.Avalonia/TqChartControl.cs` | 绘图工具输入、命中测试和 `DrawingCreated` 事件 |
+| `TqSdk.Desktop/ChartDrawingStore.cs` | 按 symbol+period 持久化图表绘图（`TQSDK_CHART_DRAWINGS`） |
 | `TqSdk.Desktop/IndicatorConfigWindow.cs` | 单指标参数、输出样式（线型/粗细/颜色）和卸载 |
 | `TqSdk.Desktop/PluginIndicatorSettings.cs` | 插件/内置指标参数与输出配置规范化、原子持久化 |
 | `samples/indicators/IndicatorTemplate.fs` | 可直接导入的通用第三方指标模板 |

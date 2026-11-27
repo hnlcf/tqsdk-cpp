@@ -53,6 +53,7 @@ public sealed class ChartScene
         new ChartPane("volume", "成交量", ChartPaneKind.Volume, 1),
     ];
     public IReadOnlyList<ChartSeries> Series { get; init; } = [];
+    public IReadOnlyList<ChartDrawing> Drawings { get; init; } = [];
 
     public ChartPane? FindPane(string id) =>
         Panes.FirstOrDefault(pane => string.Equals(pane.Id, id, StringComparison.Ordinal));

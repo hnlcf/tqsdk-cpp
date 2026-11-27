@@ -51,6 +51,9 @@ public partial class MainWindow
     private int _periodIndex = 10;
     private bool _historyExhausted;
     private bool _historySelfTestDone;
+    private readonly Dictionary<string, List<ChartDrawing>> _chartDrawings = new(StringComparer.Ordinal);
+    private readonly ChartDrawingStore _chartDrawingStore = new(
+        NativeDataPath("TQSDK_CHART_DRAWINGS", "chart-drawings.json"));
 
     // ---- 图表数据与场景 ---------------------------------------------------
     private async Task LoadChartAsync(string symbol, string name, bool fit)
@@ -312,6 +315,7 @@ public partial class MainWindow
                 ? BuildPanes().Where(pane => pane.Id is "main" or "volume").ToArray()
                 : BuildPanes(),
             Series = series,
+            Drawings = CurrentDrawings(symbol, period),
         };
     }
 
@@ -438,6 +442,83 @@ public partial class MainWindow
         _indicatorSettingsStore.Save(_indicatorSettings);
     }
 
+    private async Task PromptDrawingTextAsync()
+    {
+        var text = await TextPromptWindow.ShowAsync(this, "文字标注", "标注");
+        if (string.IsNullOrWhiteSpace(text)) return;
+        SetChartDrawingTool(ChartDrawingTool.Text, text);
+    }
+
+    private static string DrawingKey(string symbol, string period) => symbol + "\n" + period;
+
+    private IReadOnlyList<ChartDrawing> CurrentDrawings(string symbol, string period) =>
+        _chartDrawings.TryGetValue(DrawingKey(symbol, period), out var drawings)
+            ? drawings
+            : [];
+
+    private void LoadChartDrawings()
+    {
+        _chartDrawings.Clear();
+        foreach (var (key, drawings) in _chartDrawingStore.Load().Drawings)
+        {
+            if (drawings.Count > 0) _chartDrawings[key] = drawings;
+        }
+    }
+
+    private void SaveChartDrawings() =>
+        _chartDrawingStore.Save(new ChartDrawingState { Drawings = _chartDrawings });
+
+    private void AddChartDrawing(ChartDrawing drawing)
+    {
+        var key = DrawingKey(_symbol, _periodLabel);
+        if (!_chartDrawings.TryGetValue(key, out var drawings))
+        {
+            drawings = [];
+            _chartDrawings[key] = drawings;
+        }
+        drawings.Add(drawing);
+        SaveChartDrawings();
+        Chart.SetScene(BuildScene(_symbol, _periodLabel, _bars ?? []), fit: false);
+        StatusText.Text = "已添加绘图";
+    }
+
+    private void SetChartDrawingTool(ChartDrawingTool tool, string text = "标注")
+    {
+        if (PaneMenuButton.Flyout is Flyout flyout) flyout.Hide();
+        Chart.DrawingTool = tool;
+        Chart.DrawingText = text;
+        StatusText.Text = tool switch
+        {
+            ChartDrawingTool.None => "绘图工具已关闭",
+            ChartDrawingTool.HorizontalLine => "水平线：在图表上点击",
+            ChartDrawingTool.TrendLine => "趋势线：拖动两个点",
+            ChartDrawingTool.Fibonacci => "斐波那契：拖动两个点",
+            ChartDrawingTool.Text => "文字：在图表上点击",
+            _ => "",
+        };
+    }
+
+    private void ClearChartDrawings()
+    {
+        _chartDrawings.Remove(DrawingKey(_symbol, _periodLabel));
+        SaveChartDrawings();
+        Chart.SetScene(BuildScene(_symbol, _periodLabel, _bars ?? []), fit: false);
+        StatusText.Text = "已清除当前图表绘图";
+    }
+
+    private static Button DrawingButton(string text, Action action)
+    {
+        var button = new Button
+        {
+            Content = text,
+            FontSize = UiTokens.Fonts.Label,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+            Height = 24,
+        };
+        button.Click += (_, _) => action();
+        return button;
+    }
+
     private void BuildPaneMenu()
     {
         var panel = new StackPanel { Spacing = 3, MinWidth = 200 };
@@ -519,6 +600,23 @@ public partial class MainWindow
             Margin = new Thickness(2, 3),
             Background = AppTheme.Border,
         });
+        panel.Children.Add(new Border
+        {
+            Height = 1,
+            Margin = new Thickness(2, 3),
+            Background = AppTheme.Border,
+        });
+        panel.Children.Add(MenuLabel("绘图"));
+        panel.Children.Add(DrawingButton("水平线", () => SetChartDrawingTool(ChartDrawingTool.HorizontalLine)));
+        panel.Children.Add(DrawingButton("趋势线", () => SetChartDrawingTool(ChartDrawingTool.TrendLine)));
+        panel.Children.Add(DrawingButton("斐波那契", () => SetChartDrawingTool(ChartDrawingTool.Fibonacci)));
+        panel.Children.Add(DrawingButton("文字标注", () =>
+        {
+            if (PaneMenuButton.Flyout is Flyout flyout) flyout.Hide();
+            _ = PromptDrawingTextAsync();
+        }));
+        panel.Children.Add(DrawingButton("选择/平移", () => SetChartDrawingTool(ChartDrawingTool.None)));
+        panel.Children.Add(DrawingButton("清除绘图", ClearChartDrawings));
         var importButton = new Button
         {
             Content = "导入指标源码…",

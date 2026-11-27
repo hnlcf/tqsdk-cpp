@@ -38,6 +38,17 @@ public sealed class TqChartControl : Control
     /// <summary>宿主设置：正在加载更早历史，避免同一拖动重复请求。</summary>
     public bool HistoryLoading { get; set; }
 
+    /// <summary>当前绘图工具；None 恢复普通平移。</summary>
+    public ChartDrawingTool DrawingTool { get; set; } = ChartDrawingTool.None;
+
+    /// <summary>文字工具创建时使用的文本。</summary>
+    public string DrawingText { get; set; } = "标注";
+
+    /// <summary>用户完成一次绘图后发出；宿主负责把 drawing 加入场景。</summary>
+    public event EventHandler<ChartDrawingEventArgs>? DrawingCreated;
+
+    private DrawingAnchor? _drawingStart;
+
     public TqChartControl()
     {
         Focusable = true;
@@ -107,6 +118,13 @@ public sealed class TqChartControl : Control
         var scene = Scene;
         if (scene is null) return;
         var point = e.GetPosition(this);
+        if (_drawingStart is not null)
+        {
+            _crosshair = HitTestCrosshair(scene, point);
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
         if (_resizingPanes)
         {
             var layout = ChartLayoutEngine.Compute(Bounds.Width, Bounds.Height, scene.Panes);
@@ -159,6 +177,15 @@ public sealed class TqChartControl : Control
         if (!point.Properties.IsLeftButtonPressed) return;
         Focus();
         var scene = Scene;
+        if (scene is not null
+            && DrawingTool != ChartDrawingTool.None
+            && TryResolveDrawingAnchor(scene, point.Position, out var drawingStart))
+        {
+            _drawingStart = drawingStart;
+            e.Pointer.Capture(this);
+            e.Handled = true;
+            return;
+        }
         if (scene is not null && HitTestSeparator(scene, point.Position, out var separator))
         {
             var layout = ChartLayoutEngine.Compute(Bounds.Width, Bounds.Height, scene.Panes);
@@ -179,6 +206,48 @@ public sealed class TqChartControl : Control
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
+        if (_drawingStart is { } start)
+        {
+            _drawingStart = null;
+            var end = start;
+            var scene = Scene;
+            if (scene is not null
+                && TryResolveDrawingAnchor(scene, e.GetPosition(this), out var resolved))
+            {
+                end = resolved;
+            }
+            var kind = DrawingTool switch
+            {
+                ChartDrawingTool.HorizontalLine => ChartDrawingKind.HorizontalLine,
+                ChartDrawingTool.TrendLine => ChartDrawingKind.TrendLine,
+                ChartDrawingTool.Fibonacci => ChartDrawingKind.Fibonacci,
+                ChartDrawingTool.Text => ChartDrawingKind.Text,
+                _ => ChartDrawingKind.HorizontalLine,
+            };
+            if (kind == ChartDrawingKind.HorizontalLine)
+            {
+                end = start;
+            }
+            if (kind == ChartDrawingKind.Text)
+            {
+                end = start;
+            }
+            var drawing = new ChartDrawing(
+                Guid.NewGuid().ToString("N"),
+                start.PaneId,
+                kind,
+                start.Index,
+                start.Price,
+                end.Index,
+                end.Price,
+                kind == ChartDrawingKind.Text ? DrawingText : "",
+                Palette.Accent,
+                1.2);
+            DrawingCreated?.Invoke(this, new ChartDrawingEventArgs(drawing));
+            e.Pointer.Capture(null);
+            e.Handled = true;
+            return;
+        }
         _dragging = false;
         _resizingPanes = false;
         Cursor = Cursor.Default;
@@ -228,6 +297,26 @@ public sealed class TqChartControl : Control
         return false;
     }
 
+    private bool TryResolveDrawingAnchor(
+        ChartScene scene,
+        Point point,
+        out DrawingAnchor anchor)
+    {
+        anchor = default;
+        var layout = ChartLayoutEngine.Compute(Bounds.Width, Bounds.Height, scene.Panes);
+        var pane = layout.Panes.FirstOrDefault(item => item.Plot.Contains(point.X, point.Y));
+        if (pane.Pane is null) return false;
+        var snapshot = new ChartViewportSnapshot(Viewport.StartIndex, Viewport.VisibleCount);
+        var index = (int)Math.Round(snapshot.XToIndex(point.X, pane.Plot.X, pane.Plot.Width));
+        index = Math.Clamp(index, 0, Math.Max(0, scene.Bars.Count - 1));
+        var range = ChartRangeCalculator.ForPane(scene, snapshot, pane);
+        var price = new PriceScale(pane.Plot, range).YToPrice(point.Y);
+        anchor = new DrawingAnchor(pane.Pane.Id, index, price);
+        return true;
+    }
+
+    private readonly record struct DrawingAnchor(string PaneId, int Index, double Price);
+
     private ChartCrosshairSnapshot HitTestCrosshair(ChartScene scene, Point point)
     {
         var layout = ChartLayoutEngine.Compute(Bounds.Width, Bounds.Height, scene.Panes);
@@ -239,6 +328,11 @@ public sealed class TqChartControl : Control
         var range = ChartRangeCalculator.ForPane(scene, snapshot, pane);
         var price = new PriceScale(pane.Plot, range).YToPrice(point.Y);
         return new ChartCrosshairSnapshot(true, index, price, point.X, point.Y);
+    }
+
+    public sealed class ChartDrawingEventArgs(ChartDrawing drawing) : EventArgs
+    {
+        public ChartDrawing Drawing { get; } = drawing;
     }
 
     private sealed class ChartDrawOperation : ICustomDrawOperation

@@ -299,6 +299,51 @@ public sealed class ChartRendererTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void RendersUserDrawings()
+    {
+        var scene = BuildScene(200);
+        var drawings = new ChartScene
+        {
+            Symbol = scene.Symbol,
+            PeriodLabel = scene.PeriodLabel,
+            IsIntraday = scene.IsIntraday,
+            PriceDecimals = scene.PriceDecimals,
+            Bars = scene.Bars,
+            Panes = scene.Panes,
+            Series = scene.Series,
+            Drawings =
+            [
+                new ChartDrawing(
+                    "horizontal", "main", ChartDrawingKind.HorizontalLine,
+                    0, 3805, 0, 3805, "H"),
+                new ChartDrawing(
+                    "trend", "main", ChartDrawingKind.TrendLine,
+                    40, 3790, 160, 3820, ""),
+                new ChartDrawing(
+                    "fib", "main", ChartDrawingKind.Fibonacci,
+                    20, 3780, 180, 3840, ""),
+                new ChartDrawing(
+                    "text", "main", ChartDrawingKind.Text,
+                    100, 3810, 100, 3810, "标注"),
+            ],
+        };
+        var viewport = new ChartViewportSnapshot(0, 200);
+        using var surface = SKSurface.Create(new SKImageInfo(1_200, 700));
+        new TqChartRenderer().Render(
+            surface.Canvas,
+            1_200,
+            700,
+            drawings,
+            viewport,
+            default,
+            ChartTheme.Dark);
+        using var image = surface.Snapshot();
+        using var png = image.Encode(SKEncodedImageFormat.Png, 90);
+        Assert.NotNull(png);
+        Assert.True(png.Size > 5_000);
+    }
+
+    [Fact]
     public void RendersDashedAndDottedSeries()
     {
         var scene = BuildScene(200);
