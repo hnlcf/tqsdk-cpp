@@ -67,6 +67,7 @@ public sealed class SourceImportTests
         await Assert.ThrowsAsync<IndicatorHostException>(
             () => host.Client.UninstallAsync("builtin.ema", timeout.Token));
 
+        await host.DisposeAsync();
         Directory.Delete(root, recursive: true);
     }
 
@@ -128,6 +129,7 @@ public sealed class SourceImportTests
         var outputs = await host.Client.ComputeAsync(
             descriptor, bars, new Dictionary<string, double>(), 1, timeout.Token);
         Assert.Equal(bars[0].Close + 7.0, outputs[0][0], 6);
+        await host.DisposeAsync();
         Directory.Delete(root, recursive: true);
     }
 
@@ -306,6 +308,7 @@ public sealed class SourceImportTests
             Assert.Equal(300, output.Length);
             Assert.True(double.IsFinite(output[^1]));
         });
+        await host.DisposeAsync();
         Directory.Delete(root, recursive: true);
     }
 

@@ -7,6 +7,7 @@ public sealed class LoggingTests
     [Fact]
     public void HighVolumeInfoLoggingReturnsImmediately()
     {
+        AppLog.SetConsoleEnabled(false);
         var stopwatch = Stopwatch.StartNew();
         for (var index = 0; index < 20_000; index++)
         {
@@ -20,7 +21,7 @@ public sealed class LoggingTests
             $"logging blocked caller for {stopwatch.Elapsed.TotalMilliseconds:F0} ms");
 
         // 等后台线程追上队列后再写唯一 marker，验证确实异步落盘。
-        Thread.Sleep(200);
+        Assert.True(AppLog.Drain(TimeSpan.FromSeconds(10)));
         var marker = $"async-marker-{Guid.NewGuid():N}";
         AppLog.Info("AsyncLogTest", marker);
         AppLog.Flush(TimeSpan.FromSeconds(5));

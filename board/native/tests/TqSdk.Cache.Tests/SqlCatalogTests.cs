@@ -15,7 +15,7 @@ public sealed class SqlCatalogTests
         {
             var path = Path.Combine(root, "catalog.sqlite3");
             using var cache = new LocalMarketCache(path);
-            using var connection = new SqliteConnection($"Data Source={path}");
+            using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
             connection.Open();
             foreach (var entry in Catalog.All.Where(
                          entry => entry.Name.StartsWith("sqlite/client/", StringComparison.Ordinal)))
@@ -28,7 +28,28 @@ public sealed class SqlCatalogTests
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            SqliteConnection.ClearAllPools();
+            DeleteDirectoryWithRetry(root);
+        }
+    }
+
+    private static void DeleteDirectoryWithRetry(string path)
+    {
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            try
+            {
+                Directory.Delete(path, recursive: true);
+                return;
+            }
+            catch (IOException) when (attempt < 7)
+            {
+                Thread.Sleep(50 * (attempt + 1));
+            }
+            catch (UnauthorizedAccessException) when (attempt < 7)
+            {
+                Thread.Sleep(50 * (attempt + 1));
+            }
         }
     }
 }

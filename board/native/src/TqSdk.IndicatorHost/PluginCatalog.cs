@@ -8,7 +8,8 @@ internal sealed record LoadedPlugin(
     string AssemblyPath,
     IIndicatorPlugin Plugin,
     IndicatorDescriptor Descriptor,
-    bool IsBuiltin);
+    bool IsBuiltin,
+    PluginLoadContext Context);
 
 internal sealed record PluginLoadError(string Path, string Message);
 
@@ -20,7 +21,7 @@ internal sealed class PluginLoadContext : AssemblyLoadContext
     private readonly string _fallbackDirectory;
 
     public PluginLoadContext(string name, string primaryDirectory, string fallbackDirectory)
-        : base(name, isCollectible: false)
+        : base(name, isCollectible: true)
     {
         _primaryDirectory = primaryDirectory;
         _fallbackDirectory = fallbackDirectory;
@@ -157,8 +158,13 @@ internal sealed class PluginCatalog
             return false;
         }
         _byId.Remove(pluginId);
+        loaded.Context.Unload();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
         TryDelete(fullPath);
         TryDelete(Path.ChangeExtension(fullPath, ".pdb"));
+        TryDelete(IndicatorPluginManifest.PathForDll(fullPath));
         path = fullPath;
         return true;
     }
@@ -221,7 +227,8 @@ internal sealed class PluginCatalog
                         $"{type.FullName}: duplicate plugin id {descriptor.Id}"));
                     continue;
                 }
-                _byId.Add(descriptor.Id, new LoadedPlugin(path, plugin, descriptor, isBuiltin));
+                _byId.Add(descriptor.Id, new LoadedPlugin(
+                    path, plugin, descriptor, isBuiltin, context));
             }
         }
         catch (ReflectionTypeLoadException exception)

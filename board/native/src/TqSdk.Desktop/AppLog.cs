@@ -29,7 +29,7 @@ internal static class AppLog
 {
     private static readonly LogLevel Minimum = ParseLevel(
         Environment.GetEnvironmentVariable("TQSDK_LOG_LEVEL"));
-    private static readonly bool ConsoleEnabled =
+    private static bool _consoleEnabled =
         Environment.GetEnvironmentVariable("TQSDK_LOG_CONSOLE") != "0";
     private static readonly int QueueCapacity = ParseQueueCapacity(
         Environment.GetEnvironmentVariable("TQSDK_LOG_QUEUE"));
@@ -47,8 +47,12 @@ internal static class AppLog
     private static StreamWriter? _writer;
     private static DateOnly _writerDate;
     private static long _dropped;
+    private static long _pending;
 
     public static bool IsEnabled(LogLevel level) => level >= Minimum;
+
+    /// <summary>测试钩子：关闭控制台输出，只验证异步文件写入。</summary>
+    internal static void SetConsoleEnabled(bool enabled) => _consoleEnabled = enabled;
 
     public static void Trace(string category, string message) => Write(LogLevel.Trace, category, message, null);
 
@@ -68,6 +72,27 @@ internal static class AppLog
         if (!WriterStarted.IsValueCreated) return;
         Queue.Writer.TryComplete();
         Drained.Wait(timeout);
+    }
+
+    /// <summary>等待当前队列落盘，但不关闭 writer；测试/诊断使用。</summary>
+    internal static bool Drain(TimeSpan timeout)
+    {
+        if (!WriterStarted.IsValueCreated) return true;
+        var deadline = DateTime.UtcNow + timeout;
+        while (Interlocked.Read(ref _pending) > 0 && DateTime.UtcNow < deadline)
+        {
+            Thread.Sleep(5);
+        }
+        if (Interlocked.Read(ref _pending) > 0) return false;
+        try
+        {
+            _writer?.Flush();
+        }
+        catch
+        {
+            // Logging failure must not affect callers.
+        }
+        return true;
     }
 
     private static void Write(LogLevel level, string category, string message, Exception? exception)
@@ -92,6 +117,10 @@ internal static class AppLog
         {
             Interlocked.Increment(ref _dropped);
         }
+        else
+        {
+            Interlocked.Increment(ref _pending);
+        }
     }
 
     private static bool StartWriter()
@@ -114,7 +143,14 @@ internal static class AppLog
             var wrote = false;
             while (reader.TryRead(out var line))
             {
-                WriteLine(line);
+                try
+                {
+                    WriteLine(line);
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref _pending);
+                }
                 wrote = true;
             }
             var dropped = Interlocked.Exchange(ref _dropped, 0);
@@ -148,7 +184,7 @@ internal static class AppLog
 
     private static void WriteLine(string line)
     {
-        if (ConsoleEnabled)
+        if (_consoleEnabled)
         {
             try
             {
@@ -191,7 +227,12 @@ internal static class AppLog
             var directory = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
         }
-        _writer = new StreamWriter(path, append: true, Encoding.UTF8) { AutoFlush = false };
+        var stream = new FileStream(
+            path,
+            FileMode.Append,
+            FileAccess.Write,
+            FileShare.ReadWrite | FileShare.Delete);
+        _writer = new StreamWriter(stream, Encoding.UTF8) { AutoFlush = false };
         _writerDate = date;
     }
 
