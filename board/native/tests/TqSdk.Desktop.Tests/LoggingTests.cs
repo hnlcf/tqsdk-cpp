@@ -36,6 +36,9 @@ public sealed class LoggingTests
                 "logs",
                 $"desktop-{DateTime.Now:yyyyMMdd}.log");
         }
-        Assert.Contains(marker, File.ReadAllText(path));
+        using var stream = new FileStream(
+            path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        Assert.Contains(marker, reader.ReadToEnd());
     }
 }
