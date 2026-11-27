@@ -160,11 +160,12 @@ internal sealed class IndicatorConfigWindow : Window
                 Increment = 0.5m,
                 Value = (decimal)(configured?.LineWidth ?? 1.1),
                 FormatString = "0.0",
+                ShowButtonSpinner = false,
                 FontSize = UiTokens.Fonts.Caption,
                 Height = 24,
                 Margin = new Thickness(0, 0, 4, 0),
             };
-            ToolTip.SetTip(width, "线宽/粗细：0.5–4.0；右侧上下箭头用于微调");
+            ToolTip.SetTip(width, "线宽/粗细：0.5–4.0，可直接输入");
             var fallbackColor = AppTheme.IsLight
                 ? output.ColorLight ?? output.ColorDark
                 : output.ColorDark ?? output.ColorLight;
@@ -172,7 +173,7 @@ internal sealed class IndicatorConfigWindow : Window
             var row = new Grid
             {
                 ColumnDefinitions = new ColumnDefinitions(
-                    allowPane ? "*,100,80,64,105" : "*,80,64,105"),
+                    allowPane ? "*,100,80,88,105" : "*,80,88,105"),
                 Margin = new Thickness(0, 2, 0, 2),
             };
             row.Children.Add(visible);
@@ -254,15 +255,15 @@ internal sealed class IndicatorConfigWindow : Window
 
     private static Grid BuildOutputHeader(bool allowPane)
     {
-        var columns = allowPane ? "*,100,80,64,105" : "*,80,64,105";
+        var columns = allowPane ? "*,100,80,88,105" : "*,80,88,105";
         var grid = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions(columns),
             Margin = new Thickness(0, 2, 0, 0),
         };
         var labels = allowPane
-            ? new[] { "曲线", "面板", "线型", "粗细", "颜色" }
-            : new[] { "曲线", "线型", "粗细", "颜色" };
+            ? new[] { "显示", "面板", "线型", "粗细", "颜色" }
+            : new[] { "显示", "线型", "粗细", "颜色" };
         for (var index = 0; index < labels.Length; index++)
         {
             var label = new TextBlock
@@ -273,7 +274,7 @@ internal sealed class IndicatorConfigWindow : Window
                 Margin = new Thickness(4, 0, 4, 0),
             };
             grid.Children.Add(label);
-            Grid.SetColumn(label, index + 1);
+            Grid.SetColumn(label, index);
         }
         return grid;
     }
