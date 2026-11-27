@@ -14,7 +14,8 @@
   NativeAOT 客户端 + 自包含 host/compiler 打包。
 - 已实现：内置指标与用户插件走同一 `IIndicatorPlugin`，Desktop 不再引用指标数学库。
 - 待实现：签名/信任 UI、每插件进程隔离、策略 host、多文件/NuGet 依赖。
-- 模板：`board/native/samples/indicators/MultiEma.fs`（6 条 EMA，导入即用）。
+- 模板：`board/native/samples/indicators/IndicatorTemplate.fs`（通用模板）和
+  `MultiEma.fs`（6 条 EMA 示例），使用说明见同目录 `README.md`。
 
 ## 0. 2026-11-27 方向变更
 

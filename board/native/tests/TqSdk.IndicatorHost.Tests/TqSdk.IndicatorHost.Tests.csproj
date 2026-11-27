@@ -19,8 +19,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="..\..\samples\indicators\MultiEma.fs"
-          Link="samples\MultiEma.fs"
+    <None Include="..\..\samples\indicators\*.fs"
+          Link="samples\%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

@@ -276,7 +276,9 @@ pane、线型（实线/虚线/点线）、粗细和颜色。设置保存到
 
 ### 多均线模板
 
-可直接导入的模板：[`samples/indicators/MultiEma.fs`](samples/indicators/MultiEma.fs)。
+模板与使用说明：[`samples/indicators/README.md`](samples/indicators/README.md)。
+可直接导入的通用模板：[`samples/indicators/IndicatorTemplate.fs`](samples/indicators/IndicatorTemplate.fs)；
+多均线示例：[`samples/indicators/MultiEma.fs`](samples/indicators/MultiEma.fs)。
 
 - 6 条 EMA，周期参数 `period1..period6`，默认 5/10/20/60/120/200；
 - 6 个输出 `ema1..ema6`，可分别配置显示/线型/粗细/颜色；
@@ -322,7 +324,7 @@ pane、线型（实线/虚线/点线）、粗细和颜色。设置保存到
 | `QuoteBook` 100,000 次稀疏 diff 合并 | 约 37.9ms（约 2.6M 次/秒，不含解析/UI） |
 | 真实 node 28,486 合约刷新 + 索引构建 | 约 2.2s（含 REST/缓存/拼音索引） |
 | 28,486 合约 `lwg2701` 搜索 | 约 9ms，`SHFE.rb2701` 排第一 |
-| 单元/渲染测试 | 185 项常规门禁通过；2 项性能用例单独运行通过，CI 中为 advisory |
+| 单元/渲染测试 | 186 项常规门禁通过；2 项性能用例单独运行通过，CI 中为 advisory |
 | 压力测试：下单 + resize + 主题切换（16 轮） | 无崩溃，帧 p95 约 17.5ms |
 | 启动→首条行情（Release JIT / AOT） | 3.19s / **0.364s** |
 | 启动→页面恢复（Release JIT / AOT） | 3.11s / **0.627s** |

@@ -348,7 +348,9 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TqSdk.Desktop/MainWindow.Indicators.cs` | 异步指标缓存、源码导入、插件面板/曲线映射 |
 | `TqSdk.Desktop/IndicatorConfigWindow.cs` | 单指标参数、输出样式（线型/粗细/颜色）和卸载 |
 | `TqSdk.Desktop/PluginIndicatorSettings.cs` | 插件/内置指标参数与输出配置规范化、原子持久化 |
-| `samples/indicators/MultiEma.fs` | 可直接导入的 6 EMA 第三方插件模板 |
+| `samples/indicators/IndicatorTemplate.fs` | 可直接导入的通用第三方指标模板 |
+| `samples/indicators/MultiEma.fs` | 可直接导入的 6 EMA 第三方指标示例 |
+| `samples/indicators/README.md` | 第三方指标源码/参数/输出/导入与排错说明 |
 | `scripts/publish_native_aot.sh` | NativeAOT 客户端 + 自包含 IndicatorHost/Compiler 发布入口 |
 
 ## 9. 环境变量速查

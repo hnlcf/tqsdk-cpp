@@ -68,21 +68,23 @@ public sealed class SourceImportTests
         Directory.Delete(root, recursive: true);
     }
 
-    [Fact]
-    public async Task MultiEmaTemplateCompilesAndLoads()
+    [Theory]
+    [InlineData("MultiEma.fs", "user.multi-ema", 6)]
+    [InlineData("IndicatorTemplate.fs", "user.template", 2)]
+    public async Task SampleTemplatesCompileAndLoad(
+        string fileName,
+        string pluginId,
+        int expectedOutputs)
     {
-        var sourcePath = Path.Combine(
-            AppContext.BaseDirectory,
-            "samples",
-            "MultiEma.fs");
+        var sourcePath = Path.Combine(AppContext.BaseDirectory, "samples", fileName);
         Assert.True(File.Exists(sourcePath), sourcePath);
-        var root = Path.Combine(Path.GetTempPath(), $"tqsdk-multi-ema-{Guid.NewGuid():N}");
+        var root = Path.Combine(Path.GetTempPath(), $"tqsdk-sample-{Guid.NewGuid():N}");
         var cacheDirectory = Path.Combine(root, "cache");
         var installDirectory = Path.Combine(root, "plugins");
         var compiler = new IndicatorCompilerService();
         var compiled = await compiler.CompileCachedAsync(
             sourcePath,
-            "user.multi-ema",
+            pluginId,
             cacheDirectory,
             installDirectory);
         Assert.True(compiled.Success, compiled.Error);
@@ -99,7 +101,7 @@ public sealed class SourceImportTests
             },
             timeout.Token);
         var plugins = await host.Client!.ListAsync(timeout.Token);
-        var descriptor = Assert.Single(plugins, plugin => plugin.Id == "user.multi-ema");
+        var descriptor = Assert.Single(plugins, plugin => plugin.Id == pluginId);
         var parameters = descriptor.Parameters.ToDictionary(
             parameter => parameter.Id,
             parameter => parameter.Default);
@@ -109,7 +111,7 @@ public sealed class SourceImportTests
             parameters,
             barVersion: 1,
             timeout.Token);
-        Assert.Equal(6, outputs.Length);
+        Assert.Equal(expectedOutputs, outputs.Length);
         Assert.All(outputs, output =>
         {
             Assert.Equal(300, output.Length);
