@@ -13,6 +13,13 @@ public enum ChartSeriesKind
     Histogram,
 }
 
+public enum ChartLineStyle
+{
+    Solid,
+    Dashed,
+    Dotted,
+}
+
 public sealed record ChartPane(
     string Id,
     string Title,
@@ -27,7 +34,10 @@ public sealed record ChartSeries(
     double[] Values,
     ChartColor Color,
     double LineWidth = 1,
-    bool Fill = false);
+    bool Fill = false)
+{
+    public ChartLineStyle LineStyle { get; init; } = ChartLineStyle.Solid;
+}
 
 public sealed class ChartScene
 {

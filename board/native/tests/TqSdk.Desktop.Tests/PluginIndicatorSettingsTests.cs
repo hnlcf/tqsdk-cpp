@@ -122,6 +122,8 @@ public sealed class PluginIndicatorSettingsTests
                             Visible = false,
                             Pane = "  custom  ",
                             Color = "#00ff00",
+                            LineStyle = Chart.Core.ChartLineStyle.Dashed,
+                            LineWidth = 2.5,
                         },
                         ["unknown"] = new PluginOutputConfig(),
                     },
@@ -135,6 +137,8 @@ public sealed class PluginIndicatorSettingsTests
         Assert.False(value.Visible);
         Assert.Equal("custom", value.Pane);
         Assert.Equal("#00FF00", value.Color);
+        Assert.Equal(Chart.Core.ChartLineStyle.Dashed, value.LineStyle);
+        Assert.Equal(2.5, value.LineWidth, 3);
     }
 
     [Fact]

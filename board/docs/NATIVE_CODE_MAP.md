@@ -143,7 +143,7 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `MainWindow.axaml.cs` | `LoadAsync` | 启动装配、连接 node、首屏加载 |
 | `MainWindow.Chart.cs` | `LoadChartAsync` / `BuildScene` / `BuildPanes` / `ApplyIndicatorSettings` | 图表数据、指标参数、pane 配置 |
 | `IndicatorSettings.cs` | `Normalized` / `Load` / `Save` | 指标参数与叠加/副图开关持久化 |
-| `IndicatorSettingsWindow.cs` | `ShowAsync` | EMA/BOLL/RSI/MACD/ATR 参数编辑对话框 |
+| `IndicatorConfigWindow.cs` | `ShowAsync` | 单个指标的参数与输出样式配置对话框 |
 | `AlgoOrderWindow.cs` | `AlgoOrderDialog` / `AlgoOrdersWindow` | 冰山/增强冰山/TWAP 参数与任务列表/撤销 |
 | `MainWindow.axaml.cs` | `SubmitAlgoCoreAsync` / `ListAlgosAsync` / `CancelAlgoCoreAsync` | 算法任务 REST 入口 |
 | `MainWindow.MarketTabs.cs` | `RefreshContractList` / `LoadOptionChainAsync` / `ApplyOptionTopWidthColumns` | 合约列表两级筛选、期权链/收益腿/双 K 线、payoff 默认 3:1 与最小 T 型报价宽度 |
@@ -346,8 +346,9 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TqSdk.IndicatorHost.Client/IndicatorCompilerProcess.cs` | 启动 FCS 编译工具并解析安装结果 |
 | `TqSdk.Indicator.Contracts/TipTransport.cs` | UDS 与命名管道统一 Stream 传输 |
 | `TqSdk.Desktop/MainWindow.Indicators.cs` | 异步指标缓存、源码导入、插件面板/曲线映射 |
-| `TqSdk.Desktop/PluginManagerWindow.cs` | 按 descriptor 生成参数/输出覆盖编辑、开关与卸载 |
-| `TqSdk.Desktop/PluginIndicatorSettings.cs` | 用户插件开关/参数/输出配置规范化、原子持久化 |
+| `TqSdk.Desktop/IndicatorConfigWindow.cs` | 单指标参数、输出样式（线型/粗细/颜色）和卸载 |
+| `TqSdk.Desktop/PluginIndicatorSettings.cs` | 插件/内置指标参数与输出配置规范化、原子持久化 |
+| `samples/indicators/MultiEma.fs` | 可直接导入的 6 EMA 第三方插件模板 |
 | `scripts/publish_native_aot.sh` | NativeAOT 客户端 + 自包含 IndicatorHost/Compiler 发布入口 |
 
 ## 9. 环境变量速查

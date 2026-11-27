@@ -256,6 +256,207 @@ public partial class MainWindow
         });
     }
 
+    private Dictionary<string, double> BuiltinParameters(string pluginId) =>
+        pluginId switch
+        {
+            "builtin.ema" => new Dictionary<string, double>
+            {
+                ["fast"] = _indicatorSettings.EmaFast,
+                ["slow"] = _indicatorSettings.EmaSlow,
+            },
+            "builtin.boll" => new Dictionary<string, double>
+            {
+                ["period"] = _indicatorSettings.BollPeriod,
+                ["multiplier"] = _indicatorSettings.BollMultiplier,
+            },
+            "builtin.rsi" => new Dictionary<string, double>
+            {
+                ["period"] = _indicatorSettings.RsiPeriod,
+            },
+            "builtin.macd" => new Dictionary<string, double>
+            {
+                ["fast"] = _indicatorSettings.MacdFast,
+                ["slow"] = _indicatorSettings.MacdSlow,
+                ["signal"] = _indicatorSettings.MacdSignal,
+            },
+            "builtin.atr" => new Dictionary<string, double>
+            {
+                ["period"] = _indicatorSettings.AtrPeriod,
+            },
+            _ => [],
+        };
+
+    private bool BuiltinEnabled(string pluginId) =>
+        pluginId switch
+        {
+            "builtin.ema" => _emaOverlay,
+            "builtin.boll" => _bollOverlay,
+            "builtin.rsi" => _enabledPanes.Contains("rsi"),
+            "builtin.macd" => _enabledPanes.Contains("macd"),
+            "builtin.atr" => _enabledPanes.Contains("atr"),
+            _ => false,
+        };
+
+    private void SetBuiltinEnabled(string pluginId, bool enabled)
+    {
+        switch (pluginId)
+        {
+            case "builtin.ema":
+                _emaOverlay = enabled;
+                break;
+            case "builtin.boll":
+                _bollOverlay = enabled;
+                break;
+            case "builtin.rsi":
+                if (enabled) _enabledPanes.Add("rsi");
+                else _enabledPanes.Remove("rsi");
+                break;
+            case "builtin.macd":
+                if (enabled) _enabledPanes.Add("macd");
+                else _enabledPanes.Remove("macd");
+                break;
+            case "builtin.atr":
+                if (enabled) _enabledPanes.Add("atr");
+                else _enabledPanes.Remove("atr");
+                break;
+        }
+    }
+
+    private void ApplyBuiltinParameters(
+        string pluginId,
+        IReadOnlyDictionary<string, double> parameters)
+    {
+        double Value(string key, double fallback) =>
+            parameters.TryGetValue(key, out var value) ? value : fallback;
+
+        _indicatorSettings = (pluginId switch
+        {
+            "builtin.ema" => _indicatorSettings with
+            {
+                EmaFast = (int)Value("fast", _indicatorSettings.EmaFast),
+                EmaSlow = (int)Value("slow", _indicatorSettings.EmaSlow),
+            },
+            "builtin.boll" => _indicatorSettings with
+            {
+                BollPeriod = (int)Value("period", _indicatorSettings.BollPeriod),
+                BollMultiplier = Value("multiplier", _indicatorSettings.BollMultiplier),
+            },
+            "builtin.rsi" => _indicatorSettings with
+            {
+                RsiPeriod = (int)Value("period", _indicatorSettings.RsiPeriod),
+            },
+            "builtin.macd" => _indicatorSettings with
+            {
+                MacdFast = (int)Value("fast", _indicatorSettings.MacdFast),
+                MacdSlow = (int)Value("slow", _indicatorSettings.MacdSlow),
+                MacdSignal = (int)Value("signal", _indicatorSettings.MacdSignal),
+            },
+            "builtin.atr" => _indicatorSettings with
+            {
+                AtrPeriod = (int)Value("period", _indicatorSettings.AtrPeriod),
+            },
+            _ => _indicatorSettings,
+        }).Normalized();
+    }
+
+    private IReadOnlyDictionary<string, PluginOutputConfig> CurrentOutputs(
+        IndicatorDescriptor descriptor)
+    {
+        var configured = _pluginSettings.Find(descriptor.Id);
+        if (configured is not null) return configured.Outputs;
+        var defaults = new PluginIndicatorSettings()
+            .WithPlugin(descriptor, enabled: false)
+            .Find(descriptor.Id);
+        return defaults?.Outputs
+               ?? new Dictionary<string, PluginOutputConfig>(StringComparer.Ordinal);
+    }
+
+    private async Task EditBuiltinIndicatorAsync(string pluginId)
+    {
+        if (PaneMenuButton.Flyout is Flyout flyout) flyout.Hide();
+        if (!_indicatorDescriptors.TryGetValue(pluginId, out var descriptor))
+        {
+            StatusText.Text = "指标 host 尚未就绪";
+            return;
+        }
+        var result = await IndicatorConfigWindow.ShowAsync(
+            this,
+            descriptor,
+            BuiltinEnabled(pluginId),
+            BuiltinParameters(pluginId),
+            CurrentOutputs(descriptor),
+            allowPane: false);
+        if (result is null) return;
+        ApplyBuiltinParameters(pluginId, result.Parameters);
+        SetBuiltinEnabled(pluginId, result.Enabled);
+        PersistIndicatorVisibility();
+        _pluginSettings = _pluginSettings.WithPlugin(
+            descriptor,
+            result.Enabled,
+            result.Parameters,
+            result.Outputs);
+        _pluginSettingsStore.Save(_pluginSettings);
+        BuildPaneMenu();
+        RebuildChartScene();
+        QueuePluginIndicators(force: true);
+    }
+
+    private async Task EditCustomIndicatorAsync(IndicatorDescriptor descriptor)
+    {
+        if (PaneMenuButton.Flyout is Flyout flyout) flyout.Hide();
+        var config = _pluginSettings.Find(descriptor.Id);
+        var result = await IndicatorConfigWindow.ShowAsync(
+            this,
+            descriptor,
+            _customIndicatorIds.Contains(descriptor.Id),
+            config?.Parameters ?? PluginIndicatorSettings.DefaultParameters(descriptor),
+            CurrentOutputs(descriptor),
+            allowPane: true,
+            allowUninstall: true);
+        if (result is null) return;
+        if (result.Uninstall)
+        {
+            await UninstallCustomIndicatorAsync(descriptor.Id);
+            return;
+        }
+        _pluginSettings = _pluginSettings.WithPlugin(
+            descriptor,
+            result.Enabled,
+            result.Parameters,
+            result.Outputs);
+        _pluginSettingsStore.Save(_pluginSettings);
+        if (result.Enabled) _customIndicatorIds.Add(descriptor.Id);
+        else _customIndicatorIds.Remove(descriptor.Id);
+        BuildPaneMenu();
+        RebuildChartScene();
+        QueuePluginIndicators(force: true);
+    }
+
+    private async Task UninstallCustomIndicatorAsync(string pluginId)
+    {
+        try
+        {
+            if (_indicatorClient is not null)
+            {
+                await _indicatorClient.UninstallAsync(pluginId);
+            }
+            _indicatorOutputs.Remove(pluginId);
+            _customIndicatorIds.Remove(pluginId);
+            _pluginSettings = _pluginSettings.WithoutPlugin(pluginId);
+            _pluginSettingsStore.Save(_pluginSettings);
+            await RestartIndicatorHostAsync();
+            BuildPaneMenu();
+            RebuildChartScene();
+            StatusText.Text = $"已卸载插件 {pluginId}";
+            AppLog.Info("Indicator", $"uninstalled plugin {pluginId}");
+        }
+        catch (Exception exception)
+        {
+            StatusText.Text = $"插件卸载失败: {exception.Message}";
+            AppLog.Warn("Indicator", $"uninstall failed {pluginId}: {exception.Message}");
+        }
+    }
+
     private void LoadPluginIndicatorSettings()
     {
         _pluginSettings = _pluginSettingsStore.Load();
@@ -299,6 +500,57 @@ public partial class MainWindow
         QueuePluginIndicators(force: true);
     }
 
+    private PluginOutputConfig? FindOutputConfig(string pluginId, string outputId)
+    {
+        var config = _pluginSettings.Find(pluginId);
+        return config is not null
+               && config.Outputs.TryGetValue(outputId, out var output)
+            ? output
+            : null;
+    }
+
+    private ChartColor ResolveOutputColor(
+        PluginOutputConfig? config,
+        ChartColor fallback)
+    {
+        if (string.IsNullOrWhiteSpace(config?.Color)) return fallback;
+        try
+        {
+            return ChartColor.FromHex(config.Color);
+        }
+        catch
+        {
+            return fallback;
+        }
+    }
+
+    private void AddStyledSeries(
+        List<ChartSeries> series,
+        string pluginId,
+        string outputId,
+        string id,
+        string pane,
+        string title,
+        ChartSeriesKind kind,
+        double[] values,
+        ChartColor fallbackColor,
+        double fallbackWidth)
+    {
+        var config = FindOutputConfig(pluginId, outputId);
+        if (config is { Visible: false }) return;
+        series.Add(new ChartSeries(
+            id,
+            pane,
+            title,
+            kind,
+            values,
+            ResolveOutputColor(config, fallbackColor),
+            config?.LineWidth ?? fallbackWidth)
+        {
+            LineStyle = config?.LineStyle ?? ChartLineStyle.Solid,
+        });
+    }
+
     private void AddCustomIndicatorSeries(List<ChartSeries> series, int barCount)
     {
         var ordered = _indicatorDescriptors.Values
@@ -335,7 +587,10 @@ public partial class MainWindow
                             : ChartSeriesKind.Line,
                         values,
                         ResolvePluginColor(output, outputConfig?.Color, currentChannel),
-                        1.1));
+                        outputConfig?.LineWidth ?? 1.1)
+                    {
+                        LineStyle = outputConfig?.LineStyle ?? ChartLineStyle.Solid,
+                    });
                 }
             }
         }
@@ -470,55 +725,6 @@ public partial class MainWindow
         {
             WriteSelftest("indicator-host", new { ok = false, error = exception.Message });
         }
-    }
-
-    private async Task EditPluginSettingsAsync()
-    {
-        if (PaneMenuButton.Flyout is Flyout flyout) flyout.Hide();
-        if (_indicatorDescriptors.Count == 0)
-        {
-            StatusText.Text = "指标 host 尚未就绪";
-            return;
-        }
-        var result = await PluginManagerWindow.ShowAsync(
-            this,
-            _indicatorDescriptors.Values.ToArray(),
-            _pluginSettings);
-        if (result is null) return;
-        foreach (var pluginId in result.RemovedPluginIds)
-        {
-            try
-            {
-                if (_indicatorClient is not null)
-                {
-                    await _indicatorClient.UninstallAsync(pluginId);
-                }
-                _indicatorOutputs.Remove(pluginId);
-                _customIndicatorIds.Remove(pluginId);
-                AppLog.Info("Indicator", $"uninstalled plugin {pluginId}");
-            }
-            catch (Exception exception)
-            {
-                AppLog.Warn("Indicator", $"uninstall failed {pluginId}: {exception.Message}");
-                StatusText.Text = $"插件卸载失败: {exception.Message}";
-            }
-        }
-        _pluginSettings = result.Settings
-            .WithoutPlugins(result.RemovedPluginIds)
-            .Normalized(_indicatorDescriptors);
-        _pluginSettingsStore.Save(_pluginSettings);
-        _customIndicatorIds.Clear();
-        foreach (var plugin in _pluginSettings.Plugins)
-        {
-            if (plugin.Enabled) _customIndicatorIds.Add(plugin.Id);
-        }
-        if (result.RemovedPluginIds.Count > 0) await RestartIndicatorHostAsync();
-        BuildPaneMenu();
-        RebuildChartScene();
-        QueuePluginIndicators(force: true);
-        StatusText.Text = result.RemovedPluginIds.Count > 0
-            ? $"已卸载 {result.RemovedPluginIds.Count} 个插件"
-            : "插件设置已保存";
     }
 
     private async Task ImportIndicatorSourceAsync()

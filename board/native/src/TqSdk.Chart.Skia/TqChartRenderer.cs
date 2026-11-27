@@ -262,12 +262,14 @@ public sealed class TqChartRenderer
         }
 
         using var path = new SKPath();
+        using var lineEffect = CreateLineEffect(series.LineStyle);
         using var stroke = new SKPaint
         {
             IsAntialias = true,
             Style = SKPaintStyle.Stroke,
             StrokeWidth = (float)Math.Max(0.75, series.LineWidth),
             Color = ToColor(series.Color),
+            PathEffect = lineEffect,
         };
         var hasPoint = false;
         var previousIndex = int.MinValue;
@@ -294,6 +296,14 @@ public sealed class TqChartRenderer
         }
         canvas.DrawPath(path, stroke);
     }
+
+    private static SKPathEffect? CreateLineEffect(ChartLineStyle style) =>
+        style switch
+        {
+            ChartLineStyle.Dashed => SKPathEffect.CreateDash([6f, 4f], 0f),
+            ChartLineStyle.Dotted => SKPathEffect.CreateDash([1.5f, 3f], 0f),
+            _ => null,
+        };
 
     private static void DrawPaneTitle(
         SKCanvas canvas,

@@ -298,6 +298,43 @@ public sealed class ChartRendererTests(ITestOutputHelper output)
         Assert.Equal(0, metrics.TotalBars);
     }
 
+    [Fact]
+    public void RendersDashedAndDottedSeries()
+    {
+        var scene = BuildScene(200);
+        var styled = new ChartScene
+        {
+            Symbol = scene.Symbol,
+            PeriodLabel = scene.PeriodLabel,
+            IsIntraday = scene.IsIntraday,
+            PriceDecimals = scene.PriceDecimals,
+            Bars = scene.Bars,
+            Panes = scene.Panes,
+            Series = scene.Series
+                .Select((series, index) => series with
+                {
+                    LineStyle = index % 2 == 0
+                        ? ChartLineStyle.Dashed
+                        : ChartLineStyle.Dotted,
+                })
+                .ToArray(),
+        };
+        var viewport = new ChartViewportSnapshot(0, 200);
+        using var surface = SKSurface.Create(new SKImageInfo(1_200, 700));
+        new TqChartRenderer().Render(
+            surface.Canvas,
+            1_200,
+            700,
+            styled,
+            viewport,
+            default,
+            ChartTheme.Dark);
+        using var image = surface.Snapshot();
+        using var png = image.Encode(SKEncodedImageFormat.Png, 90);
+        Assert.NotNull(png);
+        Assert.True(png.Size > 5_000);
+    }
+
     private static ChartScene BuildScene(int count)
     {
         var bars = new Bar[count];

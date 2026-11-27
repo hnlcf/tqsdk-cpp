@@ -19,6 +19,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\..\samples\indicators\MultiEma.fs"
+          Link="samples\MultiEma.fs"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\TqSdk.Indicator.Contracts\TqSdk.Indicator.Contracts.csproj" />
     <ProjectReference Include="..\..\src\TqSdk.IndicatorHost.Client\TqSdk.IndicatorHost.Client.csproj" />
     <ProjectReference Include="..\..\src\TqSdk.Indicator.Compiler\TqSdk.Indicator.Compiler.csproj" />

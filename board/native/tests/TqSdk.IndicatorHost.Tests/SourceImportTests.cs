@@ -69,6 +69,56 @@ public sealed class SourceImportTests
     }
 
     [Fact]
+    public async Task MultiEmaTemplateCompilesAndLoads()
+    {
+        var sourcePath = Path.Combine(
+            AppContext.BaseDirectory,
+            "samples",
+            "MultiEma.fs");
+        Assert.True(File.Exists(sourcePath), sourcePath);
+        var root = Path.Combine(Path.GetTempPath(), $"tqsdk-multi-ema-{Guid.NewGuid():N}");
+        var cacheDirectory = Path.Combine(root, "cache");
+        var installDirectory = Path.Combine(root, "plugins");
+        var compiler = new IndicatorCompilerService();
+        var compiled = await compiler.CompileCachedAsync(
+            sourcePath,
+            "user.multi-ema",
+            cacheDirectory,
+            installDirectory);
+        Assert.True(compiled.Success, compiled.Error);
+
+        var endpoint = new TipEndpoint(
+            TipTransportKind.UnixDomainSocket,
+            Path.Combine(root, $"tip-{Guid.NewGuid():N}.sock"));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var host = await IndicatorHostProcess.StartAsync(
+            new IndicatorHostProcessOptions
+            {
+                Endpoint = endpoint,
+                UserPluginDirectory = installDirectory,
+            },
+            timeout.Token);
+        var plugins = await host.Client!.ListAsync(timeout.Token);
+        var descriptor = Assert.Single(plugins, plugin => plugin.Id == "user.multi-ema");
+        var parameters = descriptor.Parameters.ToDictionary(
+            parameter => parameter.Id,
+            parameter => parameter.Default);
+        var outputs = await host.Client.ComputeAsync(
+            descriptor,
+            BuildBars(300),
+            parameters,
+            barVersion: 1,
+            timeout.Token);
+        Assert.Equal(6, outputs.Length);
+        Assert.All(outputs, output =>
+        {
+            Assert.Equal(300, output.Length);
+            Assert.True(double.IsFinite(output[^1]));
+        });
+        Directory.Delete(root, recursive: true);
+    }
+
+    [Fact]
     public async Task CompilerProcessCompilesAndInstallsPlugin()
     {
         var root = Path.Combine(Path.GetTempPath(), $"tqsdk-fcs-process-{Guid.NewGuid():N}");

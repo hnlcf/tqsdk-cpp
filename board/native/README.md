@@ -115,6 +115,8 @@ board/native/
 │   ├── TqSdk.Layout/            # 自研递归 Split/Panel 页面布局模型与视图
 │   ├── TqSdk.Table/             # TableView 封装：排序/列宽/显隐/排序持久化、行操作、筛选
 │   └── TqSdk.Desktop/           # Avalonia 桌面壳、工作区、主题、交易页面
+├── samples/
+│   └── indicators/MultiEma.fs   # 可直接导入的多均线 EMA 插件模板
 ├── spikes/
 │   └── TqSdk.TableSpike/        # DataGrid/TableView 选型实验（非产品代码）
 └── tests/
@@ -263,10 +265,24 @@ Avalonia Desktop (NativeAOT)
 也可以直接安装预编译 DLL。编译器路径可用 `TQSDK_INDICATOR_COMPILER` 覆盖；
 常规启动和图表刷新不会加载 FCS。
 
-指标菜单的“插件管理…”按 descriptor 动态生成参数控件（Int/Float/Bool/Enum），
-并支持每个输出的可见性、面板和颜色覆盖；插件可在管理器中卸载。
-开关、参数和输出设置保存到 `plugin-indicators.json`（可用 `TQSDK_PLUGIN_SETTINGS` 覆盖路径）。
-插件管理器不显示内置指标，内置参数继续由“指标参数…”编辑。
+指标菜单中的每个指标行右侧都有“设置”：
+- 内置 EMA/BOLL/RSI/MACD/ATR：打开该指标的独立参数/输出配置；
+- 用户插件：打开该插件的独立参数/输出配置，并可卸载。
+
+输入参数按 descriptor 动态生成（Int/Float/Bool/Enum）；输出可单独设置可见性、
+pane、线型（实线/虚线/点线）、粗细和颜色。设置保存到
+`plugin-indicators.json`（可用 `TQSDK_PLUGIN_SETTINGS` 覆盖路径）。
+不再提供“所有指标参数集中编辑”的全局窗口。
+
+### 多均线模板
+
+可直接导入的模板：[`samples/indicators/MultiEma.fs`](samples/indicators/MultiEma.fs)。
+
+- 6 条 EMA，周期参数 `period1..period6`，默认 5/10/20/60/120/200；
+- 6 个输出 `ema1..ema6`，可分别配置显示/线型/粗细/颜色；
+- 只依赖 `TqSdk.Indicator.Contracts` 和 FSharp.Core，编译器不会引入
+  `TqSdk.Indicators`；
+- 复制后修改 namespace、插件 id 和参数即可导入。
 
 ### 数据
 
@@ -306,7 +322,7 @@ Avalonia Desktop (NativeAOT)
 | `QuoteBook` 100,000 次稀疏 diff 合并 | 约 37.9ms（约 2.6M 次/秒，不含解析/UI） |
 | 真实 node 28,486 合约刷新 + 索引构建 | 约 2.2s（含 REST/缓存/拼音索引） |
 | 28,486 合约 `lwg2701` 搜索 | 约 9ms，`SHFE.rb2701` 排第一 |
-| 单元/渲染测试 | 183 项常规门禁通过；2 项性能用例单独运行通过，CI 中为 advisory |
+| 单元/渲染测试 | 185 项常规门禁通过；2 项性能用例单独运行通过，CI 中为 advisory |
 | 压力测试：下单 + resize + 主题切换（16 轮） | 无崩溃，帧 p95 约 17.5ms |
 | 启动→首条行情（Release JIT / AOT） | 3.19s / **0.364s** |
 | 启动→页面恢复（Release JIT / AOT） | 3.11s / **0.627s** |
@@ -343,9 +359,8 @@ Avalonia Desktop (NativeAOT)
    下一步把主终端外层固定布局也迁到 `PanelLayoutView`，方案见
    [../docs/NATIVE_WORKSPACE.md](../docs/NATIVE_WORKSPACE.md)。
 3. 深/浅主题已完成并接入图表、自研布局、交易表；继续补跨页面浮动停靠、多显示器约束。
-4. 指标参数/叠加开关已参数化接入并持久化（`IndicatorSettingsWindow`）；
-   内置指标已迁移到独立 host，插件参数/输出编辑和卸载已完成；下一步补签名/信任、
-  每插件进程隔离和策略 host。
+4. 指标改为逐项“设置”：参数、输出可见性/pane/线型/粗细/颜色和卸载均已接入；
+   内置指标与用户插件共用 descriptor 配置；下一步补签名/信任、每插件进程隔离和策略 host。
 5. 指标源码导入已支持 FCS 编译缓存；后续补多文件项目、依赖白名单、签名和信任策略。
 6. 把静态图层缓存为 `SKPicture`，做 release 基准和长时间 soak。
 7. 策略框架使用独立 `TqSdk.StrategyHost`，插件只产生意图，不直接下单；

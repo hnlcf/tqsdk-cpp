@@ -198,14 +198,19 @@ public partial class MainWindow
                 var emaSlow = _indicatorSettings.EmaSlow;
                 var fast = PluginOutput("builtin.ema", 0, barCount);
                 var slow = PluginOutput("builtin.ema", 1, barCount);
-                if (fast is not null && slow is not null)
+                if (fast is not null)
                 {
-                    series.Add(new ChartSeries(
-                        $"ema{emaFast}", "main", $"EMA{emaFast}", ChartSeriesKind.Line,
-                        fast, AppTheme.EmaFast, 1.2));
-                    series.Add(new ChartSeries(
-                        $"ema{emaSlow}", "main", $"EMA{emaSlow}", ChartSeriesKind.Line,
-                        slow, AppTheme.EmaSlow, 1.2));
+                    AddStyledSeries(
+                        series, "builtin.ema", "ema-fast",
+                        $"ema{emaFast}", "main", $"EMA{emaFast}",
+                        ChartSeriesKind.Line, fast, AppTheme.EmaFast, 1.2);
+                }
+                if (slow is not null)
+                {
+                    AddStyledSeries(
+                        series, "builtin.ema", "ema-slow",
+                        $"ema{emaSlow}", "main", $"EMA{emaSlow}",
+                        ChartSeriesKind.Line, slow, AppTheme.EmaSlow, 1.2);
                 }
             }
             if (_bollOverlay)
@@ -213,17 +218,23 @@ public partial class MainWindow
                 var upper = PluginOutput("builtin.boll", 0, barCount);
                 var middle = PluginOutput("builtin.boll", 1, barCount);
                 var lower = PluginOutput("builtin.boll", 2, barCount);
-                if (upper is not null && middle is not null && lower is not null)
+                if (upper is not null)
                 {
-                    series.Add(new ChartSeries(
-                        "boll-upper", "main", "BOLL上", ChartSeriesKind.Line,
-                        upper, AppTheme.Band, 1));
-                    series.Add(new ChartSeries(
-                        "boll-middle", "main", "BOLL中", ChartSeriesKind.Line,
-                        middle, AppTheme.Band, 1));
-                    series.Add(new ChartSeries(
-                        "boll-lower", "main", "BOLL下", ChartSeriesKind.Line,
-                        lower, AppTheme.Band, 1));
+                    AddStyledSeries(
+                        series, "builtin.boll", "boll-upper", "boll-upper",
+                        "main", "BOLL上", ChartSeriesKind.Line, upper, AppTheme.Band, 1);
+                }
+                if (middle is not null)
+                {
+                    AddStyledSeries(
+                        series, "builtin.boll", "boll-middle", "boll-middle",
+                        "main", "BOLL中", ChartSeriesKind.Line, middle, AppTheme.Band, 1);
+                }
+                if (lower is not null)
+                {
+                    AddStyledSeries(
+                        series, "builtin.boll", "boll-lower", "boll-lower",
+                        "main", "BOLL下", ChartSeriesKind.Line, lower, AppTheme.Band, 1);
                 }
             }
             if (_enabledPanes.Contains("rsi"))
@@ -232,9 +243,10 @@ public partial class MainWindow
                 var rsi = PluginOutput("builtin.rsi", 0, barCount);
                 if (rsi is not null)
                 {
-                    series.Add(new ChartSeries(
-                        $"rsi{rsiPeriod}", "rsi", $"RSI{rsiPeriod}", ChartSeriesKind.Line,
-                        rsi, AppTheme.Oscillator, 1.2));
+                    AddStyledSeries(
+                        series, "builtin.rsi", "rsi", $"rsi{rsiPeriod}",
+                        "rsi", $"RSI{rsiPeriod}", ChartSeriesKind.Line,
+                        rsi, AppTheme.Oscillator, 1.2);
                 }
             }
             if (_enabledPanes.Contains("macd"))
@@ -242,8 +254,12 @@ public partial class MainWindow
                 var histogram = PluginOutput("builtin.macd", 0, barCount);
                 var dif = PluginOutput("builtin.macd", 1, barCount);
                 var dea = PluginOutput("builtin.macd", 2, barCount);
-                if (histogram is not null)
+                var histogramConfig = FindOutputConfig("builtin.macd", "macd-hist");
+                if (histogram is not null && histogramConfig?.Visible != false)
                 {
+                    var upColor = ResolveOutputColor(histogramConfig, AppTheme.Chart.Up);
+                    var downColor = ResolveOutputColor(histogramConfig, AppTheme.Chart.Down);
+                    var width = histogramConfig?.LineWidth ?? 1;
                     var histogramUp = histogram
                         .Select(value => value > 0 ? value : double.NaN)
                         .ToArray();
@@ -252,19 +268,22 @@ public partial class MainWindow
                         .ToArray();
                     series.Add(new ChartSeries(
                         "macd-hist-up", "macd", "MACD柱", ChartSeriesKind.Histogram,
-                        histogramUp, AppTheme.Chart.Up, 1));
+                        histogramUp, upColor, width));
                     series.Add(new ChartSeries(
                         "macd-hist-down", "macd", "MACD柱", ChartSeriesKind.Histogram,
-                        histogramDown, AppTheme.Chart.Down, 1));
+                        histogramDown, downColor, width));
                 }
-                if (dif is not null && dea is not null)
+                if (dif is not null)
                 {
-                    series.Add(new ChartSeries(
-                        "macd-dif", "macd", "DIF", ChartSeriesKind.Line,
-                        dif, AppTheme.MacdDif, 1.1));
-                    series.Add(new ChartSeries(
-                        "macd-dea", "macd", "DEA", ChartSeriesKind.Line,
-                        dea, AppTheme.MacdDea, 1.1));
+                    AddStyledSeries(
+                        series, "builtin.macd", "macd-dif", "macd-dif",
+                        "macd", "DIF", ChartSeriesKind.Line, dif, AppTheme.MacdDif, 1.1);
+                }
+                if (dea is not null)
+                {
+                    AddStyledSeries(
+                        series, "builtin.macd", "macd-dea", "macd-dea",
+                        "macd", "DEA", ChartSeriesKind.Line, dea, AppTheme.MacdDea, 1.1);
                 }
             }
             if (_enabledPanes.Contains("atr"))
@@ -273,9 +292,10 @@ public partial class MainWindow
                 var atr = PluginOutput("builtin.atr", 0, barCount);
                 if (atr is not null)
                 {
-                    series.Add(new ChartSeries(
-                        $"atr{atrPeriod}", "atr", $"ATR{atrPeriod}", ChartSeriesKind.Line,
-                        atr, AppTheme.AtrLine, 1.2));
+                    AddStyledSeries(
+                        series, "builtin.atr", "atr", $"atr{atrPeriod}",
+                        "atr", $"ATR{atrPeriod}", ChartSeriesKind.Line,
+                        atr, AppTheme.AtrLine, 1.2);
                 }
             }
             AddCustomIndicatorSeries(series, barCount);
@@ -422,7 +442,7 @@ public partial class MainWindow
     {
         var panel = new StackPanel { Spacing = 3, MinWidth = 200 };
         panel.Children.Add(MenuLabel("主图叠加"));
-        AddPaneCheck(
+        AddIndicatorRow(
             panel,
             $"EMA {_indicatorSettings.EmaFast} / {_indicatorSettings.EmaSlow}",
             _emaOverlay,
@@ -431,8 +451,9 @@ public partial class MainWindow
                 _emaOverlay = enabled;
                 PersistIndicatorVisibility();
                 RebuildChartScene();
-            });
-        AddPaneCheck(
+            },
+            () => _ = EditBuiltinIndicatorAsync("builtin.ema"));
+        AddIndicatorRow(
             panel,
             $"BOLL {_indicatorSettings.BollPeriod} / {_indicatorSettings.BollMultiplier:0.#}",
             _bollOverlay,
@@ -441,7 +462,8 @@ public partial class MainWindow
                 _bollOverlay = enabled;
                 PersistIndicatorVisibility();
                 RebuildChartScene();
-            });
+            },
+            () => _ = EditBuiltinIndicatorAsync("builtin.boll"));
         panel.Children.Add(new Border
         {
             Height = 1,
@@ -450,21 +472,24 @@ public partial class MainWindow
         });
         panel.Children.Add(MenuLabel("副图"));
         AddPaneCheck(panel, "成交量", _enabledPanes.Contains("volume"), enabled => TogglePane("volume", enabled));
-        AddPaneCheck(
+        AddIndicatorRow(
             panel,
             $"RSI {_indicatorSettings.RsiPeriod}",
             _enabledPanes.Contains("rsi"),
-            enabled => TogglePane("rsi", enabled));
-        AddPaneCheck(
+            enabled => TogglePane("rsi", enabled),
+            () => _ = EditBuiltinIndicatorAsync("builtin.rsi"));
+        AddIndicatorRow(
             panel,
             $"MACD {_indicatorSettings.MacdFast} / {_indicatorSettings.MacdSlow} / {_indicatorSettings.MacdSignal}",
             _enabledPanes.Contains("macd"),
-            enabled => TogglePane("macd", enabled));
-        AddPaneCheck(
+            enabled => TogglePane("macd", enabled),
+            () => _ = EditBuiltinIndicatorAsync("builtin.macd"));
+        AddIndicatorRow(
             panel,
             $"ATR {_indicatorSettings.AtrPeriod}",
             _enabledPanes.Contains("atr"),
-            enabled => TogglePane("atr", enabled));
+            enabled => TogglePane("atr", enabled),
+            () => _ = EditBuiltinIndicatorAsync("builtin.atr"));
         var customDescriptors = _indicatorDescriptors.Values
             .Where(descriptor => !descriptor.Id.StartsWith("builtin.", StringComparison.Ordinal))
             .OrderBy(descriptor => descriptor.Name, StringComparer.Ordinal)
@@ -480,11 +505,12 @@ public partial class MainWindow
             panel.Children.Add(MenuLabel("插件指标"));
             foreach (var descriptor in customDescriptors)
             {
-                AddPaneCheck(
+                AddIndicatorRow(
                     panel,
                     descriptor.Name,
                     _customIndicatorIds.Contains(descriptor.Id),
-                    enabled => ToggleCustomIndicator(descriptor.Id, enabled));
+                    enabled => ToggleCustomIndicator(descriptor.Id, enabled),
+                    () => _ = EditCustomIndicatorAsync(descriptor));
             }
         }
         panel.Children.Add(new Border
@@ -493,24 +519,6 @@ public partial class MainWindow
             Margin = new Thickness(2, 3),
             Background = AppTheme.Border,
         });
-        var settingsButton = new Button
-        {
-            Content = "指标参数…",
-            FontSize = UiTokens.Fonts.Label,
-            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
-            Height = 26,
-        };
-        settingsButton.Click += async (_, _) => await EditIndicatorSettingsAsync();
-        panel.Children.Add(settingsButton);
-        var managerButton = new Button
-        {
-            Content = "插件管理…",
-            FontSize = UiTokens.Fonts.Label,
-            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
-            Height = 26,
-        };
-        managerButton.Click += async (_, _) => await EditPluginSettingsAsync();
-        panel.Children.Add(managerButton);
         var importButton = new Button
         {
             Content = "导入指标源码…",
@@ -530,6 +538,42 @@ public partial class MainWindow
         Foreground = AppTheme.Muted,
         Margin = new Thickness(2, 2, 0, 1),
     };
+
+    private static void AddIndicatorRow(
+        StackPanel panel,
+        string label,
+        bool initial,
+        Action<bool> changed,
+        Action configure)
+    {
+        var row = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            Margin = new Thickness(0, 0, 0, 1),
+        };
+        var check = new CheckBox
+        {
+            Content = label,
+            IsChecked = initial,
+            FontSize = UiTokens.Fonts.Label,
+            Margin = new Thickness(0),
+        };
+        check.Click += (_, _) => changed(check.IsChecked == true);
+        var button = new Button
+        {
+            Content = "设置",
+            Width = 44,
+            Height = 22,
+            Padding = new Thickness(0),
+            FontSize = UiTokens.Fonts.Caption,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
+        };
+        button.Click += (_, _) => configure();
+        row.Children.Add(check);
+        row.Children.Add(button);
+        Grid.SetColumn(button, 1);
+        panel.Children.Add(row);
+    }
 
     private static void AddPaneCheck(
         StackPanel panel,
@@ -619,14 +663,6 @@ public partial class MainWindow
         (false, true) => $"BOLL {_indicatorSettings.BollPeriod}/{_indicatorSettings.BollMultiplier:0.#}",
         _ => "主图",
     };
-
-    private async Task EditIndicatorSettingsAsync()
-    {
-        if (PaneMenuButton.Flyout is Flyout flyout) flyout.Hide();
-        var updated = await IndicatorSettingsWindow.ShowAsync(this, _indicatorSettings);
-        if (updated is null) return;
-        ApplyIndicatorSettings(updated, persist: true);
-    }
 
     private void ApplyIndicatorSettings(IndicatorSettings settings, bool persist)
     {

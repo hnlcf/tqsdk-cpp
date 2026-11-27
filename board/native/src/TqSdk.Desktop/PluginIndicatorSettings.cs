@@ -1,4 +1,5 @@
 using System.Text.Json;
+using TqSdk.Chart.Core;
 using TqSdk.Indicator.Contracts;
 
 namespace TqSdk.Desktop;
@@ -8,6 +9,8 @@ internal sealed record PluginOutputConfig
     public bool Visible { get; init; } = true;
     public string? Pane { get; init; }
     public string? Color { get; init; }
+    public ChartLineStyle LineStyle { get; init; } = ChartLineStyle.Solid;
+    public double LineWidth { get; init; } = 1.1;
 }
 
 /// <summary>一个用户指标插件的持久化状态。</summary>
@@ -76,6 +79,10 @@ internal sealed record PluginIndicatorSettings
                     {
                         Pane = NormalizePane(pair.Value.Pane),
                         Color = NormalizeColor(pair.Value.Color),
+                        LineStyle = Enum.IsDefined(pair.Value.LineStyle)
+                            ? pair.Value.LineStyle
+                            : ChartLineStyle.Solid,
+                        LineWidth = NormalizeLineWidth(pair.Value.LineWidth),
                     };
                 }
             }
@@ -124,17 +131,6 @@ internal sealed record PluginIndicatorSettings
                 .ToList(),
         };
 
-    public PluginIndicatorSettings WithoutPlugins(IEnumerable<string> pluginIds)
-    {
-        var ids = pluginIds.ToHashSet(StringComparer.Ordinal);
-        return this with
-        {
-            Plugins = Plugins
-                .Where(plugin => !ids.Contains(plugin.Id))
-                .ToList(),
-        };
-    }
-
     private static Dictionary<string, PluginOutputConfig> NormalizeOutputs(
         IndicatorDescriptor descriptor,
         IReadOnlyDictionary<string, PluginOutputConfig> configured)
@@ -148,6 +144,10 @@ internal sealed record PluginIndicatorSettings
                 Visible = existing?.Visible ?? true,
                 Pane = NormalizePane(existing?.Pane) ?? output.Pane,
                 Color = NormalizeColor(existing?.Color),
+                LineStyle = existing is not null && Enum.IsDefined(existing.LineStyle)
+                    ? existing.LineStyle
+                    : ChartLineStyle.Solid,
+                LineWidth = NormalizeLineWidth(existing?.LineWidth ?? 1.1),
             };
         }
         return outputs;
@@ -159,6 +159,9 @@ internal sealed record PluginIndicatorSettings
         if (string.IsNullOrWhiteSpace(value) || value.Length > 64) return null;
         return value;
     }
+
+    private static double NormalizeLineWidth(double width) =>
+        double.IsFinite(width) ? Math.Round(Math.Clamp(width, 0.5, 4.0), 2) : 1.1;
 
     private static string? NormalizeColor(string? color)
     {
