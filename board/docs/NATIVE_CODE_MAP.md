@@ -18,7 +18,12 @@ board/native/
 ├── src/TqSdk.Cache/              SQLite 客户端缓存
 ├── src/TqSdk.Catalog/            28k 合约目录 + 中文/拼音/typo 搜索
 ├── src/TqSdk.MarketData/         read-through K 线/目录仓库
-├── src/TqSdk.Indicators/         独立 F# 指标库（EMA/MA/BOLL/MACD/RSI/ATR/Donchian）
+├── src/TqSdk.Indicators/         独立 F# 指标数学库（EMA/MA/BOLL/MACD/RSI/ATR/Donchian）
+├── src/TqSdk.Indicator.Contracts/ 插件契约、TIP1 帧/二进制、UDS/命名管道
+├── src/TqSdk.Indicators.BuiltIn/  内置指标 F# 插件，走统一 IIndicatorPlugin
+├── src/TqSdk.IndicatorHost/      独立 .NET host：插件发现、AssemblyLoadContext、TIP1 server
+├── src/TqSdk.IndicatorHost.Client/ Desktop 侧 host 进程、IPC、FCS 编译进程启动
+├── src/TqSdk.Indicator.Compiler/ FCS 源码编译、内容哈希缓存、DLL 安装
 ├── src/TqSdk.Supervisor/         C# 子进程 supervisor
 ├── src/TqSdk.Chart.Core/         纯图表模型/坐标/布局，无 Avalonia/Skia
 ├── src/TqSdk.Chart.Skia/         只负责 SKCanvas 绘制
@@ -34,7 +39,8 @@ board/native/
 3. `TqChartControl.cs` → `TqChartRenderer.cs`：图表输入与绘制；
 4. `WorkspaceWindow.axaml.cs` + `WorkspaceComponentFactory.cs`：自定义页面；
 5. `TradingTableView.cs` + `TableLayoutStore.cs`：交易表；
-6. `AppTheme.cs`：客户端唯一颜色来源。
+6. `AppTheme.cs`：客户端唯一颜色来源；
+7. `MainWindow.Indicators.cs` + `TqSdk.IndicatorHost`：指标插件生命周期和 IPC。
 
 ## 2. 启动流程
 
@@ -334,7 +340,13 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TqSdk.Desktop/OptionsPageState.cs` | 期权页布局、选择项与组合腿持久化（原子写、损坏回退默认） |
 | `TqSdk.Desktop/OptionComboOrderPlanner.cs` | 期权组合腿 → BEST 开仓报单的纯规划与整体校验 |
 | `TqSdk.Chart.Core/ChartHoverInfo.cs` | 图表十字光标 OHLCV 摘要，AOT 安全、可单测 |
-| `scripts/publish_native_aot.sh` | NativeAOT self-contained 发布入口 |
+| `TqSdk.IndicatorHost/TipServer.cs` | TIP1 hello/list/compute 服务、插件计算和错误协议 |
+| `TqSdk.IndicatorHost/PluginCatalog.cs` | 内置/用户 F# DLL 发现、ALC 加载、descriptor 校验 |
+| `TqSdk.IndicatorHost.Client/IndicatorHostProcess.cs` | host 路径解析、启动、READY、清理 |
+| `TqSdk.IndicatorHost.Client/IndicatorCompilerProcess.cs` | 启动 FCS 编译工具并解析安装结果 |
+| `TqSdk.Indicator.Contracts/TipTransport.cs` | UDS 与命名管道统一 Stream 传输 |
+| `TqSdk.Desktop/MainWindow.Indicators.cs` | 异步指标缓存、源码导入、插件面板/曲线映射 |
+| `scripts/publish_native_aot.sh` | NativeAOT 客户端 + 自包含 IndicatorHost/Compiler 发布入口 |
 
 ## 9. 环境变量速查
 
@@ -353,6 +365,11 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TQSDK_LOG_LEVEL` | 日志级别 |
 | `TQSDK_LOG_FILE` / `TQSDK_LOG_CONSOLE` / `TQSDK_LOG_QUEUE` | 异步日志输出目标/队列容量 |
 | `TQSDK_INDICATOR_SETTINGS` | 指标参数 JSON 路径 |
+| `TQSDK_INDICATOR_HOST` | 覆盖 IndicatorHost 可执行文件路径（测试/部署） |
+| `TQSDK_INDICATOR_COMPILER` | 覆盖 FCS 编译工具路径 |
+| `TQSDK_INDICATOR_PLUGINS` | 用户指标插件目录，默认 `~/.local/share/tqsdk/plugins/indicators` |
+| `TQSDK_SELFTEST_INDICATOR_HOST=1` | 启动后验证 host/EMA/ChartScene，写 `indicator-host` 自检 |
+| `TQSDK_SELFTEST_INDICATOR_IMPORT=1` | 启动后编译导入示例 `.fs` 并验证插件曲线 |
 | `TQSDK_OPTIONS_PAGE_PATH` | 期权页状态 JSON 路径，默认 `~/.local/share/tqsdk/board/options-page.json` |
 | `TQSDK_WATCHLIST_PATH` | 自选多标签 JSON 路径 |
 | `TQSDK_TABLE_LAYOUT_PATH` | 自选列宽/顺序 JSON 路径 |

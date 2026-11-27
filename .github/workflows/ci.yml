@@ -238,6 +238,8 @@ jobs:
       - name: Verify NativeAOT output
         run: |
           test -x artifacts/native-aot/linux-x64/TqSdk.Desktop
+          test -x artifacts/native-aot/linux-x64/host/TqSdk.IndicatorHost
+          test -x artifacts/native-aot/linux-x64/host/compiler/TqSdk.Indicator.Compiler
           file artifacts/native-aot/linux-x64/TqSdk.Desktop
 
       - name: Upload native test results

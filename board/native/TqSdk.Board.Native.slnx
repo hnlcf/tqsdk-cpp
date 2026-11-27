@@ -10,6 +10,11 @@
     <Project Path="src/TqSdk.Chart.Skia/TqSdk.Chart.Skia.csproj" />
     <Project Path="src/TqSdk.Contracts/TqSdk.Contracts.csproj" />
     <Project Path="src/TqSdk.Desktop/TqSdk.Desktop.csproj" />
+    <Project Path="src/TqSdk.Indicator.Contracts/TqSdk.Indicator.Contracts.csproj" />
+    <Project Path="src/TqSdk.IndicatorHost.Client/TqSdk.IndicatorHost.Client.csproj" />
+    <Project Path="src/TqSdk.Indicator.Compiler/TqSdk.Indicator.Compiler.csproj" />
+    <Project Path="src/TqSdk.IndicatorHost/TqSdk.IndicatorHost.csproj" />
+    <Project Path="src/TqSdk.Indicators.BuiltIn/TqSdk.Indicators.BuiltIn.fsproj" />
     <Project Path="src/TqSdk.Indicators/TqSdk.Indicators.fsproj" />
     <Project Path="src/TqSdk.Layout/TqSdk.Layout.csproj" />
     <Project Path="src/TqSdk.MarketData.Client/TqSdk.MarketData.Client.csproj" />
@@ -25,6 +30,7 @@
     <Project Path="tests/TqSdk.Catalog.Tests/TqSdk.Catalog.Tests.csproj" />
     <Project Path="tests/TqSdk.Chart.Core.Tests/TqSdk.Chart.Core.Tests.csproj" />
     <Project Path="tests/TqSdk.Chart.Skia.Tests/TqSdk.Chart.Skia.Tests.csproj" />
+    <Project Path="tests/TqSdk.IndicatorHost.Tests/TqSdk.IndicatorHost.Tests.csproj" />
     <Project Path="tests/TqSdk.Indicators.Tests/TqSdk.Indicators.Tests.csproj" />
     <Project Path="tests/TqSdk.Layout.Tests/TqSdk.Layout.Tests.csproj" />
     <Project Path="tests/TqSdk.MarketData.Client.Tests/TqSdk.MarketData.Client.Tests.csproj" />

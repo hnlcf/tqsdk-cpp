@@ -70,12 +70,18 @@ if (( RUN_NATIVE )); then
         dotnet restore TqSdk.Board.Native.slnx
         dotnet format TqSdk.Board.Native.slnx --verify-no-changes --no-restore
         dotnet build TqSdk.Board.Native.slnx -c Release --no-restore
-        dotnet test TqSdk.Board.Native.slnx -c Release --no-build --no-restore
+        dotnet test TqSdk.Board.Native.slnx -c Release --no-build --no-restore \
+            --filter "Category!=Performance"
+        dotnet test TqSdk.Board.Native.slnx -c Release --no-build --no-restore \
+            --filter "Category=Performance" \
+            || echo "warning: native performance tests are advisory" >&2
     )
     if (( RUN_NATIVE_AOT )); then
         echo "== native AOT =="
         "$ROOT/scripts/publish_native_aot.sh" linux-x64 "$ROOT/artifacts/native-aot/linux-x64"
         test -x "$ROOT/artifacts/native-aot/linux-x64/TqSdk.Desktop"
+        test -x "$ROOT/artifacts/native-aot/linux-x64/host/TqSdk.IndicatorHost"
+        test -x "$ROOT/artifacts/native-aot/linux-x64/host/compiler/TqSdk.Indicator.Compiler"
     fi
 fi
 

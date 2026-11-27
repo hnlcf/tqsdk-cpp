@@ -17,7 +17,7 @@ v1 只做期货交易核心：
 - 连接配置（node 地址、token、账号）；
 - Linux 优先，代码路径保持 Windows/macOS 可移植。
 
-期权、Ops、算法单、策略扫描、回测、F# DSL、第三方 WASM 插件放到 v1 之后；
+期权、Ops、算法单、策略扫描、回测、F# DSL、第三方指标插件放到 v1 之后；
 插件运行时与 ABI 方案见 [NATIVE_PLUGINS.md](NATIVE_PLUGINS.md)。
 
 ## 2. 项目边界
@@ -115,9 +115,9 @@ v1 继续使用 node REST 下单/撤单/查询，WS 订阅 order/position/trade/
 - `TqSdk.Indicators` 是独立 F# 项目；
 - 已实现：SMA、EMA、BOLL、MACD、RSI、ATR、Donchian；
 - warmup 用 `NaN`，和图表 series 的缺口语义一致；
-- v1 由 Desktop 直接引用并转换成 `ChartSeries`；
-- F# DSL 延后，语法先不锁；
-- 后续若需要第三方插件，才考虑 Wasmtime + TQW1。
+- 内置指标和用户插件都通过独立 `TqSdk.IndicatorHost` 的 `IIndicatorPlugin` 加载；
+- Desktop 只接收 host 的数值通道并转换成 `ChartSeries`，不直接引用指标数学；
+- 源码导入使用 FCS 编译缓存；F# DSL 延后，语法先不锁。
 
 ## 7. 表格
 
@@ -150,7 +150,8 @@ v1 继续使用 node REST 下单/撤单/查询，WS 订阅 order/position/trade/
 
 ## 10. 当前完成度
 
-- [x] F# 指标库（独立项目）
+- [x] F# 指标库（独立项目，内置指标由 IndicatorHost 加载）
+- [x] 指标插件契约/TIP1/UDS+命名管道/独立 host/源码导入
 - [x] 客户端 SQLite 缓存
 - [x] 合约目录 + 拼音/模糊搜索
 - [x] read-through K 线 repository

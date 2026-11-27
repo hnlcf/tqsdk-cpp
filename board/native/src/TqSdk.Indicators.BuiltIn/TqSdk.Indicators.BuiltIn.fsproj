@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="BuiltInIndicators.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TqSdk.Indicator.Contracts\TqSdk.Indicator.Contracts.csproj" />
+    <ProjectReference Include="..\TqSdk.Indicators\TqSdk.Indicators.fsproj" />
+  </ItemGroup>
+
+</Project>

@@ -102,7 +102,12 @@ board/native/
 │   ├── TqSdk.Cache/             # 客户端 SQLite 缓存（K线、目录、meta）
 │   ├── TqSdk.Catalog/           # 28k 合约目录 + 拼音/模糊搜索索引
 │   ├── TqSdk.MarketData/        # read-through K线/目录 repository
-│   ├── TqSdk.Indicators/        # 独立 F# 指标库（无 UI/Core 依赖）
+│   ├── TqSdk.Indicators/        # 独立 F# 指标数学库（无 UI/Core 依赖）
+│   ├── TqSdk.Indicator.Contracts/ # 插件契约、TIP1 帧协议、UDS/命名管道传输
+│   ├── TqSdk.Indicators.BuiltIn/  # 内置指标 F# 插件（走同一插件契约）
+│   ├── TqSdk.IndicatorHost/      # 独立 .NET 指标 host（插件加载/计算/TIP1 server）
+│   ├── TqSdk.IndicatorHost.Client/ # Desktop 侧 host 进程管理、IPC、导入编译进程
+│   ├── TqSdk.Indicator.Compiler/ # FSharp.Compiler.Service 源码编译与缓存
 │   ├── TqSdk.Supervisor/        # C# node/gw supervisor
 │   ├── TqSdk.Chart.Core/        # 无 Avalonia/Skia 依赖的纯图表模型与数学
 │   ├── TqSdk.Chart.Skia/        # 只负责 SkiaSharp 绘制
@@ -121,6 +126,7 @@ board/native/
     ├── TqSdk.Catalog.Tests/
     ├── TqSdk.MarketData.Tests/
     ├── TqSdk.Indicators.Tests/
+    ├── TqSdk.IndicatorHost.Tests/
     ├── TqSdk.Layout.Tests/
     ├── TqSdk.Table.Tests/
     ├── TqSdk.Desktop.Tests/
@@ -142,7 +148,7 @@ board/native/
 - `TqSdk.Table` 只依赖 Avalonia，主题由宿主通过 `TableTheme` 注入；不得引用业务 DTO 或网络层。
 - Desktop 的 UI 色值只能出现在 `AppTheme.cs`；图表库默认调色板与客户端 `AppTheme.Chart` 分离，客户端实际配色以 `AppTheme.Chart` 为准。
 - 后续指标/策略不得直接访问渲染器或 UI；输入是 bar/序列，输出是序列或信号。
-- F# DSL 在 v1 不实现；当前只做独立编译的 F# 指标库。
+- F# DSL 暂缓；当前只做独立编译的 F# 插件，Desktop 不直接引用指标数学实现。
 
 ### 渲染路径
 
@@ -223,7 +229,39 @@ core 显示崩溃发生在 `libclrjit.so` 的分层编译线程，不是业务�
 关闭后同一组 24 轮「下单 + 反复 resize + 主题切换」压测稳定通过，UI 帧
 p95 约 17.5ms。升级 .NET runtime 后应重新评估并移除该 workaround。
 
-## 4. 当前实现细节
+## 4. 指标插件进程
+
+原生客户端不再引用 `TqSdk.Indicators` 的数学实现。所有指标（包括内置 EMA/BOLL/
+RSI/MACD/ATR）都通过独立 `TqSdk.IndicatorHost` 加载 F# 插件并计算：
+
+```text
+Avalonia Desktop (NativeAOT)
+  → TIP1 framed IPC
+  → TqSdk.IndicatorHost (.NET JIT)
+      → F# plugin assemblies
+```
+
+- 传输层：Linux UDS、Windows 命名管道；TIP1 协议不感知平台；
+- host 与 Desktop 分离，插件崩溃/重启不影响 K 线和交易；
+- 内置指标与用户插件使用同一个 `IIndicatorPlugin` 契约，客户端没有第二套指标数学；
+- 指标结果异步缓存，图表先显示 K 线，指标结果返回后增量重建 scene；
+- 插件目录 `~/.local/share/tqsdk/plugins/indicators/`（可用
+  `TQSDK_INDICATOR_PLUGINS` 覆盖）。
+
+### 源码导入
+
+指标菜单中的“导入指标源码…”支持单个 `.fs`/`.fsx` 文件：
+
+```text
+用户源码
+  → TqSdk.Indicator.Compiler（FCS，独立进程）
+  → 内容哈希编译缓存
+  → 安装 <id>.dll
+  → 重启 IndicatorHost 并自动加入插件指标
+```
+
+也可以直接安装预编译 DLL。编译器路径可用 `TQSDK_INDICATOR_COMPILER` 覆盖；
+常规启动和图表刷新不会加载 FCS。
 
 ### 数据
 
@@ -263,11 +301,12 @@ p95 约 17.5ms。升级 .NET runtime 后应重新评估并移除该 workaround�
 | `QuoteBook` 100,000 次稀疏 diff 合并 | 约 37.9ms（约 2.6M 次/秒，不含解析/UI） |
 | 真实 node 28,486 合约刷新 + 索引构建 | 约 2.2s（含 REST/缓存/拼音索引） |
 | 28,486 合约 `lwg2701` 搜索 | 约 9ms，`SHFE.rb2701` 排第一 |
-| 单元/渲染测试 | 170 个全部通过 |
+| 单元/渲染测试 | 178 项常规门禁通过；2 项性能用例单独运行通过，CI 中为 advisory |
 | 压力测试：下单 + resize + 主题切换（16 轮） | 无崩溃，帧 p95 约 17.5ms |
 | 启动→首条行情（Release JIT / AOT） | 3.19s / **0.364s** |
 | 启动→页面恢复（Release JIT / AOT） | 3.11s / **0.627s** |
-| 稳态 RSS（Release JIT / AOT） | 335.3MB / **282.4MB**；AOT ELF 67MB |
+| 稳态 RSS（Release JIT / AOT） | 335.3MB / **282.4MB**；AOT 客户端 ELF 约 62MB |
+| NativeAOT 完整 bundle（含 host/compiler） | 约 386MB，编译器和 FCS 只为导入源码所需 |
 | 10,000 行表格 + 12,000 次更新 + 平滑滚动 | p50 16.6ms / p95 32.8ms / p99 34.7ms |
 
 首帧包含字体/绘制对象初始化；后续帧才是稳态。下一步补 1,000 ticks/s 端到端回放、
@@ -278,9 +317,10 @@ p95 约 17.5ms。升级 .NET runtime 后应重新评估并移除该 workaround�
 - Desktop 已有 sim 下单闭环、三键下单、默认交易页行情/盘口、K 线历史回溯、自选多标签/列顺序/列宽持久化、工作区表格排序/列宽/显隐持久化、盘口/分笔/持仓/委托/成交、合约列表/期权 T 型报价标签页，以及自研递归布局的首页与自定义页面、顶栏多账户切换、表格复制/CSV 导出、
   算法下单/任务列表、全局搜索直达图表/下单板、期权页布局持久化与主题联动；
   仍缺跨页面浮动停靠。
-- C# supervisor 已有独立模块和单测，但还没有接入 sidecar 打包/token UI/窗口布局。
-- F# 指标库已有 EMA/MA/BOLL/MACD/RSI/ATR/Donchian，已参数化接入图表并持久化；
-  仍没有 F# DSL 和自定义指标编辑器。
+- C# supervisor 已有独立模块和单测；指标 host 已接入进程启动/关闭和 AOT 打包，
+  后续补策略 host 和插件签名/信任 UI。
+- 内置指标已有 EMA/BOLL/RSI/MACD/ATR/Donchian，已通过独立 IndicatorHost 统一加载；
+  源码导入会经 FCS 编译安装，仍没有 F# DSL 和插件参数动态编辑器。
 - 客户端缓存/目录搜索已有 headless 模块，但还没有接入 Desktop UI。
 - 样式 token 已集中到 `TqSdk.Ui/UiTokens.cs`（字体、字号、控件/表格高度、
   明暗配色、指标色、期权页默认值）；初始布局集中在 `InitialLayouts.cs`。
@@ -297,7 +337,9 @@ p95 约 17.5ms。升级 .NET runtime 后应重新评估并移除该 workaround�
    下一步把主终端外层固定布局也迁到 `PanelLayoutView`，方案见
    [../docs/NATIVE_WORKSPACE.md](../docs/NATIVE_WORKSPACE.md)。
 3. 深/浅主题已完成并接入图表、自研布局、交易表；继续补跨页面浮动停靠、多显示器约束。
-4. 指标参数/叠加开关已参数化接入并持久化（`IndicatorSettingsWindow`）；下一步做 F# DSL。
-5. 评估受限 F# DSL → IR（`lag/rolling/ema/cross/shift`），不在 UI 线程执行脚本。
+4. 指标参数/叠加开关已参数化接入并持久化（`IndicatorSettingsWindow`）；
+   内置指标已迁移到独立 host，下一步补插件参数/输出动态 UI 和策略 host。
+5. 指标源码导入已支持 FCS 编译缓存；后续补多文件项目、依赖白名单、签名和信任策略。
 6. 把静态图层缓存为 `SKPicture`，做 release 基准和长时间 soak。
-7. 只有第三方插件生态确有必要时，才引入 Wasmtime .NET + TQW1 WASM。
+7. 策略框架使用独立 `TqSdk.StrategyHost`，插件只产生意图，不直接下单；
+   指标阶段不提前引入交易能力。

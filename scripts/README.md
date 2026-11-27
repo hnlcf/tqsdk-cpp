@@ -18,7 +18,7 @@
 | `check_secrets.py` | 检查 tracked 文件中的疑似凭据 |
 | `verify_deploy.sh` | systemd/部署模板静态检查 |
 | `build_wasm_plugins.sh` | 构建 WASM 指标插件 |
-| `publish_native_aot.sh` | 发布 NativeAOT 原生 Avalonia 客户端 |
+| `publish_native_aot.sh` | 发布 NativeAOT 客户端 + 自包含指标 host/FCS 编译工具 |
 | `check_wasm_plugins.mjs` | 校验 WASM 插件 ABI |
 | `bench_wasm_plugins.mjs` | WASM 指标基准 |
 
@@ -148,7 +148,10 @@ python3 scripts/simnow_dual_acceptance.py --orders --yes --symbol DCE.v2701
 ./artifacts/native-aot/linux-x64/TqSdk.Desktop
 ```
 
-- 输出为自包含原生 ELF，不依赖目标机安装 .NET 运行时。
+- `TqSdk.Desktop` 为自包含 NativeAOT ELF，不依赖目标机安装 .NET 运行时。
+- `host/TqSdk.IndicatorHost` 是自包含 JIT 进程，用于加载 F# 指标插件；
+  `host/compiler/TqSdk.Indicator.Compiler` 只在导入源码时启动。
 - 字体（Roboto/Noto CJK）已嵌入 `TqSdk.Desktop` 程序集，AOT 包无需额外复制。
+- 完整 bundle 约 386MB，主要来自指标 host/compiler 的 .NET/FCS 运行时。
 - 发布配置位于 `board/native/src/TqSdk.Desktop/TqSdk.Desktop.csproj`
   （`TqSdkAot=true` 时启用 `PublishAot`、完整反射元数据和 JSON source-gen 路径）。

@@ -12,7 +12,6 @@ using TqSdk.Catalog;
 using TqSdk.Chart.Core;
 using TqSdk.Contracts;
 using TqSdk.Layout;
-using TqSdk.Indicators;
 using TqSdk.MarketData;
 using TqSdk.MarketData.Client;
 using TqSdk.Table;
@@ -1284,6 +1283,14 @@ public partial class MainWindow : Window
             {
                 await RunTabDragSelftestAsync();
             }
+            if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_INDICATOR_HOST") == "1")
+            {
+                await RunIndicatorHostSelftestAsync();
+            }
+            if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_INDICATOR_IMPORT") == "1")
+            {
+                await RunIndicatorImportSelftestAsync();
+            }
         };
         Closed += async (_, _) =>
         {
@@ -1299,6 +1306,7 @@ public partial class MainWindow : Window
             {
                 if (tab.Content is WorkspaceView view) await view.SaveNowAsync();
             }
+            await StopIndicatorHostAsync();
             await StopStreamAsync();
             _trading?.Dispose();
             _rest?.Dispose();

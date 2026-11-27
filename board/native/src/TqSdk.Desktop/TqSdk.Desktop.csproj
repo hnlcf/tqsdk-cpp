@@ -44,6 +44,8 @@
   <ItemGroup>
     <ProjectReference Include="..\TqSdk.Chart.Avalonia\TqSdk.Chart.Avalonia.csproj" />
     <ProjectReference Include="..\TqSdk.Chart.Core\TqSdk.Chart.Core.csproj" />
+    <ProjectReference Include="..\TqSdk.Indicator.Contracts\TqSdk.Indicator.Contracts.csproj" />
+    <ProjectReference Include="..\TqSdk.IndicatorHost.Client\TqSdk.IndicatorHost.Client.csproj" />
     <ProjectReference Include="..\TqSdk.MarketData.Client\TqSdk.MarketData.Client.csproj" />
     <ProjectReference Include="..\TqSdk.Contracts\TqSdk.Contracts.csproj" />
     <ProjectReference Include="..\TqSdk.Ui\TqSdk.Ui.csproj" />
@@ -51,7 +53,6 @@
     <ProjectReference Include="..\TqSdk.Catalog\TqSdk.Catalog.csproj" />
     <ProjectReference Include="..\TqSdk.MarketData\TqSdk.MarketData.csproj" />
     <ProjectReference Include="..\TqSdk.Trading.Client\TqSdk.Trading.Client.csproj" />
-    <ProjectReference Include="..\TqSdk.Indicators\TqSdk.Indicators.fsproj" />
     <ProjectReference Include="..\TqSdk.Table\TqSdk.Table.csproj" />
     <ProjectReference Include="..\TqSdk.Layout\TqSdk.Layout.csproj" />
   </ItemGroup>

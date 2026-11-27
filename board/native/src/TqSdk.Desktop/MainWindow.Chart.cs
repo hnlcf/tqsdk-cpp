@@ -4,7 +4,6 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using TqSdk.Chart.Core;
 using TqSdk.Contracts;
-using TqSdk.Indicators;
 using TqSdk.MarketData.Client;
 
 namespace TqSdk.Desktop;
@@ -139,6 +138,7 @@ public partial class MainWindow
         _source = source;
         SetDataSource(source);
         _bars = bars.ToArray();
+        ClearPluginOutputs();
         _lastAppliedPrice = null;
         _symbol = symbol;
         Chart.InitialVisibleBars = period == "分时"
@@ -147,6 +147,7 @@ public partial class MainWindow
         var scene = BuildScene(symbol, period, _bars);
         Chart.SetScene(scene, fit);
         ChartQuoteText.Text = _bars.Length > 0 ? _bars[^1].Close.ToString("F1") : "";
+        if (_bars.Length > 0) QueuePluginIndicators(force: true);
         if (!fit || _bars.Length == 0) return;
     }
 
@@ -177,8 +178,6 @@ public partial class MainWindow
     private ChartScene BuildScene(string symbol, string period, IReadOnlyList<Bar> bars)
     {
         var closes = bars.Select(bar => bar.Close).ToArray();
-        var highs = bars.Select(bar => bar.High).ToArray();
-        var lows = bars.Select(bar => bar.Low).ToArray();
         var series = new List<ChartSeries>();
         var intraday = period == "分时";
         if (intraday)
@@ -192,73 +191,94 @@ public partial class MainWindow
         }
         else
         {
+            var barCount = bars.Count;
             if (_emaOverlay)
             {
                 var emaFast = _indicatorSettings.EmaFast;
                 var emaSlow = _indicatorSettings.EmaSlow;
-                series.Add(new ChartSeries(
-                    $"ema{emaFast}", "main", $"EMA{emaFast}", ChartSeriesKind.Line,
-                    Ema.Calculate(emaFast, closes), AppTheme.EmaFast, 1.2));
-                series.Add(new ChartSeries(
-                    $"ema{emaSlow}", "main", $"EMA{emaSlow}", ChartSeriesKind.Line,
-                    Ema.Calculate(emaSlow, closes), AppTheme.EmaSlow, 1.2));
+                var fast = PluginOutput("builtin.ema", 0, barCount);
+                var slow = PluginOutput("builtin.ema", 1, barCount);
+                if (fast is not null && slow is not null)
+                {
+                    series.Add(new ChartSeries(
+                        $"ema{emaFast}", "main", $"EMA{emaFast}", ChartSeriesKind.Line,
+                        fast, AppTheme.EmaFast, 1.2));
+                    series.Add(new ChartSeries(
+                        $"ema{emaSlow}", "main", $"EMA{emaSlow}", ChartSeriesKind.Line,
+                        slow, AppTheme.EmaSlow, 1.2));
+                }
             }
             if (_bollOverlay)
             {
-                var bands = Bollinger.Calculate(
-                    _indicatorSettings.BollPeriod,
-                    _indicatorSettings.BollMultiplier,
-                    closes);
-                series.Add(new ChartSeries(
-                    "boll-upper", "main", "BOLL上", ChartSeriesKind.Line,
-                    bands.Upper, AppTheme.Band, 1));
-                series.Add(new ChartSeries(
-                    "boll-middle", "main", "BOLL中", ChartSeriesKind.Line,
-                    bands.Middle, AppTheme.Band, 1));
-                series.Add(new ChartSeries(
-                    "boll-lower", "main", "BOLL下", ChartSeriesKind.Line,
-                    bands.Lower, AppTheme.Band, 1));
+                var upper = PluginOutput("builtin.boll", 0, barCount);
+                var middle = PluginOutput("builtin.boll", 1, barCount);
+                var lower = PluginOutput("builtin.boll", 2, barCount);
+                if (upper is not null && middle is not null && lower is not null)
+                {
+                    series.Add(new ChartSeries(
+                        "boll-upper", "main", "BOLL上", ChartSeriesKind.Line,
+                        upper, AppTheme.Band, 1));
+                    series.Add(new ChartSeries(
+                        "boll-middle", "main", "BOLL中", ChartSeriesKind.Line,
+                        middle, AppTheme.Band, 1));
+                    series.Add(new ChartSeries(
+                        "boll-lower", "main", "BOLL下", ChartSeriesKind.Line,
+                        lower, AppTheme.Band, 1));
+                }
             }
             if (_enabledPanes.Contains("rsi"))
             {
                 var rsiPeriod = _indicatorSettings.RsiPeriod;
-                series.Add(new ChartSeries(
-                    $"rsi{rsiPeriod}", "rsi", $"RSI{rsiPeriod}", ChartSeriesKind.Line,
-                    Rsi.Calculate(rsiPeriod, closes), AppTheme.Oscillator, 1.2));
+                var rsi = PluginOutput("builtin.rsi", 0, barCount);
+                if (rsi is not null)
+                {
+                    series.Add(new ChartSeries(
+                        $"rsi{rsiPeriod}", "rsi", $"RSI{rsiPeriod}", ChartSeriesKind.Line,
+                        rsi, AppTheme.Oscillator, 1.2));
+                }
             }
             if (_enabledPanes.Contains("macd"))
             {
-                var macd = Macd.Calculate(
-                    _indicatorSettings.MacdFast,
-                    _indicatorSettings.MacdSlow,
-                    _indicatorSettings.MacdSignal,
-                    closes);
-                var histogramUp = macd.Histogram
-                    .Select(value => value > 0 ? value : double.NaN)
-                    .ToArray();
-                var histogramDown = macd.Histogram
-                    .Select(value => value < 0 ? value : double.NaN)
-                    .ToArray();
-                series.Add(new ChartSeries(
-                    "macd-hist-up", "macd", "MACD柱", ChartSeriesKind.Histogram,
-                    histogramUp, AppTheme.Chart.Up, 1));
-                series.Add(new ChartSeries(
-                    "macd-hist-down", "macd", "MACD柱", ChartSeriesKind.Histogram,
-                    histogramDown, AppTheme.Chart.Down, 1));
-                series.Add(new ChartSeries(
-                    "macd-dif", "macd", "DIF", ChartSeriesKind.Line,
-                    macd.Dif, AppTheme.MacdDif, 1.1));
-                series.Add(new ChartSeries(
-                    "macd-dea", "macd", "DEA", ChartSeriesKind.Line,
-                    macd.Dea, AppTheme.MacdDea, 1.1));
+                var histogram = PluginOutput("builtin.macd", 0, barCount);
+                var dif = PluginOutput("builtin.macd", 1, barCount);
+                var dea = PluginOutput("builtin.macd", 2, barCount);
+                if (histogram is not null)
+                {
+                    var histogramUp = histogram
+                        .Select(value => value > 0 ? value : double.NaN)
+                        .ToArray();
+                    var histogramDown = histogram
+                        .Select(value => value < 0 ? value : double.NaN)
+                        .ToArray();
+                    series.Add(new ChartSeries(
+                        "macd-hist-up", "macd", "MACD柱", ChartSeriesKind.Histogram,
+                        histogramUp, AppTheme.Chart.Up, 1));
+                    series.Add(new ChartSeries(
+                        "macd-hist-down", "macd", "MACD柱", ChartSeriesKind.Histogram,
+                        histogramDown, AppTheme.Chart.Down, 1));
+                }
+                if (dif is not null && dea is not null)
+                {
+                    series.Add(new ChartSeries(
+                        "macd-dif", "macd", "DIF", ChartSeriesKind.Line,
+                        dif, AppTheme.MacdDif, 1.1));
+                    series.Add(new ChartSeries(
+                        "macd-dea", "macd", "DEA", ChartSeriesKind.Line,
+                        dea, AppTheme.MacdDea, 1.1));
+                }
             }
             if (_enabledPanes.Contains("atr"))
             {
                 var atrPeriod = _indicatorSettings.AtrPeriod;
-                series.Add(new ChartSeries(
-                    $"atr{atrPeriod}", "atr", $"ATR{atrPeriod}", ChartSeriesKind.Line,
-                    Atr.Calculate(atrPeriod, highs, lows, closes), AppTheme.AtrLine, 1.2));
+                var atr = PluginOutput("builtin.atr", 0, barCount);
+                if (atr is not null)
+                {
+                    series.Add(new ChartSeries(
+                        $"atr{atrPeriod}", "atr", $"ATR{atrPeriod}", ChartSeriesKind.Line,
+                        atr, AppTheme.AtrLine, 1.2));
+                }
             }
+            AddCustomIndicatorSeries(series, barCount);
         }
         var decimals = _catalog?.Find(symbol)?.PriceDecs ?? 1;
         return new ChartScene
@@ -308,6 +328,7 @@ public partial class MainWindow
         };
         _bars = bars;
         Chart.SetScene(BuildScene(_symbol, _periodLabel, bars), fit: false);
+        QueuePluginIndicators(force: false);
     }
 
     /// <summary>
@@ -443,6 +464,28 @@ public partial class MainWindow
             $"ATR {_indicatorSettings.AtrPeriod}",
             _enabledPanes.Contains("atr"),
             enabled => TogglePane("atr", enabled));
+        var customDescriptors = _indicatorDescriptors.Values
+            .Where(descriptor => !descriptor.Id.StartsWith("builtin.", StringComparison.Ordinal))
+            .OrderBy(descriptor => descriptor.Name, StringComparer.Ordinal)
+            .ToArray();
+        if (customDescriptors.Length > 0)
+        {
+            panel.Children.Add(new Border
+            {
+                Height = 1,
+                Margin = new Thickness(2, 3),
+                Background = AppTheme.Border,
+            });
+            panel.Children.Add(MenuLabel("插件指标"));
+            foreach (var descriptor in customDescriptors)
+            {
+                AddPaneCheck(
+                    panel,
+                    descriptor.Name,
+                    _customIndicatorIds.Contains(descriptor.Id),
+                    enabled => ToggleCustomIndicator(descriptor.Id, enabled));
+            }
+        }
         panel.Children.Add(new Border
         {
             Height = 1,
@@ -458,6 +501,15 @@ public partial class MainWindow
         };
         settingsButton.Click += async (_, _) => await EditIndicatorSettingsAsync();
         panel.Children.Add(settingsButton);
+        var importButton = new Button
+        {
+            Content = "导入指标源码…",
+            FontSize = UiTokens.Fonts.Label,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+            Height = 26,
+        };
+        importButton.Click += async (_, _) => await ImportIndicatorSourceAsync();
+        panel.Children.Add(importButton);
         PaneMenuButton.Flyout = new Flyout { Content = panel };
     }
 
@@ -493,6 +545,7 @@ public partial class MainWindow
         PersistIndicatorVisibility();
         AppLog.Info("Chart", $"pane '{id}' {(enabled ? "enabled" : "disabled")}");
         RebuildChartScene();
+        QueuePluginIndicators(force: true);
     }
 
     /// <summary>
@@ -541,6 +594,7 @@ public partial class MainWindow
                 PaneWeight("macd")));
         if (_enabledPanes.Contains("atr"))
             panes.Add(new ChartPane("atr", $"ATR {_indicatorSettings.AtrPeriod}", ChartPaneKind.Sub, PaneWeight("atr")));
+        AddCustomIndicatorPanes(panes);
         return panes;
     }
 
@@ -578,6 +632,7 @@ public partial class MainWindow
         if (persist) _indicatorSettingsStore.Save(_indicatorSettings);
         BuildPaneMenu();
         RebuildChartScene();
+        QueuePluginIndicators(force: true);
         var value = _indicatorSettings;
         AppLog.Info(
             "Chart",

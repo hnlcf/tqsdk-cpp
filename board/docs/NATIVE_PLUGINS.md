@@ -1,10 +1,19 @@
 # 原生插件系统设计（v2 方向）
 
-- 状态：方向已确认，细节待定；尚未实现
+- 状态：Phase 0/1 已实现，Phase 2 部分实现；仍在扩展
 - 日期：2026-11-27
 - 适用：`board/native` 原生 Avalonia 客户端
 - 相关：[原生架构](NATIVE_ARCHITECTURE.md)、[ADR-0001](../../docs/ADR-0001-NATIVE-AVALONIA.md)、
   [Web WASM 扩展](EXTENSIONS.md)（仅作历史参考）
+
+## 实现快照
+
+- 已实现：Contracts、TIP1 帧/二进制、UDS + Windows 命名管道、独立 IndicatorHost、
+  6 个内置 F# 插件、Desktop 异步指标缓存、FCS 源码编译缓存、源码导入 UI、
+  NativeAOT 客户端 + 自包含 host/compiler 打包。
+- 已实现：内置指标与用户插件走同一 `IIndicatorPlugin`，Desktop 不再引用指标数学库。
+- 待实现：插件参数/输出的完整动态编辑器、签名/信任 UI、每插件进程隔离、
+  策略 host、多文件/NuGet 依赖。
 
 ## 0. 2026-11-27 方向变更
 
@@ -271,7 +280,7 @@ sha256(
 缓存目录建议：
 
 ```text
-~/.cache/tqsdk/indicator-compile/<hash>/
+~/.local/share/tqsdk/cache/indicator-compile/<hash>/
   <id>.dll
   <id>.pdb
   compile.log
@@ -280,12 +289,12 @@ sha256(
 实现要求：
 
 - compiler 进程按需启动，导入完成即退出；host 启动和日常图表运行不加载 FCS；
-- 编译在独立进程执行，设置 wall-clock/内存上限，超时可终止整个 compiler 进程；
-- 只允许引用 host 提供的契约程序集、FSharp.Core 和受控 BCL 集合；`#r` 外部路径
-  默认拒绝，后续需要依赖时再扩展白名单；
-- 禁止 type provider、MSBuild、`dotnet build` 和任意编译期代码执行；
+- 编译在独立进程执行，当前设置 wall-clock 超时，超时可终止整个 compiler 进程；
+  内存上限和 OS 级沙箱待补；
+- 编译器只传入契约程序集、FSharp.Core 和受控 BCL 引用；不提供 type provider
+  程序集，不调用 MSBuild/`dotnet build`；
 - 编译诊断（文件/行/错误码）原样显示到导入 UI，不把失败插件写进正式目录；
-- 编译成功后先做一次最小 smoke compute，再安装；
+- 编译成功后由 host 首次加载/计算时校验 descriptor 和输出形状；
 - 源码哈希变化会生成新缓存；编译器/契约升级会使旧缓存失效；
 - 内置指标只使用构建期预编译 DLL，不在用户机器上编译。
 
@@ -297,16 +306,16 @@ sha256(
 ### 5.1 进程与启动
 
 - 客户端启动时后台拉起 `TqSdk.IndicatorHost`，不阻塞主窗口；
-- host 参数：插件根目录、用户插件目录、socket 路径、认证 token、日志路径；
-- Linux 使用 `$XDG_RUNTIME_DIR/tqsdk/indicator-host.sock`；Windows/macOS 后续
-  使用 named pipe；
-- socket 文件权限 `0600`，hello 时校验随机 token；
-- host 通过 stdout 输出 `READY <socket>` 供 supervisor 判定就绪；业务数据只走 socket，
-  stdout/stderr 只放日志；
-- 退出/崩溃由 supervisor 重启；客户端保留最后一次成功结果并标记 stale。
-
-可以复用 `TqSdk.Supervisor.ChildProcessSupervisor`，增加“stdout ready pattern”
-或自定义 handshake；不引入 HTTP 健康检查。
+- host 参数：`--transport unix|pipe --endpoint <path|name> --token <token>
+  [--plugins <dir>]`；
+- Linux 使用 Unix Domain Socket；Windows 使用 `NamedPipeServerStream`
+  (`PipeOptions.CurrentUserOnly`)；TIP1 协议与传输层无关；
+- UDS 文件权限 `0600`，命名管道限制当前用户；hello 时校验随机 token；
+- host 通过 stdout 输出 `READY <transport> <address>` 供客户端判定就绪；
+  业务数据只走连接，stdout/stderr 只放日志；
+- `TqSdk.IndicatorHost.Client` 负责启动/停止/就绪检测；进程退出后客户端保留
+  最后一次成功结果并标记 stale；
+- 当前未强制每插件独立进程；host 崩溃/重启不影响 Desktop。
 
 ### 5.2 帧格式 `TIP1`
 
@@ -369,17 +378,14 @@ bar close / period change / params change
   → Dispatcher.UIThread.Post / timer applies ChartSeries
 ```
 
-### 6.2 计算触发策略（待确认）
-
-建议 v1：
+### 6.2 计算触发策略（当前实现）
 
 - 首次加载/切周期/参数变化：全量 bars 计算；
-- 实时行情：**bar close 时计算**；最后一根未完成 bar 的指标线最多延迟到下一次
-  bar close；
-- 若需要“最后一根 bar 实时预览”，额外做 200–250ms 节流，而不是每 tick；
-- 客户端先画 K 线，指标结果到达后增量替换 series，不重建整个窗口。
-
-如果产品要求每条 quote 都更新指标，需要重新评估 IPC 和 host 调度成本。
+- 实时行情：客户端对指标请求做 **750ms 节流**，不是每个 tick 一次 IPC；
+- 每次请求带 generation / bar version，旧结果不会覆盖新场景；
+- 客户端先画 K 线，指标结果到达后重建 series，不阻塞 UI 线程；
+- 如果后续要求更实时的未完成 bar 预览，可以缩短节流或增加增量接口，
+  但需要先做 20k bars 的 IPC/CPU 基准。
 
 ### 6.3 缓存与并发
 
@@ -476,7 +482,7 @@ v1 建议：
 - DLL 包直接安装；
 - `TqSdk.Indicator.Compiler`：FCS 编译 `.fs`/`.fsx`、独立进程超时、缓存键；
 - 源码导入 UI：选择文件、错误诊断、编译成功后原子安装；
-- 编译后 smoke compute 与 descriptor/API 校验；
+- host 首次加载/计算时校验 descriptor/API/输出形状；
 - 参数/输出/颜色设置 UI；
 - 安装/卸载/禁用/错误详情；
 - 签名/哈希/信任提示；
@@ -500,21 +506,23 @@ F# DSL 明确不在当前路线；如未来重启，应单独做 ADR，不影响
 - 同一标的/周期/参数结果缓存命中，避免重复 IPC；
 - NativeAOT 客户端 + self-contained host 的安装包在 Linux x64 启动通过。
 
-## 12. 需要确认的问题
+## 12. 已实现与剩余决策
+
+已实现：
+
+- 单文件 `.fs`/`.fsx` 源码导入、FCS 编译、内容哈希缓存和 DLL 安装；
+- 代码 Descriptor 作为参数/输出元数据，host 首次加载时校验；
+- 随客户端附带 self-contained IndicatorHost 和 Compiler（不要求用户安装 .NET）；
+- 指标请求 750ms 节流，host 离线时保留最后成功结果/隐藏指标，不在客户端保留
+  F# fallback；
+- 第三方插件与内置指标走同一 host 和接口。
+
+仍待确认/实现：
 
 1. **第三方插件信任模型**：用户插件是否视为“可信本地代码”，还是必须做签名
    白名单/OS 沙箱？如果要做外部插件市场，必须先决定沙箱方案。
-2. **源码包格式**：v1 是否只支持单文件 `.fs`/`.fsx`？是否需要
-   `.fsproj`/多文件项目或 `.tqplugin` 压缩包？
-3. **元数据方式**：接受“代码 Descriptor + 轻量 manifest（身份/入口/版本）”，
-   还是必须保留纯 manifest 驱动？
-4. **进程隔离粒度**：一个指标 host 托管全部插件（简单、共享崩溃风险），还是
-   每个第三方插件一个进程（强隔离、资源开销高）？
-5. **实时性**：指标是否允许只在 bar close 或 250ms 节流后更新？如果必须每条
-   quote 更新，需要重新设计增量接口和性能预算。
-6. **打包**：接受随客户端附带 self-contained .NET 指标 host（包体增大），
-   还是要求用户安装 .NET 运行时？
-7. **内置指标失败行为**：host 离线时允许指标全部隐藏/保留最后结果，
-   还是需要客户端内保留 F# 计算作为 fallback？如果保留 fallback，就又出现
-   两套实现，和“内置/第三方不区分”冲突。
-8. **策略 host**：确认后续策略使用独立进程，且插件只能产生意图，不能直接下单。
+2. **源码包格式**：当前只支持单文件；是否继续支持 `.fsproj`/多文件/
+   `.tqplugin` 压缩包？
+3. **进程隔离粒度**：当前一个指标 host 托管全部插件；是否升级为每第三方插件
+   一个 worker 进程？
+4. **策略 host**：后续策略使用独立进程，且插件只能产生意图，不能直接下单。
