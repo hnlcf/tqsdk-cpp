@@ -330,3 +330,18 @@ git push origin v0.4.1
 
 桌面包也可由有 WebKitGTK 的机器独立执行 `scripts/package_desktop.sh` 生成，
 不依赖 release 工作流。
+
+
+## Native Avalonia AOT 包
+
+`scripts/publish_native_aot.sh <rid> <dir>` 产出自包含客户端、指标 host、
+F# 编译器和策略 host。它可用 `scripts/package_native.sh` 打成 tar/deb/rpm：
+
+```bash
+./scripts/publish_native_aot.sh linux-x64 /tmp/tqsdk-aot
+./scripts/package_native.sh --aot-dir /tmp/tqsdk-aot --version 0.5.0 \
+    --formats tar,deb,rpm --output-dir dist-native
+```
+
+安装布局为 `/opt/tqsdk-native`，附带 `tqsdk-native.desktop`。deb 需要
+`dpkg-deb`，rpm 需要 `rpmbuild`；缺失工具时该格式明确失败。
