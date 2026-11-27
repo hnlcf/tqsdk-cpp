@@ -7,7 +7,8 @@ namespace TqSdk.IndicatorHost;
 internal sealed record LoadedPlugin(
     string AssemblyPath,
     IIndicatorPlugin Plugin,
-    IndicatorDescriptor Descriptor);
+    IndicatorDescriptor Descriptor,
+    bool IsBuiltin);
 
 internal sealed record PluginLoadError(string Path, string Message);
 
@@ -62,6 +63,7 @@ internal sealed class PluginCatalog
     private readonly Dictionary<string, LoadedPlugin> _byId =
         new(StringComparer.Ordinal);
     private readonly List<PluginLoadError> _errors = [];
+    private string? _userDirectory;
 
     public IReadOnlyCollection<LoadedPlugin> Plugins => _byId.Values;
     public IReadOnlyList<PluginLoadError> Errors => _errors;
@@ -70,11 +72,11 @@ internal sealed class PluginCatalog
 
     public static PluginCatalog Load(string builtinDirectory, string? userDirectory)
     {
-        var catalog = new PluginCatalog();
+        var catalog = new PluginCatalog { _userDirectory = userDirectory };
         var builtinPath = Path.Combine(builtinDirectory, "TqSdk.Indicators.BuiltIn.dll");
         if (File.Exists(builtinPath))
         {
-            catalog.LoadAssembly(builtinPath, builtinDirectory, builtinDirectory);
+            catalog.LoadAssembly(builtinPath, builtinDirectory, builtinDirectory, isBuiltin: true);
         }
         else
         {
@@ -93,7 +95,7 @@ internal sealed class PluginCatalog
                 {
                     continue;
                 }
-                catalog.LoadAssembly(path, userDirectory, builtinDirectory);
+                catalog.LoadAssembly(path, userDirectory, builtinDirectory, isBuiltin: false);
             }
         }
         return catalog;
@@ -102,7 +104,61 @@ internal sealed class PluginCatalog
     public IIndicatorPlugin? Find(string pluginId) =>
         _byId.TryGetValue(pluginId, out var loaded) ? loaded.Plugin : null;
 
-    private void LoadAssembly(string path, string pluginDirectory, string fallbackDirectory)
+    public bool TryRemoveUserPlugin(string pluginId, out string? path, out string? error)
+    {
+        path = null;
+        error = null;
+        if (!_byId.TryGetValue(pluginId, out var loaded))
+        {
+            error = "plugin not found";
+            return false;
+        }
+        if (loaded.IsBuiltin)
+        {
+            error = "built-in plugins cannot be removed";
+            return false;
+        }
+        if (string.IsNullOrWhiteSpace(_userDirectory))
+        {
+            error = "user plugin directory is not configured";
+            return false;
+        }
+        var fullPath = Path.GetFullPath(loaded.AssemblyPath);
+        var root = Path.GetFullPath(_userDirectory)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+        var comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        if (!fullPath.StartsWith(root, comparison))
+        {
+            error = "plugin is outside the user plugin directory";
+            return false;
+        }
+        _byId.Remove(pluginId);
+        TryDelete(fullPath);
+        TryDelete(Path.ChangeExtension(fullPath, ".pdb"));
+        path = fullPath;
+        return true;
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch
+        {
+            // Best effort; the catalog has already removed the plugin.
+        }
+    }
+
+    private void LoadAssembly(
+        string path,
+        string pluginDirectory,
+        string fallbackDirectory,
+        bool isBuiltin)
     {
         try
         {
@@ -135,7 +191,7 @@ internal sealed class PluginCatalog
                         $"{type.FullName}: duplicate plugin id {descriptor.Id}"));
                     continue;
                 }
-                _byId.Add(descriptor.Id, new LoadedPlugin(path, plugin, descriptor));
+                _byId.Add(descriptor.Id, new LoadedPlugin(path, plugin, descriptor, isBuiltin));
             }
         }
         catch (ReflectionTypeLoadException exception)

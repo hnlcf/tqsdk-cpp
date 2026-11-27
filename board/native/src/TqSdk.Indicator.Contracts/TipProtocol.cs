@@ -37,6 +37,7 @@ public static class TipOps
     public const string List = "list";
     public const string Compute = "compute";
     public const string Cancel = "cancel";
+    public const string Uninstall = "uninstall";
     public const string Shutdown = "shutdown";
 }
 

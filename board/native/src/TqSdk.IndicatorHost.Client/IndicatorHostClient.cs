@@ -169,6 +169,25 @@ public sealed class IndicatorHostClient : IAsyncDisposable
 
     private uint NextRequestId() => unchecked(++_nextRequestId);
 
+    public async Task UninstallAsync(
+        string pluginId,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(pluginId))
+        {
+            throw new ArgumentException("plugin id required", nameof(pluginId));
+        }
+        await SendAsync(
+            new TipHeader
+            {
+                Op = TipOps.Uninstall,
+                RequestId = NextRequestId(),
+                PluginId = pluginId,
+            },
+            ReadOnlyMemory<byte>.Empty,
+            cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task ShutdownAsync(CancellationToken cancellationToken = default)
     {
         if (_disposed) return;

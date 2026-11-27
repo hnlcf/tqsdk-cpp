@@ -346,8 +346,8 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TqSdk.IndicatorHost.Client/IndicatorCompilerProcess.cs` | 启动 FCS 编译工具并解析安装结果 |
 | `TqSdk.Indicator.Contracts/TipTransport.cs` | UDS 与命名管道统一 Stream 传输 |
 | `TqSdk.Desktop/MainWindow.Indicators.cs` | 异步指标缓存、源码导入、插件面板/曲线映射 |
-| `TqSdk.Desktop/PluginManagerWindow.cs` | 按 descriptor 动态生成插件参数编辑与开关 |
-| `TqSdk.Desktop/PluginIndicatorSettings.cs` | 用户插件开关/参数规范化、原子持久化 |
+| `TqSdk.Desktop/PluginManagerWindow.cs` | 按 descriptor 生成参数/输出覆盖编辑、开关与卸载 |
+| `TqSdk.Desktop/PluginIndicatorSettings.cs` | 用户插件开关/参数/输出配置规范化、原子持久化 |
 | `scripts/publish_native_aot.sh` | NativeAOT 客户端 + 自包含 IndicatorHost/Compiler 发布入口 |
 
 ## 9. 环境变量速查

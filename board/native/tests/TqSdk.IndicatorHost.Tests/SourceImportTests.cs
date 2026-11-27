@@ -58,6 +58,13 @@ public sealed class SourceImportTests
         Assert.True(double.IsFinite(outputs[0][^1]));
         Assert.Equal(BuildBars(100)[0].Close + 20, outputs[0][0], 6);
 
+        await host.Client.UninstallAsync("test.fcs", timeout.Token);
+        Assert.False(File.Exists(Path.Combine(installDirectory, "test.fcs.dll")));
+        var remaining = await host.Client.ListAsync(timeout.Token);
+        Assert.DoesNotContain(remaining, plugin => plugin.Id == "test.fcs");
+        await Assert.ThrowsAsync<IndicatorHostException>(
+            () => host.Client.UninstallAsync("builtin.ema", timeout.Token));
+
         Directory.Delete(root, recursive: true);
     }
 

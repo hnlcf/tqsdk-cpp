@@ -158,6 +158,13 @@ internal sealed class TipServer : IAsyncDisposable
                     continue;
                 }
 
+                if (string.Equals(request.Op, TipOps.Uninstall, StringComparison.Ordinal))
+                {
+                    await UninstallAsync(stream, request, cancellationToken)
+                        .ConfigureAwait(false);
+                    continue;
+                }
+
                 if (string.Equals(request.Op, TipOps.Shutdown, StringComparison.Ordinal))
                 {
                     var response = BaseResponse(request);
@@ -190,6 +197,41 @@ internal sealed class TipServer : IAsyncDisposable
                     cancellationToken).ConfigureAwait(false);
             }
         }
+    }
+
+    private async Task UninstallAsync(
+        Stream stream,
+        TipHeader request,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.PluginId))
+        {
+            await WriteErrorAsync(
+                stream,
+                request,
+                TipErrorCodes.BadRequest,
+                "plugin id required",
+                cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        if (!_catalog.TryRemoveUserPlugin(request.PluginId, out var path, out var error))
+        {
+            await WriteErrorAsync(
+                stream,
+                request,
+                TipErrorCodes.NotFound,
+                error ?? "plugin not found",
+                cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        Log($"uninstalled {request.PluginId} ({path})");
+        var response = BaseResponse(request);
+        await TipCodec.WriteAsync(
+            stream,
+            TipKind.Response,
+            response,
+            ReadOnlyMemory<byte>.Empty,
+            cancellationToken).ConfigureAwait(false);
     }
 
     private async Task ComputeAsync(

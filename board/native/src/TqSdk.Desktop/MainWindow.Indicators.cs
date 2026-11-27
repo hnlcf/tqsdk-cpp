@@ -307,34 +307,50 @@ public partial class MainWindow
             .OrderBy(descriptor => descriptor.Id, StringComparer.Ordinal);
         foreach (var descriptor in ordered)
         {
+            var config = _pluginSettings.Find(descriptor.Id);
             var channel = 0;
             foreach (var output in descriptor.Outputs)
             {
                 var channels = Math.Max(1, output.Channels);
+                var outputConfig = config is not null
+                                   && config.Outputs.TryGetValue(output.Id, out var configured)
+                    ? configured
+                    : null;
+                var pane = string.IsNullOrWhiteSpace(outputConfig?.Pane)
+                    ? output.Pane
+                    : outputConfig.Pane;
+                var visible = outputConfig?.Visible ?? true;
                 for (var index = 0; index < channels; index++)
                 {
-                    var values = PluginOutput(descriptor.Id, channel++, barCount);
+                    var currentChannel = channel++;
+                    if (!visible) continue;
+                    var values = PluginOutput(descriptor.Id, currentChannel, barCount);
                     if (values is null) continue;
                     series.Add(new ChartSeries(
                         $"{descriptor.Id}:{output.Id}:{index}",
-                        string.IsNullOrWhiteSpace(output.Pane) ? "main" : output.Pane,
+                        string.IsNullOrWhiteSpace(pane) ? "main" : pane,
                         output.Title,
                         output.Plot == IndicatorPlotKind.Histogram
                             ? ChartSeriesKind.Histogram
                             : ChartSeriesKind.Line,
                         values,
-                        ResolvePluginColor(output, channel),
+                        ResolvePluginColor(output, outputConfig?.Color, currentChannel),
                         1.1));
                 }
             }
         }
     }
 
-    private static ChartColor ResolvePluginColor(IndicatorOutputDescriptor output, int index)
+    private static ChartColor ResolvePluginColor(
+        IndicatorOutputDescriptor output,
+        string? overrideColor,
+        int index)
     {
-        var text = AppTheme.IsLight
-            ? output.ColorLight ?? output.ColorDark
-            : output.ColorDark ?? output.ColorLight;
+        var text = !string.IsNullOrWhiteSpace(overrideColor)
+            ? overrideColor
+            : AppTheme.IsLight
+                ? output.ColorLight ?? output.ColorDark
+                : output.ColorDark ?? output.ColorLight;
         if (!string.IsNullOrWhiteSpace(text))
         {
             try
@@ -363,16 +379,24 @@ public partial class MainWindow
                                           && !descriptor.Id.StartsWith("builtin.", StringComparison.Ordinal))
                      .OrderBy(descriptor => descriptor.Id, StringComparer.Ordinal))
         {
-            foreach (var pane in descriptor.Outputs
-                         .Select(output => output.Pane)
-                         .Where(pane => !string.IsNullOrWhiteSpace(pane)
-                                        && !string.Equals(pane, "main", StringComparison.Ordinal))
-                         .Distinct(StringComparer.Ordinal))
+            var config = _pluginSettings.Find(descriptor.Id);
+            foreach (var output in descriptor.Outputs)
             {
-                if (existing.Add(pane))
+                var outputConfig = config is not null
+                                   && config.Outputs.TryGetValue(output.Id, out var configured)
+                    ? configured
+                    : null;
+                if (outputConfig is { Visible: false }) continue;
+                var pane = string.IsNullOrWhiteSpace(outputConfig?.Pane)
+                    ? output.Pane
+                    : outputConfig.Pane;
+                if (string.IsNullOrWhiteSpace(pane)
+                    || string.Equals(pane, "main", StringComparison.Ordinal)
+                    || !existing.Add(pane))
                 {
-                    panes.Add(new ChartPane(pane, descriptor.Name, ChartPaneKind.Sub, 1.2));
+                    continue;
                 }
+                panes.Add(new ChartPane(pane, descriptor.Name, ChartPaneKind.Sub, 1.2));
             }
         }
     }
@@ -456,22 +480,45 @@ public partial class MainWindow
             StatusText.Text = "指标 host 尚未就绪";
             return;
         }
-        var updated = await PluginManagerWindow.ShowAsync(
+        var result = await PluginManagerWindow.ShowAsync(
             this,
             _indicatorDescriptors.Values.ToArray(),
             _pluginSettings);
-        if (updated is null) return;
-        _pluginSettings = updated.Normalized(_indicatorDescriptors);
+        if (result is null) return;
+        foreach (var pluginId in result.RemovedPluginIds)
+        {
+            try
+            {
+                if (_indicatorClient is not null)
+                {
+                    await _indicatorClient.UninstallAsync(pluginId);
+                }
+                _indicatorOutputs.Remove(pluginId);
+                _customIndicatorIds.Remove(pluginId);
+                AppLog.Info("Indicator", $"uninstalled plugin {pluginId}");
+            }
+            catch (Exception exception)
+            {
+                AppLog.Warn("Indicator", $"uninstall failed {pluginId}: {exception.Message}");
+                StatusText.Text = $"插件卸载失败: {exception.Message}";
+            }
+        }
+        _pluginSettings = result.Settings
+            .WithoutPlugins(result.RemovedPluginIds)
+            .Normalized(_indicatorDescriptors);
         _pluginSettingsStore.Save(_pluginSettings);
         _customIndicatorIds.Clear();
         foreach (var plugin in _pluginSettings.Plugins)
         {
             if (plugin.Enabled) _customIndicatorIds.Add(plugin.Id);
         }
+        if (result.RemovedPluginIds.Count > 0) await RestartIndicatorHostAsync();
         BuildPaneMenu();
         RebuildChartScene();
         QueuePluginIndicators(force: true);
-        StatusText.Text = "插件设置已保存";
+        StatusText.Text = result.RemovedPluginIds.Count > 0
+            ? $"已卸载 {result.RemovedPluginIds.Count} 个插件"
+            : "插件设置已保存";
     }
 
     private async Task ImportIndicatorSourceAsync()

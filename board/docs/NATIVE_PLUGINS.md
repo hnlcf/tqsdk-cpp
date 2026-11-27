@@ -10,10 +10,10 @@
 
 - 已实现：Contracts、TIP1 帧/二进制、UDS + Windows 命名管道、独立 IndicatorHost、
   6 个内置 F# 插件、Desktop 异步指标缓存、FCS 源码编译缓存、源码导入 UI、
-  插件管理窗口/动态参数编辑/参数持久化、NativeAOT 客户端 + 自包含 host/compiler 打包。
+  插件管理窗口/动态参数编辑/参数持久化/输出覆盖/卸载、
+  NativeAOT 客户端 + 自包含 host/compiler 打包。
 - 已实现：内置指标与用户插件走同一 `IIndicatorPlugin`，Desktop 不再引用指标数学库。
-- 待实现：插件输出的高级编辑（pane/颜色/通道级覆盖）、签名/信任 UI、
-  每插件进程隔离、策略 host、多文件/NuGet 依赖。
+- 待实现：签名/信任 UI、每插件进程隔离、策略 host、多文件/NuGet 依赖。
 
 ## 0. 2026-11-27 方向变更
 
@@ -343,6 +343,7 @@ hello         协议版本、host 版本、API 版本、token
 list          扫描插件目录，返回 descriptor 列表
 reload        重新扫描用户插件（后续热加载）
 compute       bars + params -> output channels
+uninstall     删除用户插件 DLL（拒绝 builtin.*，重启 host 生效）
 cancel        请求协作取消（可选）
 shutdown      正常退出
 ```

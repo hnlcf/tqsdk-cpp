@@ -100,6 +100,44 @@ public sealed class PluginIndicatorSettingsTests
     }
 
     [Fact]
+    public void OutputOverridesNormalizeAndPreserveOnlyKnownOutputs()
+    {
+        var descriptor = Descriptor();
+        var descriptorMap = new Dictionary<string, IndicatorDescriptor>
+        {
+            [descriptor.Id] = descriptor,
+        };
+        var settings = new PluginIndicatorSettings
+        {
+            Plugins =
+            [
+                new PluginIndicatorConfig
+                {
+                    Id = descriptor.Id,
+                    Enabled = true,
+                    Outputs = new Dictionary<string, PluginOutputConfig>
+                    {
+                        ["value"] = new PluginOutputConfig
+                        {
+                            Visible = false,
+                            Pane = "  custom  ",
+                            Color = "#00ff00",
+                        },
+                        ["unknown"] = new PluginOutputConfig(),
+                    },
+                },
+            ],
+        };
+
+        var normalized = settings.Normalized(descriptorMap);
+        var output = Assert.Single(normalized.Plugins).Outputs;
+        var value = Assert.Single(output).Value;
+        Assert.False(value.Visible);
+        Assert.Equal("custom", value.Pane);
+        Assert.Equal("#00FF00", value.Color);
+    }
+
+    [Fact]
     public void StoreRoundTripsAndCorruptFileFallsBack()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"tqsdk-plugin-settings-{Guid.NewGuid():N}");

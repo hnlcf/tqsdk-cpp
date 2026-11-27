@@ -7,20 +7,26 @@ using TqSdk.Ui;
 
 namespace TqSdk.Desktop;
 
+internal sealed record PluginManagerResult(
+    PluginIndicatorSettings Settings,
+    IReadOnlyList<string> RemovedPluginIds);
+
 /// <summary>
 /// 用户指标插件的开关和参数编辑。控件由 descriptor 动态生成；
 /// 内置指标参数仍由 IndicatorSettingsWindow 管理。
 /// </summary>
 internal sealed class PluginManagerWindow : Window
 {
-    private readonly TaskCompletionSource<PluginIndicatorSettings?> _result = new();
+    private readonly TaskCompletionSource<PluginManagerResult?> _result = new();
     private readonly List<PluginEditor> _editors = [];
+    private readonly HashSet<string> _removed = new(StringComparer.Ordinal);
     private readonly PluginIndicatorSettings _settings;
 
     private sealed record PluginEditor(
         IndicatorDescriptor Descriptor,
         CheckBox Enabled,
-        List<(IndicatorParameterDescriptor Parameter, Control Control)> Parameters);
+        List<(IndicatorParameterDescriptor Parameter, Control Control)> Parameters,
+        List<(IndicatorOutputDescriptor Output, CheckBox Visible, TextBox Pane, TextBox Color)> Outputs);
 
     private PluginManagerWindow(
         IReadOnlyList<IndicatorDescriptor> descriptors,
@@ -84,7 +90,8 @@ internal sealed class PluginManagerWindow : Window
         var apply = new Button { Content = "应用", Width = 72, IsDefault = true };
         reset.Click += (_, _) => FillDefaults();
         cancel.Click += (_, _) => CloseWithResult(null);
-        apply.Click += (_, _) => CloseWithResult(ReadSettings());
+        apply.Click += (_, _) => CloseWithResult(
+            new PluginManagerResult(ReadSettings(), _removed.ToArray()));
         panel.Children.Add(new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -103,7 +110,7 @@ internal sealed class PluginManagerWindow : Window
         Closed += (_, _) => _result.TrySetResult(null);
     }
 
-    public static Task<PluginIndicatorSettings?> ShowAsync(
+    public static Task<PluginManagerResult?> ShowAsync(
         Window owner,
         IReadOnlyList<IndicatorDescriptor> descriptors,
         PluginIndicatorSettings settings)
@@ -126,8 +133,28 @@ internal sealed class PluginManagerWindow : Window
             FontSize = UiTokens.Fonts.Body,
             Foreground = AppTheme.Text,
         };
+        var remove = new Button
+        {
+            Content = "卸载",
+            FontSize = UiTokens.Fonts.Caption,
+            Height = 24,
+            Padding = new Thickness(10, 0),
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        header.Children.Add(enabled);
+        header.Children.Add(remove);
+        Grid.SetColumn(remove, 1);
         var card = new StackPanel { Spacing = 6 };
-        card.Children.Add(enabled);
+        card.Children.Add(header);
+        remove.Click += (_, _) =>
+        {
+            if (!_removed.Add(descriptor.Id)) return;
+            enabled.IsChecked = false;
+            enabled.IsEnabled = false;
+            remove.Content = "已标记删除";
+            remove.IsEnabled = false;
+        };
         card.Children.Add(new TextBlock
         {
             Text = $"{descriptor.Id} · {descriptor.Version}",
@@ -169,6 +196,60 @@ internal sealed class PluginManagerWindow : Window
                 FontSize = UiTokens.Fonts.Caption,
             });
         }
+        var outputEditors =
+            new List<(IndicatorOutputDescriptor Output, CheckBox Visible, TextBox Pane, TextBox Color)>();
+        if (descriptor.Outputs.Length > 0)
+        {
+            card.Children.Add(new TextBlock
+            {
+                Text = "输出 · 面板 · 颜色（颜色留空使用 descriptor）",
+                Foreground = AppTheme.Muted,
+                FontSize = UiTokens.Fonts.Caption,
+                Margin = new Thickness(0, 4, 0, 0),
+            });
+            foreach (var output in descriptor.Outputs)
+            {
+                var configured = config is not null
+                                 && config.Outputs.TryGetValue(output.Id, out var outputConfig)
+                    ? outputConfig
+                    : null;
+                var visible = new CheckBox
+                {
+                    Content = output.Title,
+                    IsChecked = configured?.Visible ?? true,
+                    FontSize = UiTokens.Fonts.Caption,
+                    Foreground = AppTheme.Text,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                var pane = new TextBox
+                {
+                    Text = configured?.Pane ?? "",
+                    PlaceholderText = output.Pane,
+                    FontSize = UiTokens.Fonts.Caption,
+                    Height = 24,
+                    Margin = new Thickness(6, 0, 4, 0),
+                };
+                var color = new TextBox
+                {
+                    Text = configured?.Color ?? "",
+                    PlaceholderText = "颜色(可选)",
+                    FontSize = UiTokens.Fonts.Caption,
+                    Height = 24,
+                };
+                var row = new Grid
+                {
+                    ColumnDefinitions = new ColumnDefinitions("*,110,100"),
+                    Margin = new Thickness(0, 1, 0, 1),
+                };
+                row.Children.Add(visible);
+                row.Children.Add(pane);
+                row.Children.Add(color);
+                Grid.SetColumn(pane, 1);
+                Grid.SetColumn(color, 2);
+                card.Children.Add(row);
+                outputEditors.Add((output, visible, pane, color));
+            }
+        }
         var border = new Border
         {
             Background = AppTheme.Panel,
@@ -178,7 +259,7 @@ internal sealed class PluginManagerWindow : Window
             Padding = new Thickness(12, 9),
             Child = card,
         };
-        _editors.Add(new PluginEditor(descriptor, enabled, parameterEditors));
+        _editors.Add(new PluginEditor(descriptor, enabled, parameterEditors, outputEditors));
         return border;
     }
 
@@ -222,7 +303,21 @@ internal sealed class PluginManagerWindow : Window
                     _ => parameter.Default,
                 };
             }
-            result = result.WithPlugin(editor.Descriptor, editor.Enabled.IsChecked == true, parameters);
+            var outputs = new Dictionary<string, PluginOutputConfig>(StringComparer.Ordinal);
+            foreach (var (output, visible, pane, color) in editor.Outputs)
+            {
+                outputs[output.Id] = new PluginOutputConfig
+                {
+                    Visible = visible.IsChecked == true,
+                    Pane = string.IsNullOrWhiteSpace(pane.Text) ? null : pane.Text,
+                    Color = string.IsNullOrWhiteSpace(color.Text) ? null : color.Text,
+                };
+            }
+            result = result.WithPlugin(
+                editor.Descriptor,
+                editor.Enabled.IsChecked == true,
+                parameters,
+                outputs);
         }
         return result.Normalized();
     }
@@ -243,10 +338,16 @@ internal sealed class PluginManagerWindow : Window
                         break;
                 }
             }
+            foreach (var (_, visible, pane, color) in editor.Outputs)
+            {
+                visible.IsChecked = true;
+                pane.Text = "";
+                color.Text = "";
+            }
         }
     }
 
-    private void CloseWithResult(PluginIndicatorSettings? value)
+    private void CloseWithResult(PluginManagerResult? value)
     {
         _result.TrySetResult(value);
         Close();
