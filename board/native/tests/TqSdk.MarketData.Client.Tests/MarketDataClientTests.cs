@@ -225,6 +225,60 @@ public sealed class RestClientTests
         Assert.Single(chain.Puts);
     }
 
+    [Fact]
+    public async Task LoadsOptionSurfaceAndSendsModelQuery()
+    {
+        HttpRequestMessage? captured = null;
+        var handler = new StubHandler(request =>
+        {
+            captured = request;
+            return JsonResponse(
+                """
+                {
+                  "underlying":"CSI.000300",
+                  "spot":4000,
+                  "model":"american",
+                  "steps":120,
+                  "expiries":[
+                    {
+                      "expire_datetime":1797577200,
+                      "time_to_expiry":0.08,
+                      "atm_strike":4000,
+                      "rows":[
+                        {
+                          "instrument_id":"CFFEX.IO2612-C-4000",
+                          "right":"CALL",
+                          "strike":4000,
+                          "time_to_expiry":0.08,
+                          "market_price":88.2,
+                          "implied_volatility":0.2,
+                          "price":89.1,
+                          "intrinsic":0,
+                          "time_value":89.1,
+                          "greeks":{"delta":0.5,"gamma":0.001,"theta":-2,"vega":12,"rho":1}
+                        }
+                      ]
+                    }
+                  ]
+                }
+                """);
+        });
+        using var http = new HttpClient(handler);
+        using var client = new TqSdkRestClient(
+            new TqSdkConnectionOptions { BaseUri = new Uri("http://localhost:18081") },
+            http);
+
+        var surface = await client.GetOptionSurfaceAsync("CSI.000300", spot: 4000, steps: 120);
+
+        Assert.NotNull(captured);
+        Assert.Equal(
+            "/option/surface/CSI.000300?model=american&steps=120&spot=4000",
+            captured.RequestUri?.PathAndQuery);
+        Assert.Single(surface.Expiries);
+        Assert.Equal(4000, surface.Expiries[0].AtmStrike);
+        Assert.Equal(0.2, surface.Expiries[0].Rows[0].ImpliedVolatility);
+    }
+
     private static HttpResponseMessage JsonResponse(string json) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(json, Encoding.UTF8, "application/json"),

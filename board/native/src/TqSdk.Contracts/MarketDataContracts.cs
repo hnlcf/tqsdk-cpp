@@ -221,6 +221,39 @@ public sealed record OptionAnalyticsRowDto
     public OptionGreeksDto? Greeks { get; init; }
 }
 
+public sealed record OptionSurfaceRowDto
+{
+    public string InstrumentId { get; init; } = "";
+    public string Right { get; init; } = "";
+    public double? Strike { get; init; }
+    public double? TimeToExpiry { get; init; }
+    public double? MarketPrice { get; init; }
+    public double? ImpliedVolatility { get; init; }
+    public double? Price { get; init; }
+    public double? Intrinsic { get; init; }
+    public double? TimeValue { get; init; }
+    public OptionGreeksDto? Greeks { get; init; }
+}
+
+public sealed record OptionSurfaceExpiryDto
+{
+    public double? ExpireDatetime { get; init; }
+    public double? TimeToExpiry { get; init; }
+    public double? AtmStrike { get; init; }
+    public IReadOnlyList<OptionSurfaceRowDto> Rows { get; init; } = [];
+}
+
+public sealed record OptionSurfaceResponseDto
+{
+    public string Underlying { get; init; } = "";
+    public double? Spot { get; init; }
+    public double? Rate { get; init; }
+    public double? Dividend { get; init; }
+    public string Model { get; init; } = "";
+    public int Steps { get; init; }
+    public IReadOnlyList<OptionSurfaceExpiryDto> Expiries { get; init; } = [];
+}
+
 public sealed record OptionAnalyticsResponseDto
 {
     public string Underlying { get; init; } = "";
@@ -246,6 +279,9 @@ public sealed record OptionAnalyticsResponseDto
 [JsonSerializable(typeof(OptionGreeksDto))]
 [JsonSerializable(typeof(OptionAnalyticsRowDto))]
 [JsonSerializable(typeof(OptionAnalyticsResponseDto))]
+[JsonSerializable(typeof(OptionSurfaceRowDto))]
+[JsonSerializable(typeof(OptionSurfaceExpiryDto))]
+[JsonSerializable(typeof(OptionSurfaceResponseDto))]
 [JsonSerializable(typeof(AccountSnapshotDto))]
 [JsonSerializable(typeof(AccountsResponseDto))]
 [JsonSerializable(typeof(PositionSnapshotDto))]

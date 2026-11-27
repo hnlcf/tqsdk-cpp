@@ -288,7 +288,7 @@ Desktop 已新增「布局」入口，打开独立 `WorkspaceWindow`：
 - 合约列表 `TableViewCell` 统一设置 `VerticalAlignment=Center`，英文合约代码/月份
   不再贴顶；
 - 期权页加载 411 个品种，按最近到期与标的价附近 60 档行权价展示**原生 T 型报价**
-  （CALL 左 / 行权价中 / PUT 右，含最新/涨跌/IV/成交量/持仓/Delta），
+  （CALL 左 / 行权价中 / PUT 右，含最新/涨跌/IV/成交量/持仓/Delta），并提供 ATM IV 期限结构窗口（按到期日聚合 ATM CALL/PUT 平均 IV），
   并自动把链内合约加入 WS 订阅；
 - 自定义页面作为顶层 TabItem 承载 `WorkspaceView`，无需静态“自定义布局”入口；
 - 自定义标签支持鼠标拖拽重排，静态交易/合约列表/期权固定在最左；拖拽顺序写入 index.json；

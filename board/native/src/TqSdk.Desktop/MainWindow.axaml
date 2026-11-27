@@ -303,7 +303,10 @@
                     <TextBlock Grid.Column="6" Text="合约" Classes="muted" VerticalAlignment="Center" Margin="0,0,4,0" />
                     <ComboBox x:Name="OptionContractBox" Grid.Column="7" Height="{StaticResource TqControlHeight}" FontSize="{StaticResource TqFontLabel}" SelectionChanged="OnOptionContractChanged" />
                     <TextBlock x:Name="OptionStatusText" Grid.Column="9" Text="选择交易所/品种/合约" Classes="muted mono" VerticalAlignment="Center" Margin="10,0" />
-                    <TextBlock Grid.Column="10" Text="勾选叠加 · 点击加载K线" Classes="muted" VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" MaxWidth="220" />
+                    <StackPanel Grid.Column="10" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" HorizontalAlignment="Right">
+                        <TextBlock Text="勾选叠加 · 点击加载K线" Classes="muted" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="190" />
+                        <Button x:Name="OptionTermStructureButton" Content="期限结构" Height="{StaticResource TqSmallControlHeight}" Padding="8,0" FontSize="{StaticResource TqFontLabel}" Click="OnOptionTermStructureClick" ToolTip.Tip="查看 ATM 隐含波动率期限结构" />
+                    </StackPanel>
                 </Grid>
                 <Grid x:Name="OptionTopGrid" Grid.Row="1" ColumnDefinitions="*,4,380">
                     <ContentControl x:Name="OptionTQuoteHost" Grid.Column="0" />

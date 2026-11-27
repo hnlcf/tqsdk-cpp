@@ -442,6 +442,25 @@ public partial class MainWindow
         }
     }
 
+    private async void OnOptionTermStructureClick(object? sender, RoutedEventArgs e)
+    {
+        if (_rest is null || string.IsNullOrWhiteSpace(_optionUnderlying))
+        {
+            OptionStatusText.Text = "请先加载期权链";
+            return;
+        }
+        try
+        {
+            await OptionTermStructureWindow.ShowAsync(
+                this, _rest, _optionUnderlying, _optionSpot);
+        }
+        catch (Exception exception)
+        {
+            OptionStatusText.Text = "期限结构打开失败";
+            AppLog.Warn("Options", "term structure window failed", exception);
+        }
+    }
+
     private async Task LoadOptionChainAsync(string underlying)
     {
         if (_rest is null || string.IsNullOrWhiteSpace(underlying)) return;

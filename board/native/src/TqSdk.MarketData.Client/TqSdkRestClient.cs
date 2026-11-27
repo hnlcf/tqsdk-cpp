@@ -120,6 +120,43 @@ public sealed class TqSdkRestClient : IMarketDataApi, IDisposable
             cancellationToken);
     }
 
+    public Task<OptionSurfaceResponseDto> GetOptionSurfaceAsync(
+        string underlying,
+        double? spot = null,
+        double? rate = null,
+        double? dividend = null,
+        double? volatility = null,
+        string model = "american",
+        int steps = 120,
+        CancellationToken cancellationToken = default)
+    {
+        var query = new List<string>
+        {
+            $"model={Uri.EscapeDataString(model)}",
+            $"steps={Math.Clamp(steps, 10, 1000)}",
+        };
+        if (spot is > 0)
+        {
+            query.Add($"spot={spot.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+        }
+        if (rate is not null)
+        {
+            query.Add($"rate={rate.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+        }
+        if (dividend is not null)
+        {
+            query.Add($"dividend={dividend.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+        }
+        if (volatility is not null)
+        {
+            query.Add($"vol={volatility.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+        }
+        return GetJsonAsync(
+            $"option/surface/{Uri.EscapeDataString(underlying)}?{string.Join('&', query)}",
+            ContractsJsonContext.Default.OptionSurfaceResponseDto,
+            cancellationToken);
+    }
+
     private async Task<T> GetJsonAsync<T>(
         string relative,
         JsonTypeInfo<T> typeInfo,
