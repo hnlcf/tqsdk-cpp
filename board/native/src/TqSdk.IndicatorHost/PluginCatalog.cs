@@ -64,15 +64,23 @@ internal sealed class PluginCatalog
         new(StringComparer.Ordinal);
     private readonly List<PluginLoadError> _errors = [];
     private string? _userDirectory;
+    private PluginTrustSettings _trust = new();
 
     public IReadOnlyCollection<LoadedPlugin> Plugins => _byId.Values;
     public IReadOnlyList<PluginLoadError> Errors => _errors;
     public IndicatorDescriptor[] Descriptors =>
         _byId.Values.Select(plugin => plugin.Descriptor).ToArray();
 
-    public static PluginCatalog Load(string builtinDirectory, string? userDirectory)
+    public static PluginCatalog Load(
+        string builtinDirectory,
+        string? userDirectory,
+        PluginTrustSettings? trust = null)
     {
-        var catalog = new PluginCatalog { _userDirectory = userDirectory };
+        var catalog = new PluginCatalog
+        {
+            _userDirectory = userDirectory,
+            _trust = trust ?? new PluginTrustSettings(),
+        };
         var builtinPath = Path.Combine(builtinDirectory, "TqSdk.Indicators.BuiltIn.dll");
         if (File.Exists(builtinPath))
         {
@@ -95,7 +103,20 @@ internal sealed class PluginCatalog
                 {
                     continue;
                 }
-                catalog.LoadAssembly(path, userDirectory, builtinDirectory, isBuiltin: false);
+                var decision = catalog._trust.Check(path);
+                if (!decision.Allowed)
+                {
+                    catalog._errors.Add(new PluginLoadError(
+                        path,
+                        decision.Error ?? "plugin rejected by trust policy"));
+                    continue;
+                }
+                catalog.LoadAssembly(
+                    path,
+                    userDirectory,
+                    builtinDirectory,
+                    isBuiltin: false,
+                    decision.Manifest);
             }
         }
         return catalog;
@@ -158,7 +179,8 @@ internal sealed class PluginCatalog
         string path,
         string pluginDirectory,
         string fallbackDirectory,
-        bool isBuiltin)
+        bool isBuiltin,
+        IndicatorPluginManifest? manifest = null)
     {
         try
         {
@@ -182,6 +204,14 @@ internal sealed class PluginCatalog
                 if (validation is not null)
                 {
                     _errors.Add(new PluginLoadError(path, $"{type.FullName}: {validation}"));
+                    continue;
+                }
+                if (manifest is not null
+                    && !string.Equals(manifest.PluginId, descriptor.Id, StringComparison.Ordinal))
+                {
+                    _errors.Add(new PluginLoadError(
+                        path,
+                        $"{type.FullName}: manifest id {manifest.PluginId} does not match {descriptor.Id}"));
                     continue;
                 }
                 if (_byId.ContainsKey(descriptor.Id))

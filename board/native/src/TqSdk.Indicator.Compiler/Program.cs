@@ -6,6 +6,8 @@ var pluginId = (string?)null;
 var outputDirectory = (string?)null;
 var cacheDirectory = (string?)null;
 var directOutput = (string?)null;
+var signKey = (string?)null;
+var signKeyId = (string?)null;
 for (var index = 0; index < args.Length; index++)
 {
     switch (args[index])
@@ -26,6 +28,12 @@ for (var index = 0; index < args.Length; index++)
         case "--output":
         case "-o":
             directOutput = Next(args, ref index);
+            break;
+        case "--sign-key":
+            signKey = Next(args, ref index);
+            break;
+        case "--key-id":
+            signKeyId = Next(args, ref index);
             break;
         case "--help":
         case "-h":
@@ -67,6 +75,22 @@ else
         cacheDirectory,
         outputDirectory);
 }
+if (result.Success && !string.IsNullOrWhiteSpace(signKey))
+{
+    try
+    {
+        IndicatorCompilerService.SignManifest(
+            result.DllPath!,
+            signKey,
+            string.IsNullOrWhiteSpace(signKeyId) ? "local" : signKeyId);
+    }
+    catch (Exception exception)
+    {
+        result = new IndicatorCompileResult(
+            false, result.Cached, result.DllPath, result.Diagnostics,
+            "signing failed: " + exception.Message);
+    }
+}
 Console.WriteLine(JsonSerializer.Serialize(result, new JsonSerializerOptions
 {
     WriteIndented = true,
@@ -85,5 +109,6 @@ static void PrintUsage()
     Console.Error.WriteLine(
         "TqSdk.Indicator.Compiler --source <file.fs|file.fsx> --id <id> "
         + "[--output-dir <dir>] [--cache-dir <dir>]\n"
-        + "  or: --source <file> --output <plugin.dll>");
+        + "  or: --source <file> --output <plugin.dll>\n"
+        + "  optional: --sign-key <ec-private-key.pem> --key-id <id>");
 }

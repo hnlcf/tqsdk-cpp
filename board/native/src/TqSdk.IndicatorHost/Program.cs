@@ -6,7 +6,8 @@ namespace TqSdk.IndicatorHost;
 internal sealed record HostOptions(
     TipEndpoint Endpoint,
     string Token,
-    string UserPluginDirectory);
+    string UserPluginDirectory,
+    string TrustPath);
 
 internal static class Program
 {
@@ -26,7 +27,11 @@ internal static class Program
         }
 
         var builtinDirectory = AppContext.BaseDirectory;
-        var catalog = PluginCatalog.Load(builtinDirectory, options.UserPluginDirectory);
+        var trust = PluginTrustSettings.Load(options.TrustPath);
+        var catalog = PluginCatalog.Load(
+            builtinDirectory,
+            options.UserPluginDirectory,
+            trust);
         foreach (var error in catalog.Errors)
         {
             Console.Error.WriteLine(
@@ -34,7 +39,9 @@ internal static class Program
         }
         Console.Error.WriteLine(
             $"[indicator-host] plugins={catalog.Plugins.Count} errors={catalog.Errors.Count} "
-            + $"builtin={builtinDirectory} user={options.UserPluginDirectory}");
+            + $"builtin={builtinDirectory} user={options.UserPluginDirectory} "
+            + $"trust={options.TrustPath} allowUnsigned={trust.AllowUnsigned} "
+            + $"requireManifest={trust.RequireManifest} requireSignature={trust.RequireSignature}");
 
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, eventArgs) =>
@@ -69,6 +76,7 @@ internal static class Program
                 "tqsdk",
                 "plugins",
                 "indicators");
+        var trustPath = PluginTrustSettings.DefaultPath;
         string? transport = null;
         string? address = null;
         for (var index = 0; index < args.Length; index++)
@@ -95,6 +103,9 @@ internal static class Program
                 case "--plugins":
                     userDirectory = RequireValue(args, ref index);
                     break;
+                case "--trust":
+                    trustPath = RequireValue(args, ref index);
+                    break;
                 case "-h":
                 case "--help":
                     PrintUsage();
@@ -109,7 +120,7 @@ internal static class Program
             transport ??= OperatingSystem.IsWindows() ? "pipe" : "unix";
             endpoint = TipEndpoint.Parse(transport, address);
         }
-        return new HostOptions(endpoint, token, userDirectory);
+        return new HostOptions(endpoint, token, userDirectory, trustPath);
     }
 
     private static string RequireValue(string[] args, ref int index)
@@ -122,6 +133,6 @@ internal static class Program
     {
         Console.Error.WriteLine(
             "TqSdk.IndicatorHost --transport unix|pipe --endpoint <path|name> "
-            + "--token <token> [--plugins <dir>]");
+            + "--token <token> [--plugins <dir>] [--trust <file>]");
     }
 }

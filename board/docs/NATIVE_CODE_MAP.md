@@ -148,6 +148,8 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `MainWindow.axaml.cs` | `SubmitAlgoCoreAsync` / `ListAlgosAsync` / `CancelAlgoCoreAsync` | 算法任务 REST 入口 |
 | `MainWindow.MarketTabs.cs` | `RefreshContractList` / `LoadOptionChainAsync` / `ApplyOptionTopWidthColumns` | 合约列表两级筛选、期权链/收益腿/双 K 线、payoff 默认 3:1 与最小 T 型报价宽度 |
 | `ContractBrowser.cs` | `Apply` / `Products` / `Exchanges` | 合约列表纯过滤：期货白名单、期权/组合/现货/指数与大商所月均合约隐藏、交易所→品种两级 |
+| `TqSdk.IndicatorHost/PluginTrustSettings.cs` | 清单哈希、未签名策略、哈希白名单和 ECDSA 公钥信任 |
+| `TqSdk.Indicator.Contracts/PluginManifest.cs` | 插件完整性清单和签名载荷 |
 | `OptionTermStructureWindow.cs` | 调用 `/option/surface` 绘制 ATM IV 期限结构 |
 | `TqSdk.Contracts/MarketDataContracts.cs` | 期权曲面响应 DTO |
 | `OptionsPageState.cs` | `Normalized` / `Load` / `Save` | 期权页尺寸、K 线周期、收益范围/IV/天数、三级选择与组合腿持久化；`schemaVersion=2` 自动宽度迁移 |

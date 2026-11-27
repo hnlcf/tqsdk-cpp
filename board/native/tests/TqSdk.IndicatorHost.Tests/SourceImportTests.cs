@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using TqSdk.Indicator.Compiler;
 using TqSdk.Indicator.Contracts;
 using TqSdk.IndicatorHost.Client;
@@ -25,6 +27,8 @@ public sealed class SourceImportTests
         Assert.True(first.Success, first.Error);
         Assert.False(first.Cached);
         Assert.True(File.Exists(Path.Combine(installDirectory, "test.fcs.dll")));
+        Assert.True(File.Exists(
+            IndicatorPluginManifest.PathForDll(Path.Combine(installDirectory, "test.fcs.dll"))));
 
         var second = await compiler.CompileCachedAsync(
             sourcePath,
@@ -63,6 +67,134 @@ public sealed class SourceImportTests
         await Assert.ThrowsAsync<IndicatorHostException>(
             () => host.Client.UninstallAsync("builtin.ema", timeout.Token));
 
+        Directory.Delete(root, recursive: true);
+    }
+
+    [Fact]
+    public async Task TrustPolicyRejectsUnsignedAndAllowsHashAllowlist()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"tqsdk-trust-{Guid.NewGuid():N}");
+        var sourcePath = Path.Combine(root, "source", "trust.fs");
+        var cacheDirectory = Path.Combine(root, "cache");
+        var installDirectory = Path.Combine(root, "plugins");
+        Directory.CreateDirectory(Path.GetDirectoryName(sourcePath)!);
+        await File.WriteAllTextAsync(
+            sourcePath,
+            SampleSource.Replace("test.fcs", "test.trust", StringComparison.Ordinal));
+        var compiler = new IndicatorCompilerService();
+        var compiled = await compiler.CompileCachedAsync(
+            sourcePath,
+            "test.trust",
+            cacheDirectory,
+            installDirectory);
+        Assert.True(compiled.Success, compiled.Error);
+        var dllPath = Path.Combine(installDirectory, "test.trust.dll");
+        var hash = IndicatorPluginManifest.Sha256Hex(dllPath);
+        var trustPath = Path.Combine(root, "trust.json");
+
+        await File.WriteAllTextAsync(
+            trustPath,
+            """
+            {
+              "schemaVersion": 1,
+              "allowUnsigned": false,
+              "requireManifest": true,
+              "requireSignature": true
+            }
+            """);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using (var host = await IndicatorHostProcess.StartAsync(
+                         new IndicatorHostProcessOptions
+                         {
+                             Endpoint = TestEndpoint(root),
+                             UserPluginDirectory = installDirectory,
+                             TrustPath = trustPath,
+                         },
+                         timeout.Token))
+        {
+            var plugins = await host.Client!.ListAsync(timeout.Token);
+            Assert.DoesNotContain(plugins, plugin => plugin.Id == "test.trust");
+        }
+
+        await File.WriteAllTextAsync(
+            trustPath,
+            $$"""
+            {
+              "schemaVersion": 1,
+              "allowUnsigned": false,
+              "requireManifest": true,
+              "requireSignature": true,
+              "trustedPlugins": [
+                { "pluginId": "test.trust", "dllSha256": "{{hash}}" }
+              ]
+            }
+            """);
+        await using (var host = await IndicatorHostProcess.StartAsync(
+                         new IndicatorHostProcessOptions
+                         {
+                             Endpoint = TestEndpoint(root),
+                             UserPluginDirectory = installDirectory,
+                             TrustPath = trustPath,
+                         },
+                         timeout.Token))
+        {
+            var plugins = await host.Client!.ListAsync(timeout.Token);
+            Assert.Contains(plugins, plugin => plugin.Id == "test.trust");
+        }
+
+        Directory.Delete(root, recursive: true);
+    }
+
+    [Fact]
+    public async Task SignedManifestLoadsWithTrustedPublicKey()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"tqsdk-sign-{Guid.NewGuid():N}");
+        var sourcePath = Path.Combine(root, "source", "signed.fs");
+        var cacheDirectory = Path.Combine(root, "cache");
+        var installDirectory = Path.Combine(root, "plugins");
+        Directory.CreateDirectory(Path.GetDirectoryName(sourcePath)!);
+        await File.WriteAllTextAsync(
+            sourcePath,
+            SampleSource.Replace("test.fcs", "test.signed", StringComparison.Ordinal));
+        var compiler = new IndicatorCompilerService();
+        var compiled = await compiler.CompileCachedAsync(
+            sourcePath,
+            "test.signed",
+            cacheDirectory,
+            installDirectory);
+        Assert.True(compiled.Success, compiled.Error);
+        var dllPath = Path.Combine(installDirectory, "test.signed.dll");
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var privateKeyPath = Path.Combine(root, "private.pem");
+        await File.WriteAllTextAsync(privateKeyPath, key.ExportPkcs8PrivateKeyPem());
+        IndicatorCompilerService.SignManifest(dllPath, privateKeyPath, "test-key");
+        var publicKey = key.ExportSubjectPublicKeyInfoPem();
+        var trustPath = Path.Combine(root, "trust.json");
+        await File.WriteAllTextAsync(
+            trustPath,
+            JsonSerializer.Serialize(new
+            {
+                schemaVersion = 1,
+                allowUnsigned = false,
+                requireManifest = true,
+                requireSignature = true,
+                trustedKeys = new[]
+                {
+                    new { keyId = "test-key", publicKeyPem = publicKey },
+                },
+            }));
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var host = await IndicatorHostProcess.StartAsync(
+            new IndicatorHostProcessOptions
+            {
+                Endpoint = TestEndpoint(root),
+                UserPluginDirectory = installDirectory,
+                TrustPath = trustPath,
+            },
+            timeout.Token);
+        var plugins = await host.Client!.ListAsync(timeout.Token);
+        Assert.Contains(plugins, plugin => plugin.Id == "test.signed");
         Directory.Delete(root, recursive: true);
     }
 

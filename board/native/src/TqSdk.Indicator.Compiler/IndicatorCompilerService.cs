@@ -1,6 +1,8 @@
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using FSharp.Compiler.CodeAnalysis;
 using FSharp.Compiler.Diagnostics;
 using Microsoft.FSharp.Control;
@@ -169,12 +171,14 @@ public sealed class IndicatorCompilerService
         if (File.Exists(cachedDll))
         {
             Install(cachedDll, targetDll);
+            WriteManifest(targetDll, pluginId, bytes);
             return new IndicatorCompileResult(true, true, targetDll, [], null);
         }
         var compiled = await CompileAsync(sourcePath, cachedDll, cancellationToken)
             .ConfigureAwait(false);
         if (!compiled.Success) return compiled;
         Install(cachedDll, targetDll);
+        WriteManifest(targetDll, pluginId, bytes);
         return compiled with { DllPath = targetDll };
     }
 
@@ -196,6 +200,48 @@ public sealed class IndicatorCompilerService
         sha.TransformBlock(header, 0, header.Length, null, 0);
         sha.TransformFinalBlock(source, 0, source.Length);
         return Convert.ToHexString(sha.Hash!).ToLowerInvariant();
+    }
+
+    private static readonly JsonSerializerOptions ManifestJsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    private static void WriteManifest(string dllPath, string pluginId, byte[] source)
+    {
+        var manifest = new IndicatorPluginManifest(
+            IndicatorPluginManifest.CurrentSchemaVersion,
+            pluginId,
+            "1.0.0",
+            IndicatorPluginManifest.Sha256Hex(dllPath),
+            IndicatorPluginManifest.Sha256Hex(source));
+        var path = IndicatorPluginManifest.PathForDll(dllPath);
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        File.WriteAllText(temporary, JsonSerializer.Serialize(manifest, ManifestJsonOptions));
+        File.Move(temporary, path, overwrite: true);
+    }
+
+    /// <summary>用 PKCS#8 EC 私钥给已安装插件清单签名；公钥交给 host 信任策略。</summary>
+    public static void SignManifest(string dllPath, string privateKeyPemPath, string keyId)
+    {
+        var manifestPath = IndicatorPluginManifest.PathForDll(dllPath);
+        var manifest = JsonSerializer.Deserialize<IndicatorPluginManifest>(
+                           File.ReadAllText(manifestPath),
+                           ManifestJsonOptions)
+                       ?? throw new InvalidDataException("empty plugin manifest");
+        using var key = ECDsa.Create();
+        key.ImportFromPem(File.ReadAllText(privateKeyPemPath));
+        var signature = key.SignData(
+            IndicatorPluginManifest.SigningBytes(manifest),
+            HashAlgorithmName.SHA256);
+        var signed = manifest with
+        {
+            KeyId = keyId,
+            Signature = Convert.ToBase64String(signature),
+        };
+        File.WriteAllText(manifestPath, JsonSerializer.Serialize(signed, ManifestJsonOptions));
     }
 
     private static void Install(string source, string target)

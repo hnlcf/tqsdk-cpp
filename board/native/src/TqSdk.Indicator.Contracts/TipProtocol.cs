@@ -62,6 +62,7 @@ public static class TipErrorCodes
 [JsonSerializable(typeof(TipHeader))]
 [JsonSerializable(typeof(IndicatorDescriptor[]))]
 [JsonSerializable(typeof(IndicatorCompileResultDto))]
+[JsonSerializable(typeof(IndicatorPluginManifest))]
 public partial class IndicatorJsonContext : JsonSerializerContext;
 
 /// <summary>

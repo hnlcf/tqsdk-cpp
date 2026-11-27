@@ -8,6 +8,7 @@ public sealed class IndicatorHostProcessOptions
 {
     public string? HostPath { get; init; }
     public string? UserPluginDirectory { get; init; }
+    public string? TrustPath { get; init; }
     public TipEndpoint? Endpoint { get; init; }
     public TimeSpan StartupTimeout { get; init; } = TimeSpan.FromSeconds(20);
 }
@@ -63,7 +64,8 @@ public sealed class IndicatorHostProcess : IAsyncDisposable
             hostPath,
             endpoint,
             token,
-            options.UserPluginDirectory);
+            options.UserPluginDirectory,
+            options.TrustPath);
         var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
         var instance = new IndicatorHostProcess(process, endpoint);
         process.OutputDataReceived += (_, args) =>
@@ -131,7 +133,8 @@ public sealed class IndicatorHostProcess : IAsyncDisposable
         string hostPath,
         TipEndpoint endpoint,
         string token,
-        string? userPluginDirectory)
+        string? userPluginDirectory,
+        string? trustPath)
     {
         var isDll = string.Equals(Path.GetExtension(hostPath), ".dll", StringComparison.OrdinalIgnoreCase);
         var info = new ProcessStartInfo
@@ -154,6 +157,11 @@ public sealed class IndicatorHostProcess : IAsyncDisposable
         {
             info.ArgumentList.Add("--plugins");
             info.ArgumentList.Add(userPluginDirectory);
+        }
+        if (!string.IsNullOrWhiteSpace(trustPath))
+        {
+            info.ArgumentList.Add("--trust");
+            info.ArgumentList.Add(trustPath);
         }
         return info;
     }

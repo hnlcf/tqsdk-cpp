@@ -10,6 +10,8 @@ public sealed class IndicatorCompilerOptions
     public string? CacheDirectory { get; init; }
     public string? PluginDirectory { get; init; }
     public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(90);
+    public string? SigningKeyPath { get; init; }
+    public string? SigningKeyId { get; init; }
 }
 
 /// <summary>
@@ -71,6 +73,13 @@ public sealed class IndicatorCompilerProcess
         startInfo.ArgumentList.Add(pluginDirectory);
         startInfo.ArgumentList.Add("--cache-dir");
         startInfo.ArgumentList.Add(cacheDirectory);
+        if (!string.IsNullOrWhiteSpace(options.SigningKeyPath))
+        {
+            startInfo.ArgumentList.Add("--sign-key");
+            startInfo.ArgumentList.Add(options.SigningKeyPath);
+            startInfo.ArgumentList.Add("--key-id");
+            startInfo.ArgumentList.Add(options.SigningKeyId ?? "local");
+        }
 
         using var process = new Process { StartInfo = startInfo };
         try

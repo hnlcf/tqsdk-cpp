@@ -529,3 +529,45 @@ F# DSL 明确不在当前路线；如未来重启，应单独做 ADR，不影响
 3. **进程隔离粒度**：当前一个指标 host 托管全部插件；是否升级为每第三方插件
    一个 worker 进程？
 4. **策略 host**：后续策略使用独立进程，且插件只能产生意图，不能直接下单。
+
+
+## 插件完整性清单
+
+compiler 安装用户 DLL 时会在同目录写入 `<plugin>.dll.manifest.json`：
+
+```json
+{
+  "schemaVersion": 1,
+  "pluginId": "user.template",
+  "version": "1.0.0",
+  "dllSha256": "...",
+  "sourceSha256": "..."
+}
+```
+
+host 在加载用户 DLL 前校验清单 schema 和 DLL SHA-256；清单 id 必须与插件
+descriptor id 一致。
+
+信任策略文件（`TQSDK_PLUGIN_TRUST`，默认
+`~/.local/share/tqsdk/plugin-trust.json`）：
+
+```json
+{
+  "schemaVersion": 1,
+  "allowUnsigned": false,
+  "requireManifest": true,
+  "requireSignature": false,
+  "trustedPlugins": [
+    { "pluginId": "user.template", "dllSha256": "..." }
+  ],
+  "trustedKeys": [
+    { "keyId": "release-key", "publicKeyPem": "-----BEGIN PUBLIC KEY-----..." }
+  ]
+}
+```
+
+- `allowUnsigned=true` 是本地开发默认；严格环境设 false；
+- 指定 `trustedPlugins` 可按插件 id + DLL 哈希放行；
+- 指定 `trustedKeys` 后，清单的 ECDSA P-256 签名会验证；
+- compiler 支持 `--sign-key <pkcs8.pem> --key-id <id>` 给清单签名；
+- 该机制是完整性和来源信任，不是 OS 沙箱；不可信第三方代码仍需外部沙箱。
