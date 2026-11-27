@@ -115,6 +115,7 @@ board/native/
 │   ├── TqSdk.Layout/            # 自研递归 Split/Panel 页面布局模型与视图
 │   ├── TqSdk.Table/             # TableView 封装：排序/列宽/显隐/排序持久化、行操作、筛选
 │   └── TqSdk.Desktop/           # Avalonia 桌面壳、工作区、主题、交易页面
+├── ../../sql/                 # C++/C# 共享 SQL 源（仓库根目录）
 ├── samples/
 │   └── indicators/MultiEma.fs   # 可直接导入的多均线 EMA 插件模板
 ├── spikes/
@@ -325,7 +326,7 @@ pane、线型（实线/虚线/点线）、粗细和颜色。颜色使用色块�
 | `QuoteBook` 100,000 次稀疏 diff 合并 | 约 37.9ms（约 2.6M 次/秒，不含解析/UI） |
 | 真实 node 28,486 合约刷新 + 索引构建 | 约 2.2s（含 REST/缓存/拼音索引） |
 | 28,486 合约 `lwg2701` 搜索 | 约 9ms，`SHFE.rb2701` 排第一 |
-| 单元/渲染测试 | 187 项常规门禁通过；2 项性能用例单独运行通过，CI 中为 advisory |
+| 单元/渲染测试 | 188 项常规门禁通过；2 项性能用例单独运行通过，CI 中为 advisory |
 | 压力测试：下单 + resize + 主题切换（16 轮） | 无崩溃，帧 p95 约 17.5ms |
 | 启动→首条行情（Release JIT / AOT） | 3.19s / **0.364s** |
 | 启动→页面恢复（Release JIT / AOT） | 3.11s / **0.627s** |

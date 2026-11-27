@@ -1,0 +1,2 @@
+COPY (SELECT * FROM _tick_import ORDER BY datetime) TO {{target}}
+(FORMAT PARQUET, COMPRESSION ZSTD)

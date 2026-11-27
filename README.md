@@ -77,6 +77,8 @@ apps/                    gw_main.cpp / node_main.cpp
 include/tqsdk/           C++ 公共头文件
 src/                     C++ 实现
 config/                  TOML 配置示例
+sql/                     C++ 后端与 C# 客户端共享 SQL 源
+tools/                   构建/代码生成工具
 deploy/                  systemd / nginx / Caddy / 容器 / 包模板
 board/                   TQSDK Board 前端工作区
   apps/web/              SolidJS Web UI（tqsdk-board）

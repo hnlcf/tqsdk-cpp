@@ -42,24 +42,7 @@ public:
             try {
                 db_ = std::make_unique<db::Sqlite>(journal_path_);
                 db_->configure_writer();
-                db_->exec(R"SQL(
-CREATE TABLE IF NOT EXISTS jobs (
-    id TEXT PRIMARY KEY,
-    kind TEXT NOT NULL,
-    params TEXT NOT NULL,
-    state TEXT NOT NULL,
-    stage TEXT NOT NULL,
-    priority INTEGER NOT NULL DEFAULT 0,
-    progress INTEGER NOT NULL DEFAULT 0,
-    cancel INTEGER NOT NULL DEFAULT 0,
-    result TEXT NOT NULL DEFAULT '{}',
-    error TEXT NOT NULL DEFAULT '',
-    created_ns INTEGER NOT NULL,
-    started_ns INTEGER NOT NULL DEFAULT 0,
-    finished_ns INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS idx_jobs_state ON jobs(state);
-)SQL");
+                db_->exec(tqsdk::sql::sqlite::archive::jobs::Schema);
                 load();
             } catch (const std::exception& e) {
                 SPDLOG_ERROR(
@@ -298,7 +281,8 @@ CREATE INDEX IF NOT EXISTS idx_jobs_state ON jobs(state);
             if (done && job->finished_ns > 0 && job->finished_ns < cutoff) {
                 if (db_) {
                     try {
-                        SQLite::Statement stmt(db_->raw(), "DELETE FROM jobs WHERE id = ?");
+                        SQLite::Statement stmt(db_->raw(),
+                                               tqsdk::sql::sqlite::archive::jobs::Delete);
                         stmt.bind(1, job->id);
                         stmt.exec();
                     } catch (const std::exception& e) {
@@ -355,11 +339,7 @@ private:
             return;
         }
         try {
-            SQLite::Statement stmt(
-                db_->raw(),
-                "INSERT OR REPLACE INTO jobs"
-                "(id,kind,params,state,stage,priority,progress,cancel,result,error,"
-                "created_ns,started_ns,finished_ns) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)");
+            SQLite::Statement stmt(db_->raw(), tqsdk::sql::sqlite::archive::jobs::Insert);
             stmt.bind(1, job.id);
             stmt.bind(2, job.kind);
             stmt.bind(3, dump_json(job.params));
@@ -380,10 +360,7 @@ private:
     }
 
     void load() {
-        SQLite::Statement stmt(db_->raw(),
-                               "SELECT id,kind,params,state,stage,priority,progress,cancel,"
-                               "result,error,created_ns,started_ns,finished_ns "
-                               "FROM jobs ORDER BY created_ns ASC, rowid ASC");
+        SQLite::Statement stmt(db_->raw(), tqsdk::sql::sqlite::archive::jobs::Select);
         while (stmt.executeStep()) {
             auto job         = std::make_shared<DaemonJob>();
             job->id          = stmt.getColumn(0).getString();

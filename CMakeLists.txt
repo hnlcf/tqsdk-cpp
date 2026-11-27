@@ -12,6 +12,25 @@ configure_file(
     @ONLY
 )
 
+# ---------- 共享 SQL 编目 ----------
+# sql/ 是唯一来源；构建时生成 C++ 常量头，运行时不读取外部 SQL 文件。
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+file(GLOB_RECURSE TQSDK_SQL_FILES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/sql/*.sql")
+set(TQSDK_SQL_CATALOG_HEADER
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/tqsdk/sql_catalog.h")
+add_custom_command(
+    OUTPUT "${TQSDK_SQL_CATALOG_HEADER}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_sql_catalog.py"
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/sql"
+            --output "${TQSDK_SQL_CATALOG_HEADER}"
+            --lang cpp
+    DEPENDS ${TQSDK_SQL_FILES}
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_sql_catalog.py"
+    COMMENT "Generating shared SQL catalog"
+    VERBATIM)
+add_custom_target(tqsdk_sql_catalog DEPENDS "${TQSDK_SQL_CATALOG_HEADER}")
+
 # ---------- 全局设置 ----------
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -159,6 +178,8 @@ set(TQSDK_COMMON_LIBS
 )
 
 function(tqsdk_component target)
+    target_sources(${target} PRIVATE "${TQSDK_SQL_CATALOG_HEADER}")
+    add_dependencies(${target} tqsdk_sql_catalog)
     target_include_directories(${target} PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/generated>
@@ -403,6 +424,7 @@ if(TQSDK_BUILD_TESTS)
         tests/channel/channel_close_test.cpp
         tests/channel/channel_multiplex_test.cpp
         tests/data/data_manager_test.cpp
+        tests/db/sql_catalog_test.cpp
         tests/data/data_series_test.cpp
         tests/data/continuous_table_test.cpp
         tests/data/tick_store_test.cpp
@@ -478,6 +500,9 @@ if(TQSDK_BUILD_TESTS)
     target_compile_definitions(tqsdk_tests PRIVATE
         TQSDK_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     target_precompile_headers(tqsdk_tests PRIVATE tests/test_pch.h)
+    target_sources(tqsdk_tests PRIVATE "${TQSDK_SQL_CATALOG_HEADER}")
+    add_dependencies(tqsdk_tests tqsdk_sql_catalog)
+
     target_link_libraries(tqsdk_tests PRIVATE tqsdk_core tqsdk_archive GTest::gtest)
 
     if(TQSDK_ENABLE_CTP)
@@ -613,6 +638,8 @@ install(DIRECTORY include/
         DESTINATION include
         FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp" PATTERN "*.ipp")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/generated/tqsdk/version.h"
+        DESTINATION include/tqsdk)
+install(FILES "${TQSDK_SQL_CATALOG_HEADER}"
         DESTINATION include/tqsdk)
 
 # CTP 是唯一需要随包分发的第三方运行时库；其头文件也一并安装，

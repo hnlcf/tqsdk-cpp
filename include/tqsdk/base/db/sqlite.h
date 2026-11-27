@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tqsdk/base/pch.h"
+#include "tqsdk/sql_catalog.h"
 
 #include <SQLiteCpp/SQLiteCpp.h>
 
@@ -49,11 +50,7 @@ public:
     int     changes() { return db_->getChanges(); }
 
     /// 常用读 pragma 的安全设置；只写连接调用。
-    void configure_writer() {
-        exec("PRAGMA journal_mode=WAL");
-        exec("PRAGMA synchronous=NORMAL");
-        exec("PRAGMA busy_timeout=5000");
-    }
+    void configure_writer() { exec(::tqsdk::sql::sqlite::common::WriterPragmas); }
 
 private:
     std::filesystem::path             path_;

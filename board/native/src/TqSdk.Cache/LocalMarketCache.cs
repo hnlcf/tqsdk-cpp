@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using TqSdk.Contracts;
+using TqSdk.Sql;
 
 namespace TqSdk.Cache;
 
@@ -61,19 +62,13 @@ public sealed class LocalMarketCache : IDisposable
             using (var delete = connection.CreateCommand())
             {
                 delete.Transaction = transaction;
-                delete.CommandText = "DELETE FROM instruments;";
+                delete.CommandText = Catalog.Sqlite.Client.LocalCache.DeleteInstruments;
                 await delete.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
             using var insert = connection.CreateCommand();
             insert.Transaction = transaction;
-            insert.CommandText =
-                """
-                INSERT INTO instruments
-                    (instrument_id, exchange_id, class_name, product_id, name, expired, json, updated_at_ms)
-                VALUES
-                    ($id, $exchange, $class, $product, $name, $expired, $json, $updated);
-                """;
+            insert.CommandText = Catalog.Sqlite.Client.LocalCache.InsertInstruments;
             AddInstrumentParameters(insert);
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             foreach (var instrument in instruments)
@@ -104,7 +99,7 @@ public sealed class LocalMarketCache : IDisposable
     {
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT json FROM instruments ORDER BY instrument_id;";
+        command.CommandText = Catalog.Sqlite.Client.LocalCache.SelectInstruments;
         var result = new List<InstrumentDto>();
         using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -132,21 +127,7 @@ public sealed class LocalMarketCache : IDisposable
             using var transaction = connection.BeginTransaction();
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
-            command.CommandText =
-                """
-                INSERT INTO klines
-                    (symbol, duration_ns, time_ms, open, high, low, close, volume, open_oi, close_oi)
-                VALUES
-                    ($symbol, $duration, $time, $open, $high, $low, $close, $volume, $open_oi, $close_oi)
-                ON CONFLICT(symbol, duration_ns, time_ms) DO UPDATE SET
-                    open = excluded.open,
-                    high = excluded.high,
-                    low = excluded.low,
-                    close = excluded.close,
-                    volume = excluded.volume,
-                    open_oi = excluded.open_oi,
-                    close_oi = excluded.close_oi;
-                """;
+            command.CommandText = Catalog.Sqlite.Client.LocalCache.UpsertKlines;
             AddKlineParameters(command);
             foreach (var bar in bars)
             {
@@ -180,15 +161,7 @@ public sealed class LocalMarketCache : IDisposable
         if (limit <= 0) return [];
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            SELECT time_ms, open, high, low, close, volume, open_oi, close_oi
-            FROM klines
-            WHERE symbol = $symbol AND duration_ns = $duration
-              AND ($before IS NULL OR time_ms < $before)
-            ORDER BY time_ms DESC
-            LIMIT $limit;
-            """;
+        command.CommandText = Catalog.Sqlite.Client.LocalCache.SelectKlines;
         command.Parameters.AddWithValue("$symbol", symbol);
         command.Parameters.AddWithValue("$duration", durationNs);
         command.Parameters.AddWithValue(
@@ -220,13 +193,7 @@ public sealed class LocalMarketCache : IDisposable
     {
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            SELECT
-              (SELECT COUNT(*) FROM instruments),
-              (SELECT COUNT(*) FROM klines),
-              (SELECT COUNT(DISTINCT symbol || '|' || duration_ns) FROM klines);
-            """;
+        command.CommandText = Catalog.Sqlite.Client.LocalCache.Stats;
         using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return default;
         var fileBytes = File.Exists(DatabasePath) ? new FileInfo(DatabasePath).Length : 0;
@@ -241,21 +208,7 @@ public sealed class LocalMarketCache : IDisposable
         {
             using var connection = OpenConnection();
             using var command = connection.CreateCommand();
-            command.CommandText =
-                """
-                DELETE FROM klines
-                WHERE rowid IN (
-                    SELECT rowid FROM (
-                        SELECT rowid,
-                               ROW_NUMBER() OVER (
-                                   PARTITION BY symbol, duration_ns
-                                   ORDER BY time_ms DESC
-                               ) AS row_number
-                        FROM klines
-                    )
-                    WHERE row_number > $max_bars
-                );
-                """;
+            command.CommandText = Catalog.Sqlite.Client.LocalCache.PruneKlines;
             command.Parameters.AddWithValue("$max_bars", maxBarsPerSeries);
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -272,11 +225,7 @@ public sealed class LocalMarketCache : IDisposable
         {
             using var connection = OpenConnection();
             using var command = connection.CreateCommand();
-            command.CommandText =
-                """
-                INSERT INTO meta (key, value) VALUES ($key, $value)
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value;
-                """;
+            command.CommandText = Catalog.Sqlite.Client.LocalCache.UpsertMeta;
             command.Parameters.AddWithValue("$key", key);
             command.Parameters.AddWithValue("$value", value);
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -291,7 +240,7 @@ public sealed class LocalMarketCache : IDisposable
     {
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT value FROM meta WHERE key = $key;";
+        command.CommandText = Catalog.Sqlite.Client.LocalCache.SelectMeta;
         command.Parameters.AddWithValue("$key", key);
         var value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return value as string;
@@ -304,11 +253,16 @@ public sealed class LocalMarketCache : IDisposable
         {
             using var connection = OpenConnection();
             using var transaction = connection.BeginTransaction();
-            foreach (var table in new[] { "instruments", "klines", "meta" })
+            foreach (var sql in new[]
+                     {
+                         Catalog.Sqlite.Client.LocalCache.ClearInstruments,
+                         Catalog.Sqlite.Client.LocalCache.ClearKlines,
+                         Catalog.Sqlite.Client.LocalCache.ClearMeta,
+                     })
             {
                 using var command = connection.CreateCommand();
                 command.Transaction = transaction;
-                command.CommandText = $"DELETE FROM {table};";
+                command.CommandText = sql;
                 await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -331,7 +285,7 @@ public sealed class LocalMarketCache : IDisposable
         var connection = new SqliteConnection(_connectionString);
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "PRAGMA busy_timeout = 5000;";
+        command.CommandText = Catalog.Sqlite.Client.LocalCache.PragmaBusyTimeout;
         command.ExecuteNonQuery();
         return connection;
     }
@@ -340,44 +294,7 @@ public sealed class LocalMarketCache : IDisposable
     {
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            PRAGMA journal_mode = WAL;
-            PRAGMA synchronous = NORMAL;
-
-            CREATE TABLE IF NOT EXISTS instruments (
-                instrument_id TEXT PRIMARY KEY,
-                exchange_id TEXT NOT NULL,
-                class_name TEXT NOT NULL,
-                product_id TEXT NOT NULL,
-                name TEXT NOT NULL,
-                expired INTEGER NOT NULL,
-                json TEXT NOT NULL,
-                updated_at_ms INTEGER NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_instruments_exchange ON instruments(exchange_id);
-
-            CREATE TABLE IF NOT EXISTS klines (
-                symbol TEXT NOT NULL,
-                duration_ns INTEGER NOT NULL,
-                time_ms INTEGER NOT NULL,
-                open REAL NOT NULL,
-                high REAL NOT NULL,
-                low REAL NOT NULL,
-                close REAL NOT NULL,
-                volume REAL NOT NULL,
-                open_oi INTEGER NULL,
-                close_oi INTEGER NULL,
-                PRIMARY KEY (symbol, duration_ns, time_ms)
-            );
-            CREATE INDEX IF NOT EXISTS idx_klines_lookup
-                ON klines(symbol, duration_ns, time_ms DESC);
-
-            CREATE TABLE IF NOT EXISTS meta (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            );
-            """;
+        command.CommandText = Catalog.Sqlite.Client.LocalCache.Schema;
         command.ExecuteNonQuery();
     }
 

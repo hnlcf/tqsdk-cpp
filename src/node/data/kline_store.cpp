@@ -1,41 +1,13 @@
 #include "tqsdk/node/data/kline_store.h"
 
 #include "tqsdk/base/util/clock.h"
+#include "tqsdk/sql_catalog.h"
 
 #include <SQLiteCpp/SQLiteCpp.h>
 
 namespace tqsdk {
 
-namespace {
-
-constexpr const char* kSchema = R"SQL(
-PRAGMA journal_mode=WAL;
-PRAGMA synchronous=NORMAL;
-PRAGMA busy_timeout=5000;
-CREATE TABLE IF NOT EXISTS kline_bars (
-    symbol       TEXT    NOT NULL,
-    duration_ns  INTEGER NOT NULL,
-    datetime_ns  INTEGER NOT NULL,
-    open         REAL    NOT NULL,
-    high         REAL    NOT NULL,
-    low          REAL    NOT NULL,
-    close        REAL    NOT NULL,
-    volume       INTEGER NOT NULL DEFAULT 0,
-    open_oi      INTEGER NOT NULL DEFAULT 0,
-    close_oi     INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (symbol, duration_ns, datetime_ns)
-) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS kline_series (
-    symbol        TEXT    NOT NULL,
-    duration_ns   INTEGER NOT NULL,
-    last_bar_ns   INTEGER NOT NULL DEFAULT 0,
-    last_write_ns INTEGER NOT NULL DEFAULT 0,
-    bar_count     INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (symbol, duration_ns)
-) WITHOUT ROWID;
-)SQL";
-
-} // namespace
+namespace {} // namespace
 
 KlineStore::KlineStore(Config cfg)
     : cfg_(std::move(cfg)) {
@@ -48,7 +20,7 @@ KlineStore::KlineStore(Config cfg)
     cfg_.fresh_after_sec     = std::max<int64_t>(0, cfg_.fresh_after_sec);
 
     try {
-        reader_ = db::open_with_schema(cfg_.file, kSchema);
+        reader_ = db::open_with_schema(cfg_.file, sql::sqlite::node::kline::Schema);
         ready_.store(true, std::memory_order_relaxed);
         writer_ = std::jthread([this](std::stop_token stop) { writer_loop(std::move(stop)); });
         SPDLOG_INFO("[KlineStore] opened {} (max_bars/series={}, flush={}ms)",
@@ -97,11 +69,7 @@ KlineStore::load_recent(const std::string& symbol, int64_t duration_ns, int limi
 
     std::lock_guard lock(reader_mutex_);
     try {
-        SQLite::Statement bars(
-            reader_->raw(),
-            "SELECT datetime_ns, open, high, low, close, volume, open_oi, close_oi "
-            "FROM kline_bars WHERE symbol = ? AND duration_ns = ? "
-            "ORDER BY datetime_ns DESC LIMIT ?");
+        SQLite::Statement bars(reader_->raw(), tqsdk::sql::sqlite::node::kline::SelectRecent);
         bars.bind(1, symbol);
         bars.bind(2, static_cast<int64_t>(duration_ns));
         bars.bind(3, limit);
@@ -119,9 +87,7 @@ KlineStore::load_recent(const std::string& symbol, int64_t duration_ns, int limi
         }
         std::reverse(result.bars.begin(), result.bars.end());
 
-        SQLite::Statement meta(reader_->raw(),
-                               "SELECT last_bar_ns, last_write_ns, bar_count FROM kline_series "
-                               "WHERE symbol = ? AND duration_ns = ?");
+        SQLite::Statement meta(reader_->raw(), tqsdk::sql::sqlite::node::kline::SelectSeriesMeta);
         meta.bind(1, symbol);
         meta.bind(2, static_cast<int64_t>(duration_ns));
         if (meta.executeStep()) {
@@ -154,11 +120,7 @@ KlineStore::LoadResult KlineStore::load_before(const std::string& symbol,
 
     std::lock_guard lock(reader_mutex_);
     try {
-        SQLite::Statement bars(
-            reader_->raw(),
-            "SELECT datetime_ns, open, high, low, close, volume, open_oi, close_oi "
-            "FROM kline_bars WHERE symbol = ? AND duration_ns = ? AND datetime_ns < ? "
-            "ORDER BY datetime_ns DESC LIMIT ?");
+        SQLite::Statement bars(reader_->raw(), tqsdk::sql::sqlite::node::kline::SelectBefore);
         bars.bind(1, symbol);
         bars.bind(2, static_cast<int64_t>(duration_ns));
         bars.bind(3, before_ns);
@@ -182,9 +144,7 @@ KlineStore::LoadResult KlineStore::load_before(const std::string& symbol,
             result.bars.erase(result.bars.begin());
         }
 
-        SQLite::Statement meta(reader_->raw(),
-                               "SELECT last_bar_ns, last_write_ns, bar_count FROM kline_series "
-                               "WHERE symbol = ? AND duration_ns = ?");
+        SQLite::Statement meta(reader_->raw(), tqsdk::sql::sqlite::node::kline::SelectSeriesMeta);
         meta.bind(1, symbol);
         meta.bind(2, static_cast<int64_t>(duration_ns));
         if (meta.executeStep()) {
@@ -255,7 +215,7 @@ void KlineStore::stop() {
 void KlineStore::writer_loop(std::stop_token stop) {
     std::unique_ptr<db::Sqlite> db;
     try {
-        db = db::open_with_schema(cfg_.file, kSchema);
+        db = db::open_with_schema(cfg_.file, sql::sqlite::node::kline::Schema);
     } catch (const std::exception& e) {
         writer_failed_.store(true, std::memory_order_relaxed);
         std::lock_guard lock(queue_mutex_);
@@ -327,13 +287,7 @@ void KlineStore::writer_loop(std::stop_token stop) {
 
 void KlineStore::write_batch(SQLite::Database& db, const std::map<PendingKey, KlineBar>& batch) {
     SQLite::Transaction tx(db);
-    SQLite::Statement   upsert(
-        db,
-        "INSERT INTO kline_bars(symbol, duration_ns, datetime_ns, open, high, low, close, "
-        "volume, open_oi, close_oi) VALUES(?,?,?,?,?,?,?,?,?,?) "
-        "ON CONFLICT(symbol, duration_ns, datetime_ns) DO UPDATE SET "
-        "open=excluded.open, high=excluded.high, low=excluded.low, close=excluded.close, "
-        "volume=excluded.volume, open_oi=excluded.open_oi, close_oi=excluded.close_oi");
+    SQLite::Statement   upsert(db, tqsdk::sql::sqlite::node::kline::UpsertBars);
 
     std::set<std::pair<std::string, int64_t>> touched;
     for (const auto& [key, bar] : batch) {
@@ -364,16 +318,7 @@ void KlineStore::update_series_meta(SQLite::Database&  db,
                                     const std::string& symbol,
                                     int64_t            duration_ns) {
     const int64_t     now = wall_time_ns();
-    SQLite::Statement stmt(
-        db,
-        "INSERT INTO kline_series(symbol, duration_ns, last_bar_ns, last_write_ns, bar_count) "
-        "VALUES(?,?,"
-        "  COALESCE((SELECT MAX(datetime_ns) FROM kline_bars WHERE symbol=? AND duration_ns=?),0),"
-        "  ?,"
-        "  (SELECT COUNT(*) FROM kline_bars WHERE symbol=? AND duration_ns=?)) "
-        "ON CONFLICT(symbol, duration_ns) DO UPDATE SET "
-        "last_bar_ns=excluded.last_bar_ns, last_write_ns=excluded.last_write_ns, "
-        "bar_count=excluded.bar_count");
+    SQLite::Statement stmt(db, tqsdk::sql::sqlite::node::kline::UpsertSeriesMeta);
     stmt.bind(1, symbol);
     stmt.bind(2, static_cast<int64_t>(duration_ns));
     stmt.bind(3, symbol);
@@ -387,11 +332,7 @@ void KlineStore::update_series_meta(SQLite::Database&  db,
 void KlineStore::prune_series(SQLite::Database&  db,
                               const std::string& symbol,
                               int64_t            duration_ns) {
-    SQLite::Statement stmt(
-        db,
-        "DELETE FROM kline_bars WHERE symbol=? AND duration_ns=? AND datetime_ns NOT IN ("
-        "  SELECT datetime_ns FROM kline_bars WHERE symbol=? AND duration_ns=? "
-        "  ORDER BY datetime_ns DESC LIMIT ?)");
+    SQLite::Statement stmt(db, tqsdk::sql::sqlite::node::kline::PruneBars);
     stmt.bind(1, symbol);
     stmt.bind(2, static_cast<int64_t>(duration_ns));
     stmt.bind(3, symbol);

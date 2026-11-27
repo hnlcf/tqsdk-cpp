@@ -1,6 +1,7 @@
 #include "tqsdk/node/data/tick_store.h"
 
 #include "tqsdk/base/util/clock.h"
+#include "tqsdk/sql_catalog.h"
 
 #include <SQLiteCpp/SQLiteCpp.h>
 
@@ -11,32 +12,6 @@ namespace {
 double key_double(double value) {
     return std::isfinite(value) ? value : -std::numeric_limits<double>::max();
 }
-
-constexpr const char* kSchema = R"SQL(
-PRAGMA journal_mode=WAL;
-PRAGMA synchronous=NORMAL;
-PRAGMA busy_timeout=5000;
-CREATE TABLE IF NOT EXISTS ticks (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    symbol      TEXT    NOT NULL,
-    datetime    TEXT    NOT NULL,
-    last_price  REAL    NOT NULL,
-    volume      INTEGER NOT NULL DEFAULT 0,
-    bid1        REAL,
-    ask1        REAL,
-    payload     TEXT    NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_ticks_symbol_datetime
-    ON ticks(symbol, datetime, id);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_ticks_unique
-    ON ticks(symbol, datetime, last_price, volume, bid1, ask1);
-CREATE TABLE IF NOT EXISTS tick_series (
-    symbol        TEXT PRIMARY KEY,
-    last_datetime TEXT    NOT NULL DEFAULT '',
-    last_write_ns INTEGER NOT NULL DEFAULT 0,
-    tick_count    INTEGER NOT NULL DEFAULT 0
-) WITHOUT ROWID;
-)SQL";
 
 } // namespace
 
@@ -53,7 +28,7 @@ TickStore::TickStore(Config cfg)
         return;
     }
     try {
-        reader_ = db::open_with_schema(cfg_.file, kSchema);
+        reader_ = db::open_with_schema(cfg_.file, sql::sqlite::node::tick::Schema);
         ready_.store(true, std::memory_order_relaxed);
         writer_ = std::jthread([this](std::stop_token stop) { writer_loop(std::move(stop)); });
         SPDLOG_INFO("[TickStore] opened {} (max/ticks={}, flush={}ms)",
@@ -112,9 +87,7 @@ std::vector<Tick> TickStore::load_recent(const std::string& symbol, std::size_t 
     }
     std::lock_guard lock(reader_mutex_);
     try {
-        SQLite::Statement query(
-            reader_->raw(),
-            "SELECT payload FROM ticks WHERE symbol = ? ORDER BY datetime DESC, id DESC LIMIT ?");
+        SQLite::Statement query(reader_->raw(), tqsdk::sql::sqlite::node::tick::SelectRecent);
         query.bind(1, symbol);
         query.bind(2, static_cast<int64_t>(limit));
         while (query.executeStep()) {
@@ -142,10 +115,7 @@ std::vector<Tick> TickStore::load_range(const std::string& symbol,
     }
     std::lock_guard lock(reader_mutex_);
     try {
-        SQLite::Statement query(
-            reader_->raw(),
-            "SELECT payload FROM ticks WHERE symbol = ? AND datetime >= ? AND datetime <= ? "
-            "ORDER BY datetime ASC, id ASC LIMIT ?");
+        SQLite::Statement query(reader_->raw(), tqsdk::sql::sqlite::node::tick::SelectRange);
         query.bind(1, symbol);
         query.bind(2, start_datetime);
         query.bind(3, end_datetime);
@@ -171,9 +141,7 @@ TickStore::SeriesMeta TickStore::meta(const std::string& symbol) {
     }
     std::lock_guard lock(reader_mutex_);
     try {
-        SQLite::Statement query(
-            reader_->raw(),
-            "SELECT last_datetime, last_write_ns, tick_count FROM tick_series WHERE symbol = ?");
+        SQLite::Statement query(reader_->raw(), tqsdk::sql::sqlite::node::tick::SelectSeriesMeta);
         query.bind(1, symbol);
         if (query.executeStep()) {
             result.last_datetime = query.getColumn(0).getString();
@@ -212,7 +180,7 @@ void TickStore::stop() {
 void TickStore::writer_loop(std::stop_token stop) {
     std::unique_ptr<db::Sqlite> db;
     try {
-        db = db::open_with_schema(cfg_.file, kSchema);
+        db = db::open_with_schema(cfg_.file, sql::sqlite::node::tick::Schema);
     } catch (const std::exception& e) {
         writer_failed_.store(true, std::memory_order_relaxed);
         std::lock_guard lock(queue_mutex_);
@@ -261,10 +229,7 @@ void TickStore::writer_loop(std::stop_token stop) {
 
 void TickStore::write_batch(SQLite::Database& db, const std::map<PendingKey, Tick>& batch) {
     SQLite::Transaction tx(db);
-    SQLite::Statement   insert(
-        db,
-        "INSERT OR IGNORE INTO ticks(symbol, datetime, last_price, volume, bid1, ask1, payload) "
-        "VALUES(?, ?, ?, ?, ?, ?, ?)");
+    SQLite::Statement   insert(db, tqsdk::sql::sqlite::node::tick::Insert);
 
     std::set<std::string> symbols;
     for (const auto& [_, tick] : batch) {
@@ -296,28 +261,21 @@ void TickStore::write_batch(SQLite::Database& db, const std::map<PendingKey, Tic
 }
 
 void TickStore::update_series(SQLite::Database& db, const std::string& symbol) {
-    SQLite::Statement count(db, "SELECT COUNT(*) FROM ticks WHERE symbol = ?");
+    SQLite::Statement count(db, tqsdk::sql::sqlite::node::tick::Count);
     count.bind(1, symbol);
     int64_t n = 0;
     if (count.executeStep()) {
         n = count.getColumn(0).getInt64();
     }
 
-    SQLite::Statement last(db,
-                           "SELECT datetime FROM ticks WHERE symbol = ? "
-                           "ORDER BY datetime DESC, id DESC LIMIT 1");
+    SQLite::Statement last(db, tqsdk::sql::sqlite::node::tick::SelectLast);
     last.bind(1, symbol);
     std::string datetime;
     if (last.executeStep()) {
         datetime = last.getColumn(0).getString();
     }
 
-    SQLite::Statement upsert(
-        db,
-        "INSERT INTO tick_series(symbol, last_datetime, last_write_ns, tick_count) "
-        "VALUES(?, ?, ?, ?) ON CONFLICT(symbol) DO UPDATE SET "
-        "last_datetime=excluded.last_datetime, last_write_ns=excluded.last_write_ns, "
-        "tick_count=excluded.tick_count");
+    SQLite::Statement upsert(db, tqsdk::sql::sqlite::node::tick::UpsertSeries);
     upsert.bind(1, symbol);
     upsert.bind(2, datetime);
     upsert.bind(3, wall_time_ns());
@@ -326,10 +284,7 @@ void TickStore::update_series(SQLite::Database& db, const std::string& symbol) {
 }
 
 void TickStore::prune_series(SQLite::Database& db, const std::string& symbol) {
-    SQLite::Statement prune(
-        db,
-        "DELETE FROM ticks WHERE symbol = ? AND id NOT IN "
-        "(SELECT id FROM ticks WHERE symbol = ? ORDER BY datetime DESC, id DESC LIMIT ?)");
+    SQLite::Statement prune(db, tqsdk::sql::sqlite::node::tick::Prune);
     prune.bind(1, symbol);
     prune.bind(2, symbol);
     prune.bind(3, static_cast<int64_t>(cfg_.max_ticks_per_series));

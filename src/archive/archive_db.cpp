@@ -2,6 +2,8 @@
 
 #include <duckdb.h>
 
+#include "tqsdk/base/db/sql_template.h"
+#include "tqsdk/sql_catalog.h"
 #include "duckdb_raii.h"
 
 #include <chrono>
@@ -40,7 +42,7 @@ bool exec(DbConnection& con, const std::string& sql, std::string& error) {
 
 void rollback(DbConnection& con) noexcept {
     std::string ignored;
-    (void)con.query("ROLLBACK", ignored);
+    (void)con.query(tqsdk::sql::common::Rollback, ignored);
 }
 
 bool prepare(DbConnection&      con,
@@ -151,15 +153,16 @@ std::vector<std::filesystem::path> recent_tick_files(const std::filesystem::path
 }
 
 std::string parquet_list_source(const std::vector<std::filesystem::path>& files) {
-    std::string sql = "read_parquet([";
+    std::string sources;
     for (std::size_t i = 0; i < files.size(); ++i) {
         if (i > 0) {
-            sql.push_back(',');
+            sources.push_back(',');
         }
-        sql += quote_sql_string(files[i].string());
+        sources += quote_sql_string(files[i].string());
     }
-    sql += "])";
-    return sql;
+    const auto list =
+        tqsdk::sql::render(tqsdk::sql::duckdb::archive::ParquetList, {{"sources", sources}});
+    return tqsdk::sql::render(tqsdk::sql::duckdb::archive::ReadParquet, {{"list", list}});
 }
 
 std::expected<std::vector<Tick>, std::string> query_ticks(DbConnection&      reader,
@@ -170,14 +173,8 @@ std::expected<std::vector<Tick>, std::string> query_ticks(DbConnection&      rea
     DbStatement statement;
     std::string error;
     if (!prepare(reader,
-                 "SELECT datetime, symbol, last_price, highest, lowest, open, close, "
-                 "pre_close, pre_settlement, average, turnover, open_interest, volume, "
-                 "bid_price1, bid_price2, bid_price3, bid_price4, bid_price5, "
-                 "ask_price1, ask_price2, ask_price3, ask_price4, ask_price5, "
-                 "bid_volume1, bid_volume2, bid_volume3, bid_volume4, bid_volume5, "
-                 "ask_volume1, ask_volume2, ask_volume3, ask_volume4, ask_volume5 "
-                 "FROM " +
-                     parquet_source + " WHERE symbol=? ORDER BY datetime DESC LIMIT ?",
+                 tqsdk::sql::render(tqsdk::sql::duckdb::archive::SelectTicks,
+                                    {{"source", parquet_source}}),
                  statement,
                  error)) {
         return std::unexpected(error);
@@ -253,7 +250,7 @@ bool ArchiveDb::open(std::string& error) {
         }
         // 归档是单写者；限制 DuckDB 内部线程，避免与 TSan 检测到的后台
         // executor 线程竞争，也减少后台资源占用。
-        return exec(impl_->connection, "PRAGMA threads=1", error);
+        return exec(impl_->connection, tqsdk::sql::duckdb::archive::PragmaThreads, error);
     } catch (const std::exception& e) {
         error = e.what();
         return false;
@@ -273,19 +270,23 @@ bool ArchiveDb::apply_runtime_limits(const std::string&           memory_limit,
         if (!temp_directory.empty()) {
             std::filesystem::create_directories(temp_directory);
             if (!exec(impl_->connection,
-                      "PRAGMA temp_directory=" + quote_sql_string(temp_directory.string()),
+                      tqsdk::sql::render(tqsdk::sql::duckdb::archive::PragmaTempDirectory,
+                                         {{"value", quote_sql_string(temp_directory.string())}}),
                       error)) {
                 return false;
             }
         }
-        if (!memory_limit.empty() && !exec(impl_->connection,
-                                           "PRAGMA memory_limit=" + quote_sql_string(memory_limit),
-                                           error)) {
+        if (!memory_limit.empty() &&
+            !exec(impl_->connection,
+                  tqsdk::sql::render(tqsdk::sql::duckdb::archive::PragmaMemoryLimit,
+                                     {{"value", quote_sql_string(memory_limit)}}),
+                  error)) {
             return false;
         }
         if (!max_temp_directory_size.empty() &&
             !exec(impl_->connection,
-                  "PRAGMA max_temp_directory_size=" + quote_sql_string(max_temp_directory_size),
+                  tqsdk::sql::render(tqsdk::sql::duckdb::archive::PragmaMaxTempDirectorySize,
+                                     {{"value", quote_sql_string(max_temp_directory_size)}}),
                   error)) {
             return false;
         }
@@ -302,55 +303,7 @@ bool ArchiveDb::initialize(std::string& error) {
         error = "archive database is not open";
         return false;
     }
-    const std::string schema = R"SQL(
-        CREATE TABLE IF NOT EXISTS kline_bars (
-            symbol VARCHAR NOT NULL,
-            duration_ns BIGINT NOT NULL,
-            datetime_ns BIGINT NOT NULL,
-            open DOUBLE NOT NULL,
-            high DOUBLE NOT NULL,
-            low DOUBLE NOT NULL,
-            close DOUBLE NOT NULL,
-            volume UBIGINT NOT NULL,
-            open_oi UBIGINT NOT NULL,
-            close_oi UBIGINT NOT NULL,
-            source VARCHAR NOT NULL,
-            updated_ns BIGINT NOT NULL
-        );
-        DROP INDEX IF EXISTS kline_bars_unique;
-        CREATE INDEX IF NOT EXISTS kline_bars_lookup
-            ON kline_bars(symbol, duration_ns, datetime_ns);
-        CREATE TABLE IF NOT EXISTS series_state (
-            symbol VARCHAR NOT NULL,
-            duration_ns BIGINT NOT NULL,
-            earliest_ns BIGINT NOT NULL,
-            latest_ns BIGINT NOT NULL,
-            complete_before_ns BIGINT NOT NULL,
-            history_complete BOOLEAN NOT NULL DEFAULT FALSE,
-            last_probe_ns BIGINT NOT NULL DEFAULT 0,
-            status VARCHAR NOT NULL,
-            last_error VARCHAR NOT NULL,
-            last_run_ns BIGINT NOT NULL
-        );
-        DROP INDEX IF EXISTS series_state_unique;
-        CREATE INDEX IF NOT EXISTS series_state_lookup
-            ON series_state(symbol, duration_ns, last_run_ns);
-        ALTER TABLE series_state ADD COLUMN IF NOT EXISTS history_complete BOOLEAN DEFAULT FALSE;
-        ALTER TABLE series_state ADD COLUMN IF NOT EXISTS last_probe_ns BIGINT DEFAULT 0;
-        CREATE TABLE IF NOT EXISTS sync_runs (
-            run_id VARCHAR NOT NULL,
-            started_ns BIGINT NOT NULL,
-            finished_ns BIGINT NOT NULL,
-            kind VARCHAR NOT NULL,
-            status VARCHAR NOT NULL,
-            message VARCHAR NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS schema_meta (
-            key VARCHAR NOT NULL PRIMARY KEY,
-            value VARCHAR NOT NULL
-        );
-        INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('schema_version', '2');
-    )SQL";
+    const std::string schema = tqsdk::sql::duckdb::archive::Schema;
     return exec(impl_->connection, schema, error);
 }
 
@@ -368,7 +321,7 @@ bool ArchiveDb::upsert_bars(const std::string&           symbol,
         return true;
     }
     auto& con = impl_->connection;
-    if (!exec(con, "BEGIN TRANSACTION", error)) {
+    if (!exec(con, tqsdk::sql::common::Begin, error)) {
         rollback(con);
         return false;
     }
@@ -403,7 +356,7 @@ bool ArchiveDb::upsert_bars(const std::string&           symbol,
             return false;
         }
     }
-    if (!exec(con, "COMMIT", error)) {
+    if (!exec(con, tqsdk::sql::common::Commit, error)) {
         rollback(con);
         return false;
     }
@@ -424,15 +377,7 @@ std::expected<ArchiveBarPage, std::string> ArchiveDb::page_before(const std::str
     try {
         DbStatement statement;
         std::string error;
-        if (!prepare(impl_->reader,
-                     "SELECT datetime_ns, open, high, low, close, volume, open_oi, close_oi "
-                     "FROM (SELECT datetime_ns, open, high, low, close, volume, open_oi, "
-                     "close_oi, row_number() OVER (PARTITION BY symbol, duration_ns, datetime_ns "
-                     "ORDER BY updated_ns DESC, rowid DESC) AS rn FROM kline_bars "
-                     "WHERE symbol=? AND duration_ns=? AND datetime_ns<?) "
-                     "WHERE rn=1 ORDER BY datetime_ns DESC LIMIT ?",
-                     statement,
-                     error) ||
+        if (!prepare(impl_->reader, tqsdk::sql::duckdb::archive::PageBefore, statement, error) ||
             !bind_text(statement, 1, symbol, error) ||
             !bind_int64(statement, 2, duration_ns, error) ||
             !bind_int64(statement, 3, before_ns, error) ||
@@ -470,15 +415,7 @@ std::expected<std::vector<KlineBar>, std::string> ArchiveDb::page_range(
         const int64_t end = end_ns > 0 ? end_ns : std::numeric_limits<int64_t>::max();
         DbStatement   statement;
         std::string   error;
-        if (!prepare(impl_->reader,
-                     "SELECT datetime_ns, open, high, low, close, volume, open_oi, close_oi "
-                     "FROM (SELECT datetime_ns, open, high, low, close, volume, open_oi, "
-                     "close_oi, row_number() OVER (PARTITION BY symbol, duration_ns, datetime_ns "
-                     "ORDER BY updated_ns DESC, rowid DESC) AS rn FROM kline_bars "
-                     "WHERE symbol=? AND duration_ns=? AND datetime_ns>=? AND datetime_ns<?) "
-                     "WHERE rn=1 ORDER BY datetime_ns ASC LIMIT ?",
-                     statement,
-                     error) ||
+        if (!prepare(impl_->reader, tqsdk::sql::duckdb::archive::PageRange, statement, error) ||
             !bind_text(statement, 1, symbol, error) ||
             !bind_int64(statement, 2, duration_ns, error) ||
             !bind_int64(statement, 3, start_ns, error) || !bind_int64(statement, 4, end, error) ||
@@ -509,14 +446,7 @@ std::expected<std::vector<KlineBar>, std::string> ArchiveDb::all_bars(const std:
     try {
         DbStatement statement;
         std::string error;
-        if (!prepare(impl_->reader,
-                     "SELECT datetime_ns, open, high, low, close, volume, open_oi, close_oi "
-                     "FROM (SELECT datetime_ns, open, high, low, close, volume, open_oi, "
-                     "close_oi, row_number() OVER (PARTITION BY symbol, duration_ns, datetime_ns "
-                     "ORDER BY updated_ns DESC, rowid DESC) AS rn FROM kline_bars "
-                     "WHERE symbol=? AND duration_ns=?) WHERE rn=1 ORDER BY datetime_ns ASC",
-                     statement,
-                     error) ||
+        if (!prepare(impl_->reader, tqsdk::sql::duckdb::archive::AllBars, statement, error) ||
             !bind_text(statement, 1, symbol, error) ||
             !bind_int64(statement, 2, duration_ns, error)) {
             return std::unexpected(error);
@@ -546,12 +476,7 @@ bool ArchiveDb::upsert_state(const ArchiveSeriesState& state, std::string& error
     try {
         // series_state 也按 append-only 保存，读取时取 last_run_ns 最新记录。
         DbStatement ins;
-        if (!prepare(con,
-                     "INSERT INTO series_state(symbol, duration_ns, earliest_ns, latest_ns, "
-                     "complete_before_ns, history_complete, last_probe_ns, status, last_error, "
-                     "last_run_ns) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                     ins,
-                     error) ||
+        if (!prepare(con, tqsdk::sql::duckdb::archive::UpsertSeriesState, ins, error) ||
             !bind_text(ins, 1, state.symbol, error) ||
             !bind_int64(ins, 2, state.duration_ns, error) ||
             !bind_int64(ins, 3, state.earliest_ns, error) ||
@@ -580,13 +505,8 @@ std::expected<ArchiveSeriesState, std::string> ArchiveDb::series_state(const std
     try {
         DbStatement statement;
         std::string error;
-        if (!prepare(impl_->reader,
-                     "SELECT symbol, duration_ns, earliest_ns, latest_ns, complete_before_ns, "
-                     "history_complete, last_probe_ns, status, last_error, last_run_ns "
-                     "FROM series_state WHERE symbol=? AND duration_ns=? "
-                     "ORDER BY last_run_ns DESC, rowid DESC LIMIT 1",
-                     statement,
-                     error) ||
+        if (!prepare(
+                impl_->reader, tqsdk::sql::duckdb::archive::SelectSeriesState, statement, error) ||
             !bind_text(statement, 1, symbol, error) ||
             !bind_int64(statement, 2, duration_ns, error)) {
             return std::unexpected(error);
@@ -636,8 +556,10 @@ nlohmann::json ArchiveDb::status_json(bool detailed) const {
         auto setting = [&](const char* name) -> std::string {
             DbResult    result;
             std::string query_error;
-            if (!impl_->reader.query(
-                    std::string("SELECT current_setting('") + name + "')", result, query_error) ||
+            if (!impl_->reader.query(tqsdk::sql::render(tqsdk::sql::duckdb::archive::CurrentSetting,
+                                                        {{"name", quote_sql_string(name)}}),
+                                     result,
+                                     query_error) ||
                 result.row_count() == 0) {
                 return {};
             }
@@ -653,11 +575,8 @@ nlohmann::json ArchiveDb::status_json(bool detailed) const {
             {"schema_version", "2"},
         };
         if (detailed) {
-            out["kline_rows"] =
-                count("SELECT count(*) FROM (SELECT DISTINCT symbol, duration_ns, datetime_ns "
-                      "FROM kline_bars)");
-            out["kline_series"] = count(
-                "SELECT count(*) FROM (SELECT DISTINCT symbol, duration_ns FROM series_state)");
+            out["kline_rows"]   = count(tqsdk::sql::duckdb::archive::CountKlineRows);
+            out["kline_series"] = count(tqsdk::sql::duckdb::archive::CountSeries);
         } else {
             // /v1/status 必须快速返回；不在这里扫描 18GB kline_bars。
             out["kline_rows"]   = nullptr;
@@ -693,7 +612,8 @@ std::expected<std::vector<Tick>, std::string> ArchiveDb::read_ticks(
         }
 
         const std::string glob = tick_parquet_glob(ticks_dir, symbol);
-        return query_ticks(impl_->reader, "read_parquet(?)", &glob, symbol, limit);
+        return query_ticks(
+            impl_->reader, tqsdk::sql::duckdb::archive::ReadParquetGlob, &glob, symbol, limit);
     } catch (const std::exception& e) {
         return std::unexpected(e.what());
     }
@@ -713,22 +633,7 @@ bool ArchiveDb::write_ticks_parquet(const std::vector<Tick>&     ticks,
     std::filesystem::create_directories(file.parent_path());
     auto& con = impl_->connection;
     try {
-        if (!exec(con,
-                  "CREATE OR REPLACE TEMP TABLE _tick_import ("
-                  "datetime VARCHAR, symbol VARCHAR, "
-                  "last_price DOUBLE, highest DOUBLE, lowest DOUBLE, open DOUBLE, "
-                  "close DOUBLE, pre_close DOUBLE, pre_settlement DOUBLE, "
-                  "average DOUBLE, turnover DOUBLE, open_interest DOUBLE, "
-                  "volume UBIGINT, "
-                  "bid_price1 DOUBLE, bid_price2 DOUBLE, bid_price3 DOUBLE, bid_price4 DOUBLE, "
-                  "bid_price5 DOUBLE, "
-                  "ask_price1 DOUBLE, ask_price2 DOUBLE, ask_price3 DOUBLE, ask_price4 DOUBLE, "
-                  "ask_price5 DOUBLE, "
-                  "bid_volume1 UBIGINT, bid_volume2 UBIGINT, bid_volume3 UBIGINT, bid_volume4 "
-                  "UBIGINT, bid_volume5 UBIGINT, "
-                  "ask_volume1 UBIGINT, ask_volume2 UBIGINT, ask_volume3 UBIGINT, ask_volume4 "
-                  "UBIGINT, ask_volume5 UBIGINT)",
-                  error)) {
+        if (!exec(con, tqsdk::sql::duckdb::archive::CreateTickImport, error)) {
             return false;
         }
         // Appender 直接写入临时表。tick flush 每 5 秒重复一次，旧实现使用
@@ -781,12 +686,12 @@ bool ArchiveDb::write_ticks_parquet(const std::vector<Tick>&     ticks,
         }
         const std::string target = quote_sql_string(file.string());
         if (!exec(con,
-                  "COPY (SELECT * FROM _tick_import ORDER BY datetime) TO " + target +
-                      " (FORMAT PARQUET, COMPRESSION ZSTD)",
+                  tqsdk::sql::render(tqsdk::sql::duckdb::archive::CopyTickImport,
+                                     {{"target", target}}),
                   error)) {
             return false;
         }
-        return exec(con, "DROP TABLE _tick_import", error);
+        return exec(con, tqsdk::sql::duckdb::archive::DropTickImport, error);
     } catch (const std::exception& e) {
         error = e.what();
         return false;
@@ -806,20 +711,20 @@ bool ArchiveDb::merge_tick_parquet(const std::vector<std::filesystem::path>& inp
         return false;
     }
     try {
-        std::string list = "[";
+        std::string sources;
         for (std::size_t i = 0; i < inputs.size(); ++i) {
             if (i > 0) {
-                list += ",";
+                sources += ",";
             }
-            list += quote_sql_string(inputs[i].string());
+            sources += quote_sql_string(inputs[i].string());
         }
-        list += "]";
+        std::string list =
+            tqsdk::sql::render(tqsdk::sql::duckdb::archive::ParquetList, {{"sources", sources}});
         std::filesystem::create_directories(output.parent_path());
         const std::string target = quote_sql_string(output.string());
         return exec(impl_->connection,
-                    "COPY (SELECT DISTINCT * FROM read_parquet(" + list +
-                        ") ORDER BY datetime, symbol) TO " + target +
-                        " (FORMAT PARQUET, COMPRESSION ZSTD)",
+                    tqsdk::sql::render(tqsdk::sql::duckdb::archive::CopyParquet,
+                                       {{"sources", list}, {"target", target}}),
                     error);
     } catch (const std::exception& e) {
         error = e.what();

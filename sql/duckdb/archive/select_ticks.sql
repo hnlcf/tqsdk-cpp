@@ -1,0 +1,7 @@
+SELECT datetime, symbol, last_price, highest, lowest, open, close,
+pre_close, pre_settlement, average, turnover, open_interest, volume,
+bid_price1, bid_price2, bid_price3, bid_price4, bid_price5,
+ask_price1, ask_price2, ask_price3, ask_price4, ask_price5,
+bid_volume1, bid_volume2, bid_volume3, bid_volume4, bid_volume5,
+ask_volume1, ask_volume2, ask_volume3, ask_volume4, ask_volume5
+FROM {{source}} WHERE symbol=? ORDER BY datetime DESC LIMIT ?
