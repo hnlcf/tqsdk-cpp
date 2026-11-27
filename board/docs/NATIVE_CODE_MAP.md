@@ -346,6 +346,8 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TqSdk.IndicatorHost.Client/IndicatorCompilerProcess.cs` | 启动 FCS 编译工具并解析安装结果 |
 | `TqSdk.Indicator.Contracts/TipTransport.cs` | UDS 与命名管道统一 Stream 传输 |
 | `TqSdk.Desktop/MainWindow.Indicators.cs` | 异步指标缓存、源码导入、插件面板/曲线映射 |
+| `TqSdk.Desktop/PluginManagerWindow.cs` | 按 descriptor 动态生成插件参数编辑与开关 |
+| `TqSdk.Desktop/PluginIndicatorSettings.cs` | 用户插件开关/参数规范化、原子持久化 |
 | `scripts/publish_native_aot.sh` | NativeAOT 客户端 + 自包含 IndicatorHost/Compiler 发布入口 |
 
 ## 9. 环境变量速查
@@ -368,6 +370,7 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TQSDK_INDICATOR_HOST` | 覆盖 IndicatorHost 可执行文件路径（测试/部署） |
 | `TQSDK_INDICATOR_COMPILER` | 覆盖 FCS 编译工具路径 |
 | `TQSDK_INDICATOR_PLUGINS` | 用户指标插件目录，默认 `~/.local/share/tqsdk/plugins/indicators` |
+| `TQSDK_PLUGIN_SETTINGS` | 用户插件开关/参数 JSON 路径，默认 `~/.local/share/tqsdk/board/plugin-indicators.json` |
 | `TQSDK_SELFTEST_INDICATOR_HOST=1` | 启动后验证 host/EMA/ChartScene，写 `indicator-host` 自检 |
 | `TQSDK_SELFTEST_INDICATOR_IMPORT=1` | 启动后编译导入示例 `.fs` 并验证插件曲线 |
 | `TQSDK_OPTIONS_PAGE_PATH` | 期权页状态 JSON 路径，默认 `~/.local/share/tqsdk/board/options-page.json` |

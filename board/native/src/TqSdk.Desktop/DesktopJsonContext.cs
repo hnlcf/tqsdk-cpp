@@ -12,6 +12,7 @@ namespace TqSdk.Desktop;
 [JsonSerializable(typeof(Dictionary<string, double[]>))]
 [JsonSerializable(typeof(ThemePreference))]
 [JsonSerializable(typeof(IndicatorSettings))]
+[JsonSerializable(typeof(PluginIndicatorSettings))]
 [JsonSerializable(typeof(OptionsPageState))]
 internal partial class DesktopJsonContext : JsonSerializerContext;
 

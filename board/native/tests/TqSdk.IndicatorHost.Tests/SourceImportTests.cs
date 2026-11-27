@@ -56,6 +56,7 @@ public sealed class SourceImportTests
         Assert.Single(outputs);
         Assert.Equal(100, outputs[0].Length);
         Assert.True(double.IsFinite(outputs[0][^1]));
+        Assert.Equal(BuildBars(100)[0].Close + 20, outputs[0][0], 6);
 
         Directory.Delete(root, recursive: true);
     }
@@ -117,6 +118,6 @@ public sealed class SourceImportTests
                 member _.Descriptor = descriptor
                 member _.Compute(bars, parameters, cancellationToken) =
                     cancellationToken.ThrowIfCancellationRequested()
-                    [| Array.init bars.Count (fun index -> bars.[index].Close + float index) |]
+                    [| Array.init bars.Count (fun index -> bars.[index].Close + parameters.["period"] + float index) |]
         """;
 }

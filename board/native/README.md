@@ -263,6 +263,10 @@ Avalonia Desktop (NativeAOT)
 也可以直接安装预编译 DLL。编译器路径可用 `TQSDK_INDICATOR_COMPILER` 覆盖；
 常规启动和图表刷新不会加载 FCS。
 
+指标菜单的“插件管理…”按 descriptor 动态生成参数控件（Int/Float/Bool/Enum），
+开关和参数保存到 `plugin-indicators.json`（可用 `TQSDK_PLUGIN_SETTINGS` 覆盖路径）。
+插件管理器不显示内置指标，内置参数继续由“指标参数…”编辑。
+
 ### 数据
 
 - REST：`GET /kline/{symbol}/{duration_ns}?limit=...&width=...`
@@ -301,7 +305,7 @@ Avalonia Desktop (NativeAOT)
 | `QuoteBook` 100,000 次稀疏 diff 合并 | 约 37.9ms（约 2.6M 次/秒，不含解析/UI） |
 | 真实 node 28,486 合约刷新 + 索引构建 | 约 2.2s（含 REST/缓存/拼音索引） |
 | 28,486 合约 `lwg2701` 搜索 | 约 9ms，`SHFE.rb2701` 排第一 |
-| 单元/渲染测试 | 178 项常规门禁通过；2 项性能用例单独运行通过，CI 中为 advisory |
+| 单元/渲染测试 | 182 项常规门禁通过；2 项性能用例单独运行通过，CI 中为 advisory |
 | 压力测试：下单 + resize + 主题切换（16 轮） | 无崩溃，帧 p95 约 17.5ms |
 | 启动→首条行情（Release JIT / AOT） | 3.19s / **0.364s** |
 | 启动→页面恢复（Release JIT / AOT） | 3.11s / **0.627s** |
@@ -320,7 +324,8 @@ Avalonia Desktop (NativeAOT)
 - C# supervisor 已有独立模块和单测；指标 host 已接入进程启动/关闭和 AOT 打包，
   后续补策略 host 和插件签名/信任 UI。
 - 内置指标已有 EMA/BOLL/RSI/MACD/ATR/Donchian，已通过独立 IndicatorHost 统一加载；
-  源码导入会经 FCS 编译安装，仍没有 F# DSL 和插件参数动态编辑器。
+  源码导入会经 FCS 编译安装；插件参数动态编辑器和持久化已接入，
+  仍没有 F# DSL、输出级高级编辑和插件签名/信任 UI。
 - 客户端缓存/目录搜索已有 headless 模块，但还没有接入 Desktop UI。
 - 样式 token 已集中到 `TqSdk.Ui/UiTokens.cs`（字体、字号、控件/表格高度、
   明暗配色、指标色、期权页默认值）；初始布局集中在 `InitialLayouts.cs`。
@@ -338,7 +343,8 @@ Avalonia Desktop (NativeAOT)
    [../docs/NATIVE_WORKSPACE.md](../docs/NATIVE_WORKSPACE.md)。
 3. 深/浅主题已完成并接入图表、自研布局、交易表；继续补跨页面浮动停靠、多显示器约束。
 4. 指标参数/叠加开关已参数化接入并持久化（`IndicatorSettingsWindow`）；
-   内置指标已迁移到独立 host，下一步补插件参数/输出动态 UI 和策略 host。
+   内置指标已迁移到独立 host，插件参数动态编辑已完成；下一步补输出级高级编辑、
+  签名/信任和策略 host。
 5. 指标源码导入已支持 FCS 编译缓存；后续补多文件项目、依赖白名单、签名和信任策略。
 6. 把静态图层缓存为 `SKPicture`，做 release 基准和长时间 soak。
 7. 策略框架使用独立 `TqSdk.StrategyHost`，插件只产生意图，不直接下单；

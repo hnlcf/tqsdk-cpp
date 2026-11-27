@@ -17,6 +17,8 @@ public partial class MainWindow
     private readonly Dictionary<string, double[][]> _indicatorOutputs =
         new(StringComparer.Ordinal);
     private readonly HashSet<string> _customIndicatorIds = new(StringComparer.Ordinal);
+    private readonly PluginIndicatorSettingsStore _pluginSettingsStore = new();
+    private PluginIndicatorSettings _pluginSettings = PluginIndicatorSettings.Empty;
     private IReadOnlyDictionary<string, IndicatorDescriptor> _indicatorDescriptors =
         new Dictionary<string, IndicatorDescriptor>(StringComparer.Ordinal);
     private IndicatorHostProcess? _indicatorHost;
@@ -119,7 +121,11 @@ public partial class MainWindow
             if (descriptors.TryGetValue(pluginId, out var descriptor)
                 && !descriptor.Id.StartsWith("builtin.", StringComparison.Ordinal))
             {
-                requests.Add(new PluginRequest(descriptor, new Dictionary<string, double>()));
+                var configured = _pluginSettings.Find(pluginId)?.Parameters;
+                var parameters = configured is not null
+                    ? new Dictionary<string, double>(configured, StringComparer.Ordinal)
+                    : PluginIndicatorSettings.DefaultParameters(descriptor);
+                requests.Add(new PluginRequest(descriptor, parameters));
             }
         }
         return requests;
@@ -166,7 +172,7 @@ public partial class MainWindow
                 + $"({string.Join(", ", descriptors.Select(descriptor => descriptor.Id))})");
             Dispatcher.UIThread.Post(() =>
             {
-                PruneCustomIndicators();
+                SyncPluginSettingsWithDescriptors();
                 BuildPaneMenu();
                 if (_bars is { Length: > 0 }) QueuePluginIndicators(force: true);
             });
@@ -250,13 +256,43 @@ public partial class MainWindow
         });
     }
 
-    private void PruneCustomIndicators()
+    private void LoadPluginIndicatorSettings()
     {
-        _customIndicatorIds.RemoveWhere(id => !_indicatorDescriptors.ContainsKey(id));
+        _pluginSettings = _pluginSettingsStore.Load();
+        _customIndicatorIds.Clear();
+        foreach (var plugin in _pluginSettings.Plugins)
+        {
+            if (plugin.Enabled) _customIndicatorIds.Add(plugin.Id);
+        }
+    }
+
+    private void SyncPluginSettingsWithDescriptors()
+    {
+        _pluginSettings = _pluginSettings.Normalized(_indicatorDescriptors);
+        _customIndicatorIds.Clear();
+        foreach (var plugin in _pluginSettings.Plugins)
+        {
+            if (plugin.Enabled
+                && _indicatorDescriptors.TryGetValue(plugin.Id, out var descriptor)
+                && !descriptor.Id.StartsWith("builtin.", StringComparison.Ordinal))
+            {
+                _customIndicatorIds.Add(plugin.Id);
+            }
+        }
+        _pluginSettingsStore.Save(_pluginSettings);
     }
 
     private void ToggleCustomIndicator(string pluginId, bool enabled)
     {
+        if (_indicatorDescriptors.TryGetValue(pluginId, out var descriptor))
+        {
+            var existing = _pluginSettings.Find(pluginId);
+            _pluginSettings = _pluginSettings.WithPlugin(
+                descriptor,
+                enabled,
+                existing?.Parameters);
+            _pluginSettingsStore.Save(_pluginSettings);
+        }
         if (enabled) _customIndicatorIds.Add(pluginId);
         else _customIndicatorIds.Remove(pluginId);
         RebuildChartScene();
@@ -412,6 +448,32 @@ public partial class MainWindow
         }
     }
 
+    private async Task EditPluginSettingsAsync()
+    {
+        if (PaneMenuButton.Flyout is Flyout flyout) flyout.Hide();
+        if (_indicatorDescriptors.Count == 0)
+        {
+            StatusText.Text = "指标 host 尚未就绪";
+            return;
+        }
+        var updated = await PluginManagerWindow.ShowAsync(
+            this,
+            _indicatorDescriptors.Values.ToArray(),
+            _pluginSettings);
+        if (updated is null) return;
+        _pluginSettings = updated.Normalized(_indicatorDescriptors);
+        _pluginSettingsStore.Save(_pluginSettings);
+        _customIndicatorIds.Clear();
+        foreach (var plugin in _pluginSettings.Plugins)
+        {
+            if (plugin.Enabled) _customIndicatorIds.Add(plugin.Id);
+        }
+        BuildPaneMenu();
+        RebuildChartScene();
+        QueuePluginIndicators(force: true);
+        StatusText.Text = "插件设置已保存";
+    }
+
     private async Task ImportIndicatorSourceAsync()
     {
         if (PaneMenuButton.Flyout is Flyout flyout) flyout.Hide();
@@ -456,7 +518,19 @@ public partial class MainWindow
             var imported = _indicatorDescriptors.Keys
                 .Where(id => !id.StartsWith("builtin.", StringComparison.Ordinal))
                 .ToArray();
-            foreach (var id in imported) _customIndicatorIds.Add(id);
+            foreach (var id in imported)
+            {
+                if (!_indicatorDescriptors.TryGetValue(id, out var descriptor)) continue;
+                var existing = _pluginSettings.Find(id);
+                var enabled = existing?.Enabled ?? true;
+                _pluginSettings = _pluginSettings.WithPlugin(
+                    descriptor,
+                    enabled,
+                    existing?.Parameters);
+                if (enabled) _customIndicatorIds.Add(id);
+                else _customIndicatorIds.Remove(id);
+            }
+            _pluginSettingsStore.Save(_pluginSettings);
             BuildPaneMenu();
             QueuePluginIndicators(force: true);
             StatusText.Text = imported.Length > 0
@@ -517,8 +591,10 @@ public partial class MainWindow
             {
                 await Task.Delay(100);
             }
-            if (_indicatorDescriptors.ContainsKey("test.import"))
+            if (_indicatorDescriptors.TryGetValue("test.import", out var importedDescriptor))
             {
+                _pluginSettings = _pluginSettings.WithPlugin(importedDescriptor, enabled: true);
+                _pluginSettingsStore.Save(_pluginSettings);
                 _customIndicatorIds.Add("test.import");
                 QueuePluginIndicators(force: true);
             }

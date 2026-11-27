@@ -400,6 +400,7 @@ public partial class MainWindow
         if (_indicatorSettings.RsiPane) _enabledPanes.Add("rsi");
         if (_indicatorSettings.MacdPane) _enabledPanes.Add("macd");
         if (_indicatorSettings.AtrPane) _enabledPanes.Add("atr");
+        LoadPluginIndicatorSettings();
     }
 
     /// <summary>开关变化时只更新可见性字段，不改动周期参数。</summary>
@@ -501,6 +502,15 @@ public partial class MainWindow
         };
         settingsButton.Click += async (_, _) => await EditIndicatorSettingsAsync();
         panel.Children.Add(settingsButton);
+        var managerButton = new Button
+        {
+            Content = "插件管理…",
+            FontSize = UiTokens.Fonts.Label,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+            Height = 26,
+        };
+        managerButton.Click += async (_, _) => await EditPluginSettingsAsync();
+        panel.Children.Add(managerButton);
         var importButton = new Button
         {
             Content = "导入指标源码…",
