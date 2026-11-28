@@ -405,6 +405,11 @@ public sealed class IndicatorCompilerService
         {
             return;
         }
+        // Windows 会锁住内存映射中的 DLL；卸载 collectible 上下文后强制回收，
+        // 再删除才能稳定生效。
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
         DeleteWithRetry(staleDll);
         DeleteWithRetry(IndicatorPluginManifest.PathForDll(staleDll));
         DeleteWithRetry(Path.ChangeExtension(staleDll, ".pdb"));
