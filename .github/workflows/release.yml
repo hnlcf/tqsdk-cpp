@@ -52,6 +52,15 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      # The Tauri desktop bundle is one of the release artifacts; without the
+      # Cargo cache the backend job spends ~20 min compiling crates from
+      # scratch right before packaging.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            board/extensions/host -> target
+            board/apps/desktop -> target
+
       - name: Checkout and bootstrap vcpkg
         run: |
           if [ ! -d "$VCPKG_ROOT" ]; then
