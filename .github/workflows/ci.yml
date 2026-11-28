@@ -202,6 +202,12 @@ jobs:
             -DTQSDK_BUILD_APPS=ON \
             -DTQSDK_BUILD_EXAMPLES=OFF
 
+      # clang-tidy only needs the compile database, but headers generated at
+      # build time (the SQL catalog) must exist or every TU that includes
+      # tqsdk/base/db/sqlite.h fails with a clang-diagnostic-error.
+      - name: Generate build-time headers
+        run: cmake --build build --target tqsdk_sql_catalog
+
       - name: Static analysis (clang-tidy)
         run: ./scripts/clang_tidy.sh
 
