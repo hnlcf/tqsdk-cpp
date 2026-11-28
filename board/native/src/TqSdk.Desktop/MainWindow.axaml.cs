@@ -1293,6 +1293,10 @@ public partial class MainWindow : Window
             {
                 await RunIndicatorImportSelftestAsync();
             }
+            if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_INDICATOR_IMPORT_DLL") == "1")
+            {
+                await RunIndicatorDllImportSelftestAsync();
+            }
         };
         Closed += async (_, _) =>
         {

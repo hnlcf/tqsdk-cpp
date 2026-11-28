@@ -205,22 +205,21 @@ public sealed class SourceImportTests
     {
         var root = Path.Combine(Path.GetTempPath(), $"tqsdk-csharp-{Guid.NewGuid():N}");
         var installDirectory = Path.Combine(root, "plugins");
-        Directory.CreateDirectory(installDirectory);
+        var compiler = new IndicatorCompilerService();
+        var installed = compiler.InstallDll(
+            typeof(CSharpEmaPlugin).Assembly.Location,
+            installDirectory);
+        Assert.True(installed.Success, installed.Error);
+        Assert.Equal("user.csharp-ema", installed.PluginId);
         var dllPath = Path.Combine(installDirectory, "user.csharp-ema.dll");
-        File.Copy(typeof(CSharpEmaPlugin).Assembly.Location, dllPath, overwrite: true);
-        var manifestOptions = new JsonSerializerOptions
-        {
-            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        };
-        await File.WriteAllTextAsync(
-            IndicatorPluginManifest.PathForDll(dllPath),
-            JsonSerializer.Serialize(
-                new IndicatorPluginManifest(
-                    IndicatorPluginManifest.CurrentSchemaVersion,
-                    "user.csharp-ema",
-                    "1.0.0",
-                    IndicatorPluginManifest.Sha256Hex(dllPath)),
-                manifestOptions));
+        Assert.Equal(dllPath, installed.DllPath);
+        var manifest = JsonSerializer.Deserialize<IndicatorPluginManifest>(
+            await File.ReadAllTextAsync(IndicatorPluginManifest.PathForDll(dllPath)),
+            new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+        Assert.NotNull(manifest);
+        Assert.Equal("user.csharp-ema", manifest.PluginId);
+        Assert.Equal("1.0.0", manifest.Version);
+        Assert.Equal(IndicatorPluginManifest.Sha256Hex(dllPath), manifest.DllSha256);
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var host = await IndicatorHostProcess.StartAsync(
@@ -243,6 +242,24 @@ public sealed class SourceImportTests
         Assert.True(double.IsNaN(outputs[0][3]));
         Assert.True(double.IsFinite(outputs[1][^1]));
         await host.DisposeAsync();
+        await DeleteDirectoryWithRetryAsync(root);
+    }
+
+    [Fact]
+    public async Task CompilerProcessInstallsPrecompiledDll()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"tqsdk-dll-install-{Guid.NewGuid():N}");
+        var result = await IndicatorCompilerProcess.InstallDllAsync(
+            typeof(CSharpEmaPlugin).Assembly.Location,
+            new IndicatorCompilerOptions
+            {
+                PluginDirectory = Path.Combine(root, "plugins"),
+            });
+        Assert.True(result.Success, result.Error);
+        Assert.Equal("user.csharp-ema", result.PluginId);
+        Assert.NotNull(result.DllPath);
+        Assert.True(File.Exists(result.DllPath));
+        Assert.True(File.Exists(IndicatorPluginManifest.PathForDll(result.DllPath)));
         await DeleteDirectoryWithRetryAsync(root);
     }
 

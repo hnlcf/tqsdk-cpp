@@ -49,11 +49,11 @@
 - 宿主通过 `AssemblyLoadContext` 加载 DLL、扫描公开无参构造的类型并实例化，
   语言在运行时不参与判断。
 
-“源码导入”是**工具链能力**，不是契约能力：当前客户端的导入入口只支持
-`.fs/.fsx`（FSharp.Compiler.Service）。C#/VB 等语言走“预编译 DLL + 清单”
-安装路径，示例见
+“源码导入”是**工具链能力**，不是契约能力：当前客户端的导入入口支持
+`.fs/.fsx`（FSharp.Compiler.Service）和**预编译 `.dll`**（读取
+`Descriptor.Id` 后安装并生成清单）。C# 源码的单文件导入需要 Roslyn 编译，
+列为后续工作，不影响契约；示例见
 [`board/native/samples/indicators-csharp/`](../board/native/samples/indicators-csharp/README.md)。
-后续如需源码导入 C#，应新增 Roslyn 编译进程，而不是改契约。
 
 ### 2.3 插件身份
 

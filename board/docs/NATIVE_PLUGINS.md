@@ -542,7 +542,7 @@ F# DSL 明确不在当前路线；如未来重启，应单独做 ADR，不影响
 | 语言 | 源码导入 | 预编译 DLL + 清单 |
 |---|---|---|
 | F# | 支持（FCS 编译 `.fs/.fsx`） | 支持 |
-| C# | 暂不支持 | 支持，示例 `board/native/samples/indicators-csharp/` |
+| C# | 暂不支持 | 支持（客户端导入 DLL 或 `compiler --dll`），示例 `board/native/samples/indicators-csharp/` |
 | 其他 .NET 语言 | 暂不支持 | 支持（能生成 .NET 程序集即可） |
 
 安装身份规则：DLL 文件名、清单 `pluginId`、host 路由 id 都以
@@ -604,6 +604,12 @@ F# 的模块/命名空间依赖顺序由用户负责。compiler 的缓存键和�
 `sourceSha256` 都覆盖整组源文件及文件名，任一个文件变化都会重新编译。
 CLI 可重复传 `--source`：`--source helper.fs --source main.fs`；
 `--id` 是可选的清理提示，安装 id 以插件 `Descriptor.Id` 为准。
+
+预编译 DLL（C#/F# 等）用 `--dll` 安装，同样以 `Descriptor.Id` 命名并生成清单：
+
+```bash
+TqSdk.Indicator.Compiler --dll ./MyIndicator.dll --output-dir ~/.local/share/tqsdk/plugins/indicators
+```
 
 
 ## StrategyHost 骨架

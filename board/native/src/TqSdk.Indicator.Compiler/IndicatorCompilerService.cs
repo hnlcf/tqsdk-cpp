@@ -222,14 +222,14 @@ public sealed class IndicatorCompilerService
             diagnostics = compiled.Diagnostics;
         }
         var inspection = InspectPluginId(cachedDll);
-        if (inspection.PluginId is null)
+        if (inspection.Id is null)
         {
             return new IndicatorCompileResult(false, cached, null, diagnostics, inspection.Error);
         }
-        var declaredId = inspection.PluginId;
+        var declaredId = inspection.Id;
         var targetDll = Path.Combine(installDirectory, declaredId + ".dll");
         Install(cachedDll, targetDll);
-        WriteManifest(targetDll, declaredId, sourceHash);
+        WriteManifest(targetDll, declaredId, sourceHash, inspection.Version ?? "1.0.0");
         RemoveStaleInstall(installDirectory, pluginId, declaredId);
         CleanupLegacyCacheFiles(cachePath);
         return new IndicatorCompileResult(
@@ -282,12 +282,16 @@ public sealed class IndicatorCompilerService
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    private static void WriteManifest(string dllPath, string pluginId, string sourceHash)
+    private static void WriteManifest(
+        string dllPath,
+        string pluginId,
+        string? sourceHash,
+        string version)
     {
         var manifest = new IndicatorPluginManifest(
             IndicatorPluginManifest.CurrentSchemaVersion,
             pluginId,
-            "1.0.0",
+            version,
             IndicatorPluginManifest.Sha256Hex(dllPath),
             sourceHash);
         var path = IndicatorPluginManifest.PathForDll(dllPath);
@@ -317,12 +321,14 @@ public sealed class IndicatorCompilerService
         File.WriteAllText(manifestPath, JsonSerializer.Serialize(signed, ManifestJsonOptions));
     }
 
+    private readonly record struct PluginIdentity(string? Id, string? Version, string? Error);
+
     /// <summary>
-    /// 在隔离的 collectible 上下文里实例化编译产物，读取插件自己声明的 id。
+    /// 在隔离的 collectible 上下文里实例化编译产物，读取插件自己声明的 id/版本。
     /// 清单 id 必须与 Descriptor.Id 一致，否则 host 会拒绝加载；旧版本把
     /// 源文件名直接写进清单，导致 <c>MultiEma.fs</c> 这类模板安装后不可见。
     /// </summary>
-    private static (string? PluginId, string? Error) InspectPluginId(string dllPath)
+    private static PluginIdentity InspectPluginId(string dllPath)
     {
         var context = new AssemblyLoadContext(
             "indicator-inspect-" + Guid.NewGuid().ToString("N"),
@@ -346,22 +352,27 @@ public sealed class IndicatorCompilerService
             }
             if (plugins.Count == 0)
             {
-                return (null, "no public IIndicatorPlugin type with a parameterless constructor");
+                return new(null, null,
+                    "no public IIndicatorPlugin type with a parameterless constructor");
             }
             if (plugins.Count > 1)
             {
                 var names = string.Join(", ", plugins.Select(item => item.Type.FullName));
-                return (null,
+                return new(null, null,
                     "a plugin DLL must declare exactly one indicator; rename the extra types: "
                     + names);
             }
-            var id = plugins[0].Plugin.Descriptor.Id;
+            var descriptor = plugins[0].Plugin.Descriptor;
+            var id = descriptor.Id;
             if (string.IsNullOrWhiteSpace(id) || !IsSafePluginId(id))
             {
-                return (null,
+                return new(null, null,
                     $"invalid plugin id '{id}' (letters, digits, '.', '_' and '-' only)");
             }
-            return (id, null);
+            var version = string.IsNullOrWhiteSpace(descriptor.Version)
+                ? null
+                : descriptor.Version;
+            return new(id, version, null);
         }
         catch (ReflectionTypeLoadException exception)
         {
@@ -372,17 +383,70 @@ public sealed class IndicatorCompilerService
                     .Select(item => item!.Message)
                     .Distinct(StringComparer.Ordinal)
                     .Take(4));
-            return (null, "cannot load compiled plugin: "
-                          + (message.Length > 0 ? message : exception.Message));
+            return new(null, null, "cannot load compiled plugin: "
+                                   + (message.Length > 0 ? message : exception.Message));
         }
         catch (Exception exception)
         {
-            return (null, "cannot load compiled plugin: " + exception.Message);
+            return new(null, null, "cannot load compiled plugin: " + exception.Message);
         }
         finally
         {
             context.Unload();
         }
+    }
+
+    /// <summary>
+    /// 安装预编译插件 DLL（C#/F# 等）：读取 Descriptor.Id，复制为
+    /// <c>&lt;id&gt;.dll</c>，按 DLL 哈希和 descriptor 版本写清单，可选签名。
+    /// </summary>
+    public IndicatorCompileResult InstallDll(
+        string dllPath,
+        string installDirectory,
+        string? signingKeyPath = null,
+        string? signingKeyId = null)
+    {
+        var fullPath = Path.GetFullPath(dllPath);
+        if (!File.Exists(fullPath))
+        {
+            return new(false, false, null, [], $"plugin dll not found: {fullPath}");
+        }
+        if (!string.Equals(
+                Path.GetExtension(fullPath), ".dll", StringComparison.OrdinalIgnoreCase))
+        {
+            return new(false, false, null, [], "precompiled plugin must be a .dll");
+        }
+        var identity = InspectPluginId(fullPath);
+        if (identity.Id is null)
+        {
+            return new(false, false, null, [], identity.Error);
+        }
+        Directory.CreateDirectory(installDirectory);
+        var targetDll = Path.Combine(installDirectory, identity.Id + ".dll");
+        if (!string.Equals(
+                fullPath, Path.GetFullPath(targetDll), StringComparison.Ordinal))
+        {
+            Install(fullPath, targetDll);
+        }
+        WriteManifest(targetDll, identity.Id, sourceHash: null, identity.Version ?? "1.0.0");
+        RemoveStaleInstall(installDirectory, Path.GetFileNameWithoutExtension(fullPath), identity.Id);
+        if (!string.IsNullOrWhiteSpace(signingKeyPath))
+        {
+            try
+            {
+                SignManifest(
+                    targetDll,
+                    signingKeyPath,
+                    string.IsNullOrWhiteSpace(signingKeyId) ? "local" : signingKeyId);
+            }
+            catch (Exception exception)
+            {
+                return new(
+                    false, false, targetDll, [], "signing failed: " + exception.Message,
+                    identity.Id);
+            }
+        }
+        return new IndicatorCompileResult(true, false, targetDll, [], null, identity.Id);
     }
 
     /// <summary>
@@ -401,7 +465,7 @@ public sealed class IndicatorCompilerService
         }
         var staleDll = Path.Combine(installDirectory, requestedId + ".dll");
         if (!File.Exists(staleDll)) return;
-        if (!string.Equals(InspectPluginId(staleDll).PluginId, declaredId, StringComparison.Ordinal))
+        if (!string.Equals(InspectPluginId(staleDll).Id, declaredId, StringComparison.Ordinal))
         {
             return;
         }

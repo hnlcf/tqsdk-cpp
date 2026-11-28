@@ -283,7 +283,8 @@ pane、线型（实线/虚线/点线）、粗细和颜色。颜色使用色块�
 多均线示例：[`samples/indicators/MultiEma.fs`](samples/indicators/MultiEma.fs)。
 
 C#/预编译 DLL 示例：[`samples/indicators-csharp/`](samples/indicators-csharp/README.md)
-（实现同一个 `IIndicatorPlugin`，构建后复制 DLL 并生成清单即可安装）。
+（实现同一个 `IIndicatorPlugin`；客户端“导入指标插件…”可直接选择 DLL，
+也支持 `TqSdk.Indicator.Compiler --dll` 命令行安装）。
 语言与契约决策见 [`../../docs/ADR-0002-PLUGIN-CONTRACTS.md`](../../docs/ADR-0002-PLUGIN-CONTRACTS.md)，
 策略插件指南见 [`../docs/STRATEGY_PLUGINS.md`](../docs/STRATEGY_PLUGINS.md)。
 

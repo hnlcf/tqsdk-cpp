@@ -738,23 +738,45 @@ public partial class MainWindow
         if (PaneMenuButton.Flyout is Flyout flyout) flyout.Hide();
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "导入指标源码（多文件按选择顺序编译）",
+            Title = "导入指标插件（F# 源码，或预编译 DLL）",
             AllowMultiple = true,
             FileTypeFilter =
             [
-                new FilePickerFileType("F# 指标源码")
+                new FilePickerFileType("指标插件（F# 源码 / 预编译 DLL）")
                 {
-                    Patterns = ["*.fs", "*.fsx"],
+                    Patterns = ["*.fs", "*.fsx", "*.dll"],
                 },
             ],
         });
-        var sourcePaths = files
+        var paths = files
             .Select(file => file.TryGetLocalPath())
             .Where(path => !string.IsNullOrWhiteSpace(path))
             .Select(path => path!)
             .ToArray();
-        if (sourcePaths.Length == 0) return;
-        var rawId = Path.GetFileNameWithoutExtension(sourcePaths[0]);
+        if (paths.Length == 0) return;
+        await ImportIndicatorPathsAsync(paths);
+    }
+
+    /// <summary>源码编译或预编译 DLL 安装共用入口；失败原因写到状态栏和日志。</summary>
+    private async Task ImportIndicatorPathsAsync(string[] paths)
+    {
+        var dllPaths = paths
+            .Where(path => string.Equals(
+                Path.GetExtension(path), ".dll", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        var sourcePaths = paths.Except(dllPaths, StringComparer.Ordinal).ToArray();
+        if (dllPaths.Length > 0 && sourcePaths.Length > 0)
+        {
+            StatusText.Text = "不能混合选择 F# 源码和预编译 DLL";
+            return;
+        }
+        if (dllPaths.Length > 1)
+        {
+            StatusText.Text = "一次只能导入一个预编译 DLL";
+            return;
+        }
+        var installing = dllPaths.Length == 1;
+        var rawId = Path.GetFileNameWithoutExtension(paths[0]);
         var pluginId = new string(rawId
             .Select(character =>
                 char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-'
@@ -762,27 +784,29 @@ public partial class MainWindow
                     : '_')
             .ToArray());
         if (pluginId.Length == 0) pluginId = "user.plugin";
-        StatusText.Text = sourcePaths.Length == 1
-            ? $"正在编译 {Path.GetFileName(sourcePaths[0])}…"
-            : $"正在编译 {sourcePaths.Length} 个源文件…";
+        StatusText.Text = installing
+            ? $"正在安装 {Path.GetFileName(dllPaths[0])}…"
+            : sourcePaths.Length == 1
+                ? $"正在编译 {Path.GetFileName(sourcePaths[0])}…"
+                : $"正在编译 {sourcePaths.Length} 个源文件…";
         var hostStopped = false;
         try
         {
             // 先停 host：Windows 上旧插件 DLL 仍被宿主加载时无法清理错名残留。
             await StopIndicatorHostAsync();
             hostStopped = true;
-            var result = await IndicatorCompilerProcess.CompileAndInstallAsync(
-                sourcePaths,
-                pluginId);
+            var result = installing
+                ? await IndicatorCompilerProcess.InstallDllAsync(dllPaths[0])
+                : await IndicatorCompilerProcess.CompileAndInstallAsync(sourcePaths, pluginId);
             if (!result.Success)
             {
                 var detail = result.Error
                              ?? result.Diagnostics.FirstOrDefault()?.Message
                              ?? "未知错误";
-                StatusText.Text = $"插件编译失败: {detail}";
+                StatusText.Text = $"插件{(installing ? "安装" : "编译")}失败: {detail}";
                 AppLog.Warn(
                     "Indicator",
-                    $"source import failed {string.Join(", ", sourcePaths)}: {detail}");
+                    $"plugin import failed ({string.Join(", ", paths)}): {detail}");
                 return;
             }
             await RestartIndicatorHostAsync();
@@ -826,13 +850,13 @@ public partial class MainWindow
             }
             AppLog.Info(
                 "Indicator",
-                $"source imported {string.Join(", ", sourcePaths)} -> {result.DllPath} "
+                $"plugin imported {string.Join(", ", paths)} -> {result.DllPath} "
                 + $"id={result.PluginId} cached={result.Cached}");
         }
         catch (Exception exception)
         {
             StatusText.Text = $"插件导入失败: {exception.Message}";
-            AppLog.Warn("Indicator", $"source import exception: {exception}");
+            AppLog.Warn("Indicator", $"plugin import exception: {exception}");
         }
         finally
         {
@@ -941,6 +965,54 @@ public partial class MainWindow
         catch (Exception exception)
         {
             WriteSelftest("indicator-import", new { ok = false, error = exception.Message });
+        }
+    }
+
+    internal async Task RunIndicatorDllImportSelftestAsync()
+    {
+        try
+        {
+            var dllPath = Environment.GetEnvironmentVariable("TQSDK_SELFTEST_IMPORT_DLL");
+            var expectedId = Environment.GetEnvironmentVariable("TQSDK_SELFTEST_IMPORT_DLL_ID")
+                             ?? "user.csharp-ema";
+            if (string.IsNullOrWhiteSpace(dllPath) || !File.Exists(dllPath))
+            {
+                WriteSelftest(
+                    "indicator-import-dll",
+                    new { ok = false, error = $"dll not found: {dllPath}" });
+                return;
+            }
+            await ImportIndicatorPathsAsync([dllPath]);
+            var deadline = DateTime.UtcNow.AddSeconds(8);
+            while (DateTime.UtcNow < deadline
+                   && !_indicatorOutputs.ContainsKey(expectedId))
+            {
+                await Task.Delay(100);
+            }
+            var seriesIds = await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                var scene = BuildScene(_symbol, _periodLabel, _bars ?? []);
+                return string.Join(",", scene.Series.Select(series => series.Id));
+            });
+            WriteSelftest("indicator-import-dll", new
+            {
+                ok = _indicatorDescriptors.ContainsKey(expectedId)
+                     && _indicatorOutputs.ContainsKey(expectedId)
+                     && seriesIds.Contains(expectedId + ":ema1:0", StringComparison.Ordinal),
+                pluginId = expectedId,
+                plugins = string.Join(",", _indicatorDescriptors.Keys.OrderBy(id => id)),
+                seriesIds,
+            });
+            if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_EXIT") == "1")
+            {
+                Dispatcher.UIThread.Post(Close);
+            }
+        }
+        catch (Exception exception)
+        {
+            WriteSelftest(
+                "indicator-import-dll",
+                new { ok = false, error = exception.Message });
         }
     }
 

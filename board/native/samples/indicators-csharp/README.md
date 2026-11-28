@@ -4,8 +4,15 @@
 `IIndicatorPlugin` 是普通 .NET 接口，不限定语言：F#、C#（以及 VB 等）编译出的
 程序集都可以被 `TqSdk.IndicatorHost` 加载。
 
-当前客户端内置的“导入指标源码”只接受 `.fs/.fsx`（使用 FSharp.Compiler.Service
-编译）；C# 走 **预编译 DLL + 清单** 的安装方式。
+安装有两条路径：
+
+1. **客户端导入（推荐）**：指标菜单 →“导入指标插件…”，选择编译好的 DLL。
+   客户端会读取 DLL 里的 `Descriptor.Id`，安装为 `<id>.dll` 并自动生成清单；
+2. **手动安装**：按下面的步骤复制 DLL、生成清单，适合没有客户端或需要签名
+   分发的场景。
+
+源码导入目前只接受 `.fs/.fsx`（FSharp.Compiler.Service）；C# 源码的单文件导入
+（Roslyn）是后续独立工作，见 [ADR-0002](../../../../docs/ADR-0002-PLUGIN-CONTRACTS.md)。
 
 ## 构建
 
@@ -20,7 +27,7 @@ dotnet build -c Release
 bin/Release/net10.0/TqSdk.Sample.CSharpIndicator.dll
 ```
 
-## 安装
+## 手动安装
 
 默认用户插件目录：
 

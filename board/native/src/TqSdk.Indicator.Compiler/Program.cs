@@ -3,6 +3,7 @@ using TqSdk.Indicator.Compiler;
 
 var sources = new List<string>();
 var pluginId = (string?)null;
+var dllPath = (string?)null;
 var outputDirectory = (string?)null;
 var cacheDirectory = (string?)null;
 var directOutput = (string?)null;
@@ -15,6 +16,9 @@ for (var index = 0; index < args.Length; index++)
         case "--source":
         case "-s":
             sources.Add(Next(args, ref index));
+            break;
+        case "--dll":
+            dllPath = Next(args, ref index);
             break;
         case "--id":
             pluginId = Next(args, ref index);
@@ -45,24 +49,33 @@ for (var index = 0; index < args.Length; index++)
             return 2;
     }
 }
-if (sources.Count == 0)
+if (dllPath is null && sources.Count == 0)
 {
+    PrintUsage();
+    return 2;
+}
+if (dllPath is not null && (sources.Count > 0 || directOutput is not null))
+{
+    Console.Error.WriteLine("--dll cannot be combined with --source/--output");
     PrintUsage();
     return 2;
 }
 var compiler = new IndicatorCompilerService();
 IndicatorCompileResult result;
-if (directOutput is not null)
+var signedByInstall = false;
+if (dllPath is not null)
+{
+    outputDirectory ??= DefaultPluginDirectory();
+    result = compiler.InstallDll(dllPath, outputDirectory, signKey, signKeyId);
+    signedByInstall = true;
+}
+else if (directOutput is not null)
 {
     result = await compiler.CompileAsync(sources, directOutput);
 }
 else
 {
-    outputDirectory ??= Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "tqsdk",
-        "plugins",
-        "indicators");
+    outputDirectory ??= DefaultPluginDirectory();
     cacheDirectory ??= Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "tqsdk",
@@ -74,7 +87,7 @@ else
         cacheDirectory,
         outputDirectory);
 }
-if (result.Success && !string.IsNullOrWhiteSpace(signKey))
+if (result.Success && !signedByInstall && !string.IsNullOrWhiteSpace(signKey))
 {
     try
     {
@@ -87,7 +100,7 @@ if (result.Success && !string.IsNullOrWhiteSpace(signKey))
     {
         result = new IndicatorCompileResult(
             false, result.Cached, result.DllPath, result.Diagnostics,
-            "signing failed: " + exception.Message);
+            "signing failed: " + exception.Message, result.PluginId);
     }
 }
 Console.WriteLine(JsonSerializer.Serialize(result, new JsonSerializerOptions
@@ -96,6 +109,13 @@ Console.WriteLine(JsonSerializer.Serialize(result, new JsonSerializerOptions
     PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
 }));
 return result.Success ? 0 : 1;
+
+static string DefaultPluginDirectory() =>
+    Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "tqsdk",
+        "plugins",
+        "indicators");
 
 static string Next(string[] args, ref int index)
 {
@@ -111,5 +131,7 @@ static void PrintUsage()
         + "  install name and manifest id come from the plugin Descriptor.Id;"
         + " --id is only a cleanup hint\n"
         + "  or: --source <file> [--source ...] --output <plugin.dll>\n"
+        + "  or: --dll <precompiled-plugin.dll> [--output-dir <dir>]"
+        + " (reads Descriptor.Id, copies to <id>.dll, writes manifest)\n"
         + "  optional: --sign-key <ec-private-key.pem> --key-id <id>");
 }

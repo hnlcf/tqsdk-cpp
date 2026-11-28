@@ -15,7 +15,7 @@ public sealed class IndicatorCompilerOptions
 }
 
 /// <summary>
-/// 启动独立的 FSharp.Compiler.Service 编译进程；客户端本身不加载 FCS。
+/// 启动独立的 FSharp.Compiler.Service 编译/安装进程；客户端本身不加载 FCS。
 /// </summary>
 public sealed class IndicatorCompilerProcess
 {
@@ -34,11 +34,6 @@ public sealed class IndicatorCompilerProcess
         CancellationToken cancellationToken = default)
     {
         options ??= new IndicatorCompilerOptions();
-        var compilerPath = ResolveCompilerPath(options.CompilerPath);
-        if (compilerPath is null)
-        {
-            return Failed("F# 编译器不存在；设置 TQSDK_INDICATOR_COMPILER");
-        }
         if (sourcePaths.Count == 0)
         {
             return Failed("至少需要一个源码文件");
@@ -50,19 +45,94 @@ public sealed class IndicatorCompilerProcess
                 return Failed($"源码文件不存在: {sourcePath}");
             }
         }
-        var cacheDirectory = options.CacheDirectory
-                             ?? Path.Combine(
-                                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                 "tqsdk",
-                                 "cache",
-                                 "indicator-compile");
-        var pluginDirectory = options.PluginDirectory
-                             ?? Environment.GetEnvironmentVariable("TQSDK_INDICATOR_PLUGINS")
-                             ?? Path.Combine(
-                                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                 "tqsdk",
-                                 "plugins",
-                                 "indicators");
+        var arguments = new List<string>();
+        foreach (var sourcePath in sourcePaths)
+        {
+            arguments.Add("--source");
+            arguments.Add(Path.GetFullPath(sourcePath));
+        }
+        if (!string.IsNullOrWhiteSpace(pluginId))
+        {
+            arguments.Add("--id");
+            arguments.Add(pluginId);
+        }
+        arguments.Add("--output-dir");
+        arguments.Add(ResolvePluginDirectory(options));
+        arguments.Add("--cache-dir");
+        arguments.Add(
+            options.CacheDirectory
+            ?? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "tqsdk",
+                "cache",
+                "indicator-compile"));
+        AppendSigningArguments(arguments, options);
+        return await RunCompilerAsync(arguments, "编译", options, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 安装预编译插件 DLL（C#/F# 等）：由安装工具读取 Descriptor.Id、
+    /// 复制为 &lt;id&gt;.dll 并生成清单。
+    /// </summary>
+    public static async Task<IndicatorCompileResultDto> InstallDllAsync(
+        string dllPath,
+        IndicatorCompilerOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        options ??= new IndicatorCompilerOptions();
+        if (!File.Exists(dllPath))
+        {
+            return Failed($"插件 DLL 不存在: {dllPath}");
+        }
+        if (!string.Equals(
+                Path.GetExtension(dllPath), ".dll", StringComparison.OrdinalIgnoreCase))
+        {
+            return Failed("预编译插件必须是 .dll");
+        }
+        var arguments = new List<string>
+        {
+            "--dll",
+            Path.GetFullPath(dllPath),
+            "--output-dir",
+            ResolvePluginDirectory(options),
+        };
+        AppendSigningArguments(arguments, options);
+        return await RunCompilerAsync(arguments, "安装", options, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static string ResolvePluginDirectory(IndicatorCompilerOptions options) =>
+        options.PluginDirectory
+        ?? Environment.GetEnvironmentVariable("TQSDK_INDICATOR_PLUGINS")
+        ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "tqsdk",
+            "plugins",
+            "indicators");
+
+    private static void AppendSigningArguments(
+        List<string> arguments,
+        IndicatorCompilerOptions options)
+    {
+        if (string.IsNullOrWhiteSpace(options.SigningKeyPath)) return;
+        arguments.Add("--sign-key");
+        arguments.Add(options.SigningKeyPath);
+        arguments.Add("--key-id");
+        arguments.Add(options.SigningKeyId ?? "local");
+    }
+
+    private static async Task<IndicatorCompileResultDto> RunCompilerAsync(
+        IReadOnlyList<string> arguments,
+        string action,
+        IndicatorCompilerOptions options,
+        CancellationToken cancellationToken)
+    {
+        var compilerPath = ResolveCompilerPath(options.CompilerPath);
+        if (compilerPath is null)
+        {
+            return Failed("指标安装工具不存在；设置 TQSDK_INDICATOR_COMPILER");
+        }
         var isDll = string.Equals(
             Path.GetExtension(compilerPath),
             ".dll",
@@ -77,32 +147,15 @@ public sealed class IndicatorCompilerProcess
             WorkingDirectory = Path.GetDirectoryName(compilerPath) ?? AppContext.BaseDirectory,
         };
         if (isDll) startInfo.ArgumentList.Add(compilerPath);
-        foreach (var sourcePath in sourcePaths)
+        foreach (var argument in arguments)
         {
-            startInfo.ArgumentList.Add("--source");
-            startInfo.ArgumentList.Add(Path.GetFullPath(sourcePath));
-        }
-        if (!string.IsNullOrWhiteSpace(pluginId))
-        {
-            startInfo.ArgumentList.Add("--id");
-            startInfo.ArgumentList.Add(pluginId);
-        }
-        startInfo.ArgumentList.Add("--output-dir");
-        startInfo.ArgumentList.Add(pluginDirectory);
-        startInfo.ArgumentList.Add("--cache-dir");
-        startInfo.ArgumentList.Add(cacheDirectory);
-        if (!string.IsNullOrWhiteSpace(options.SigningKeyPath))
-        {
-            startInfo.ArgumentList.Add("--sign-key");
-            startInfo.ArgumentList.Add(options.SigningKeyPath);
-            startInfo.ArgumentList.Add("--key-id");
-            startInfo.ArgumentList.Add(options.SigningKeyId ?? "local");
+            startInfo.ArgumentList.Add(argument);
         }
 
         using var process = new Process { StartInfo = startInfo };
         try
         {
-            if (!process.Start()) return Failed("无法启动 F# 编译器");
+            if (!process.Start()) return Failed($"无法启动指标{action}工具");
             var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
             var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
             await process.WaitForExitAsync(cancellationToken)
@@ -125,13 +178,13 @@ public sealed class IndicatorCompilerProcess
             }
             return Failed(
                 process.ExitCode == 0
-                    ? "编译器没有返回结果"
-                    : $"编译失败 (exit {process.ExitCode}): {Trim(stderr + stdout)}");
+                    ? "指标工具没有返回结果"
+                    : $"{action}失败 (exit {process.ExitCode}): {Trim(stderr + stdout)}");
         }
         catch (TimeoutException)
         {
             TryKill(process);
-            return Failed("编译超时");
+            return Failed($"{action}超时");
         }
         catch (OperationCanceledException)
         {
