@@ -36,6 +36,15 @@ internal sealed class StrategyCatalog
     public static StrategyCatalog Load(string builtinDirectory, string? userDirectory)
     {
         var catalog = new StrategyCatalog();
+        // 用户插件可能依赖 host 目录里随包分发的程序集（例如 F# 策略的
+        // FSharp.Core）；deps.json 不包含这些动态依赖时，从 host 目录解析。
+        AssemblyLoadContext.Default.Resolving += (context, name) =>
+        {
+            var candidate = Path.Combine(AppContext.BaseDirectory, name.Name + ".dll");
+            return File.Exists(candidate)
+                ? context.LoadFromAssemblyPath(candidate)
+                : null;
+        };
         var builtin = Path.Combine(builtinDirectory, "TqSdk.Strategies.BuiltIn.dll");
         if (File.Exists(builtin))
         {
@@ -80,7 +89,16 @@ internal sealed class StrategyCatalog
                 {
                     continue;
                 }
-                var plugin = (IStrategyPlugin?)Activator.CreateInstance(type);
+                IStrategyPlugin? plugin;
+                try
+                {
+                    plugin = (IStrategyPlugin?)Activator.CreateInstance(type);
+                }
+                catch (Exception exception)
+                {
+                    _errors.Add($"{type.FullName}: {exception}");
+                    continue;
+                }
                 if (plugin is null) continue;
                 var descriptor = plugin.Descriptor;
                 if (!StrategyApi.IsCompatible(descriptor))
@@ -110,7 +128,7 @@ internal sealed class StrategyCatalog
         }
         catch (Exception exception)
         {
-            _errors.Add($"{path}: {exception.Message}");
+            _errors.Add($"{path}: {exception}");
         }
     }
 }
