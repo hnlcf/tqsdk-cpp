@@ -3,7 +3,7 @@
 
 Name:           tqsdk
 Version:        %{_pkg_version}
-Release:        1
+Release:        @RELEASE@
 Summary:        TQSDK gateway, node and web terminal
 License:        Proprietary
 URL:            https://github.com/

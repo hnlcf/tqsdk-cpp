@@ -3,7 +3,7 @@
 
 Name:           tqsdk-libs
 Version:        %{_pkg_version}
-Release:        1
+Release:        @RELEASE@
 Summary:        TQSDK shared runtime libraries
 License:        Proprietary
 URL:            https://github.com/
@@ -31,4 +31,5 @@ cp -a %{_stage}/. %{buildroot}/
 /opt/tqsdk-cpp/lib/libtqsdk_config.so*
 /opt/tqsdk-cpp/lib/libtqsdk_ctp.so*
 /opt/tqsdk-cpp/lib/libtqsdk_backtest.so*
+/opt/tqsdk-cpp/lib/libtqsdk_archive.so*
 @CTP_LIBS@

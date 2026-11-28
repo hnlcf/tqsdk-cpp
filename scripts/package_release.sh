@@ -64,6 +64,26 @@ fi
     exit 2
 }
 
+# Release tags may carry a pre-release suffix (v0.4.2-rc1 -> 0.4.2-rc1). Neither
+# Debian nor RPM allows a '-' inside the upstream version, so map the suffix to
+# the native spelling while keeping the ordering of the final release:
+#   deb: 0.4.2~rc1  (sorts before 0.4.2)
+#   rpm: Version 0.4.2, Release 0.rc1
+VERSION_BASE=$VERSION
+VERSION_PRE=""
+if [[ "$VERSION" == *-* ]]; then
+    VERSION_BASE=${VERSION%%-*}
+    VERSION_PRE=${VERSION#*-}
+fi
+DEB_VERSION=$VERSION_BASE
+RPM_RELEASE=1
+if [[ -n "$VERSION_PRE" ]]; then
+    DEB_VERSION="$VERSION_BASE~$VERSION_PRE"
+    RPM_RELEASE="0.${VERSION_PRE//-/.}"
+fi
+# PEP 440 has no '-rc1' form; setuptools normalizes 0.4.2rc1 to the same thing.
+PEP440_VERSION=${VERSION//-/}
+
 if (( ! SKIP_BUILD )); then
     if [[ ! -f "$BUILD/CMakeCache.txt" ]]; then
         [[ -n "${VCPKG_ROOT:-}" ]] || {
@@ -192,17 +212,17 @@ for format in "${REQUESTED[@]}"; do
     deb)
         python3 "$ROOT/scripts/package_deb.py" \
             --stage "$APP_STAGE" \
-            --output "$OUT/tqsdk_${VERSION}_${DEB_ARCH}.deb" \
+            --output "$OUT/tqsdk_${DEB_VERSION}_${DEB_ARCH}.deb" \
             --name tqsdk \
-            --version "$VERSION" \
+            --version "$DEB_VERSION" \
             --architecture "$DEB_ARCH" \
-            --depends "tqsdk-libs (= ${VERSION}-1), libc6, libstdc++6, libgcc-s1, passwd" \
+            --depends "tqsdk-libs (= ${DEB_VERSION}-1), libc6, libstdc++6, libgcc-s1, passwd" \
             --postinst "$ROOT/deploy/package/postinst.sh"
         python3 "$ROOT/scripts/package_deb.py" \
             --stage "$LIBS_STAGE" \
-            --output "$OUT/tqsdk-libs_${VERSION}_${DEB_ARCH}.deb" \
+            --output "$OUT/tqsdk-libs_${DEB_VERSION}_${DEB_ARCH}.deb" \
             --name tqsdk-libs \
-            --version "$VERSION" \
+            --version "$DEB_VERSION" \
             --architecture "$DEB_ARCH" \
             --depends "libc6, libstdc++6, libgcc-s1" \
             --description "TQSDK shared runtime libraries" \
@@ -210,19 +230,19 @@ for format in "${REQUESTED[@]}"; do
             --allow-no-node
         python3 "$ROOT/scripts/package_deb.py" \
             --stage "$DEV_STAGE" \
-            --output "$OUT/tqsdk-dev_${VERSION}_${DEB_ARCH}.deb" \
+            --output "$OUT/tqsdk-dev_${DEB_VERSION}_${DEB_ARCH}.deb" \
             --name tqsdk-dev \
-            --version "$VERSION" \
+            --version "$DEB_VERSION" \
             --architecture "$DEB_ARCH" \
-            --depends "tqsdk-libs (= ${VERSION}-1)" \
+            --depends "tqsdk-libs (= ${DEB_VERSION}-1)" \
             --description "TQSDK C++ development headers and CMake exports" \
             --description-body " Headers, CTP SDK headers and CMake package exports." \
             --allow-no-node
         ;;
     rpm)
-        "$ROOT/scripts/package_rpm.sh" "$APP_STAGE" "$OUT" "$VERSION" "$RPM_ARCH" tqsdk.spec.in
-        "$ROOT/scripts/package_rpm.sh" "$LIBS_STAGE" "$OUT" "$VERSION" "$RPM_ARCH" tqsdk-libs.spec.in
-        "$ROOT/scripts/package_rpm.sh" "$DEV_STAGE" "$OUT" "$VERSION" "$RPM_ARCH" tqsdk-devel.spec.in
+        "$ROOT/scripts/package_rpm.sh" "$APP_STAGE" "$OUT" "$VERSION_BASE" "$RPM_ARCH" tqsdk.spec.in "$RPM_RELEASE"
+        "$ROOT/scripts/package_rpm.sh" "$LIBS_STAGE" "$OUT" "$VERSION_BASE" "$RPM_ARCH" tqsdk-libs.spec.in "$RPM_RELEASE"
+        "$ROOT/scripts/package_rpm.sh" "$DEV_STAGE" "$OUT" "$VERSION_BASE" "$RPM_ARCH" tqsdk-devel.spec.in "$RPM_RELEASE"
         ;;
     container)
         ENGINE=${TQSDK_CONTAINER_ENGINE:-}
@@ -245,8 +265,28 @@ for format in "${REQUESTED[@]}"; do
 done
 
 # Optional Python wheel (uv is the project's Python environment manager).
+# The wheel version must follow the release tag, so build from a scratch copy of
+# the project with pyproject.toml rewritten to $PEP440_VERSION; the working tree
+# keeps the version of the last release.
 if command -v uv >/dev/null 2>&1 && [[ -f "$ROOT/pyproject.toml" ]]; then
-    uv build --wheel --out-dir "$OUT" >/dev/null
+    WHEEL_SRC="$OUT/stage/python-$VERSION"
+    rm -rf "$WHEEL_SRC"
+    mkdir -p "$WHEEL_SRC/docs"
+    cp -a "$ROOT/pyproject.toml" "$WHEEL_SRC/"
+    cp -a "$ROOT/python" "$WHEEL_SRC/"
+    cp -a "$ROOT/docs/PYTHON_LIBRARY.md" "$WHEEL_SRC/docs/"
+    python3 - "$WHEEL_SRC/pyproject.toml" "$PEP440_VERSION" <<'PY'
+import re
+import sys
+
+path, version = sys.argv[1], sys.argv[2]
+text = open(path).read()
+text, count = re.subn(r'(?m)^version = ".*"$', f'version = "{version}"', text, count=1)
+if count != 1:
+    raise SystemExit(f"cannot set version in {path}")
+open(path, "w").write(text)
+PY
+    (cd "$WHEEL_SRC" && uv build --wheel --out-dir "$OUT" >/dev/null)
     echo "built Python wheel(s) in $OUT"
 fi
 

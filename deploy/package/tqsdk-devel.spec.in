@@ -3,7 +3,7 @@
 
 Name:           tqsdk-devel
 Version:        %{_pkg_version}
-Release:        1
+Release:        @RELEASE@
 Summary:        TQSDK C++ development headers and CMake exports
 License:        Proprietary
 URL:            https://github.com/

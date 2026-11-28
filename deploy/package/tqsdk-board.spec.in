@@ -4,7 +4,7 @@
 
 Name:           tqsdk-board
 Version:        %{_pkg_version}
-Release:        1
+Release:        @RELEASE@
 Summary:        TQSDK Board desktop workstation
 License:        Proprietary
 URL:            https://github.com/

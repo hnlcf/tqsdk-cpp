@@ -37,6 +37,23 @@ done
     exit 2
 }
 
+# A pre-release tag such as v0.4.2-rc1 becomes 0.4.2-rc1 here. Debian and RPM
+# both reject '-' inside the upstream version, so use their native spelling:
+#   deb: 0.4.2~rc1  (sorts before 0.4.2)
+#   rpm: Version 0.4.2, Release 0.rc1
+VERSION_BASE=$VERSION
+VERSION_PRE=""
+if [[ "$VERSION" == *-* ]]; then
+    VERSION_BASE=${VERSION%%-*}
+    VERSION_PRE=${VERSION#*-}
+fi
+DEB_VERSION=$VERSION_BASE
+RPM_RELEASE=1
+if [[ -n "$VERSION_PRE" ]]; then
+    DEB_VERSION="$VERSION_BASE~$VERSION_PRE"
+    RPM_RELEASE="0.${VERSION_PRE//-/.}"
+fi
+
 ARCH=$(uname -m)
 case "$ARCH" in
     x86_64|amd64) DEB_ARCH=amd64; RPM_ARCH=x86_64; ARCH_LABEL=x86_64 ;;
@@ -84,7 +101,7 @@ for format in ${FORMATS//,/ }; do
         mkdir -p "$DEB_STAGE/DEBIAN"
         cat >"$DEB_STAGE/DEBIAN/control" <<DEB
 Package: tqsdk-native
-Version: $VERSION
+Version: $DEB_VERSION
 Section: utils
 Priority: optional
 Architecture: $DEB_ARCH
@@ -94,8 +111,8 @@ Description: TQSDK native Avalonia futures workstation
  strategy host processes.
 DEB
         dpkg-deb --build --root-owner-group "$DEB_STAGE" \
-            "$OUT/tqsdk-native_${VERSION}_${DEB_ARCH}.deb"
-        echo "wrote $OUT/tqsdk-native_${VERSION}_${DEB_ARCH}.deb"
+            "$OUT/tqsdk-native_${DEB_VERSION}_${DEB_ARCH}.deb"
+        echo "wrote $OUT/tqsdk-native_${DEB_VERSION}_${DEB_ARCH}.deb"
         ;;
     rpm)
         command -v rpmbuild >/dev/null 2>&1 || {
@@ -110,8 +127,8 @@ DEB
         cat >"$RPM_TOP/SPECS/tqsdk-native.spec" <<RPM
 %global debug_package %{nil}
 Name:           tqsdk-native
-Version:        $VERSION
-Release:        1
+Version:        $VERSION_BASE
+Release:        $RPM_RELEASE
 Summary:        TQSDK native Avalonia futures workstation
 License:        Proprietary
 BuildArch:      $RPM_ARCH

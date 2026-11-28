@@ -328,6 +328,19 @@ git tag -a v0.4.1 -m "TQSDK 0.4.1"
 git push origin v0.4.1
 ```
 
+预发布 tag（如 `v0.4.2-rc1`）同样可以打包：deb/rpm 不允许上游版本号带 `-`，
+脚本会按各自规范改写，排序仍早于正式版：
+
+| 目标 | 版本写法 |
+| --- | --- |
+| deb | `0.4.2~rc1-1`（`tqsdk_0.4.2~rc1_amd64.deb`） |
+| rpm | `Version: 0.4.2` + `Release: 0.rc1`（`tqsdk-0.4.2-0.rc1.x86_64.rpm`） |
+| wheel | `0.4.2rc1`（PEP 440，`tqsdk_py-0.4.2rc1-py3-none-any.whl`） |
+| tar.gz / AppImage / 容器 tag | 保留 `0.4.2-rc1` |
+
+wheel 由 tag 版本构建（脚本在临时目录改写 `pyproject.toml`），仓库里的
+`pyproject.toml` 仍保留上一次正式版版本号。
+
 桌面包也可由有 WebKitGTK 的机器独立执行 `scripts/package_desktop.sh` 生成，
 不依赖 release 工作流。
 

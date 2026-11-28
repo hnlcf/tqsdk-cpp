@@ -8,6 +8,9 @@ OUTPUT=${2:?output directory required}
 VERSION=${3:?version required}
 ARCH=${4:-x86_64}
 SPEC_TEMPLATE=${5:-tqsdk.spec.in}
+# RPM forbids '-' in Version, so pre-release tags pass the numeric base here and
+# the marker as the release (e.g. 0.4.2 + 0.rc1 -> 0.4.2-0.rc1).
+RELEASE=${6:-1}
 RPMBUILD=${TQSDK_RPMBUILD:-$(command -v rpmbuild || true)}
 
 if [[ -z "$RPMBUILD" ]]; then
@@ -28,6 +31,7 @@ if compgen -G "$STAGE/opt/tqsdk-cpp/include/*.h" >/dev/null; then
 fi
 sed -e "s#@STAGE@#$STAGE#g" \
     -e "s#@VERSION@#$VERSION#g" \
+    -e "s#@RELEASE@#$RELEASE#g" \
     -e "s#@ARCH@#$ARCH#g" \
     -e "s#@CTP_LIBS@#$CTP_LIBS#g" \
     -e "s#@CTP_HEADERS@#$CTP_HEADERS#g" \

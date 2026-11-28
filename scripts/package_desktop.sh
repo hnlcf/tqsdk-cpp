@@ -98,6 +98,22 @@ if [[ -z "$VERSION" ]]; then
 fi
 [[ -n "$VERSION" ]] || { echo "cannot determine desktop version" >&2; exit 2; }
 
+# Pre-release tags (v0.4.2-rc1) cannot keep the '-' in deb/rpm versions:
+#   deb: 0.4.2~rc1  (sorts before 0.4.2)
+#   rpm: Version 0.4.2, Release 0.rc1
+VERSION_BASE=$VERSION
+VERSION_PRE=""
+if [[ "$VERSION" == *-* ]]; then
+    VERSION_BASE=${VERSION%%-*}
+    VERSION_PRE=${VERSION#*-}
+fi
+DEB_VERSION=$VERSION_BASE
+RPM_RELEASE=1
+if [[ -n "$VERSION_PRE" ]]; then
+    DEB_VERSION="$VERSION_BASE~$VERSION_PRE"
+    RPM_RELEASE="0.${VERSION_PRE//-/.}"
+fi
+
 ARCH=$(uname -m)
 case "$ARCH" in
     x86_64|amd64) DEB_ARCH=amd64; RPM_ARCH=x86_64; APPIMAGE_ARCH=x86_64 ;;
@@ -225,9 +241,9 @@ for format in "${REQUESTED[@]}"; do
     deb)
         python3 "$ROOT/scripts/package_deb.py" \
             --stage "$STAGE" \
-            --output "$OUT/tqsdk-board_${VERSION}_${DEB_ARCH}.deb" \
+            --output "$OUT/tqsdk-board_${DEB_VERSION}_${DEB_ARCH}.deb" \
             --name tqsdk-board \
-            --version "$VERSION" \
+            --version "$DEB_VERSION" \
             --architecture "$DEB_ARCH" \
             --depends "libwebkit2gtk-4.1-0, libgtk-3-0, libc6, libstdc++6, libgcc-s1" \
             --description "TQSDK Board desktop workstation" \
@@ -236,7 +252,7 @@ for format in "${REQUESTED[@]}"; do
         ;;
     rpm)
         if command -v rpmbuild >/dev/null 2>&1; then
-            "$ROOT/scripts/package_rpm.sh" "$STAGE" "$OUT" "$VERSION" "$RPM_ARCH" tqsdk-board.spec.in
+            "$ROOT/scripts/package_rpm.sh" "$STAGE" "$OUT" "$VERSION_BASE" "$RPM_ARCH" tqsdk-board.spec.in "$RPM_RELEASE"
         else
             echo "skip rpm: rpmbuild not found" >&2
         fi
@@ -254,8 +270,8 @@ done
 SUM_FILE="$OUT/tqsdk-board-desktop-$VERSION.SHA256SUMS"
 : >"$SUM_FILE"
 for file in \
-    "$OUT/tqsdk-board_${VERSION}"*.deb \
-    "$OUT/tqsdk-board-${VERSION}"*.rpm \
+    "$OUT/tqsdk-board_${DEB_VERSION}"*.deb \
+    "$OUT/tqsdk-board-${VERSION_BASE}"-*.rpm \
     "$OUT/tqsdk-board-${VERSION}"*.AppImage; do
     [[ -f "$file" ]] || continue
     (cd "$OUT" && sha256sum "$(basename "$file")") >>"$SUM_FILE"
