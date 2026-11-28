@@ -337,6 +337,11 @@ git push origin v0.4.1
 | rpm | `Version: 0.4.2` + `Release: 0.rc1`（`tqsdk-0.4.2-0.rc1.x86_64.rpm`） |
 | wheel | `0.4.2rc1`（PEP 440，`tqsdk_py-0.4.2rc1-py3-none-any.whl`） |
 | tar.gz / AppImage / 容器 tag | 保留 `0.4.2-rc1` |
+| deb 文件名 | `tqsdk_0.4.2.rc1_amd64.deb`（控制字段仍是 `0.4.2~rc1-1`） |
+
+deb 文件名里的 `~` 会写成 `.`：GitHub Release 会把资产名中的 `~` 替换成 `.`，
+保留 `~` 会让下载后的 `sha256sum -c SHA256SUMS` 找不到文件。`Version` 字段仍然
+用 `~`，保证 dpkg 排序上 `0.4.2~rc1 < 0.4.2`。
 
 wheel 由 tag 版本构建（脚本在临时目录改写 `pyproject.toml`），仓库里的
 `pyproject.toml` 仍保留上一次正式版版本号。

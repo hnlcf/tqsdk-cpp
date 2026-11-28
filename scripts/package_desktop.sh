@@ -113,6 +113,9 @@ if [[ -n "$VERSION_PRE" ]]; then
     DEB_VERSION="$VERSION_BASE~$VERSION_PRE"
     RPM_RELEASE="0.${VERSION_PRE//-/.}"
 fi
+# Release assets replace '~' with '.', which would make SHA256SUMS unusable;
+# only the deb file name avoids it, the control Version keeps the '~'.
+DEB_FILE_VERSION=${DEB_VERSION//\~/.}
 
 ARCH=$(uname -m)
 case "$ARCH" in
@@ -241,7 +244,7 @@ for format in "${REQUESTED[@]}"; do
     deb)
         python3 "$ROOT/scripts/package_deb.py" \
             --stage "$STAGE" \
-            --output "$OUT/tqsdk-board_${DEB_VERSION}_${DEB_ARCH}.deb" \
+            --output "$OUT/tqsdk-board_${DEB_FILE_VERSION}_${DEB_ARCH}.deb" \
             --name tqsdk-board \
             --version "$DEB_VERSION" \
             --architecture "$DEB_ARCH" \
@@ -270,7 +273,7 @@ done
 SUM_FILE="$OUT/tqsdk-board-desktop-$VERSION.SHA256SUMS"
 : >"$SUM_FILE"
 for file in \
-    "$OUT/tqsdk-board_${DEB_VERSION}"*.deb \
+    "$OUT/tqsdk-board_${DEB_FILE_VERSION}"*.deb \
     "$OUT/tqsdk-board-${VERSION_BASE}"-*.rpm \
     "$OUT/tqsdk-board-${VERSION}"*.AppImage; do
     [[ -f "$file" ]] || continue

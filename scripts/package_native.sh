@@ -53,6 +53,9 @@ if [[ -n "$VERSION_PRE" ]]; then
     DEB_VERSION="$VERSION_BASE~$VERSION_PRE"
     RPM_RELEASE="0.${VERSION_PRE//-/.}"
 fi
+# GitHub release assets turn '~' into '.', so keep the file name free of '~'
+# while the deb control Version keeps it for correct dpkg ordering.
+DEB_FILE_VERSION=${DEB_VERSION//\~/.}
 
 ARCH=$(uname -m)
 case "$ARCH" in
@@ -111,8 +114,8 @@ Description: TQSDK native Avalonia futures workstation
  strategy host processes.
 DEB
         dpkg-deb --build --root-owner-group "$DEB_STAGE" \
-            "$OUT/tqsdk-native_${DEB_VERSION}_${DEB_ARCH}.deb"
-        echo "wrote $OUT/tqsdk-native_${DEB_VERSION}_${DEB_ARCH}.deb"
+            "$OUT/tqsdk-native_${DEB_FILE_VERSION}_${DEB_ARCH}.deb"
+        echo "wrote $OUT/tqsdk-native_${DEB_FILE_VERSION}_${DEB_ARCH}.deb"
         ;;
     rpm)
         command -v rpmbuild >/dev/null 2>&1 || {

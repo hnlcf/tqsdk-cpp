@@ -83,6 +83,11 @@ if [[ -n "$VERSION_PRE" ]]; then
 fi
 # PEP 440 has no '-rc1' form; setuptools normalizes 0.4.2rc1 to the same thing.
 PEP440_VERSION=${VERSION//-/}
+# GitHub release assets replace '~' with '.', which would break the generated
+# SHA256SUMS once downloaded. Keep '~' in the deb control Version (correct
+# dpkg ordering) but spell it '.' in the file name so the uploaded asset name
+# still matches the manifest.
+DEB_FILE_VERSION=${DEB_VERSION//\~/.}
 
 if (( ! SKIP_BUILD )); then
     if [[ ! -f "$BUILD/CMakeCache.txt" ]]; then
@@ -212,7 +217,7 @@ for format in "${REQUESTED[@]}"; do
     deb)
         python3 "$ROOT/scripts/package_deb.py" \
             --stage "$APP_STAGE" \
-            --output "$OUT/tqsdk_${DEB_VERSION}_${DEB_ARCH}.deb" \
+            --output "$OUT/tqsdk_${DEB_FILE_VERSION}_${DEB_ARCH}.deb" \
             --name tqsdk \
             --version "$DEB_VERSION" \
             --architecture "$DEB_ARCH" \
@@ -220,7 +225,7 @@ for format in "${REQUESTED[@]}"; do
             --postinst "$ROOT/deploy/package/postinst.sh"
         python3 "$ROOT/scripts/package_deb.py" \
             --stage "$LIBS_STAGE" \
-            --output "$OUT/tqsdk-libs_${DEB_VERSION}_${DEB_ARCH}.deb" \
+            --output "$OUT/tqsdk-libs_${DEB_FILE_VERSION}_${DEB_ARCH}.deb" \
             --name tqsdk-libs \
             --version "$DEB_VERSION" \
             --architecture "$DEB_ARCH" \
@@ -230,7 +235,7 @@ for format in "${REQUESTED[@]}"; do
             --allow-no-node
         python3 "$ROOT/scripts/package_deb.py" \
             --stage "$DEV_STAGE" \
-            --output "$OUT/tqsdk-dev_${DEB_VERSION}_${DEB_ARCH}.deb" \
+            --output "$OUT/tqsdk-dev_${DEB_FILE_VERSION}_${DEB_ARCH}.deb" \
             --name tqsdk-dev \
             --version "$DEB_VERSION" \
             --architecture "$DEB_ARCH" \
