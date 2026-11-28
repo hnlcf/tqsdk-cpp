@@ -113,7 +113,9 @@ member _.Compute(bars, parameters, cancellationToken) = ...
 ## 导入、安装和配置路径
 
 - 源码导入入口：指标菜单 →“导入指标源码…”；
-- 导入 ID 默认来自文件名，并会过滤为字母/数字/`.`/`_`/`-`；
+- 插件 id 来自源码里的 `descriptor.Id`（例如模板的 `user.multi-ema`）；
+  安装文件名和 `<dll>.manifest.json` 的 `pluginId` 都取这个值，源文件名不参与
+  id 推导，改文件名不会改变插件 id；
 - DLL 默认安装到 `~/.local/share/tqsdk/plugins/indicators/`；
 - 可用环境变量覆盖：
   - `TQSDK_INDICATOR_PLUGINS`：用户插件目录；
@@ -145,6 +147,8 @@ member _.Compute(bars, parameters, cancellationToken) = ...
 | `timeout` | Compute 超过约 2 秒，或没有检查取消 |
 | `ASSEMBLY_LOAD` / compile error | F# 语法错误、缺少程序集或类型没有无参构造函数 |
 | 设置窗口没有该参数 | descriptor 未声明，或导入的是旧 DLL；重新导入并重启 host |
+| 导入成功但指标菜单里没有 | 旧版本按源文件名写清单 id（如 `MultiEma.dll` 对 `user.multi-ema`），host 会拒绝加载；升级后重新导入一次即可，compiler 会自动清理错名残留 |
+| `manifest id ... does not match ...` | 与上一行相同：清单 id 必须等于 `descriptor.Id`；重新导入或手工修正清单 |
 
 ## 安全边界
 

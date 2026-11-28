@@ -546,7 +546,10 @@ compiler 安装用户 DLL 时会在同目录写入 `<plugin>.dll.manifest.json`�
 ```
 
 host 在加载用户 DLL 前校验清单 schema 和 DLL SHA-256；清单 id 必须与插件
-descriptor id 一致。
+descriptor id 一致。compiler 在安装后实例化编译产物读取 `Descriptor.Id`，
+用它命名 DLL 并写入清单，因此源文件名不会影响插件身份；早期版本按文件名
+写清单 id（例如 `MultiEma.dll` 对 `user.multi-ema`），升级后重新导入一次
+源码即可修复，compiler 会清理这类错名残留。
 
 信任策略文件（`TQSDK_PLUGIN_TRUST`，默认
 `~/.local/share/tqsdk/plugin-trust.json`）：
@@ -578,7 +581,8 @@ descriptor id 一致。
 导入时可在文件选择器中选择多个 `.fs/.fsx`，客户端按选择顺序传给 FCS；
 F# 的模块/命名空间依赖顺序由用户负责。compiler 的缓存键和清单
 `sourceSha256` 都覆盖整组源文件及文件名，任一个文件变化都会重新编译。
-CLI 可重复传 `--source`：`--source helper.fs --source main.fs --id user.multi`。
+CLI 可重复传 `--source`：`--source helper.fs --source main.fs`；
+`--id` 是可选的清理提示，安装 id 以插件 `Descriptor.Id` 为准。
 
 
 ## StrategyHost 骨架

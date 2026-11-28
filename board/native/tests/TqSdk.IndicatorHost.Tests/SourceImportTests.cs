@@ -134,6 +134,72 @@ public sealed class SourceImportTests
     }
 
     [Fact]
+    public async Task ManifestUsesDeclaredPluginIdInsteadOfSourceFileName()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"tqsdk-id-{Guid.NewGuid():N}");
+        var sourcePath = Path.Combine(root, "source", "MultiEma.fs");
+        var cacheDirectory = Path.Combine(root, "cache");
+        var installDirectory = Path.Combine(root, "plugins");
+        Directory.CreateDirectory(Path.GetDirectoryName(sourcePath)!);
+        await File.WriteAllTextAsync(
+            sourcePath,
+            SampleSource.Replace("test.fcs", "user.multi-ema", StringComparison.Ordinal));
+        var compiler = new IndicatorCompilerService();
+
+        var first = await compiler.CompileCachedAsync(
+            sourcePath, "MultiEma", cacheDirectory, installDirectory);
+        Assert.True(first.Success, first.Error);
+        Assert.Equal("user.multi-ema", first.PluginId);
+        var installedDll = Path.Combine(installDirectory, "user.multi-ema.dll");
+        Assert.Equal(installedDll, first.DllPath);
+        var manifestOptions = new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        };
+        var manifest = JsonSerializer.Deserialize<IndicatorPluginManifest>(
+            await File.ReadAllTextAsync(IndicatorPluginManifest.PathForDll(installedDll)),
+            manifestOptions);
+        Assert.NotNull(manifest);
+        Assert.Equal("user.multi-ema", manifest.PluginId);
+
+        // 旧版本按文件名安装：DLL 内容相同，但清单 id 写成了 MultiEma。
+        var legacyDll = Path.Combine(installDirectory, "MultiEma.dll");
+        File.Copy(installedDll, legacyDll);
+        await File.WriteAllTextAsync(
+            IndicatorPluginManifest.PathForDll(legacyDll),
+            JsonSerializer.Serialize(
+                new IndicatorPluginManifest(
+                    IndicatorPluginManifest.CurrentSchemaVersion,
+                    "MultiEma",
+                    "1.0.0",
+                    IndicatorPluginManifest.Sha256Hex(legacyDll),
+                    null),
+                manifestOptions));
+
+        // 重新导入同一份源码：命中缓存也要按 Descriptor.Id 安装并清理残留。
+        var second = await compiler.CompileCachedAsync(
+            sourcePath, "MultiEma", cacheDirectory, installDirectory);
+        Assert.True(second.Success, second.Error);
+        Assert.True(second.Cached);
+        Assert.Equal("user.multi-ema", second.PluginId);
+        Assert.False(File.Exists(legacyDll));
+        Assert.False(File.Exists(IndicatorPluginManifest.PathForDll(legacyDll)));
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var host = await IndicatorHostProcess.StartAsync(
+            new IndicatorHostProcessOptions
+            {
+                Endpoint = TestEndpoint(root),
+                UserPluginDirectory = installDirectory,
+            },
+            timeout.Token);
+        var plugins = await host.Client!.ListAsync(timeout.Token);
+        Assert.Contains(plugins, plugin => plugin.Id == "user.multi-ema");
+        await host.DisposeAsync();
+        await DeleteDirectoryWithRetryAsync(root);
+    }
+
+    [Fact]
     public async Task TrustPolicyRejectsUnsignedAndAllowsHashAllowlist()
     {
         var root = Path.Combine(Path.GetTempPath(), $"tqsdk-trust-{Guid.NewGuid():N}");
@@ -329,6 +395,7 @@ public sealed class SourceImportTests
                 CacheDirectory = Path.Combine(root, "cache"),
             });
         Assert.True(result.Success, result.Error);
+        Assert.Equal("test.process", result.PluginId);
         Assert.True(File.Exists(result.DllPath));
         await DeleteDirectoryWithRetryAsync(root);
     }

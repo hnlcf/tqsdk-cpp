@@ -58,7 +58,6 @@ if (directOutput is not null)
 }
 else
 {
-    pluginId ??= Path.GetFileNameWithoutExtension(sources[0]);
     outputDirectory ??= Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "tqsdk",
@@ -107,8 +106,10 @@ static string Next(string[] args, ref int index)
 static void PrintUsage()
 {
     Console.Error.WriteLine(
-        "TqSdk.Indicator.Compiler --source <file.fs|file.fsx> [--source ...] --id <id> "
+        "TqSdk.Indicator.Compiler --source <file.fs|file.fsx> [--source ...] [--id <id>] "
         + "[--output-dir <dir>] [--cache-dir <dir>]\n"
+        + "  install name and manifest id come from the plugin Descriptor.Id;"
+        + " --id is only a cleanup hint\n"
         + "  or: --source <file> [--source ...] --output <plugin.dll>\n"
         + "  optional: --sign-key <ec-private-key.pem> --key-id <id>");
 }

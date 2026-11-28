@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.Loader;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -23,7 +24,8 @@ public sealed record IndicatorCompileResult(
     bool Cached,
     string? DllPath,
     IReadOnlyList<IndicatorCompileDiagnostic> Diagnostics,
-    string? Error);
+    string? Error,
+    string? PluginId = null);
 
 /// <summary>
 /// 使用 FSharp.Compiler.Service 把单文件 .fs/.fsx 指标源码编译为
@@ -160,10 +162,13 @@ public sealed class IndicatorCompilerService
 
     /// <summary>
     /// 内容哈希缓存；相同源码、编译器、契约和引用集合只编译一次。
+    /// 安装文件名和清单 id 始终取插件 <c>Descriptor.Id</c>；
+    /// <paramref name="pluginId"/> 只是文件名提示，用于清理旧版本按文件名
+    /// 写错 id 的残留安装。
     /// </summary>
     public Task<IndicatorCompileResult> CompileCachedAsync(
         string sourcePath,
-        string pluginId,
+        string? pluginId,
         string cacheDirectory,
         string installDirectory,
         CancellationToken cancellationToken = default) =>
@@ -172,12 +177,12 @@ public sealed class IndicatorCompilerService
 
     public async Task<IndicatorCompileResult> CompileCachedAsync(
         IReadOnlyList<string> sourcePaths,
-        string pluginId,
+        string? pluginId,
         string cacheDirectory,
         string installDirectory,
         CancellationToken cancellationToken = default)
     {
-        if (!IsSafePluginId(pluginId))
+        if (!string.IsNullOrWhiteSpace(pluginId) && !IsSafePluginId(pluginId))
         {
             return new IndicatorCompileResult(
                 false,
@@ -206,20 +211,29 @@ public sealed class IndicatorCompilerService
         var sourceHash = ComputeSourceHash(sources);
         var cachePath = Path.Combine(cacheDirectory, hash);
         Directory.CreateDirectory(cachePath);
-        var cachedDll = Path.Combine(cachePath, pluginId + ".dll");
-        var targetDll = Path.Combine(installDirectory, pluginId + ".dll");
-        if (File.Exists(cachedDll))
+        var cachedDll = Path.Combine(cachePath, "plugin.dll");
+        IReadOnlyList<IndicatorCompileDiagnostic> diagnostics = [];
+        var cached = File.Exists(cachedDll);
+        if (!cached)
         {
-            Install(cachedDll, targetDll);
-            WriteManifest(targetDll, pluginId, sourceHash);
-            return new IndicatorCompileResult(true, true, targetDll, [], null);
+            var compiled = await CompileAsync(sourcePaths, cachedDll, cancellationToken)
+                .ConfigureAwait(false);
+            if (!compiled.Success) return compiled;
+            diagnostics = compiled.Diagnostics;
         }
-        var compiled = await CompileAsync(sourcePaths, cachedDll, cancellationToken)
-            .ConfigureAwait(false);
-        if (!compiled.Success) return compiled;
+        var inspection = InspectPluginId(cachedDll);
+        if (inspection.PluginId is null)
+        {
+            return new IndicatorCompileResult(false, cached, null, diagnostics, inspection.Error);
+        }
+        var declaredId = inspection.PluginId;
+        var targetDll = Path.Combine(installDirectory, declaredId + ".dll");
         Install(cachedDll, targetDll);
-        WriteManifest(targetDll, pluginId, sourceHash);
-        return compiled with { DllPath = targetDll };
+        WriteManifest(targetDll, declaredId, sourceHash);
+        RemoveStaleInstall(installDirectory, pluginId, declaredId);
+        CleanupLegacyCacheFiles(cachePath);
+        return new IndicatorCompileResult(
+            true, cached, targetDll, diagnostics, null, declaredId);
     }
 
     public string CacheKeyFor(string sourcePath)
@@ -301,6 +315,139 @@ public sealed class IndicatorCompilerService
             Signature = Convert.ToBase64String(signature),
         };
         File.WriteAllText(manifestPath, JsonSerializer.Serialize(signed, ManifestJsonOptions));
+    }
+
+    /// <summary>
+    /// 在隔离的 collectible 上下文里实例化编译产物，读取插件自己声明的 id。
+    /// 清单 id 必须与 Descriptor.Id 一致，否则 host 会拒绝加载；旧版本把
+    /// 源文件名直接写进清单，导致 <c>MultiEma.fs</c> 这类模板安装后不可见。
+    /// </summary>
+    private static (string? PluginId, string? Error) InspectPluginId(string dllPath)
+    {
+        var context = new AssemblyLoadContext(
+            "indicator-inspect-" + Guid.NewGuid().ToString("N"),
+            isCollectible: true);
+        try
+        {
+            var assembly = context.LoadFromAssemblyPath(Path.GetFullPath(dllPath));
+            var plugins = new List<(Type Type, IIndicatorPlugin Plugin)>();
+            foreach (var type in assembly.GetTypes())
+            {
+                if (type.IsAbstract
+                    || !typeof(IIndicatorPlugin).IsAssignableFrom(type)
+                    || type.GetConstructor(Type.EmptyTypes) is null)
+                {
+                    continue;
+                }
+                if (Activator.CreateInstance(type) is IIndicatorPlugin plugin)
+                {
+                    plugins.Add((type, plugin));
+                }
+            }
+            if (plugins.Count == 0)
+            {
+                return (null, "no public IIndicatorPlugin type with a parameterless constructor");
+            }
+            if (plugins.Count > 1)
+            {
+                var names = string.Join(", ", plugins.Select(item => item.Type.FullName));
+                return (null,
+                    "a plugin DLL must declare exactly one indicator; rename the extra types: "
+                    + names);
+            }
+            var id = plugins[0].Plugin.Descriptor.Id;
+            if (string.IsNullOrWhiteSpace(id) || !IsSafePluginId(id))
+            {
+                return (null,
+                    $"invalid plugin id '{id}' (letters, digits, '.', '_' and '-' only)");
+            }
+            return (id, null);
+        }
+        catch (ReflectionTypeLoadException exception)
+        {
+            var message = string.Join(
+                "; ",
+                exception.LoaderExceptions
+                    .Where(item => item is not null)
+                    .Select(item => item!.Message)
+                    .Distinct(StringComparer.Ordinal)
+                    .Take(4));
+            return (null, "cannot load compiled plugin: "
+                          + (message.Length > 0 ? message : exception.Message));
+        }
+        catch (Exception exception)
+        {
+            return (null, "cannot load compiled plugin: " + exception.Message);
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+
+    /// <summary>
+    /// 旧版本按文件名安装插件；当提示 id 与插件真实 id 不同，且该位置的
+    /// DLL 实际声明的是同一个插件时，删除这份不可加载的残留。
+    /// </summary>
+    private static void RemoveStaleInstall(
+        string installDirectory,
+        string? requestedId,
+        string declaredId)
+    {
+        if (string.IsNullOrWhiteSpace(requestedId)
+            || string.Equals(requestedId, declaredId, StringComparison.Ordinal))
+        {
+            return;
+        }
+        var staleDll = Path.Combine(installDirectory, requestedId + ".dll");
+        if (!File.Exists(staleDll)) return;
+        if (!string.Equals(InspectPluginId(staleDll).PluginId, declaredId, StringComparison.Ordinal))
+        {
+            return;
+        }
+        DeleteWithRetry(staleDll);
+        DeleteWithRetry(IndicatorPluginManifest.PathForDll(staleDll));
+        DeleteWithRetry(Path.ChangeExtension(staleDll, ".pdb"));
+    }
+
+    private static void CleanupLegacyCacheFiles(string cachePath)
+    {
+        foreach (var pattern in new[] { "*.dll", "*.pdb" })
+        {
+            foreach (var path in Directory.EnumerateFiles(cachePath, pattern))
+            {
+                if (string.Equals(
+                        Path.GetFileName(path),
+                        "plugin" + Path.GetExtension(path),
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                TryDelete(path);
+            }
+        }
+    }
+
+    private static void DeleteWithRetry(string path)
+    {
+        for (var attempt = 0; attempt < 12; attempt++)
+        {
+            try
+            {
+                if (!File.Exists(path)) return;
+                File.Delete(path);
+                return;
+            }
+            catch (Exception exception) when (
+                (exception is IOException or UnauthorizedAccessException) && attempt < 11)
+            {
+                Thread.Sleep(25 * (attempt + 1));
+            }
+            catch
+            {
+                return;
+            }
+        }
     }
 
     private static void Install(string source, string target)

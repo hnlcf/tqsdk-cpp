@@ -69,6 +69,11 @@ public sealed class IndicatorHostClient : IAsyncDisposable
     }
 
     public async Task<IndicatorDescriptor[]> ListAsync(
+        CancellationToken cancellationToken = default) =>
+        (await ListDetailedAsync(cancellationToken).ConfigureAwait(false)).Plugins;
+
+    /// <summary>同时返回 host 加载失败的原因，便于界面提示清单/信任问题。</summary>
+    public async Task<(IndicatorDescriptor[] Plugins, string[] Errors)> ListDetailedAsync(
         CancellationToken cancellationToken = default)
     {
         var response = await SendAsync(
@@ -79,7 +84,7 @@ public sealed class IndicatorHostClient : IAsyncDisposable
             },
             ReadOnlyMemory<byte>.Empty,
             cancellationToken).ConfigureAwait(false);
-        return response.Header.Plugins ?? [];
+        return (response.Header.Plugins ?? [], response.Header.LoadErrors ?? []);
     }
 
     public async Task<double[][]> ComputeAsync(

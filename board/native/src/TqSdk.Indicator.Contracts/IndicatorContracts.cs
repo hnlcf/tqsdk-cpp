@@ -91,4 +91,5 @@ public sealed record IndicatorCompileResultDto(
     bool Cached,
     string? DllPath,
     IndicatorCompileDiagnosticDto[] Diagnostics,
-    string? Error);
+    string? Error,
+    string? PluginId = null);

@@ -156,7 +156,13 @@ public partial class MainWindow
                     StartupTimeout = TimeSpan.FromSeconds(12),
                 });
             host.LogLine += (_, line) => AppLog.Info("IndicatorHost", line);
-            var descriptors = await host.Client!.ListAsync();
+            var (descriptors, loadErrors) = await host.Client!.ListDetailedAsync();
+            if (loadErrors.Length > 0)
+            {
+                AppLog.Warn(
+                    "Indicator",
+                    "plugin load errors: " + string.Join(" | ", loadErrors));
+            }
             lock (_indicatorHostGate)
             {
                 _indicatorDescriptors = descriptors.ToDictionary(
@@ -759,8 +765,12 @@ public partial class MainWindow
         StatusText.Text = sourcePaths.Length == 1
             ? $"正在编译 {Path.GetFileName(sourcePaths[0])}…"
             : $"正在编译 {sourcePaths.Length} 个源文件…";
+        var hostStopped = false;
         try
         {
+            // 先停 host：Windows 上旧插件 DLL 仍被宿主加载时无法清理错名残留。
+            await StopIndicatorHostAsync();
+            hostStopped = true;
             var result = await IndicatorCompilerProcess.CompileAndInstallAsync(
                 sourcePaths,
                 pluginId);
@@ -776,36 +786,72 @@ public partial class MainWindow
                 return;
             }
             await RestartIndicatorHostAsync();
-            var imported = _indicatorDescriptors.Keys
-                .Where(id => !id.StartsWith("builtin.", StringComparison.Ordinal))
-                .ToArray();
-            foreach (var id in imported)
+            hostStopped = false;
+            var installedId = result.PluginId;
+            if (installedId is not null)
             {
-                if (!_indicatorDescriptors.TryGetValue(id, out var descriptor)) continue;
-                var existing = _pluginSettings.Find(id);
+                var deadline = DateTime.UtcNow.AddSeconds(6);
+                while (DateTime.UtcNow < deadline
+                       && !_indicatorDescriptors.ContainsKey(installedId))
+                {
+                    await Task.Delay(100);
+                }
+            }
+            if (installedId is not null
+                && _indicatorDescriptors.TryGetValue(installedId, out var installedDescriptor))
+            {
+                var existing = _pluginSettings.Find(installedId);
                 var enabled = existing?.Enabled ?? true;
                 _pluginSettings = _pluginSettings.WithPlugin(
-                    descriptor,
+                    installedDescriptor,
                     enabled,
                     existing?.Parameters);
-                if (enabled) _customIndicatorIds.Add(id);
-                else _customIndicatorIds.Remove(id);
+                if (enabled) _customIndicatorIds.Add(installedId);
+                else _customIndicatorIds.Remove(installedId);
+                _pluginSettingsStore.Save(_pluginSettings);
+                BuildPaneMenu();
+                QueuePluginIndicators(force: true);
+                StatusText.Text = $"已安装指标插件: {installedId}（{installedDescriptor.Name}）";
             }
-            _pluginSettingsStore.Save(_pluginSettings);
-            BuildPaneMenu();
-            QueuePluginIndicators(force: true);
-            StatusText.Text = imported.Length > 0
-                ? $"已安装指标插件: {string.Join(", ", imported)}"
-                : "插件已安装，等待 host 加载";
+            else
+            {
+                var errors = await LoadErrorsAsync();
+                StatusText.Text = errors.Length > 0
+                    ? $"插件已安装但 host 拒绝加载: {errors[0]}"
+                    : "插件已安装，等待 host 加载";
+                if (errors.Length > 0)
+                {
+                    AppLog.Warn("Indicator", string.Join(" | ", errors));
+                }
+            }
             AppLog.Info(
                 "Indicator",
                 $"source imported {string.Join(", ", sourcePaths)} -> {result.DllPath} "
-                + $"cached={result.Cached}");
+                + $"id={result.PluginId} cached={result.Cached}");
         }
         catch (Exception exception)
         {
             StatusText.Text = $"插件导入失败: {exception.Message}";
             AppLog.Warn("Indicator", $"source import exception: {exception}");
+        }
+        finally
+        {
+            if (hostStopped) await RestartIndicatorHostAsync();
+        }
+    }
+
+    private async Task<string[]> LoadErrorsAsync()
+    {
+        var client = await EnsureIndicatorHostAsync();
+        if (client is null) return [];
+        try
+        {
+            return (await client.ListDetailedAsync()).Errors;
+        }
+        catch (Exception exception)
+        {
+            AppLog.Warn("Indicator", $"list detailed failed: {exception.Message}");
+            return [];
         }
     }
 
@@ -839,7 +885,8 @@ public partial class MainWindow
                 """);
             var result = await IndicatorCompilerProcess.CompileAndInstallAsync(
                 sourcePath,
-                "test.import",
+                // 与真实导入一致：传文件名提示，安装 id 必须来自 Descriptor.Id。
+                Path.GetFileNameWithoutExtension(sourcePath),
                 new IndicatorCompilerOptions
                 {
                     PluginDirectory = pluginDirectory,
@@ -874,12 +921,14 @@ public partial class MainWindow
             WriteSelftest("indicator-import", new
             {
                 ok = result.Success
+                     && result.PluginId == "test.import"
                      && _indicatorDescriptors.ContainsKey("test.import")
                      && _indicatorOutputs.ContainsKey("test.import")
                      && seriesIds.Contains("test.import:value:0", StringComparison.Ordinal),
                 success = result.Success,
                 cached = result.Cached,
                 dll = result.DllPath,
+                pluginId = result.PluginId,
                 plugins = string.Join(",", _indicatorDescriptors.Keys.OrderBy(id => id)),
                 seriesIds,
                 error = result.Error,
