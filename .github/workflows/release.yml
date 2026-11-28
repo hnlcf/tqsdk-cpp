@@ -15,7 +15,9 @@ jobs:
     env:
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_MANIFEST_DIR: ${{ github.workspace }}/ci
-      VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+      # x-gha was removed from vcpkg; the filesystem default cache is saved by
+      # actions/cache so tagged releases reuse the binaries CI already built.
+      VCPKG_BINARY_SOURCES: "clear;default,readwrite"
       TQSDK_PACKAGE_BUILD_DIR: build-package
       TQSDK_PACKAGE_OUTPUT_DIR: dist
       TQSDK_PACKAGE_FORMATS: deb,rpm,tgz,container
@@ -57,15 +59,15 @@ jobs:
           fi
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 
-      - name: Cache vcpkg
+      - name: Cache vcpkg binaries
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.cache/vcpkg
-            build-package/vcpkg_installed
-          key: release-vcpkg-${{ runner.os }}-${{ hashFiles('ci/vcpkg.json') }}
+          path: ~/.cache/vcpkg/archives
+          key: vcpkg-bin-${{ runner.os }}-gcc14-${{ hashFiles('ci/vcpkg.json') }}
+          restore-keys: |
+            vcpkg-bin-${{ runner.os }}-gcc14-
 
-      - name: Build C++ runtime and backtest library
+      - name: Configure C++ runtime
         run: |
           cmake -S . -B build-package -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
@@ -76,8 +78,27 @@ jobs:
             -DTQSDK_ENABLE_CTP=ON \
             -DTQSDK_BUILD_APPS=ON \
             -DTQSDK_BUILD_EXAMPLES=OFF
+
+      - name: Free vcpkg build data
+        run: |
+          df -h "$PWD" "$HOME"
+          rm -rf "$VCPKG_ROOT/buildtrees" "$VCPKG_ROOT/packages" \
+            "$VCPKG_ROOT/downloads" \
+            build-package/vcpkg_installed/vcpkg/blds \
+            build-package/vcpkg_installed/vcpkg/buildtrees \
+            build-package/vcpkg_installed/vcpkg/packages
+          df -h "$PWD" "$HOME"
+
+      - name: Build C++ runtime and backtest library
+        run: |
           cmake --build build-package -j $(nproc) \
             --target tqsdk-gw tqsdk-node tqsdk-archived tqsdk-archive-cli tqsdk_backtest tqsdk_core
+
+      - name: Free C++ object files
+        run: |
+          df -h "$PWD" "$HOME"
+          find build-package -type f \( -name '*.o' -o -name '*.obj' \) -delete
+          df -h "$PWD" "$HOME"
 
       - name: Build TQSDK Board
         run: |

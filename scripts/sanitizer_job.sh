@@ -66,10 +66,14 @@ cleanup_ci_disk() {
     echo "disk before cleanup"
     df -h "$BUILD" "$HOME"
     find "$BUILD" -type f \( -name '*.o' -o -name '*.obj' \) -delete
-    rm -rf "$BUILD/vcpkg_installed/vcpkg/buildtrees" \
+    # "blds" is the current vcpkg name for per-port build trees; older
+    # releases used "buildtrees". Keep ~/.cache/vcpkg/archives: it is the
+    # binary cache restored by actions/cache.
+    rm -rf "$BUILD/vcpkg_installed/vcpkg/blds" \
+        "$BUILD/vcpkg_installed/vcpkg/buildtrees" \
         "$BUILD/vcpkg_installed/vcpkg/packages" \
         "$VCPKG_ROOT/buildtrees" "$VCPKG_ROOT/packages" \
-        "$VCPKG_ROOT/downloads" "$HOME/.cache/vcpkg"
+        "$VCPKG_ROOT/downloads"
     echo "disk after cleanup"
     df -h "$BUILD" "$HOME"
 }

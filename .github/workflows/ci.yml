@@ -12,7 +12,10 @@ jobs:
     env:
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_MANIFEST_DIR: ${{ github.workspace }}/ci
-      VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+      # The x-gha backend was removed from vcpkg; use the filesystem-backed
+      # default cache and persist it with actions/cache. Without it every job
+      # recompiles all 72 ports from source (~40 min and >10 GB of buildtrees).
+      VCPKG_BINARY_SOURCES: "clear;default,readwrite"
       LLVM_VERSION: "21"
     steps:
       - uses: actions/checkout@v4
@@ -44,13 +47,13 @@ jobs:
           fi
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 
-      - name: Cache vcpkg downloads
+      - name: Cache vcpkg binaries
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.cache/vcpkg
-            build/vcpkg_installed
-          key: vcpkg-${{ runner.os }}-${{ hashFiles('ci/vcpkg.json') }}
+          path: ~/.cache/vcpkg/archives
+          key: vcpkg-bin-${{ runner.os }}-gcc14-${{ hashFiles('ci/vcpkg.json') }}
+          restore-keys: |
+            vcpkg-bin-${{ runner.os }}-gcc14-
 
       - name: Configure core tests
         run: |
@@ -69,9 +72,13 @@ jobs:
         run: |
           df -h "$PWD" "$HOME"
           du -sh "$VCPKG_ROOT"/buildtrees "$VCPKG_ROOT"/packages \
-            "$VCPKG_ROOT"/downloads "$HOME/.cache/vcpkg" 2>/dev/null || true
+            "$VCPKG_ROOT"/downloads 2>/dev/null || true
+          # vcpkg keeps per-port build trees under the installed manifest
+          # directory ("blds" in current releases, "buildtrees" in older ones).
+          # They are the dominant disk consumer and are not needed to link.
           rm -rf "$VCPKG_ROOT/buildtrees" "$VCPKG_ROOT/packages" \
-            "$VCPKG_ROOT/downloads" "$HOME/.cache/vcpkg" \
+            "$VCPKG_ROOT/downloads" \
+            build/vcpkg_installed/vcpkg/blds \
             build/vcpkg_installed/vcpkg/buildtrees \
             build/vcpkg_installed/vcpkg/packages
           df -h "$PWD" "$HOME"
@@ -88,8 +95,9 @@ jobs:
         run: |
           df -h "$PWD" "$HOME"
           find build -type f \( -name '*.o' -o -name '*.obj' \) -delete
-          rm -rf build/vcpkg_installed/vcpkg/buildtrees \
-            build/vcpkg_installed/vcpkg/packages "$HOME/.cache/vcpkg"
+          rm -rf build/vcpkg_installed/vcpkg/blds \
+            build/vcpkg_installed/vcpkg/buildtrees \
+            build/vcpkg_installed/vcpkg/packages
           df -h "$PWD" "$HOME"
 
       - name: Run C++ tests
@@ -117,7 +125,9 @@ jobs:
     env:
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_MANIFEST_DIR: ${{ github.workspace }}/ci
-      VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+      # Same filesystem binary cache as the cpp job; the compiler differs so
+      # the archives live under a separate key but are ABI-addressed.
+      VCPKG_BINARY_SOURCES: "clear;default,readwrite"
       LLVM_VERSION: "21"
       TQSDK_SANITIZER_CTP: "OFF"
       TQSDK_SANITIZER_CXX: clang++-21
@@ -135,6 +145,13 @@ jobs:
             git clone --depth 1 https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
           fi
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+      - name: Cache vcpkg binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: vcpkg-bin-${{ runner.os }}-clang21-${{ hashFiles('ci/vcpkg.json') }}
+          restore-keys: |
+            vcpkg-bin-${{ runner.os }}-clang21-
       - name: ASan suite
         env:
           VCPKG_ROOT: ${{ github.workspace }}/vcpkg

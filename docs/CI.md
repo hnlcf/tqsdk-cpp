@@ -108,6 +108,15 @@ artifacts/ubsan/ubsan.log
 GCC 14 直接提供 C++23 `std::expected`，避免旧 clang/libstdc++ 组合的兼容问题。
 CI 不安装 Qt 依赖；Qt UI 不属于当前前端路线，原生前端使用 Avalonia（.NET + Skia）。
 
+vcpkg 依赖改用文件系统二进制缓存（`VCPKG_BINARY_SOURCES=clear;default,readwrite`，
+落在 `~/.cache/vcpkg/archives`），再由 `actions/cache` 以
+`vcpkg-bin-<os>-<gcc14|clang21>-<hash(ci/vcpkg.json)>` 持久化。历史上用的
+`x-gha` 后端已被 vcpkg 移除，等于没有缓存：每次运行都要从源码重编 72 个端口，
+既超时又耗尽 runner 磁盘。配置完成后会删除 `vcpkg_installed/vcpkg/blds`
+（旧版本叫 `buildtrees`）和 `packages`，但保留 `archives` 供缓存回写。
+`release.yml` 的 `backend` job 复用同一个 key 前缀，tag 构建可直接命中 main
+分支已生成的缓存。
+
 ## 5. 短 soak、Fuzz 与多账户
 
 短 soak：
