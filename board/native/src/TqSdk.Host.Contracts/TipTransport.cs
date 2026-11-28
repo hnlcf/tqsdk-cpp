@@ -1,7 +1,7 @@
 using System.IO.Pipes;
 using System.Net.Sockets;
 
-namespace TqSdk.Indicator.Contracts;
+namespace TqSdk.Host.Contracts;
 
 public enum TipTransportKind
 {

@@ -1,7 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
+using TqSdk.Indicator.Contracts;
 
-namespace TqSdk.Indicator.Contracts;
+namespace TqSdk.Host.Contracts;
 
 /// <summary>
 /// 指标插件的完整性清单。compiler 在安装 DLL 时写入同目录

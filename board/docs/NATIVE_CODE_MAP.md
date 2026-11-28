@@ -19,7 +19,8 @@ board/native/
 ├── src/TqSdk.Catalog/            28k 合约目录 + 中文/拼音/typo 搜索
 ├── src/TqSdk.MarketData/         read-through K 线/目录仓库
 ├── src/TqSdk.Indicators/         独立 F# 指标数学库（EMA/MA/BOLL/MACD/RSI/ATR/Donchian）
-├── src/TqSdk.Indicator.Contracts/ 插件契约、TIP1 帧/二进制、UDS/命名管道
+├── src/TqSdk.Indicator.Contracts/ 插件 SDK：接口/Bar/描述符/API 版本
+├── src/TqSdk.Host.Contracts/     TIP1 帧/二进制、UDS/命名管道、插件清单、编译 DTO
 ├── src/TqSdk.Indicators.BuiltIn/  内置指标 F# 插件，走统一 IIndicatorPlugin
 ├── src/TqSdk.IndicatorHost/      独立 .NET host：插件发现、AssemblyLoadContext、TIP1 server
 ├── src/TqSdk.IndicatorHost.Client/ Desktop 侧 host 进程、IPC、FCS 编译进程启动
@@ -153,7 +154,7 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `TqSdk.Strategy.Contracts/StrategyContracts.cs` | StrategyEvent/Decision/Intent 和 IStrategyPlugin |
 | `TqSdk.Strategies.BuiltIn/SmaCrossStrategy.cs` | 内置均线交叉示例策略 |
 | `TqSdk.IndicatorHost/PluginTrustSettings.cs` | 清单哈希、未签名策略、哈希白名单和 ECDSA 公钥信任 |
-| `TqSdk.Indicator.Contracts/PluginManifest.cs` | 插件完整性清单和签名载荷 |
+| `TqSdk.Host.Contracts/PluginManifest.cs` | 插件完整性清单和签名载荷 |
 | `OptionTermStructureWindow.cs` | 调用 `/option/surface` 绘制 ATM IV 期限结构 |
 | `TqSdk.Contracts/MarketDataContracts.cs` | 期权曲面响应 DTO |
 | `OptionsPageState.cs` | `Normalized` / `Load` / `Save` | 期权页尺寸、K 线周期、收益范围/IV/天数、三级选择与组合腿持久化；`schemaVersion=2` 自动宽度迁移 |
@@ -352,7 +353,9 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TqSdk.IndicatorHost/PluginCatalog.cs` | 内置/用户 F# DLL 发现、ALC 加载、descriptor 校验 |
 | `TqSdk.IndicatorHost.Client/IndicatorHostProcess.cs` | host 路径解析、启动、READY、清理 |
 | `TqSdk.IndicatorHost.Client/IndicatorCompilerProcess.cs` | 启动 FCS 编译工具并解析安装结果 |
-| `TqSdk.Indicator.Contracts/TipTransport.cs` | UDS 与命名管道统一 Stream 传输 |
+| `TqSdk.Host.Contracts/TipTransport.cs` | UDS 与命名管道统一 Stream 传输 |
+| `TqSdk.Host.Contracts/TipProtocol.cs` | TIP1 帧、TipHeader/TipCodec、指标二进制 payload |
+| `TqSdk.Host.Contracts/IndicatorHostContracts.cs` | 编译诊断/安装结果 DTO（客户端专用） |
 | `TqSdk.Desktop/MainWindow.Indicators.cs` | 异步指标缓存、源码导入、插件面板/曲线映射 |
 | `TqSdk.Chart.Core/ChartDrawings.cs` | 水平线/趋势线/斐波那契/文字绘图模型 |
 | `TqSdk.Chart.Avalonia/TqChartControl.cs` | 绘图工具/价格轴输入、命中测试和 `DrawingCreated` 事件 |

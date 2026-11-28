@@ -94,11 +94,10 @@ copy_indicator_contracts() {
     local dest=$1
     mkdir -p "$dest/TqSdk.Indicator.Contracts"
     local file
+    # 插件 SDK 只需要插件接口/DTO；TIP1、transport、清单和编译 DTO 都在
+    # TqSdk.Host.Contracts，不进入插件模板。
     for file in \
         IndicatorContracts.cs \
-        PluginManifest.cs \
-        TipProtocol.cs \
-        TipTransport.cs \
         TqSdk.Indicator.Contracts.csproj; do
         cp "$INDICATOR_SRC/$file" "$dest/TqSdk.Indicator.Contracts/$file"
     done
@@ -111,9 +110,6 @@ copy_strategy_contracts() {
         "$dest/TqSdk.Strategy.Contracts/StrategyContracts.cs"
     cp "$STRATEGY_SRC/TqSdk.Strategy.Contracts.csproj" \
         "$dest/TqSdk.Strategy.Contracts/TqSdk.Strategy.Contracts.csproj"
-    # Strategy contracts depend on the indicator contracts for the TIP1
-    # transport types, so the standalone template ships both projects.
-    copy_indicator_contracts "$dest"
 }
 
 write_directory_build_props() {
@@ -133,7 +129,6 @@ write_strategy_fsharp_solution() {
 <Solution>
   <Folder Name="/contracts/">
     <Project Path="contracts/TqSdk.Strategy.Contracts/TqSdk.Strategy.Contracts.csproj" />
-    <Project Path="contracts/TqSdk.Indicator.Contracts/TqSdk.Indicator.Contracts.csproj" />
   </Folder>
   <Folder Name="/plugin/">
     <Project Path="plugin/TqSdk.Sample.FSharpStrategy.fsproj" />
@@ -160,7 +155,6 @@ write_strategy_solution() {
 <Solution>
   <Folder Name="/contracts/">
     <Project Path="contracts/TqSdk.Strategy.Contracts/TqSdk.Strategy.Contracts.csproj" />
-    <Project Path="contracts/TqSdk.Indicator.Contracts/TqSdk.Indicator.Contracts.csproj" />
   </Folder>
   <Folder Name="/plugin/">
     <Project Path="plugin/TqSdk.Sample.CSharpStrategy.csproj" />
@@ -229,8 +223,7 @@ write_strategy_readme() {
 # TQSDK C# 策略插件模板（v${VERSION}）
 
 这是一个**独立可编译**的 C# 策略插件模板，已包含所需的
-\`TqSdk.Strategy.Contracts\` 及其依赖 \`TqSdk.Indicator.Contracts\` 工程，
-不需要下载 TQSDK 源码。
+\`TqSdk.Strategy.Contracts\` 工程，不需要下载 TQSDK 源码。
 
 ## 目录
 
@@ -242,7 +235,6 @@ plugin/
   SmaCrossTemplateStrategy.cs
 contracts/
   TqSdk.Strategy.Contracts/
-  TqSdk.Indicator.Contracts/
 \`\`\`
 
 ## 构建
@@ -324,8 +316,7 @@ write_strategy_fsharp_readme() {
 # TQSDK F# 策略插件模板（v${VERSION}）
 
 这是一个**独立可编译**的 F# 策略插件模板，已包含所需的
-\`TqSdk.Strategy.Contracts\` 及其依赖 \`TqSdk.Indicator.Contracts\` 工程，
-不需要下载 TQSDK 源码。
+\`TqSdk.Strategy.Contracts\` 工程，不需要下载 TQSDK 源码。
 
 ## 目录
 

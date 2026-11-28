@@ -123,7 +123,8 @@ Desktop ── TIP1-style IPC ── TqSdk.StrategyHost (.NET/F#)
 
 | 模块 | 语言 | 职责 |
 |---|---|---|
-| `TqSdk.Indicator.Contracts` | C#/F# | 插件接口、Bar、参数/输出描述、API 版本；客户端和 host 共享 |
+| `TqSdk.Indicator.Contracts` | C#/F# | **插件 SDK**：`IIndicatorPlugin`、Bar、参数/输出描述、API 版本；第三方插件只依赖它 |
+| `TqSdk.Host.Contracts` | C#/.NET | host/客户端之间共享：TIP1 帧/二进制、UDS/命名管道、插件清单、编译 DTO；不属于插件作者 API |
 | `TqSdk.IndicatorHost` | C#/.NET | host 进程、插件加载、调度、IPC server、日志 |
 | `TqSdk.IndicatorHost.Client` | C# | TIP1 客户端、连接/重连、请求超时、结果缓存协作 |
 | `TqSdk.Indicator.Compiler` | C#/.NET | 独立短生命周期进程：FCS 编译 `.fs`/`.fsx`、诊断、缓存、校验 |
@@ -471,7 +472,8 @@ v1 建议：
 
 ### Phase 0：契约与 host 骨架
 
-- `TqSdk.Indicator.Contracts`：Bar、descriptor、IIndicatorPlugin、API version；
+- `TqSdk.Indicator.Contracts`：Bar、descriptor、IIndicatorPlugin、API version（插件 SDK，不含 IPC）；
+- `TqSdk.Host.Contracts`：TIP1 帧/传输、插件清单、编译 DTO；
 - `TqSdk.IndicatorHost` 启动、插件目录扫描、F# 程序集发现；
 - 单元测试：descriptor 校验、API 版本、程序集加载失败、路径穿越。
 

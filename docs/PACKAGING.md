@@ -386,10 +386,10 @@ indicator host、compiler、strategy host（含 F# 策略所需的 `FSharp.Core.
 
 | 文件 | 内容 |
 |---|---|
-| `tqsdk-indicator-csharp-template-<ver>.zip` | C# 指标工程 + `TqSdk.Indicator.Contracts` |
+| `tqsdk-indicator-csharp-template-<ver>.zip` | C# 指标工程 + 精简的 `TqSdk.Indicator.Contracts`（仅插件接口/DTO） |
 | `tqsdk-indicator-fsharp-template-<ver>.zip` | F# 指标脚本（`IndicatorTemplate.fs`、`MultiEma.fs`） |
-| `tqsdk-strategy-csharp-template-<ver>.zip` | C# 策略工程 + Strategy/Indicator Contracts |
-| `tqsdk-strategy-fsharp-template-<ver>.zip` | F# 策略工程 + Strategy/Indicator Contracts |
+| `tqsdk-strategy-csharp-template-<ver>.zip` | C# 策略工程 + `TqSdk.Strategy.Contracts` |
+| `tqsdk-strategy-fsharp-template-<ver>.zip` | F# 策略工程 + `TqSdk.Strategy.Contracts` |
 
 `release.yml` 的 `templates` job 会解压并 `dotnet build` 三个工程模板，确认
 脱离仓库也能编译，然后上传 `release-templates` artifact；`publish` job 会把

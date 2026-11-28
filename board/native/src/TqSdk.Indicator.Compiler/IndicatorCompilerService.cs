@@ -8,6 +8,7 @@ using FSharp.Compiler.CodeAnalysis;
 using FSharp.Compiler.Diagnostics;
 using Microsoft.FSharp.Control;
 using TqSdk.Indicator.Contracts;
+using TqSdk.Host.Contracts;
 
 namespace TqSdk.Indicator.Compiler;
 

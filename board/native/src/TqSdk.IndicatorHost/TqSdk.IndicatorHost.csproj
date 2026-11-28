@@ -10,6 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\TqSdk.Host.Contracts\TqSdk.Host.Contracts.csproj" />
     <ProjectReference Include="..\TqSdk.Indicator.Contracts\TqSdk.Indicator.Contracts.csproj" />
     <ProjectReference Include="..\TqSdk.Indicators.BuiltIn\TqSdk.Indicators.BuiltIn.fsproj" />
   </ItemGroup>

@@ -1,8 +1,9 @@
 using System.Buffers.Binary;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using TqSdk.Indicator.Contracts;
 
-namespace TqSdk.Indicator.Contracts;
+namespace TqSdk.Host.Contracts;
 
 public enum TipKind : ushort
 {

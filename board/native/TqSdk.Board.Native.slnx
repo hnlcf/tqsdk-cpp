@@ -16,6 +16,7 @@
     <Project Path="src/TqSdk.Contracts/TqSdk.Contracts.csproj" />
     <Project Path="src/TqSdk.Desktop/TqSdk.Desktop.csproj" />
     <Project Path="src/TqSdk.Indicator.Contracts/TqSdk.Indicator.Contracts.csproj" />
+    <Project Path="src/TqSdk.Host.Contracts/TqSdk.Host.Contracts.csproj" />
     <Project Path="src/TqSdk.IndicatorHost.Client/TqSdk.IndicatorHost.Client.csproj" />
     <Project Path="src/TqSdk.Indicator.Compiler/TqSdk.Indicator.Compiler.csproj" />
     <Project Path="src/TqSdk.IndicatorHost/TqSdk.IndicatorHost.csproj" />

@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.Loader;
 using TqSdk.Indicator.Contracts;
+using TqSdk.Host.Contracts;
 
 namespace TqSdk.IndicatorHost;
 

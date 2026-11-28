@@ -1,5 +1,6 @@
 using TqSdk.Indicator.Contracts;
 using TqSdk.IndicatorHost.Client;
+using TqSdk.Host.Contracts;
 
 namespace TqSdk.IndicatorHost.Tests;
 

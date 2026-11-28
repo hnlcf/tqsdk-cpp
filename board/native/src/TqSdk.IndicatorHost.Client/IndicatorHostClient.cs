@@ -1,4 +1,5 @@
 using TqSdk.Indicator.Contracts;
+using TqSdk.Host.Contracts;
 
 namespace TqSdk.IndicatorHost.Client;
 

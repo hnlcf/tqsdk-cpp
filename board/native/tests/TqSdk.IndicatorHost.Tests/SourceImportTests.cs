@@ -4,6 +4,7 @@ using TqSdk.Indicator.Compiler;
 using TqSdk.Indicator.Contracts;
 using TqSdk.IndicatorHost.Client;
 using TqSdk.Sample.CSharpIndicator;
+using TqSdk.Host.Contracts;
 
 namespace TqSdk.IndicatorHost.Tests;
 

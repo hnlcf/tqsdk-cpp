@@ -3,6 +3,7 @@ using CSharpStrategy = TqSdk.Sample.CSharpStrategy.SmaCrossTemplateStrategy;
 using FSharpStrategy = TqSdk.Sample.FSharpStrategy.SmaCrossTemplateStrategy;
 using TqSdk.Strategy.Contracts;
 using TqSdk.StrategyHost.Client;
+using TqSdk.Host.Contracts;
 
 namespace TqSdk.StrategyHost.Tests;
 

@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using TqSdk.Indicator.Contracts;
+using TqSdk.Host.Contracts;
 
 namespace TqSdk.IndicatorHost.Tests;
 

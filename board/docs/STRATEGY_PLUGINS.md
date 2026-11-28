@@ -153,8 +153,8 @@ public sealed class SmaCrossStrategy : IStrategyPlugin
 
 源码：`board/native/src/TqSdk.Strategies.BuiltIn/SmaCrossStrategy.cs`。
 
-策略工程只需引用 `TqSdk.Strategy.Contracts`，目标框架与 host 一致
-（当前 `net10.0`）。可直接使用两套模板解决方案：
+策略工程只需引用 `TqSdk.Strategy.Contracts`（它不再依赖指标 contracts），
+目标框架与 host 一致（当前 `net10.0`）。可直接使用两套模板解决方案：
 
 - C#：[`samples/strategies-csharp/`](../native/samples/strategies-csharp/README.md)，复制
   `SmaCrossTemplateStrategy.cs` 修改即可；

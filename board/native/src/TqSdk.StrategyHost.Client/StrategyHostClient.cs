@@ -1,6 +1,7 @@
 using System.Text.Json;
 using TqSdk.Indicator.Contracts;
 using TqSdk.Strategy.Contracts;
+using TqSdk.Host.Contracts;
 
 namespace TqSdk.StrategyHost.Client;
 

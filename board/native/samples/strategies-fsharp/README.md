@@ -8,8 +8,7 @@ strategies-fsharp/
 ├── TqSdk.Strategy.FSharp.Template.slnx
 ├── TqSdk.Sample.FSharpStrategy.fsproj   # 插件工程
 ├── SmaCrossTemplateStrategy.fs          # 模板 + 可运行示例
-├── ../../src/TqSdk.Strategy.Contracts/   # 契约依赖（解决方案内）
-└── ../../src/TqSdk.Indicator.Contracts/  # Strategy.Contracts 的依赖
+└── ../../src/TqSdk.Strategy.Contracts/   # 契约依赖（解决方案内）
 ```
 
 策略契约是普通 .NET 接口，不限定语言；F# 与 C# 模板的结构完全一致。
@@ -72,8 +71,7 @@ FSharp.Compiler.Service 编译）；F# **策略**目前必须编译成 DLL 后�
 模板解决方案通过相对路径引用仓库里的 contracts 工程。复制到仓库外时，任选
 一种方式提供契约引用：
 
-- 同时复制 `board/native/src/TqSdk.Strategy.Contracts/` 和
-  `board/native/src/TqSdk.Indicator.Contracts/`，并修正 `.fsproj` 的
+- 同时复制 `board/native/src/TqSdk.Strategy.Contracts/`，并修正 `.fsproj` 的
   `ProjectReference`；
 - 或引用已安装客户端里的契约 DLL：
 
@@ -81,9 +79,6 @@ FSharp.Compiler.Service 编译）；F# **策略**目前必须编译成 DLL 后�
 <ItemGroup>
   <Reference Include="TqSdk.Strategy.Contracts">
     <HintPath>$(TqSdkNativeDir)/host/strategy/TqSdk.Strategy.Contracts.dll</HintPath>
-  </Reference>
-  <Reference Include="TqSdk.Indicator.Contracts">
-    <HintPath>$(TqSdkNativeDir)/host/strategy/TqSdk.Indicator.Contracts.dll</HintPath>
   </Reference>
 </ItemGroup>
 ```

@@ -79,18 +79,3 @@ public static class IndicatorApi
         && descriptor.Parameters.Length <= MaxParameters
         && descriptor.Outputs.Length is > 0 and <= MaxOutputs;
 }
-public sealed record IndicatorCompileDiagnosticDto(
-    string Severity,
-    string Code,
-    string Message,
-    string? File,
-    int Line,
-    int Column);
-
-public sealed record IndicatorCompileResultDto(
-    bool Success,
-    bool Cached,
-    string? DllPath,
-    IndicatorCompileDiagnosticDto[] Diagnostics,
-    string? Error,
-    string? PluginId = null);

@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using TqSdk.Indicator.Contracts;
+using TqSdk.Host.Contracts;
 
 namespace TqSdk.IndicatorHost;
 

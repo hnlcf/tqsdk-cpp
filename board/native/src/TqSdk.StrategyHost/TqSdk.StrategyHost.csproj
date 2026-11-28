@@ -15,7 +15,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\TqSdk.Indicator.Contracts\TqSdk.Indicator.Contracts.csproj" />
+    <ProjectReference Include="..\TqSdk.Host.Contracts\TqSdk.Host.Contracts.csproj" />
     <ProjectReference Include="..\TqSdk.Strategy.Contracts\TqSdk.Strategy.Contracts.csproj" />
     <ProjectReference Include="..\TqSdk.Strategies.BuiltIn\TqSdk.Strategies.BuiltIn.csproj" />
   </ItemGroup>

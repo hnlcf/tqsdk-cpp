@@ -42,6 +42,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\TqSdk.Host.Contracts\TqSdk.Host.Contracts.csproj" />
     <ProjectReference Include="..\TqSdk.Chart.Avalonia\TqSdk.Chart.Avalonia.csproj" />
     <ProjectReference Include="..\TqSdk.Chart.Core\TqSdk.Chart.Core.csproj" />
     <ProjectReference Include="..\TqSdk.Indicator.Contracts\TqSdk.Indicator.Contracts.csproj" />

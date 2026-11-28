@@ -35,6 +35,20 @@
 - 契约程序集只放 DTO、接口和常量，不放实现、数学库、网络或 UI 依赖，保证
   NativeAOT 客户端与三方插件都能安全引用。
 
+### 2.1.1 契约项目拆分
+
+插件 SDK 与 host 内部协议分开：
+
+| 项目 | 内容 | 谁引用 |
+|---|---|---|
+| `TqSdk.Indicator.Contracts` | `IIndicatorPlugin`、`IndicatorBar`、参数/输出描述、`IndicatorApi` | 指标插件作者、host |
+| `TqSdk.Strategy.Contracts` | `IStrategyPlugin`、事件/意图/决策 DTO、`StrategyApi` | 策略插件作者、host |
+| `TqSdk.Host.Contracts` | TIP1 帧/`TipHeader`/`TipCodec`、二进制 payload、UDS/命名管道、插件清单、编译结果 DTO | host、客户端、compiler；**插件作者不需要** |
+
+`TqSdk.Strategy.Contracts` 不再依赖 `TqSdk.Indicator.Contracts`，策略插件模板
+只需要复制一个 contracts 工程；指标插件模板也只复制精简后的
+`TqSdk.Indicator.Contracts`。
+
 **指标 v1 冻结**：从现在起至少一个 minor 版本内不做破坏性修改；新增能力通过
 新接口/新可选字段完成。**策略 v1 候选**：A1（工作台）和 A2（信任审批）落地并
 通过验收后冻结，在此之前只做加法。
