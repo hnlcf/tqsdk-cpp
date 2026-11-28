@@ -297,4 +297,7 @@ jobs:
           name: TQSDK ${{ github.ref_name }}
           generate_release_notes: true
           fail_on_unmatched_files: true
+          # Tags with a pre-release marker (-rc1, -beta2) must not become the
+          # "Latest" release; plain vX.Y.Z tags stay normal releases.
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: release-assets/**
