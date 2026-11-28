@@ -121,6 +121,13 @@ vcpkg 依赖改用文件系统二进制缓存（`VCPKG_BINARY_SOURCES=clear;defa
 `build/vcpkg_installed` / `build-asan/vcpkg_installed`：命中后 configure 从
 55 分钟降到约 20 秒（实测 release backend 冷缓存 55 分钟 → `Configure C++ runtime` 21 秒）。
 
+`ci/vcpkg.json` 用 `builtin-baseline` 固定端口版本，工作流里的 vcpkg 克隆也改成
+`git init` + `git fetch --depth 1 origin "$VCPKG_COMMIT"` + `checkout --detach
+FETCH_HEAD`，与 baseline 指向同一个提交（当前 `ba33ef1a`）。这样 runner 自带的
+vcpkg 版本、注册表 registry 和端口版本都不会在两次运行之间漂移；升级依赖时
+需要同时改 baseline、`VCPKG_COMMIT` 和缓存 key（key 已包含
+`hash(ci/vcpkg.json)`，改 manifest 会自动换缓存）。
+
 CI 另外用 ccache 做增量编译（`CCACHE_DIR=$GITHUB_WORKSPACE/.ccache`，
 `key: ccache-<os>-<gcc14|clang21>-<sha>` + `restore-keys` 回退到最近一次）。ccache
 无法复用使用 PCH 的目标文件（`Could not use precompiled header`），所以 CI 传
