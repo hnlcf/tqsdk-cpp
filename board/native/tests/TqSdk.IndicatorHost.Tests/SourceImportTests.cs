@@ -68,7 +68,7 @@ public sealed class SourceImportTests
             () => host.Client.UninstallAsync("builtin.ema", timeout.Token));
 
         await host.DisposeAsync();
-        Directory.Delete(root, recursive: true);
+        await DeleteDirectoryWithRetryAsync(root);
     }
 
     [Fact]
@@ -130,7 +130,7 @@ public sealed class SourceImportTests
             descriptor, bars, new Dictionary<string, double>(), 1, timeout.Token);
         Assert.Equal(bars[0].Close + 7.0, outputs[0][0], 6);
         await host.DisposeAsync();
-        Directory.Delete(root, recursive: true);
+        await DeleteDirectoryWithRetryAsync(root);
     }
 
     [Fact]
@@ -205,7 +205,7 @@ public sealed class SourceImportTests
             Assert.Contains(plugins, plugin => plugin.Id == "test.trust");
         }
 
-        Directory.Delete(root, recursive: true);
+        await DeleteDirectoryWithRetryAsync(root);
     }
 
     [Fact]
@@ -259,7 +259,7 @@ public sealed class SourceImportTests
         var plugins = await host.Client!.ListAsync(timeout.Token);
         Assert.Contains(plugins, plugin => plugin.Id == "test.signed");
         await host.DisposeAsync();
-        Directory.Delete(root, recursive: true);
+        await DeleteDirectoryWithRetryAsync(root);
     }
 
     [Theory]
@@ -310,7 +310,7 @@ public sealed class SourceImportTests
             Assert.True(double.IsFinite(output[^1]));
         });
         await host.DisposeAsync();
-        Directory.Delete(root, recursive: true);
+        await DeleteDirectoryWithRetryAsync(root);
     }
 
     [Fact]
@@ -330,7 +330,34 @@ public sealed class SourceImportTests
             });
         Assert.True(result.Success, result.Error);
         Assert.True(File.Exists(result.DllPath));
-        Directory.Delete(root, recursive: true);
+        await DeleteDirectoryWithRetryAsync(root);
+    }
+
+    private static async Task DeleteDirectoryWithRetryAsync(string path)
+    {
+        const int attempts = 20;
+        for (var attempt = 1; attempt <= attempts; attempt++)
+        {
+            try
+            {
+                if (Directory.Exists(path))
+                {
+                    Directory.Delete(path, recursive: true);
+                }
+
+                return;
+            }
+            catch (Exception ex) when (
+                (ex is IOException or UnauthorizedAccessException) && attempt < attempts)
+            {
+                // Windows may still hold the loaded plugin DLL for a short
+                // time after the host process exits. Drop test references,
+                // force a collection, then retry with linear backoff.
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                await Task.Delay(TimeSpan.FromMilliseconds(50 * attempt));
+            }
+        }
     }
 
     private static TipEndpoint TestEndpoint(string root) =>
