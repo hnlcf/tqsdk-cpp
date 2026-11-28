@@ -84,6 +84,7 @@
 | [../board/docs/DESKTOP.md](../board/docs/DESKTOP.md) | Tauri、sidecar、token/CORS、桌面打包 |
 | [../board/docs/EXTENSIONS.md](../board/docs/EXTENSIONS.md) | TQW1/TQW2、manifest、wasmtime 沙箱、签名 |
 | [../board/docs/NATIVE_PLUGINS.md](../board/docs/NATIVE_PLUGINS.md) | 原生插件系统提案：.NET/F# 指标 host、IPC、插件边界 |
+| [../board/docs/STRATEGY_PLUGINS.md](../board/docs/STRATEGY_PLUGINS.md) | 原生策略插件 v1：契约、事件/意图、安装与安全边界 |
 | [../board/docs/NATIVE_POC.md](../board/docs/NATIVE_POC.md) | Avalonia 原生重写 PoC 计划、通过标准、实测 |
 | [../board/docs/NATIVE_ARCHITECTURE.md](../board/docs/NATIVE_ARCHITECTURE.md) | v1 项目边界、客户端缓存/搜索、supervisor、数据归属 |
 | [../board/docs/NATIVE_TABLE_SPIKE.md](../board/docs/NATIVE_TABLE_SPIKE.md) | DataGrid/TableView 虚拟表格验证与选型 |
@@ -91,6 +92,7 @@
 | [../board/docs/NATIVE_CODE_MAP.md](../board/docs/NATIVE_CODE_MAP.md) | 原生客户端代码地图、关键方法索引、日志与排查指南 |
 | [../board/docs/NATIVE_LAYOUT.md](../board/docs/NATIVE_LAYOUT.md) | 自研 TqSdk.Layout 递归 Panel/Split 页面布局抽象 |
 | [ADR-0001-NATIVE-AVALONIA.md](ADR-0001-NATIVE-AVALONIA.md) | 原生 Avalonia + 自绘 SkiaSharp + F# 指标决策 |
+| [ADR-0002-PLUGIN-CONTRACTS.md](ADR-0002-PLUGIN-CONTRACTS.md) | 指标/策略插件契约 v1、语言策略、信任与隔离边界 |
 | [../board/docs/INDICATORS.md](../board/docs/INDICATORS.md) | WASM 指标 ABI、Manifest、SDK 和 Worker |
 
 ## 策略、回测与 Python

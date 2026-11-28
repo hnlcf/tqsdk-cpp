@@ -3,6 +3,7 @@ using System.Text.Json;
 using TqSdk.Indicator.Compiler;
 using TqSdk.Indicator.Contracts;
 using TqSdk.IndicatorHost.Client;
+using TqSdk.Sample.CSharpIndicator;
 
 namespace TqSdk.IndicatorHost.Tests;
 
@@ -195,6 +196,52 @@ public sealed class SourceImportTests
             timeout.Token);
         var plugins = await host.Client!.ListAsync(timeout.Token);
         Assert.Contains(plugins, plugin => plugin.Id == "user.multi-ema");
+        await host.DisposeAsync();
+        await DeleteDirectoryWithRetryAsync(root);
+    }
+
+    [Fact]
+    public async Task PrecompiledCSharpIndicatorLoadsFromPluginDirectory()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"tqsdk-csharp-{Guid.NewGuid():N}");
+        var installDirectory = Path.Combine(root, "plugins");
+        Directory.CreateDirectory(installDirectory);
+        var dllPath = Path.Combine(installDirectory, "user.csharp-ema.dll");
+        File.Copy(typeof(CSharpEmaPlugin).Assembly.Location, dllPath, overwrite: true);
+        var manifestOptions = new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        };
+        await File.WriteAllTextAsync(
+            IndicatorPluginManifest.PathForDll(dllPath),
+            JsonSerializer.Serialize(
+                new IndicatorPluginManifest(
+                    IndicatorPluginManifest.CurrentSchemaVersion,
+                    "user.csharp-ema",
+                    "1.0.0",
+                    IndicatorPluginManifest.Sha256Hex(dllPath)),
+                manifestOptions));
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var host = await IndicatorHostProcess.StartAsync(
+            new IndicatorHostProcessOptions
+            {
+                Endpoint = TestEndpoint(root),
+                UserPluginDirectory = installDirectory,
+            },
+            timeout.Token);
+        var plugins = await host.Client!.ListAsync(timeout.Token);
+        var descriptor = Assert.Single(plugins, plugin => plugin.Id == "user.csharp-ema");
+        var outputs = await host.Client.ComputeAsync(
+            descriptor,
+            BuildBars(300),
+            new Dictionary<string, double> { ["period1"] = 5, ["period2"] = 20 },
+            barVersion: 1,
+            timeout.Token);
+        Assert.Equal(2, outputs.Length);
+        Assert.All(outputs, output => Assert.Equal(300, output.Length));
+        Assert.True(double.IsNaN(outputs[0][3]));
+        Assert.True(double.IsFinite(outputs[1][^1]));
         await host.DisposeAsync();
         await DeleteDirectoryWithRetryAsync(root);
     }

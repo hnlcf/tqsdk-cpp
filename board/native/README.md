@@ -282,6 +282,11 @@ pane、线型（实线/虚线/点线）、粗细和颜色。颜色使用色块�
 可直接导入的通用模板：[`samples/indicators/IndicatorTemplate.fs`](samples/indicators/IndicatorTemplate.fs)；
 多均线示例：[`samples/indicators/MultiEma.fs`](samples/indicators/MultiEma.fs)。
 
+C#/预编译 DLL 示例：[`samples/indicators-csharp/`](samples/indicators-csharp/README.md)
+（实现同一个 `IIndicatorPlugin`，构建后复制 DLL 并生成清单即可安装）。
+语言与契约决策见 [`../../docs/ADR-0002-PLUGIN-CONTRACTS.md`](../../docs/ADR-0002-PLUGIN-CONTRACTS.md)，
+策略插件指南见 [`../docs/STRATEGY_PLUGINS.md`](../docs/STRATEGY_PLUGINS.md)。
+
 - 6 条 EMA，周期参数 `period1..period6`，默认 5/10/20/60/120/200；
 - 6 个输出 `ema1..ema6`，可分别配置显示/线型/粗细/颜色；
 - 只依赖 `TqSdk.Indicator.Contracts` 和 FSharp.Core，编译器不会引入

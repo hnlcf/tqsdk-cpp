@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\TqSdk.Indicator.Contracts\TqSdk.Indicator.Contracts.csproj" />
+    <ProjectReference Include="..\..\samples\indicators-csharp\TqSdk.Sample.CSharpIndicator.csproj" />
     <ProjectReference Include="..\..\src\TqSdk.IndicatorHost.Client\TqSdk.IndicatorHost.Client.csproj" />
     <ProjectReference Include="..\..\src\TqSdk.Indicator.Compiler\TqSdk.Indicator.Compiler.csproj" />
     <ProjectReference Include="..\..\src\TqSdk.Indicators.BuiltIn\TqSdk.Indicators.BuiltIn.fsproj" />

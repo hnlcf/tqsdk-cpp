@@ -364,6 +364,10 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `samples/indicators/IndicatorTemplate.fs` | 可直接导入的通用第三方指标模板 |
 | `samples/indicators/MultiEma.fs` | 可直接导入的 6 EMA 第三方指标示例 |
 | `samples/indicators/README.md` | 第三方指标源码/参数/输出/导入与排错说明 |
+| `samples/indicators-csharp/CSharpEmaPlugin.cs` | C# 预编译指标 DLL 示例（双 EMA） |
+| `samples/indicators-csharp/README.md` | C# 指标构建、清单生成与安装说明 |
+| `../docs/STRATEGY_PLUGINS.md` | 策略插件 v1 契约、事件/意图、安装与限制 |
+| `../docs/ADR-0002-PLUGIN-CONTRACTS.md` | 指标/策略契约 v1、语言策略、信任边界 |
 | `scripts/publish_native_aot.sh` | NativeAOT 客户端 + 自包含 IndicatorHost/Compiler 发布入口 |
 
 ## 9. 环境变量速查

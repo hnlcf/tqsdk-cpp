@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/samples/">
+    <Project Path="samples/indicators-csharp/TqSdk.Sample.CSharpIndicator.csproj" />
+  </Folder>
   <Folder Name="/spikes/">
     <Project Path="spikes/TqSdk.TableSpike/TqSdk.TableSpike.csproj" />
   </Folder>

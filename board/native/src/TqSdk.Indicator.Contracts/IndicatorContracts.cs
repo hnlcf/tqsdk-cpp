@@ -52,7 +52,8 @@ public sealed record IndicatorDescriptor(
     IndicatorOutputDescriptor[] Outputs);
 
 /// <summary>
-/// F# 插件需要实现的唯一接口。插件只能做纯计算，不得访问 UI、网络、交易接口。
+/// 指标插件需要实现的唯一接口（语言中立：F#/C# 等 .NET 程序集均可）。
+/// 插件只能做纯计算，不得访问 UI、网络、交易接口。
 /// </summary>
 public interface IIndicatorPlugin
 {

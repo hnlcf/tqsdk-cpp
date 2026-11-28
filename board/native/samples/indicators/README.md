@@ -123,7 +123,9 @@ member _.Compute(bars, parameters, cancellationToken) = ...
   - `TQSDK_INDICATOR_COMPILER`：编译进程路径；
   - `TQSDK_INDICATOR_HOST`：指标 host 路径。
 - 编译缓存位于 `~/.local/share/tqsdk/cache/indicator-compile/`；
-- 也可以绕过源码编译，把预编译 DLL 直接放进插件目录；host 会扫描 `*.dll`。
+- 也可以绕过源码编译，把预编译 DLL 直接放进插件目录；host 会扫描 `*.dll`；
+- 用 C# 等其它 .NET 语言实现时同样走预编译路径，完整示例见
+  [`../indicators-csharp/README.md`](../indicators-csharp/README.md)。
 
 卸载：打开该插件指标的“设置”，点击“卸载插件”。内置指标不能卸载，只能关闭显示。
 

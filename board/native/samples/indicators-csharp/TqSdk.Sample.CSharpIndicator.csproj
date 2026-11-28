@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>TqSdk.Sample.CSharpIndicator</RootNamespace>
+    <AssemblyName>TqSdk.Sample.CSharpIndicator</AssemblyName>
+    <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/TqSdk.Indicator.Contracts/TqSdk.Indicator.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>
