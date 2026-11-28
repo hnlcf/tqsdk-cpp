@@ -321,7 +321,8 @@ gh release create v0.4.1 \
 5. 调用 `scripts/package_release.sh` 生成 DEB/RPM/TGZ、image archive、wheel；
 6. 下载 appimagetool，调用 `scripts/package_desktop.sh` 生成桌面 DEB/RPM/AppImage；
 7. 校验服务端和桌面端两个 `SHA256SUMS`；
-8. 用 `softprops/action-gh-release` 上传到该 tag 的 Release。
+8. `templates` job 生成并构建校验 C#/F# 指标/策略插件模板；
+9. 用 `softprops/action-gh-release` 上传到该 tag 的 Release。
 
 ```bash
 git tag -a v0.4.1 -m "TQSDK 0.4.1"
@@ -375,7 +376,24 @@ F# 编译器和策略 host。它可用 `scripts/package_native.sh` 打成 tar/de
 ```
 
 输出 `tqsdk-native-<version>-win-x64.zip`，包含 NativeAOT 客户端和独立的
-indicator host、compiler、strategy host。
+indicator host、compiler、strategy host（含 F# 策略所需的 `FSharp.Core.dll`）。
+
+## 插件模板
+
+`scripts/package_plugin_templates.sh --version <ver> --output-dir dist-templates`
+生成四个**独立可编译**的模板：编写时把 `TqSdk.*.Contracts` 复制进模板并重写
+`ProjectReference`，用户不需要下载整个仓库。
+
+| 文件 | 内容 |
+|---|---|
+| `tqsdk-indicator-csharp-template-<ver>.zip` | C# 指标工程 + `TqSdk.Indicator.Contracts` |
+| `tqsdk-indicator-fsharp-template-<ver>.zip` | F# 指标脚本（`IndicatorTemplate.fs`、`MultiEma.fs`） |
+| `tqsdk-strategy-csharp-template-<ver>.zip` | C# 策略工程 + Strategy/Indicator Contracts |
+| `tqsdk-strategy-fsharp-template-<ver>.zip` | F# 策略工程 + Strategy/Indicator Contracts |
+
+`release.yml` 的 `templates` job 会解压并 `dotnet build` 三个工程模板，确认
+脱离仓库也能编译，然后上传 `release-templates` artifact；`publish` job 会把
+四个 zip 一并放入对应 tag 的 Release 资产。
 
 ## Release 自动发布
 
@@ -384,7 +402,8 @@ indicator host、compiler、strategy host。
 - C++ 后端 DEB/RPM/TGZ/容器/Python wheel；
 - Board Tauri DEB/RPM/AppImage；
 - Linux x64 NativeAOT 客户端 tar/deb/rpm；
-- Windows x64 NativeAOT 客户端 zip。
+- Windows x64 NativeAOT 客户端 zip；
+- C#/F# 指标/策略插件模板 zip。
 
 最终 `publish` job 下载全部 artifact、生成总 `SHA256SUMS`，并上传到对应
 GitHub Release tag。

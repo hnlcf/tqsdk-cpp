@@ -282,9 +282,19 @@ pane、线型（实线/虚线/点线）、粗细和颜色。颜色使用色块�
 可直接导入的通用模板：[`samples/indicators/IndicatorTemplate.fs`](samples/indicators/IndicatorTemplate.fs)；
 多均线示例：[`samples/indicators/MultiEma.fs`](samples/indicators/MultiEma.fs)。
 
-C#/预编译 DLL 示例：[`samples/indicators-csharp/`](samples/indicators-csharp/README.md)
-（实现同一个 `IIndicatorPlugin`；客户端“导入指标插件…”可直接选择 DLL，
-也支持 `TqSdk.Indicator.Compiler --dll` 命令行安装）。
+C# 指标模板解决方案：[`samples/indicators-csharp/`](samples/indicators-csharp/README.md)
+（`TqSdk.Indicator.CSharp.Template.slnx`，含插件工程和 contracts；客户端
+“导入指标插件…”可直接选择编译后的 DLL，也支持
+`TqSdk.Indicator.Compiler --dll` 命令行安装）。
+
+C# 策略模板解决方案：[`samples/strategies-csharp/`](samples/strategies-csharp/README.md)
+（`TqSdk.Strategy.CSharp.Template.slnx`，构建后把 DLL 放入用户策略目录）。
+
+F# 策略模板解决方案：[`samples/strategies-fsharp/`](samples/strategies-fsharp/README.md)
+（`TqSdk.Strategy.FSharp.Template.slnx`；StrategyHost 已随包提供 `FSharp.Core.dll`）。
+
+`scripts/package_plugin_templates.sh` 会生成四个独立模板 zip（contracts 已复制
+进去），release 流水线构建校验后上传到对应 tag 的 Release assets。
 语言与契约决策见 [`../../docs/ADR-0002-PLUGIN-CONTRACTS.md`](../../docs/ADR-0002-PLUGIN-CONTRACTS.md)，
 策略插件指南见 [`../docs/STRATEGY_PLUGINS.md`](../docs/STRATEGY_PLUGINS.md)。
 

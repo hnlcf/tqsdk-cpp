@@ -1,8 +1,19 @@
-# C# 指标插件示例
+# C# 指标插件模板
 
-`TqSdk.Sample.CSharpIndicator` 演示用 **C#** 实现第三方指标。指标契约
-`IIndicatorPlugin` 是普通 .NET 接口，不限定语言：F#、C#（以及 VB 等）编译出的
-程序集都可以被 `TqSdk.IndicatorHost` 加载。
+`TqSdk.Indicator.CSharp.Template.slnx` 是一个可直接打开、编译、安装的指标插件
+模板解决方案，包含插件工程和契约依赖：
+
+```
+indicators-csharp/
+├── TqSdk.Indicator.CSharp.Template.slnx
+├── TqSdk.Sample.CSharpIndicator.csproj   # 插件工程
+├── CSharpEmaPlugin.cs                    # 示例（同时也是模板起点）
+└── ../../src/TqSdk.Indicator.Contracts/   # 契约依赖（解决方案内）
+```
+
+`CSharpEmaPlugin` 演示用 **C#** 实现第三方指标。指标契约 `IIndicatorPlugin`
+是普通 .NET 接口，不限定语言：F#、C#（以及 VB 等）编译出的程序集都可以被
+`TqSdk.IndicatorHost` 加载。
 
 安装有两条路径：
 
@@ -11,14 +22,18 @@
 2. **手动安装**：按下面的步骤复制 DLL、生成清单，适合没有客户端或需要签名
    分发的场景。
 
-源码导入目前只接受 `.fs/.fsx`（FSharp.Compiler.Service）；C# 源码的单文件导入
-（Roslyn）是后续独立工作，见 [ADR-0002](../../../../docs/ADR-0002-PLUGIN-CONTRACTS.md)。
+源码导入目前只接受 `.fs/.fsx`（FSharp.Compiler.Service）；C# 走“模板工程 +
+编译 DLL”的路径，单文件 Roslyn 编译是后续独立工作，见
+[ADR-0002](../../../../docs/ADR-0002-PLUGIN-CONTRACTS.md)。
+
+Release 资产里的 `tqsdk-indicator-csharp-template-<version>.zip` 已经内置
+contracts 工程；仓库内的模板则通过下方 `dotnet build` 使用源码树里的 contracts。
 
 ## 构建
 
 ```bash
 cd board/native/samples/indicators-csharp
-dotnet build -c Release
+dotnet build -c Release          # 或在 IDE 中打开 TqSdk.Indicator.CSharp.Template.slnx
 ```
 
 产物：
@@ -75,6 +90,39 @@ $hash = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLower()
 ```
 
 重启客户端（或让指标 host 重启）后，指标菜单里会出现“C# 双均线 EMA”。
+
+## 改成自己的指标
+
+1. 复制并重命名 `CSharpEmaPlugin.cs`；
+2. 修改类名、`Descriptor.Id`（全局唯一，建议 `user.` 前缀）、名称和版本；
+3. 修改参数（≤8 个）与输出（1–16 个）；
+4. 在 `Compute` 中实现算法：输出数组数量等于 `Descriptor.Outputs.Length`，
+   每个数组长度等于 bar 数量，预热期用 `double.NaN`；
+5. `dotnet build -c Release` 后用客户端“导入指标插件…”选择新 DLL。
+
+## 仓库外使用
+
+模板解决方案通过相对路径引用仓库里的 `TqSdk.Indicator.Contracts` 工程。
+把模板复制到仓库外时，任选一种方式提供契约引用：
+
+- 同时复制 `board/native/src/TqSdk.Indicator.Contracts/`，并修正
+  `TqSdk.Sample.CSharpIndicator.csproj` 的 `ProjectReference`；
+- 或改为引用已安装客户端里的契约 DLL（随客户端发布）：
+
+```xml
+<ItemGroup>
+  <Reference Include="TqSdk.Indicator.Contracts">
+    <HintPath>$(TqSdkNativeDir)/host/TqSdk.Indicator.Contracts.dll</HintPath>
+  </Reference>
+</ItemGroup>
+```
+
+```bash
+dotnet build -c Release -p:TqSdkNativeDir=/path/to/tqsdk-native
+```
+
+契约版本必须与客户端一致（`IndicatorApi.Version`）；不兼容的描述符会被
+host 拒绝加载。
 
 ## 规则
 

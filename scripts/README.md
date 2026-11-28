@@ -109,6 +109,7 @@ python3 scripts/simnow_dual_acceptance.py --orders --yes --symbol DCE.v2701
 | `package_rpm.sh` | 从 staging tree 构建 RPM |
 | `build_container.sh` | Docker/Podman 镜像构建和 smoke |
 | `package_desktop.sh` | 复制 sidecar、构建 Tauri，生成 `/opt/tqsdk-board` DEB/RPM，可选 AppImage |
+| `package_plugin_templates.sh` | 生成独立可编译的 C#/F# 指标/策略插件模板 zip（release assets） |
 | `check_desktop.sh` | Rust 扩展 host/Tauri 单测、clippy、Board typecheck、字体检查 |
 | `../board/scripts/prepare-fonts.sh` | 生成 Roboto + SimSun WOFF2 子集 |
 

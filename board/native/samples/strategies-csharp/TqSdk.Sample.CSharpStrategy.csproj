@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>TqSdk.Sample.CSharpStrategy</RootNamespace>
+    <AssemblyName>TqSdk.Sample.CSharpStrategy</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/TqSdk.Strategy.Contracts/TqSdk.Strategy.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>

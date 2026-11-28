@@ -52,8 +52,13 @@
 “源码导入”是**工具链能力**，不是契约能力：当前客户端的导入入口支持
 `.fs/.fsx`（FSharp.Compiler.Service）和**预编译 `.dll`**（读取
 `Descriptor.Id` 后安装并生成清单）。C# 源码的单文件导入需要 Roslyn 编译，
-列为后续工作，不影响契约；示例见
-[`board/native/samples/indicators-csharp/`](../board/native/samples/indicators-csharp/README.md)。
+列为后续工作，不影响契约。插件作者使用四套模板解决方案（C#/F# × 指标/策略）：
+[`samples/indicators-csharp/`](../board/native/samples/indicators-csharp/README.md)、
+[`samples/strategies-csharp/`](../board/native/samples/strategies-csharp/README.md) 和
+[`samples/strategies-fsharp/`](../board/native/samples/strategies-fsharp/README.md)
+（F# 指标本身是单文件脚本，直接由客户端导入）。工程模板都包含插件工程与对应
+contracts 工程；`scripts/package_plugin_templates.sh` 会生成内置 contracts 的
+独立 zip，并由 release 流水线上传到 Release assets。
 
 ### 2.3 插件身份
 

@@ -7,6 +7,12 @@
   [插件契约 ADR](../../docs/ADR-0002-PLUGIN-CONTRACTS.md)、
   [原生插件系统](NATIVE_PLUGINS.md)、
   [架构](NATIVE_ARCHITECTURE.md)
+- C# 模板解决方案：
+  [`samples/strategies-csharp/`](../native/samples/strategies-csharp/README.md)
+- F# 模板解决方案：
+  [`samples/strategies-fsharp/`](../native/samples/strategies-fsharp/README.md)
+- Release 模板包：`tqsdk-strategy-csharp-template-<ver>.zip`、
+  `tqsdk-strategy-fsharp-template-<ver>.zip`（contracts 已内置）
 
 > 安全边界：`StrategyHost` 只能产生**意图**，不持有账户凭据、不能下单。
 > 当前策略**没有**清单/哈希/签名校验；在 A2 完成前，禁止把第三方策略接入
@@ -148,7 +154,15 @@ public sealed class SmaCrossStrategy : IStrategyPlugin
 源码：`board/native/src/TqSdk.Strategies.BuiltIn/SmaCrossStrategy.cs`。
 
 策略工程只需引用 `TqSdk.Strategy.Contracts`，目标框架与 host 一致
-（当前 `net10.0`）。
+（当前 `net10.0`）。可直接使用两套模板解决方案：
+
+- C#：[`samples/strategies-csharp/`](../native/samples/strategies-csharp/README.md)，复制
+  `SmaCrossTemplateStrategy.cs` 修改即可；
+- F#：[`samples/strategies-fsharp/`](../native/samples/strategies-fsharp/README.md)，复制
+  `SmaCrossTemplateStrategy.fs` 修改即可。
+
+两套模板的解决方案都包含插件工程和 contracts 依赖；Release 还会提供已内置
+contracts 的独立 zip（见上文）。
 
 ### 3.2 F# 示例
 
@@ -173,10 +187,12 @@ type MyStrategy() =
         member _.Start(parameters) = ()
         member _.OnEvent(value, cancellationToken) =
             cancellationToken.ThrowIfCancellationRequested()
-            match value.Kind, value.Bar with
-            | StrategyEventKind.Bar, bar when not (isNull bar) ->
-                StrategyDecision(noIntents, sprintf "收到 bar %.2f" bar.Close)
-            | _ -> StrategyDecision(noIntents)
+            if value.Kind <> StrategyEventKind.Bar then
+                StrategyDecision(noIntents)
+            else
+                match value.Bar with
+                | null -> StrategyDecision(noIntents)
+                | bar -> StrategyDecision(noIntents, sprintf "收到 bar %.2f" bar.Close)
         member _.Stop() = ()
 ```
 
@@ -191,9 +207,12 @@ type MyStrategy() =
 
 可用 `TQSDK_STRATEGY_PLUGINS` 覆盖。把编译好的 DLL（及其依赖）放进该目录，
 重启客户端/host；host 会扫描顶层 `*.dll`，跳过 `TqSdk.Strategy.Contracts.dll`、
-`TqSdk.StrategyHost*`、`TqSdk.Indicator.Contracts.dll`。
+`TqSdk.StrategyHost*`、`TqSdk.Indicator.Contracts.dll`。构建和安装步骤见
+[`samples/strategies-csharp/README.md`](../native/samples/strategies-csharp/README.md)。
 
 > 当前没有策略清单和签名。放进去的 DLL 会被直接加载执行；只放可信代码。
+> F# 策略所需的 `FSharp.Core.dll` 随 StrategyHost 一起分发（`host/strategy/`），
+> 用户只需要放自己的插件 DLL。
 
 ### 4.2 手动运行 host
 

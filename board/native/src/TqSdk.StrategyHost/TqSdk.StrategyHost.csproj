@@ -10,6 +10,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- F# 策略插件需要 FSharp.Core；随 host 一起分发，用户只需放插件 DLL。 -->
+    <PackageReference Include="FSharp.Core" Version="10.0.115" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\TqSdk.Indicator.Contracts\TqSdk.Indicator.Contracts.csproj" />
     <ProjectReference Include="..\TqSdk.Strategy.Contracts\TqSdk.Strategy.Contracts.csproj" />
     <ProjectReference Include="..\TqSdk.Strategies.BuiltIn\TqSdk.Strategies.BuiltIn.csproj" />

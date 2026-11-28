@@ -13,8 +13,9 @@
   逐指标设置窗口、动态参数编辑、输出样式（线型/粗细/颜色）、参数持久化/卸载、
   NativeAOT 客户端 + 自包含 host/compiler 打包。
 - 已实现：内置指标与用户插件走同一 `IIndicatorPlugin`，Desktop 不再引用指标数学库。
-- 已实现：C# 预编译指标 DLL + 清单的安装路径，示例工程
-  `board/native/samples/indicators-csharp/`，由集成测试端到端验证。
+- 已实现：C# 预编译指标 DLL + 清单的安装路径，示例/模板解决方案
+  `board/native/samples/indicators-csharp/TqSdk.Indicator.CSharp.Template.slnx`
+  （含 contracts 工程），由集成测试端到端验证。
 - 待实现：签名/信任 UI、每插件进程隔离、策略 UI、NuGet 依赖。多文件源码和独立 StrategyHost 骨架已支持。
 - 模板：`board/native/samples/indicators/IndicatorTemplate.fs`（通用模板）和
   `MultiEma.fs`（6 条 EMA 示例），使用说明见同目录 `README.md`。
@@ -548,7 +549,13 @@ F# DSL 明确不在当前路线；如未来重启，应单独做 ADR，不影响
 安装身份规则：DLL 文件名、清单 `pluginId`、host 路由 id 都以
 `Descriptor.Id` 为准；一个 DLL 只允许一个公开、无参构造的插件类型。C# 示例的
 构建、清单生成（含 Windows PowerShell）和信任注意事项见
-[`samples/indicators-csharp/README.md`](../native/samples/indicators-csharp/README.md)。
+[`samples/indicators-csharp/README.md`](../native/samples/indicators-csharp/README.md)；
+模板解决方案入口是 `TqSdk.Indicator.CSharp.Template.slnx`。
+
+Release 还会提供独立模板包（contracts 已复制进去）：
+
+- `tqsdk-indicator-csharp-template-<ver>.zip`（C# 工程）；
+- `tqsdk-indicator-fsharp-template-<ver>.zip`（F# 单文件脚本）。
 语言/契约决策见 [ADR-0002](../../docs/ADR-0002-PLUGIN-CONTRACTS.md)。
 
 

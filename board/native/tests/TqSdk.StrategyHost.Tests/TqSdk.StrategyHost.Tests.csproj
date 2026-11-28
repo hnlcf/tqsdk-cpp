@@ -22,6 +22,8 @@
     <ProjectReference Include="..\..\src\TqSdk.Strategy.Contracts\TqSdk.Strategy.Contracts.csproj" />
     <ProjectReference Include="..\..\src\TqSdk.StrategyHost.Client\TqSdk.StrategyHost.Client.csproj" />
     <ProjectReference Include="..\..\src\TqSdk.Strategies.BuiltIn\TqSdk.Strategies.BuiltIn.csproj" />
+    <ProjectReference Include="..\..\samples\strategies-csharp\TqSdk.Sample.CSharpStrategy.csproj" />
+    <ProjectReference Include="..\..\samples\strategies-fsharp\TqSdk.Sample.FSharpStrategy.fsproj" />
     <ProjectReference Include="..\..\src\TqSdk.StrategyHost\TqSdk.StrategyHost.csproj"
                       ReferenceOutputAssembly="false" />
   </ItemGroup>

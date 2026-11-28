@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/contracts/">
+    <Project Path="../../src/TqSdk.Indicator.Contracts/TqSdk.Indicator.Contracts.csproj" />
+  </Folder>
+  <Folder Name="/plugin/">
+    <Project Path="TqSdk.Sample.CSharpIndicator.csproj" />
+  </Folder>
+</Solution>

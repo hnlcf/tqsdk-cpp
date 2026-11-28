@@ -300,8 +300,51 @@ jobs:
           path: dist-native/tqsdk-native-*.zip
           if-no-files-found: error
 
+  templates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: board/native/global.json
+
+      - name: Package C#/F# plugin templates
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          ./scripts/package_plugin_templates.sh \
+            --version "${VERSION#v}" \
+            --output-dir dist-templates
+
+      - name: Build standalone templates
+        run: |
+          rm -rf /tmp/tq-templates
+          mkdir -p /tmp/tq-templates
+          cd /tmp/tq-templates
+          for archive in "${GITHUB_WORKSPACE}"/dist-templates/*.zip; do
+            unzip -q "$archive"
+          done
+          dotnet build tqsdk-indicator-csharp-template/TqSdk.Indicator.CSharp.Template.slnx -c Release
+          dotnet build tqsdk-strategy-csharp-template/TqSdk.Strategy.CSharp.Template.slnx -c Release
+          dotnet build tqsdk-strategy-fsharp-template/TqSdk.Strategy.FSharp.Template.slnx -c Release
+          test -f tqsdk-indicator-fsharp-template/IndicatorTemplate.fs
+          test -f tqsdk-indicator-fsharp-template/MultiEma.fs
+
+      - name: Upload plugin templates
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-templates
+          path: dist-templates/tqsdk-*-template-*.zip
+          if-no-files-found: error
+
   publish:
-    needs: [backend, native-linux, native-windows]
+    needs: [backend, native-linux, native-windows, templates]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4

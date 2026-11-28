@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/contracts/">
+    <Project Path="../../src/TqSdk.Strategy.Contracts/TqSdk.Strategy.Contracts.csproj" />
+  </Folder>
+  <Folder Name="/plugin/">
+    <Project Path="TqSdk.Sample.CSharpStrategy.csproj" />
+  </Folder>
+</Solution>
