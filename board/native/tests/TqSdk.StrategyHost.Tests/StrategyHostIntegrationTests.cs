@@ -102,6 +102,10 @@ public sealed class StrategyHostIntegrationTests
             },
             timeout.Token);
         var descriptors = await host.Client!.ListAsync(timeout.Token);
+        Assert.True(
+            descriptors.Any(strategy => strategy.Id == strategyId),
+            "strategies: " + string.Join(",", descriptors.Select(item => item.Id))
+            + " | host logs: " + string.Join(" | ", host.Logs));
         var descriptor = Assert.Single(
             descriptors, strategy => strategy.Id == strategyId);
         await host.Client.StartAsync(
