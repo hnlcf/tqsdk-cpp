@@ -52,7 +52,7 @@ mkdir -p "$ROOT_STAGE/opt/tqsdk-native" \
     "$ROOT_STAGE/usr/share/applications"
 
 cp -a "$AOT_DIR/." "$ROOT_STAGE/opt/tqsdk-native/"
-find "$ROOT_STAGE/opt/tqsdk-native" -name '*.pdb' -delete
+find "$ROOT_STAGE/opt/tqsdk-native" \( -name '*.pdb' -o -name '*.dbg' \) -delete
 chmod 0755 "$ROOT_STAGE/opt/tqsdk-native/TqSdk.Desktop"
 
 cat >"$ROOT_STAGE/usr/share/applications/tqsdk-native.desktop" <<'DESKTOP'

@@ -8,7 +8,7 @@ on:
 jobs:
   cpp:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_MANIFEST_DIR: ${{ github.workspace }}/ci
@@ -94,9 +94,11 @@ jobs:
 
   sanitizer:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      VCPKG_MANIFEST_DIR: ${{ github.workspace }}/ci
+      VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
       LLVM_VERSION: "21"
       TQSDK_SANITIZER_CTP: "OFF"
       TQSDK_SANITIZER_CXX: clang++-21
@@ -114,6 +116,11 @@ jobs:
             git clone --depth 1 https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
           fi
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+      - name: Cache vcpkg downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/vcpkg
+          key: vcpkg-sanitizer-${{ runner.os }}-${{ hashFiles('ci/vcpkg.json') }}
       - name: ASan suite
         env:
           VCPKG_ROOT: ${{ github.workspace }}/vcpkg

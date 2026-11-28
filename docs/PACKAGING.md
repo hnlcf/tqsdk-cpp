@@ -344,14 +344,16 @@ F# 编译器和策略 host。它可用 `scripts/package_native.sh` 打成 tar/de
 ```
 
 安装布局为 `/opt/tqsdk-native`，附带 `tqsdk-native.desktop`。deb 需要
-`dpkg-deb`，rpm 需要 `rpmbuild`；缺失工具时该格式明确失败。
+`dpkg-deb`，rpm 需要 `rpmbuild`；缺失工具时该格式明确失败。打包阶段会
+递归删除 `.pdb`/`.dbg` 调试符号，只保留可执行文件和运行时依赖。
 
 
 ## Windows 原生客户端
 
 ```powershell
 ./scripts/publish_native_aot.ps1 -Rid win-x64 -Out artifacts/native-aot/win-x64
-./scripts/package_native.ps1 -AotDir artifacts/native-aot/win-x64     -Version 0.5.0 -OutputDir dist-native
+./scripts/package_native.ps1 -AotDir artifacts/native-aot/win-x64 `
+    -Version 0.5.0 -OutputDir dist-native
 ```
 
 输出 `tqsdk-native-<version>-win-x64.zip`，包含 NativeAOT 客户端和独立的

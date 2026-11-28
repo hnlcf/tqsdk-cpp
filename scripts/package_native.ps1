@@ -11,7 +11,9 @@ $stage = Join-Path $outDir "stage/tqsdk-native-$Version-win-x64"
 $nativeDir = Join-Path $stage "tqsdk-native"
 New-Item -ItemType Directory -Force -Path $outDir, $nativeDir | Out-Null
 Copy-Item -Path (Join-Path $AotDir "*") -Destination $nativeDir -Recurse -Force
-Get-ChildItem -Path $nativeDir -Filter "*.pdb" -Recurse | Remove-Item -Force
+Get-ChildItem -Path $nativeDir -Recurse -File |
+    Where-Object { $_.Extension -in ".pdb", ".dbg" } |
+    Remove-Item -Force
 
 $archive = Join-Path $outDir "tqsdk-native-$Version-win-x64.zip"
 if (Test-Path $archive) { Remove-Item $archive -Force }
