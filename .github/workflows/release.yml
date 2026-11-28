@@ -22,6 +22,9 @@ jobs:
       TQSDK_PACKAGE_OUTPUT_DIR: dist
       TQSDK_PACKAGE_FORMATS: deb,rpm,tgz,container
       TQSDK_CONTAINER_ENGINE: docker
+      # Incremental artefacts double the size of board/apps/desktop/target and
+      # are useless in a one-shot release build.
+      CARGO_INCREMENTAL: "0"
 
     steps:
       - uses: actions/checkout@v4
@@ -131,6 +134,15 @@ jobs:
             --skip-build --skip-web \
             --version "$VERSION" \
             --formats deb,rpm,tgz,container
+
+      - name: Free packaging staging
+        run: |
+          df -h "$PWD" "$HOME"
+          # The next step starts a cold Cargo build. The staging trees are
+          # already compressed into dist/*.deb, dist/*.rpm and dist/*.tar.gz
+          # (the container image included), so drop them to make room.
+          rm -rf dist/stage
+          df -h "$PWD" "$HOME"
 
       - name: Build desktop DEB/RPM/AppImage
         env:
