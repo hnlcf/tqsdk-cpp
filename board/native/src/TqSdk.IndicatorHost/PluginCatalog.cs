@@ -66,7 +66,7 @@ internal sealed class PluginCatalog
         new(StringComparer.Ordinal);
     private readonly List<PluginLoadError> _errors = [];
     private string? _userDirectory;
-    private PluginTrustSettings _trust = new();
+    private PluginTrustPolicy _trust = new();
 
     public IReadOnlyCollection<LoadedPlugin> Plugins => _byId.Values;
     public IReadOnlyList<PluginLoadError> Errors => _errors;
@@ -76,12 +76,12 @@ internal sealed class PluginCatalog
     public static PluginCatalog Load(
         string builtinDirectory,
         string? userDirectory,
-        PluginTrustSettings? trust = null)
+        PluginTrustPolicy? trust = null)
     {
         var catalog = new PluginCatalog
         {
             _userDirectory = userDirectory,
-            _trust = trust ?? new PluginTrustSettings(),
+            _trust = trust ?? new PluginTrustPolicy(),
         };
         var builtinPath = Path.Combine(builtinDirectory, "TqSdk.Indicators.BuiltIn.dll");
         if (File.Exists(builtinPath))

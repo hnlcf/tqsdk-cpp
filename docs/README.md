@@ -41,6 +41,7 @@
 | [PACKAGING.md](PACKAGING.md) | `/opt/tqsdk-cpp`、`/opt/tqsdk-board`、DEB/RPM/TGZ/AppImage |
 | [CONTAINERS.md](CONTAINERS.md) | Docker/Podman 镜像 |
 | [CI.md](CI.md) | CI、sanitizer、短 soak 和回归门禁 |
+| [FUZZ_TESTING.md](FUZZ_TESTING.md) | TIP1/清单/策略输入等确定性 fuzz 与边界测试 |
 | [SOAK_PERF.md](SOAK_PERF.md) | 长稳工具、通过标准、CTP session soak |
 | [PERFORMANCE_BASELINE.md](PERFORMANCE_BASELINE.md) | HTTP/WS/WASM 可重复性能基线 |
 | [RELEASE_0.4.1.md](RELEASE_0.4.1.md) | 当前 0.4.1 release 说明 |

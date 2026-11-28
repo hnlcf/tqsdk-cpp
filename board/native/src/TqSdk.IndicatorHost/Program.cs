@@ -28,7 +28,7 @@ internal static class Program
         }
 
         var builtinDirectory = AppContext.BaseDirectory;
-        var trust = PluginTrustSettings.Load(options.TrustPath);
+        var trust = PluginTrustPolicy.Load(options.TrustPath);
         var catalog = PluginCatalog.Load(
             builtinDirectory,
             options.UserPluginDirectory,
@@ -77,7 +77,7 @@ internal static class Program
                 "tqsdk",
                 "plugins",
                 "indicators");
-        var trustPath = PluginTrustSettings.DefaultPath;
+        var trustPath = PluginTrustPolicy.DefaultPath;
         string? transport = null;
         string? address = null;
         for (var index = 0; index < args.Length; index++)

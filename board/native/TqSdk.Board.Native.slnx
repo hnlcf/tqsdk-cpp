@@ -30,6 +30,7 @@
     <Project Path="src/TqSdk.Trading.Client/TqSdk.Trading.Client.csproj" />
     <Project Path="src/TqSdk.Strategy.Contracts/TqSdk.Strategy.Contracts.csproj" />
     <Project Path="src/TqSdk.StrategyHost/TqSdk.StrategyHost.csproj" />
+    <Project Path="src/TqSdk.Strategy.Trading/TqSdk.Strategy.Trading.csproj" />
     <Project Path="src/TqSdk.StrategyHost.Client/TqSdk.StrategyHost.Client.csproj" />
     <Project Path="src/TqSdk.Strategies.BuiltIn/TqSdk.Strategies.BuiltIn.csproj" />
     <Project Path="src/TqSdk.Ui/TqSdk.Ui.csproj" />

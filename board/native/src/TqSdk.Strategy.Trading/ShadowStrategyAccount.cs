@@ -1,0 +1,334 @@
+using TqSdk.Strategy.Contracts;
+
+namespace TqSdk.Strategy.Trading;
+
+public enum StrategySessionStatus
+{
+    Idle,
+    Starting,
+    Running,
+    Stopped,
+    Faulted,
+}
+
+public sealed record ShadowFill(
+    long TimeMs,
+    string Symbol,
+    bool IsBuy,
+    double Quantity,
+    double Price,
+    double RealizedPnl,
+    double Commission,
+    string? Reason);
+
+public sealed record ShadowIntentRecord(
+    long TimeMs,
+    StrategyIntentKind Kind,
+    string Symbol,
+    double Quantity,
+    string? Reason,
+    bool Executed,
+    string? Note);
+
+public sealed record EquityPoint(
+    long TimeMs,
+    double Equity,
+    double RealizedPnl,
+    double Commission);
+
+/// <summary>
+/// 本地影子账户：只按最新价和策略意图模拟成交/盈亏，不触碰 node 交易接口。
+/// 首版所有成交都按市价、整笔立即成交；滑点/部分成交留给后续 sim 阶段。
+/// </summary>
+public sealed class ShadowStrategyAccount
+{
+    private readonly Dictionary<string, double> _positions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, double> _averagePrices = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, double> _lastPrices = new(StringComparer.Ordinal);
+    private readonly List<ShadowFill> _fills = [];
+    private readonly List<EquityPoint> _equity = [];
+    private readonly Func<string, double>? _multiplier;
+    private double _peakEquity;
+    private long _lastEquityTime;
+
+    public ShadowStrategyAccount(
+        double initialEquity = 1_000_000,
+        double commissionPerLot = 0,
+        Func<string, double>? multiplier = null)
+    {
+        InitialEquity = initialEquity;
+        CommissionPerLot = commissionPerLot;
+        _multiplier = multiplier;
+        Cash = initialEquity;
+        _peakEquity = initialEquity;
+    }
+
+    public double InitialEquity { get; }
+    public double CommissionPerLot { get; }
+    public double Cash { get; private set; }
+    public double RealizedPnl { get; private set; }
+    public double Commission { get; private set; }
+    public double MaxDrawdown { get; private set; }
+    public IReadOnlyList<ShadowFill> Fills => _fills;
+    public IReadOnlyList<EquityPoint> EquityCurve => _equity;
+    public IReadOnlyDictionary<string, double> Positions => _positions;
+
+    public double UnrealizedPnl
+    {
+        get
+        {
+            var total = 0.0;
+            foreach (var (symbol, position) in _positions)
+            {
+                if (Math.Abs(position) < double.Epsilon) continue;
+                if (!_lastPrices.TryGetValue(symbol, out var last)) continue;
+                var average = _averagePrices.GetValueOrDefault(symbol);
+                total += (last - average) * position * Multiplier(symbol);
+            }
+            return total;
+        }
+    }
+
+    public double Equity => Cash + UnrealizedPnl;
+
+    public double Position(string symbol) => _positions.GetValueOrDefault(symbol);
+
+    public double LastPrice(string symbol) => _lastPrices.GetValueOrDefault(symbol);
+
+    public double Multiplier(string symbol)
+    {
+        var value = _multiplier?.Invoke(symbol) ?? 1.0;
+        return double.IsFinite(value) && value > 0 ? value : 1.0;
+    }
+
+    public void Mark(string symbol, double price, long timeMs)
+    {
+        if (!double.IsFinite(price) || price <= 0) return;
+        _lastPrices[symbol] = price;
+        _lastEquityTime = Math.Max(_lastEquityTime, timeMs);
+        UpdateDrawdown();
+        AppendEquity(timeMs);
+    }
+
+    public ShadowFill? Apply(StrategyIntent intent, long timeMs, out string? note)
+    {
+        note = null;
+        if (!double.IsFinite(intent.Quantity))
+        {
+            note = "invalid quantity";
+            return null;
+        }
+        if (!_lastPrices.TryGetValue(intent.Symbol, out var price) || price <= 0)
+        {
+            note = "no market price";
+            return null;
+        }
+
+        var position = Position(intent.Symbol);
+        var delta = intent.Kind switch
+        {
+            StrategyIntentKind.TargetPosition => intent.Quantity - position,
+            StrategyIntentKind.Open => Math.Abs(intent.Quantity),
+            StrategyIntentKind.Close => -Math.Sign(position) * Math.Min(
+                Math.Abs(intent.Quantity), Math.Abs(position)),
+            _ => 0,
+        };
+        if (Math.Abs(delta) < 1e-9)
+        {
+            note = intent.Kind == StrategyIntentKind.CancelAll ? "cancel-all (shadow)" : "no change";
+            return null;
+        }
+
+        var commission = Math.Abs(delta) * CommissionPerLot;
+        var realized = UpdatePosition(intent.Symbol, delta, price);
+        Cash += realized - commission;
+        RealizedPnl += realized;
+        Commission += commission;
+        var fill = new ShadowFill(
+            timeMs,
+            intent.Symbol,
+            delta > 0,
+            Math.Abs(delta),
+            price,
+            realized,
+            commission,
+            intent.Reason);
+        _fills.Add(fill);
+        UpdateDrawdown();
+        AppendEquity(timeMs);
+        return fill;
+    }
+
+    private double UpdatePosition(string symbol, double delta, double price)
+    {
+        var position = Position(symbol);
+        var average = _averagePrices.GetValueOrDefault(symbol);
+        var multiplier = Multiplier(symbol);
+        var realized = 0.0;
+
+        if (Math.Abs(position) < 1e-9 || Math.Sign(position) == Math.Sign(delta))
+        {
+            var newPosition = position + delta;
+            average = Math.Abs(position) < 1e-9
+                ? price
+                : (average * Math.Abs(position) + price * Math.Abs(delta))
+                  / Math.Abs(newPosition);
+            _positions[symbol] = newPosition;
+            _averagePrices[symbol] = average;
+            return 0;
+        }
+
+        var closing = Math.Min(Math.Abs(delta), Math.Abs(position));
+        realized = Math.Sign(position) * closing * (price - average) * multiplier;
+        var remainder = position + delta;
+        if (Math.Abs(remainder) < 1e-9)
+        {
+            _positions[symbol] = 0;
+            _averagePrices[symbol] = 0;
+        }
+        else if (Math.Sign(remainder) == Math.Sign(position))
+        {
+            _positions[symbol] = remainder;
+        }
+        else
+        {
+            _positions[symbol] = remainder;
+            _averagePrices[symbol] = price;
+        }
+        return realized;
+    }
+
+    private void UpdateDrawdown()
+    {
+        _peakEquity = Math.Max(_peakEquity, Equity);
+        var drawdown = _peakEquity <= 0 ? 0 : (_peakEquity - Equity) / _peakEquity;
+        MaxDrawdown = Math.Max(MaxDrawdown, drawdown);
+    }
+
+    private void AppendEquity(long timeMs)
+    {
+        _equity.Add(new EquityPoint(timeMs, Equity, RealizedPnl, Commission));
+        if (_equity.Count > 10_000)
+        {
+            _equity.RemoveRange(0, _equity.Count - 10_000);
+        }
+    }
+}
+
+/// <summary>客户端侧一次策略运行：影子账户 + 意图/日志 + 已处理 bar 游标。</summary>
+public sealed class StrategySession
+{
+    private readonly List<string> _logs = [];
+    private readonly List<ShadowIntentRecord> _intents = [];
+    private readonly Dictionary<string, long> _lastBarMs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<StrategyBar>> _bars = new(StringComparer.Ordinal);
+
+    public StrategySession(
+        StrategyDescriptor descriptor,
+        IReadOnlyDictionary<string, double> parameters,
+        long periodNs,
+        ShadowStrategyAccount? account = null)
+    {
+        Descriptor = descriptor;
+        Parameters = new Dictionary<string, double>(parameters, StringComparer.Ordinal);
+        PeriodNs = periodNs;
+        Account = account ?? new ShadowStrategyAccount();
+    }
+
+    public StrategyDescriptor Descriptor { get; }
+    public Dictionary<string, double> Parameters { get; }
+    public long PeriodNs { get; set; }
+    public ShadowStrategyAccount Account { get; }
+    public StrategySessionStatus Status { get; set; } = StrategySessionStatus.Idle;
+    public long StartedAtMs { get; set; }
+    public string? LastError { get; set; }
+    public IReadOnlyList<string> Logs => _logs;
+    public IReadOnlyList<ShadowIntentRecord> Intents => _intents;
+    public IReadOnlyDictionary<string, long> LastBarMs => _lastBarMs;
+
+    public bool IsRunning => Status == StrategySessionStatus.Running;
+    public bool IsWarmedUp { get; set; }
+
+    public void MarkPrice(string symbol, double price, long timeMs) =>
+        Account.Mark(symbol, price, timeMs);
+
+    public void ReplaceBars(string symbol, IEnumerable<StrategyBar> bars)
+    {
+        var values = bars.OrderBy(bar => bar.TimeMs).TakeLast(800).ToList();
+        _bars[symbol] = values;
+    }
+
+    public void AddBar(string symbol, StrategyBar bar)
+    {
+        if (!_bars.TryGetValue(symbol, out var bars))
+        {
+            bars = [];
+            _bars[symbol] = bars;
+        }
+        if (bars.Count > 0 && bars[^1].TimeMs >= bar.TimeMs) return;
+        bars.Add(bar);
+        if (bars.Count > 800) bars.RemoveRange(0, bars.Count - 800);
+    }
+
+    public IReadOnlyList<StrategyBar> Bars(string symbol) =>
+        _bars.TryGetValue(symbol, out var bars) ? bars : [];
+
+    public bool ShouldAcceptBar(string symbol, long timeMs)
+    {
+        if (_lastBarMs.TryGetValue(symbol, out var previous) && timeMs <= previous) return false;
+        _lastBarMs[symbol] = timeMs;
+        return true;
+    }
+
+    public void Apply(StrategyDecision decision, long timeMs, string fallbackSymbol)
+    {
+        if (!string.IsNullOrWhiteSpace(decision.Log))
+        {
+            AddLog(timeMs, decision.Log!);
+        }
+        foreach (var intent in decision.Intents)
+        {
+            var symbol = string.IsNullOrWhiteSpace(intent.Symbol) ? fallbackSymbol : intent.Symbol;
+            var normalized = intent with { Symbol = symbol };
+            Account.Apply(normalized, timeMs, out var note);
+            var executed = note is null && (intent.Kind is StrategyIntentKind.TargetPosition
+                or StrategyIntentKind.Open or StrategyIntentKind.Close);
+            _intents.Add(new ShadowIntentRecord(
+                timeMs,
+                intent.Kind,
+                symbol,
+                intent.Quantity,
+                intent.Reason,
+                executed,
+                note));
+            AddLog(
+                timeMs,
+                $"{intent.Kind} {symbol} qty={intent.Quantity:F2}"
+                + (note is null ? "" : $"，{note}")
+                + (string.IsNullOrWhiteSpace(intent.Reason) ? "" : $"（{intent.Reason}）"));
+            if (_intents.Count > 5_000)
+            {
+                _intents.RemoveRange(0, _intents.Count - 5_000);
+            }
+        }
+    }
+
+    public void AddLog(long timeMs, string message)
+    {
+        var clock = DateTimeOffset.FromUnixTimeMilliseconds(timeMs)
+            .ToOffset(TimeSpan.FromHours(8))
+            .ToString("HH:mm:ss");
+        _logs.Add($"{clock} {message}");
+        if (_logs.Count > 2_000)
+        {
+            _logs.RemoveRange(0, _logs.Count - 2_000);
+        }
+    }
+
+    public void Fail(string error)
+    {
+        LastError = error;
+        Status = StrategySessionStatus.Faulted;
+        AddLog(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), "FAULT " + error);
+    }
+}

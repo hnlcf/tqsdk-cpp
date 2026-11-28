@@ -103,6 +103,44 @@ public sealed class IndicatorCompilerProcess
             .ConfigureAwait(false);
     }
 
+    /// <summary>为预编译策略 DLL 生成/更新清单（--strategy-dll 模式）。</summary>
+    public static async Task<IndicatorCompileResultDto> InstallStrategyDllAsync(
+        string dllPath,
+        string? outputDirectory = null,
+        IndicatorCompilerOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        options ??= new IndicatorCompilerOptions();
+        if (!File.Exists(dllPath))
+        {
+            return Failed($"策略 DLL 不存在: {dllPath}");
+        }
+        if (!string.Equals(
+                Path.GetExtension(dllPath), ".dll", StringComparison.OrdinalIgnoreCase))
+        {
+            return Failed("预编译策略必须是 .dll");
+        }
+        var arguments = new List<string>
+        {
+            "--strategy-dll",
+            Path.GetFullPath(dllPath),
+            "--output-dir",
+            ResolveStrategyPluginDirectory(outputDirectory),
+        };
+        AppendSigningArguments(arguments, options);
+        return await RunCompilerAsync(arguments, "安装策略", options, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static string ResolveStrategyPluginDirectory(string? outputDirectory) =>
+        outputDirectory
+        ?? Environment.GetEnvironmentVariable("TQSDK_STRATEGY_PLUGINS")
+        ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "tqsdk",
+            "plugins",
+            "strategies");
+
     private static string ResolvePluginDirectory(IndicatorCompilerOptions options) =>
         options.PluginDirectory
         ?? Environment.GetEnvironmentVariable("TQSDK_INDICATOR_PLUGINS")

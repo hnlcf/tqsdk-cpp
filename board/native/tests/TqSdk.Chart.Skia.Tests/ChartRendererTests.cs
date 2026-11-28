@@ -405,6 +405,44 @@ public sealed class ChartRendererTests(ITestOutputHelper output)
         Assert.True(png.Size > 5_000);
     }
 
+    [Fact]
+    public void RendersStrategyMarkersWithinMainPane()
+    {
+        var bars = Enumerable.Range(0, 30)
+            .Select(index => new Bar(index * 60_000L, 100 + index, 102 + index, 99 + index, 101 + index, 10))
+            .ToArray();
+        var scene = new ChartScene
+        {
+            Symbol = "SHFE.rb2701",
+            PeriodLabel = "1m",
+            PriceDecimals = 1,
+            Bars = bars,
+            Panes =
+            [
+                new ChartPane("main", "主图", ChartPaneKind.Main, 1),
+            ],
+            Markers =
+            [
+                new ChartMarker(5, bars[5].Close, ChartMarkerKind.Buy, "B 1"),
+                new ChartMarker(12, bars[12].Close, ChartMarkerKind.Sell, "S 1"),
+                new ChartMarker(-1, 1, ChartMarkerKind.Buy, "bad"),
+                new ChartMarker(999, 1, ChartMarkerKind.Sell, "bad"),
+            ],
+        };
+        var renderer = new TqChartRenderer();
+        using var surface = SKSurface.Create(new SKImageInfo(800, 500));
+        var metrics = renderer.Render(
+            surface.Canvas,
+            800,
+            500,
+            scene,
+            new ChartViewportSnapshot(0, 30),
+            default,
+            ChartTheme.Dark);
+        Assert.Equal(30, metrics.VisibleBars);
+        Assert.Equal(1, metrics.PaneCount);
+    }
+
     private static ChartScene BuildScene(int count)
     {
         var bars = new Bar[count];

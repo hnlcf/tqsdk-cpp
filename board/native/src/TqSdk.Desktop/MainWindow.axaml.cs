@@ -1281,6 +1281,15 @@ public partial class MainWindow : Window
             }
             await LoadAsync();
             await InitializeWorkspaceTabsAsync();
+            if (Environment.GetEnvironmentVariable("TQSDK_OPEN_STRATEGY_PAGE") == "1")
+            {
+                if (_workspaceTabs.Values.FirstOrDefault(
+                        tab => string.Equals(tab.Tag as string, "strategy-workbench", StringComparison.Ordinal))
+                    is { } strategyTab)
+                {
+                    MainTabs.SelectedItem = strategyTab;
+                }
+            }
             if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_TAB_DRAG") == "1")
             {
                 await RunTabDragSelftestAsync();
@@ -1296,6 +1305,14 @@ public partial class MainWindow : Window
             if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_INDICATOR_IMPORT_DLL") == "1")
             {
                 await RunIndicatorDllImportSelftestAsync();
+            }
+            if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_STRATEGY") == "1")
+            {
+                await RunStrategySelftestAsync();
+            }
+            if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_PLUGIN_MANAGER") == "1")
+            {
+                await RunPluginManagerSelftestAsync();
             }
         };
         Closed += async (_, _) =>
@@ -1313,6 +1330,10 @@ public partial class MainWindow : Window
                 if (tab.Content is WorkspaceView view) await view.SaveNowAsync();
             }
             await StopIndicatorHostAsync();
+            if (_strategyState is not null)
+            {
+                await _strategyState.Controller.DisposeAsync();
+            }
             await StopStreamAsync();
             _trading?.Dispose();
             _rest?.Dispose();
@@ -1905,6 +1926,10 @@ public partial class MainWindow : Window
         try
         {
             await _workspaceStore.LoadAsync();
+            await _workspaceStore.EnsurePageAsync(
+                "strategy-workbench",
+                "策略",
+                InitialLayouts.StrategyPage().ToJson());
             foreach (var page in _workspaceStore.Pages)
             {
                 AddWorkspaceTab(page, select: false);
@@ -2170,6 +2195,7 @@ public partial class MainWindow : Window
         SubmitAlgo = SubmitAlgoCoreAsync,
         ListAlgos = ListAlgosAsync,
         CancelAlgo = CancelAlgoCoreAsync,
+        Strategy = StrategyState,
     };
 
     private void OnPositionsPointerPressed(object? sender, PointerPressedEventArgs e)

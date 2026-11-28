@@ -20,6 +20,19 @@ public enum ChartLineStyle
     Dotted,
 }
 
+public enum ChartMarkerKind
+{
+    Buy,
+    Sell,
+}
+
+/// <summary>主图买卖点标记；BarIndex 对应 ChartScene.Bars 下标。</summary>
+public readonly record struct ChartMarker(
+    int BarIndex,
+    double Price,
+    ChartMarkerKind Kind,
+    string? Text = null);
+
 public sealed record ChartPane(
     string Id,
     string Title,
@@ -54,6 +67,7 @@ public sealed class ChartScene
     ];
     public IReadOnlyList<ChartSeries> Series { get; init; } = [];
     public IReadOnlyList<ChartDrawing> Drawings { get; init; } = [];
+    public IReadOnlyList<ChartMarker> Markers { get; init; } = [];
 
     public ChartPane? FindPane(string id) =>
         Panes.FirstOrDefault(pane => string.Equals(pane.Id, id, StringComparison.Ordinal));

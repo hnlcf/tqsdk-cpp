@@ -95,3 +95,16 @@ dotnet build -c Release -p:TqSdkNativeDir=/path/to/tqsdk-native
 
 契约版本必须与客户端一致（`StrategyApi.Version`）；不兼容的描述符会被
 host 拒绝加载。
+
+
+## 生成清单 / 信任审批
+
+预编译策略 DLL 可以只复制到用户策略目录，再用 compiler 生成清单：
+
+```bash
+TqSdk.Indicator.Compiler --strategy-dll ./bin/Debug/net10.0/YourStrategy.dll \
+  --output-dir ~/.local/share/tqsdk/plugins/strategies
+```
+
+客户端“插件管理…”会显示清单/签名/哈希状态；严格信任模式下点击“信任此版本”
+把当前 DLL 哈希加入 allowlist。默认 `allowUnsigned=true`，方便本地调试。

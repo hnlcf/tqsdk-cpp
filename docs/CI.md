@@ -104,7 +104,7 @@ artifacts/ubsan/ubsan.log
 - `sanitizer`：LLVM 21 ASan 独立构建，全量 C++ 测试和 PythonTests；
 - `python`：uv sync、策略注册表和 Python 绑定测试；
 - `web`：Board `pnpm typecheck/test/build` + WASM ABI 检查；
-- `native`：.NET 10 + Avalonia；`dotnet restore`、format、Release 构建、常规测试（性能用例 advisory）、linux-x64 NativeAOT 发布；
+- `native`：.NET 10 + Avalonia；`dotnet restore`、format、Release 构建、常规测试（含 TIP1/清单/策略输入的确定性 fuzz，性能用例 advisory）、linux-x64 NativeAOT 发布；
 - `desktop`：Rust host/Tauri 单测与 clippy；Linux 安装 WebKitGTK 4.1 后构建。
 
 GCC 14 直接提供 C++23 `std::expected`，避免旧 clang/libstdc++ 组合的兼容问题。

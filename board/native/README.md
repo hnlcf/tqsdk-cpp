@@ -103,7 +103,10 @@ board/native/
 │   ├── TqSdk.Catalog/           # 28k 合约目录 + 拼音/模糊搜索索引
 │   ├── TqSdk.MarketData/        # read-through K线/目录 repository
 │   ├── TqSdk.Indicators/        # 独立 F# 指标数学库（无 UI/Core 依赖）
-│   ├── TqSdk.Indicator.Contracts/ # 插件契约、TIP1 帧协议、UDS/命名管道传输
+│   ├── TqSdk.Host.Contracts/      # TIP1 帧、UDS/命名管道、清单、信任策略
+│   ├── TqSdk.Indicator.Contracts/ # 指标插件接口/DTO（零项目依赖）
+│   ├── TqSdk.Strategy.Contracts/  # 策略插件接口/DTO（零项目依赖）
+│   ├── TqSdk.Strategy.Trading/    # 策略影子账户/权益/意图记账
 │   ├── TqSdk.Indicators.BuiltIn/  # 内置指标 F# 插件（走同一插件契约）
 │   ├── TqSdk.IndicatorHost/      # 独立 .NET 指标 host（插件加载/计算/TIP1 server）
 │   ├── TqSdk.IndicatorHost.Client/ # Desktop 侧 host 进程管理、IPC、导入编译进程
@@ -130,6 +133,7 @@ board/native/
     ├── TqSdk.MarketData.Tests/
     ├── TqSdk.Indicators.Tests/
     ├── TqSdk.IndicatorHost.Tests/
+    ├── TqSdk.StrategyHost.Tests/
     ├── TqSdk.Layout.Tests/
     ├── TqSdk.Table.Tests/
     ├── TqSdk.Desktop.Tests/
@@ -289,6 +293,10 @@ C# 指标模板解决方案：[`samples/indicators-csharp/`](samples/indicators-
 
 C# 策略模板解决方案：[`samples/strategies-csharp/`](samples/strategies-csharp/README.md)
 （`TqSdk.Strategy.CSharp.Template.slnx`，构建后把 DLL 放入用户策略目录）。
+
+策略工作台：独立“策略”页面，支持选择/启停/参数/周期、影子模拟、日志/意图/
+成交/权益曲线和 K 线 B/S 买卖点；A1 不会向 node 下单。插件管理窗口统一
+处理指标与策略的清单、哈希 allowlist、签名状态和卸载。
 
 F# 策略模板解决方案：[`samples/strategies-fsharp/`](samples/strategies-fsharp/README.md)
 （`TqSdk.Strategy.FSharp.Template.slnx`；StrategyHost 已随包提供 `FSharp.Core.dll`）。

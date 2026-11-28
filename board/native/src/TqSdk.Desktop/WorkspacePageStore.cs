@@ -152,6 +152,27 @@ internal sealed class WorkspacePageStore
         return page;
     }
 
+    /// <summary>确保存在固定 id 的内置页面（例如策略工作台）；已存在时不覆盖用户布局。</summary>
+    public async Task<WorkspacePageInfo> EnsurePageAsync(
+        string id,
+        string name,
+        string layoutJson,
+        CancellationToken cancellationToken = default)
+    {
+        var existing = _index.Pages.FirstOrDefault(item => item.Id == id);
+        if (existing is not null) return existing;
+        var page = new WorkspacePageInfo
+        {
+            Id = id,
+            Name = name,
+            UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+        };
+        _index.Pages.Add(page);
+        _index.ActivePageId = page.Id;
+        await SaveLayoutAsync(id, layoutJson, cancellationToken);
+        return page;
+    }
+
     public async Task RenamePageAsync(string pageId, string name, CancellationToken cancellationToken = default)
     {
         var page = _index.Pages.FirstOrDefault(item => item.Id == pageId);

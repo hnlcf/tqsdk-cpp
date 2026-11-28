@@ -8,6 +8,7 @@ using FSharp.Compiler.CodeAnalysis;
 using FSharp.Compiler.Diagnostics;
 using Microsoft.FSharp.Control;
 using TqSdk.Indicator.Contracts;
+using TqSdk.Strategy.Contracts;
 using TqSdk.Host.Contracts;
 
 namespace TqSdk.Indicator.Compiler;
@@ -450,6 +451,121 @@ public sealed class IndicatorCompilerService
         return new IndicatorCompileResult(true, false, targetDll, [], null, identity.Id);
     }
 
+    /// <summary>安装预编译策略 DLL：读取 StrategyDescriptor.Id 并生成清单。</summary>
+    public IndicatorCompileResult InstallStrategyDll(
+        string dllPath,
+        string installDirectory,
+        string? signingKeyPath = null,
+        string? signingKeyId = null)
+    {
+        var fullPath = Path.GetFullPath(dllPath);
+        if (!File.Exists(fullPath))
+        {
+            return new(false, false, null, [], $"strategy dll not found: {fullPath}");
+        }
+        if (!string.Equals(
+                Path.GetExtension(fullPath), ".dll", StringComparison.OrdinalIgnoreCase))
+        {
+            return new(false, false, null, [], "precompiled strategy must be a .dll");
+        }
+        var identity = InspectStrategyPluginId(fullPath);
+        if (identity.Id is null)
+        {
+            return new(false, false, null, [], identity.Error);
+        }
+        Directory.CreateDirectory(installDirectory);
+        var targetDll = Path.Combine(installDirectory, identity.Id + ".dll");
+        if (!string.Equals(
+                fullPath, Path.GetFullPath(targetDll), StringComparison.Ordinal))
+        {
+            Install(fullPath, targetDll);
+        }
+        WriteManifest(targetDll, identity.Id, sourceHash: null, identity.Version ?? "1.0.0");
+        if (!string.IsNullOrWhiteSpace(signingKeyPath))
+        {
+            try
+            {
+                SignManifest(
+                    targetDll,
+                    signingKeyPath,
+                    string.IsNullOrWhiteSpace(signingKeyId) ? "local" : signingKeyId);
+            }
+            catch (Exception exception)
+            {
+                return new(
+                    false, false, targetDll, [], "signing failed: " + exception.Message,
+                    identity.Id);
+            }
+        }
+        return new IndicatorCompileResult(true, false, targetDll, [], null, identity.Id);
+    }
+
+    private static PluginIdentity InspectStrategyPluginId(string dllPath)
+    {
+        var context = new AssemblyLoadContext(
+            "strategy-inspect-" + Guid.NewGuid().ToString("N"),
+            isCollectible: true);
+        try
+        {
+            var assembly = context.LoadFromAssemblyPath(Path.GetFullPath(dllPath));
+            var plugins = new List<(Type Type, IStrategyPlugin Plugin)>();
+            foreach (var type in assembly.GetTypes())
+            {
+                if (type.IsAbstract
+                    || !typeof(IStrategyPlugin).IsAssignableFrom(type)
+                    || type.GetConstructor(Type.EmptyTypes) is null)
+                {
+                    continue;
+                }
+                if (Activator.CreateInstance(type) is IStrategyPlugin plugin)
+                {
+                    plugins.Add((type, plugin));
+                }
+            }
+            if (plugins.Count == 0)
+            {
+                return new(null, null,
+                    "no public IStrategyPlugin type with a parameterless constructor");
+            }
+            if (plugins.Count > 1)
+            {
+                var names = string.Join(", ", plugins.Select(item => item.Type.FullName));
+                return new(null, null,
+                    "a strategy DLL must declare exactly one strategy: " + names);
+            }
+            var descriptor = plugins[0].Plugin.Descriptor;
+            if (string.IsNullOrWhiteSpace(descriptor.Id) || !IsSafePluginId(descriptor.Id))
+            {
+                return new(null, null,
+                    $"invalid strategy id '{descriptor.Id}' (letters, digits, '.', '_' and '-' only)");
+            }
+            return new(
+                descriptor.Id,
+                string.IsNullOrWhiteSpace(descriptor.Version) ? null : descriptor.Version,
+                null);
+        }
+        catch (ReflectionTypeLoadException exception)
+        {
+            var message = string.Join(
+                "; ",
+                exception.LoaderExceptions
+                    .Where(item => item is not null)
+                    .Select(item => item!.Message)
+                    .Distinct(StringComparer.Ordinal)
+                    .Take(4));
+            return new(null, null, "cannot load compiled strategy: "
+                                   + (message.Length > 0 ? message : exception.Message));
+        }
+        catch (Exception exception)
+        {
+            return new(null, null, "cannot load compiled strategy: " + exception.Message);
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+
     /// <summary>
     /// 旧版本按文件名安装插件；当提示 id 与插件真实 id 不同，且该位置的
     /// DLL 实际声明的是同一个插件时，删除这份不可加载的残留。
@@ -533,7 +649,7 @@ public sealed class IndicatorCompilerService
         }
     }
 
-    private static bool IsSafePluginId(string pluginId) =>
+    public static bool IsSafePluginId(string pluginId) =>
         pluginId.Length is > 0 and <= 100
         && pluginId.All(character =>
             char.IsAsciiLetterOrDigit(character)

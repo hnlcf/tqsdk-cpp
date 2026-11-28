@@ -626,6 +626,19 @@ public partial class MainWindow
         };
         importButton.Click += async (_, _) => await ImportIndicatorSourceAsync();
         panel.Children.Add(importButton);
+        var managerButton = new Button
+        {
+            Content = "插件管理…",
+            FontSize = UiTokens.Fonts.Label,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+            Height = 26,
+        };
+        managerButton.Click += async (_, _) =>
+        {
+            if (PaneMenuButton.Flyout is Flyout flyout) flyout.Hide();
+            await PluginManagerWindow.ShowAsync(this);
+        };
+        panel.Children.Add(managerButton);
         PaneMenuButton.Flyout = new Flyout { Content = panel };
     }
 

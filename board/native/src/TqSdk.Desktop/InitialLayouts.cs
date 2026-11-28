@@ -91,6 +91,45 @@ internal static class InitialLayouts
         },
     };
 
+    public static PageLayout StrategyPage() => new()
+    {
+        Id = "strategy-workbench",
+        Name = "策略工作台",
+        Root = new SplitLayoutNode
+        {
+            Orientation = SplitOrientation.Horizontal,
+            Children =
+            {
+                new LayoutChild
+                {
+                    Node = Panel("strategy-list", "strategy-list", "策略列表"),
+                    Weight = 0.27,
+                },
+                new LayoutChild
+                {
+                    Node = new SplitLayoutNode
+                    {
+                        Orientation = SplitOrientation.Vertical,
+                        Children =
+                        {
+                            new LayoutChild
+                            {
+                                Node = Panel("strategy-chart", "strategy-chart", "策略 K 线"),
+                                Weight = 0.55,
+                            },
+                            new LayoutChild
+                            {
+                                Node = Panel("strategy-monitor", "strategy-monitor", "运行监控"),
+                                Weight = 0.45,
+                            },
+                        },
+                    },
+                    Weight = 0.73,
+                },
+            },
+        },
+    };
+
     private static PanelLayoutNode Panel(string id, string component, string title) => new()
     {
         Id = id,

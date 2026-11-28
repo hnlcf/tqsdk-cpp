@@ -58,6 +58,10 @@ public sealed class TqChartRenderer
             {
                 DrawSeries(canvas, scene, viewport, pane.Plot, scale, series, start, end);
             }
+            if (pane.Pane.Kind == ChartPaneKind.Main && scene.Markers.Count > 0)
+            {
+                DrawMarkers(canvas, scene, viewport, pane.Plot, scale, theme, labelFont);
+            }
             DrawDrawings(canvas, scene, viewport, pane, scale, theme, labelFont);
             canvas.Restore();
 
@@ -307,6 +311,53 @@ public sealed class TqChartRenderer
             ChartLineStyle.Dotted => SKPathEffect.CreateDash([1.5f, 3f], 0f),
             _ => null,
         };
+
+    private static void DrawMarkers(
+        SKCanvas canvas,
+        ChartScene scene,
+        ChartViewportSnapshot viewport,
+        ChartRect plot,
+        PriceScale scale,
+        ChartTheme theme,
+        SKFont font)
+    {
+        using var textPaint = TextPaint(theme.Text);
+        foreach (var marker in scene.Markers)
+        {
+            if (marker.BarIndex < 0 || marker.BarIndex >= scene.Bars.Count) continue;
+            var x = (float)viewport.IndexToX(marker.BarIndex, plot.X, plot.Width);
+            if (x < plot.X - 8 || x > plot.Right + 8) continue;
+            var y = (float)scale.PriceToY(marker.Price);
+            var buy = marker.Kind == ChartMarkerKind.Buy;
+            var color = buy ? theme.Up : theme.Down;
+            using var fill = new SKPaint
+            {
+                IsAntialias = true,
+                Style = SKPaintStyle.Fill,
+                Color = ToColor(color),
+            };
+            var offset = buy ? 1f : -1f;
+            var tipY = y + offset * 8;
+            var baseY = y + offset * 18;
+            using var path = new SKPath();
+            path.MoveTo(x, tipY);
+            path.LineTo(x - 5, baseY);
+            path.LineTo(x + 5, baseY);
+            path.Close();
+            canvas.DrawPath(path, fill);
+            if (!string.IsNullOrWhiteSpace(marker.Text))
+            {
+                DrawText(
+                    canvas,
+                    marker.Text!,
+                    x + (buy ? 8 : -8),
+                    baseY + (buy ? 12 : 12),
+                    buy ? SKTextAlign.Left : SKTextAlign.Right,
+                    font,
+                    textPaint);
+            }
+        }
+    }
 
     private static void DrawDrawings(
         SKCanvas canvas,

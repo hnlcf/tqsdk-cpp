@@ -432,3 +432,23 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TQSDK_SELFTEST_TRADE_COLLAPSE=1` | 空格折叠整个交易面板子树自检 |
 | `TQSDK_SELFTEST_NEW_PAGE=1` / `TQSDK_SELFTEST_WORKSPACE_TABS=1` | 动态自定义页创建/重启恢复自检 |
 | `TQSDK_BLOTTER=orders\|trades` | 工作区启动默认交易页签（验收截图用） |
+
+
+## 策略工作台与插件信任（A1/A2）
+
+| 文件 | 作用 |
+| --- | --- |
+| `src/TqSdk.Strategy.Trading/ShadowStrategyAccount.cs` | 影子成交/盈亏/权益/回撤；`StrategySession` 意图与日志 |
+| `src/TqSdk.Desktop/StrategyController.cs` | StrategyHost 生命周期、descriptor、bar 预热/轮询、事件串行化 |
+| `src/TqSdk.Desktop/StrategyWorkbenchState.cs` | 策略页选择/参数/周期共享状态 |
+| `src/TqSdk.Desktop/StrategyWorkbenchWidgets.cs` | 策略列表、监控（日志/意图/成交/权益） |
+| `src/TqSdk.Desktop/StrategyChartWidget.cs` | 策略 K 线 + 影子成交买卖点 |
+| `src/TqSdk.Desktop/PluginManagerService.cs` | 指标/策略目录扫描、信任 allowlist、清单生成、卸载 |
+| `src/TqSdk.Desktop/PluginManagerWindow.cs` | 统一插件管理 UI |
+| `src/TqSdk.Host.Contracts/PluginTrustPolicy.cs` | 指标/策略共享清单/哈希/签名信任策略 |
+| `tests/.../FuzzTests.cs` | TIP1/二进制/清单/信任/compiler 输入确定性 fuzz |
+| `tests/.../StrategyFuzzTests.cs` | 策略 IPC JSON/descriptor/影子账户 fuzz |
+
+自检环境变量：`TQSDK_SELFTEST_STRATEGY=1`（host→预热→影子成交→输出 JSON）、
+`TQSDK_SELFTEST_PLUGIN_MANAGER=1`（扫描目录/信任状态）、
+`TQSDK_OPEN_STRATEGY_PAGE=1`（启动即切到策略页）。

@@ -22,6 +22,7 @@ internal sealed partial class WorkspaceComponentFactory
     private readonly List<TradingTableView<PositionRow>> _positionTables = [];
     private readonly List<TradingTableView<OrderRow>> _orderTables = [];
     private readonly List<TradingTableView<TradeRow>> _tradeTables = [];
+    private readonly List<StrategyChartWidget> _strategyCharts = [];
 
     /// <summary>供导出/自检访问已创建的首张表；正常 UI 走 RefreshCharts。</summary>
     internal TradingTableView<PositionRow>? FirstPositionTable => _positionTables.FirstOrDefault();
@@ -38,6 +39,7 @@ internal sealed partial class WorkspaceComponentFactory
     public void ApplyTheme()
     {
         foreach (var chart in _charts) chart.ApplyTheme();
+        foreach (var chart in _strategyCharts) chart.ApplyTheme();
     }
 
     public void RefreshCharts()
@@ -129,8 +131,19 @@ internal sealed partial class WorkspaceComponentFactory
         "orders" => (Control)CreateOrdersTable(),
         "trades" => (Control)CreateTradesTable(),
         "blotter" => CreateBlotterContent(),
+        "strategy-list" => new StrategyListWidget(_context.Strategy),
+        "strategy-chart" => CreateStrategyChartContent(),
+        "strategy-monitor" => new StrategyMonitorWidget(_context.Strategy),
         _ => (Control)CreateQuoteContent(),
     };
+
+    private Control CreateStrategyChartContent()
+    {
+        var chart = new StrategyChartWidget(_context.Strategy);
+        chart.ApplyTheme();
+        _strategyCharts.Add(chart);
+        return chart;
+    }
 
     internal Control CreateBlotterContent()
     {

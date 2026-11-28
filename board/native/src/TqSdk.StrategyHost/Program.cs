@@ -34,9 +34,13 @@ internal sealed class StrategyCatalog
     public StrategyDescriptor[] Descriptors =>
         _strategies.Values.Select(item => item.Descriptor).ToArray();
 
-    public static StrategyCatalog Load(string builtinDirectory, string? userDirectory)
+    public static StrategyCatalog Load(
+        string builtinDirectory,
+        string? userDirectory,
+        PluginTrustPolicy? trust = null)
     {
         var catalog = new StrategyCatalog();
+        trust ??= new PluginTrustPolicy();
         // 用户插件可能依赖 host 目录里随包分发的程序集（例如 F# 策略的
         // FSharp.Core）；deps.json 不包含这些动态依赖时，从 host 目录解析。
         AssemblyLoadContext.Default.Resolving += (context, name) =>
@@ -55,7 +59,7 @@ internal sealed class StrategyCatalog
         var builtin = Path.Combine(builtinDirectory, "TqSdk.Strategies.BuiltIn.dll");
         if (File.Exists(builtin))
         {
-            catalog.LoadAssembly(builtin, isBuiltin: true);
+            catalog.LoadAssembly(builtin, isBuiltin: true, manifest: null);
         }
         else
         {
@@ -71,7 +75,14 @@ internal sealed class StrategyCatalog
                 {
                     continue;
                 }
-                catalog.LoadAssembly(path, isBuiltin: false);
+                var decision = trust.Check(path);
+                if (!decision.Allowed)
+                {
+                    catalog._errors.Add(
+                        $"{path}: plugin trust rejected: {decision.Error ?? "denied"}");
+                    continue;
+                }
+                catalog.LoadAssembly(path, isBuiltin: false, decision.Manifest);
             }
         }
         return catalog;
@@ -83,7 +94,10 @@ internal sealed class StrategyCatalog
         return Activator.CreateInstance(loaded.PluginType) as IStrategyPlugin;
     }
 
-    private void LoadAssembly(string path, bool isBuiltin)
+    private void LoadAssembly(
+        string path,
+        bool isBuiltin,
+        IndicatorPluginManifest? manifest)
     {
         try
         {
@@ -111,6 +125,14 @@ internal sealed class StrategyCatalog
                 if (!StrategyApi.IsCompatible(descriptor))
                 {
                     _errors.Add($"{type.FullName}: incompatible strategy descriptor");
+                    continue;
+                }
+                if (manifest is not null
+                    && !string.Equals(manifest.PluginId, descriptor.Id, StringComparison.Ordinal))
+                {
+                    _errors.Add(
+                        $"{type.FullName}: manifest id {manifest.PluginId} "
+                        + $"does not match {descriptor.Id}");
                     continue;
                 }
                 if (_strategies.ContainsKey(descriptor.Id))
@@ -162,16 +184,19 @@ internal static class Program
             return 2;
         }
 
+        var trust = PluginTrustPolicy.Load();
         var catalog = StrategyCatalog.Load(
             AppContext.BaseDirectory,
-            options.UserStrategyDirectory);
+            options.UserStrategyDirectory,
+            trust);
         foreach (var error in catalog.Errors)
         {
             Console.Error.WriteLine($"[strategy-host] strategy load failed {error}");
         }
         Console.Error.WriteLine(
             $"[strategy-host] strategies={catalog.Strategies.Count} errors={catalog.Errors.Count} "
-            + $"user={options.UserStrategyDirectory}");
+            + $"user={options.UserStrategyDirectory} trust={PluginTrustPolicy.DefaultPath} "
+            + $"allowUnsigned={trust.AllowUnsigned}");
 
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, eventArgs) =>

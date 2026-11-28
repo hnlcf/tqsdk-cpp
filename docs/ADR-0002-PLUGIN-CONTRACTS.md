@@ -96,8 +96,10 @@ contracts 工程；`scripts/package_plugin_templates.sh` 会生成内置 contrac
 进程隔离解决的是**崩溃隔离和运行时隔离**，不是 OS 沙箱：插件以当前用户权限
 运行，可以访问用户可访问的文件/网络。只安装可信代码。
 
-**策略信任是 A2 的硬前置**：在策略清单、哈希 allowlist、签名审批 UI 落地前，
-禁止把第三方策略用于真实资金账户；当前只允许模拟/回放。
+**策略信任是 A2 的硬前置**：A2 已复用指标清单/签名格式实现统一
+`PluginTrustPolicy`、策略清单生成（compiler `--strategy-dll`）和指标/策略
+统一插件管理页。默认 `allowUnsigned=true` 仅用于本地开发；真实资金账户
+必须启用严格模式并完成审批。真实执行链路仍未接入（A1 仅影子模拟）。
 
 ### 2.5 策略执行边界与可视化
 
@@ -107,7 +109,8 @@ contracts 工程；`scripts/package_plugin_templates.sh` 会生成内置 contrac
 - 客户端必须能在**不信任插件内部状态**的前提下重建策略行为：买卖点、订单、
   成交、权益、手续费曲线都从客户端自己的意图/委托/成交/账户事件生成；
 - 策略可视化页面（A1）只消费这些事件流，不读取插件内存，也不把插件日志当作
-  成交事实。
+  成交事实；A1 的实现是独立策略页 + 本地影子账户，按 bar 收盘驱动并绘制
+  B/S 买卖点，完全不调用 node 交易接口。
 
 ### 2.6 依赖与打包
 
@@ -126,8 +129,8 @@ contracts 工程；`scripts/package_plugin_templates.sh` 会生成内置 contrac
 
 ## 4. 待决事项
 
-1. 策略清单格式是否复用 `IndicatorPluginManifest`，还是独立的
-   `StrategyPluginManifest`（A2 决定）；
+1. ~~策略清单格式是否复用 `IndicatorPluginManifest`~~（已决定：复用同一格式，
+   `PluginTrustPolicy` 同时服务指标与策略）；
 2. 每个第三方插件独立 worker 进程的粒度与成本；
 3. C# 源码导入（Roslyn）是否值得做，还是只维护预编译 DLL 路径；
 4. 插件私有 NuGet 依赖的解析目录与冲突策略。

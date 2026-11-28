@@ -47,6 +47,9 @@
     <ProjectReference Include="..\TqSdk.Chart.Core\TqSdk.Chart.Core.csproj" />
     <ProjectReference Include="..\TqSdk.Indicator.Contracts\TqSdk.Indicator.Contracts.csproj" />
     <ProjectReference Include="..\TqSdk.IndicatorHost.Client\TqSdk.IndicatorHost.Client.csproj" />
+    <ProjectReference Include="..\TqSdk.Strategy.Contracts\TqSdk.Strategy.Contracts.csproj" />
+    <ProjectReference Include="..\TqSdk.Strategy.Trading\TqSdk.Strategy.Trading.csproj" />
+    <ProjectReference Include="..\TqSdk.StrategyHost.Client\TqSdk.StrategyHost.Client.csproj" />
     <ProjectReference Include="..\TqSdk.MarketData.Client\TqSdk.MarketData.Client.csproj" />
     <ProjectReference Include="..\TqSdk.Contracts\TqSdk.Contracts.csproj" />
     <ProjectReference Include="..\TqSdk.Ui\TqSdk.Ui.csproj" />

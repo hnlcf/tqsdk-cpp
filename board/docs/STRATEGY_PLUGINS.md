@@ -237,19 +237,79 @@ TQSDK_STRATEGY_PLUGINS=/tmp/strategies \
 
 自动化参考：`board/native/tests/TqSdk.StrategyHost.Tests/StrategyHostIntegrationTests.cs`。
 
-## 5. 当前限制（A1/A2 之前）
+## 5. 策略工作台（A1）
 
-1. **没有策略 UI**：客户端还不能选择/启动/停止策略，也不能执行意图；目前只有
-   host + 客户端库和集成测试；
-2. **没有信任机制**：无清单、无哈希 allowlist、无签名审批；
-3. **没有逐笔 tick 明细**：`Tick` 事件暂无价格/数量字段；
-4. **`Start`/`Stop` 异常会终止当前 host 连接**（`OnEvent` 异常只返回
-   `STRATEGY_ERROR`，host 继续运行）；A1 会把生命周期异常隔离到单策略；
-5. **没有私有依赖目录**：第三方 NuGet 依赖需要与插件 DLL 同目录并能被默认
-   加载上下文解析，暂不保证复杂依赖。
+独立“策略”工作区页面（固定页 id `strategy-workbench`，首次启动自动创建，
+布局可像其他页面一样保存/恢复）：
 
-## 6. 后续
+- **策略列表**：从 StrategyHost `list` 读取，显示名称/id/版本；参数按 descriptor
+  生成输入框，每个策略独立选择运行周期（1m/3m/5m/15m/30m/1h/1d）；
+- **启动/停止**：每个策略独立 start/stop；重复启动会被拒绝，停止后保留本次
+  运行的日志、意图、成交和权益曲线用于复盘；
+- **影子模拟**：A1 **不向 node 下单**。`StrategyIntent` 只进入本地
+  `ShadowStrategyAccount`，按最新 bar 收盘价立即成交；计算持仓、已实现/浮动盈亏、
+  手续费、权益、最大回撤和逐笔成交；
+- **行情驱动**：启动时按策略 descriptor 的 1–8 个合约加载最近约 500 根 bar
+  做历史预热，之后每 2 秒按该策略周期读取最新 K 线并只喂入新收盘 bar；
+- **可视化**：策略页内嵌首个合约的 K 线，按影子成交叠加 B/S 买卖点；监控面板
+  提供日志、意图、成交、权益曲线和统计；
+- **限制**：轮询不是逐 tick 精确回放，未模拟滑点/部分成交/保证金；这些属于
+  后续 sim/回放阶段。工作台只使用影子账户，不存在误触真实委托的路径。
 
-- A1：策略工作台（选择/启停/参数/状态/日志/意图列表，意图→预检→风控→审计→模拟）；
-- A2：策略清单 + 哈希/签名信任审批 UI，完成后才允许真实账户；
+相关代码：`TqSdk.Strategy.Trading`（影子账户/会话）、`StrategyController`
+（host 生命周期、bar 轮询、预热）、`StrategyWorkbenchWidgets`、`StrategyChartWidget`。
+
+## 6. 插件信任与清单（A2）
+
+指标和策略共用同一套清单/信任策略：
+
+- 默认 `allowUnsigned=true`，本地开发可直接加载未签名插件；
+- `TQSDK_PLUGIN_TRUST` 指向策略文件（默认
+  `~/.local/share/tqsdk/plugin-trust.json`），可设置
+  `requireManifest`、`requireSignature`、`trustedPlugins`、`trustedKeys`；
+- 清单是 `<dll>.manifest.json`，包含 schemaVersion/pluginId/version/dllSha256/
+  sourceSha256/keyId/signature；host 加载前校验 DLL 哈希，严格模式还会校验
+  ECDSA P-256 签名；
+- 策略清单 id 必须与 `StrategyDescriptor.Id` 一致；不一致的 DLL 会被 host
+  拒绝并写入 stderr 诊断；
+- 策略 DLL 生成清单：
+
+```bash
+TqSdk.Indicator.Compiler --strategy-dll ./MyStrategy.dll \
+  --output-dir ~/.local/share/tqsdk/plugins/strategies
+```
+
+- 统一插件管理：图表右上角菜单“插件管理…”或策略页“插件管理”按钮，可查看
+  指标/策略目录、清单/签名/哈希状态，生成清单、把当前哈希加入 allowlist、
+  卸载插件。严格模式下未信任插件会显示拒绝原因；
+- 信任策略文件示例：
+
+```json
+{
+  "schemaVersion": 1,
+  "allowUnsigned": false,
+  "requireManifest": true,
+  "requireSignature": false,
+  "trustedPlugins": [
+    { "pluginId": "user.csharp-sma-cross", "dllSha256": "…" }
+  ],
+  "trustedKeys": []
+}
+```
+
+默认允许未签名不等于安全沙箱：插件仍以当前用户权限运行，进程隔离只提供
+崩溃隔离。真实账户执行前必须切到严格模式并完成审批。
+
+## 7. 当前限制
+
+1. 影子模拟未接 node 委托/风控/审计；切 sim 是下一阶段；
+2. 轮询按 K 线收盘驱动，不保证 tick 级顺序；`Tick` 事件暂无价格/数量；
+3. `Start`/`Stop` 异常仍可能终止当前 host 连接（`OnEvent` 异常返回
+   `STRATEGY_ERROR`，host 继续运行）；单策略异常隔离待补；
+4. 第三方 NuGet 依赖需与插件 DLL 同目录并能被默认加载上下文解析。
+
+## 8. 后续
+
+- 影子验收通过后接 node sim：意图→预检→风控→审计→模拟委托；
+- 真实账户前强制严格信任模式；
 - 契约冻结前只做兼容性新增，破坏性改动递增 `ApiVersion`。

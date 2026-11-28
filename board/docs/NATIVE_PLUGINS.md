@@ -633,3 +633,23 @@ Desktop / sim runner --TIP1--> StrategyHost --> IStrategyPlugin
 ```
 
 客户端的意图执行、预检、风控和审计仍待接线；v1 只用于 sim/回放。
+
+
+## 共享信任策略与插件管理（A2）
+
+指标与策略现在共用 `TqSdk.Host.Contracts.PluginTrustPolicy`：
+
+- 默认允许无签名插件（`allowUnsigned=true`）；严格模式可要求清单、哈希
+  allowlist 或 ECDSA P-256 签名；
+- `TQSDK_PLUGIN_TRUST` 指向信任 JSON；指标和策略 host 都在加载用户 DLL 前
+  调用同一个 `Check(dll)`；
+- 策略清单用 `TqSdk.Indicator.Compiler --strategy-dll <dll> --output-dir <dir>`
+  生成，读取 `StrategyDescriptor.Id` 并写 `<id>.dll.manifest.json`；
+- 图表菜单“插件管理…”/策略页“插件管理”打开统一窗口，列出指标和策略目录，
+  显示清单/签名/哈希/允许状态，并支持生成清单、信任当前哈希、卸载；
+- 默认目录：`~/.local/share/tqsdk/plugins/{indicators,strategies}`，可用
+  `TQSDK_INDICATOR_PLUGINS`/`TQSDK_STRATEGY_PLUGINS` 覆盖。
+
+清单/信任文件 fuzz 覆盖在 `tests/TqSdk.IndicatorHost.Tests/FuzzTests.cs`，
+策略 IPC JSON/descriptor/影子账户 fuzz 在
+`tests/TqSdk.StrategyHost.Tests/StrategyFuzzTests.cs`。

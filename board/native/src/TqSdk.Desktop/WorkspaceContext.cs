@@ -37,4 +37,5 @@ internal sealed class WorkspaceContext
     public required Func<AlgoOrderRequestDto, Task<(bool Success, string Message)>> SubmitAlgo { get; init; }
     public required Func<Task<AlgoListResponseDto>> ListAlgos { get; init; }
     public required Func<string, Task<(bool Success, string Message)>> CancelAlgo { get; init; }
+    public required StrategyWorkbenchState Strategy { get; init; }
 }
