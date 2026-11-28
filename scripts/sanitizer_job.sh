@@ -58,23 +58,33 @@ rc=$?
 echo "configure_rc=$rc"
 ((rc == 0)) || exit "$rc"
 
+# RelWithDebInfo objects plus DuckDB/vcpkg build data can exhaust the
+# GitHub runner disk before ConfigPublishRegression installs its staging
+# prefix. Drop vcpkg intermediates before the project build and object
+# files after linking; both are disposable at those points.
+cleanup_ci_disk() {
+    echo "disk before cleanup"
+    df -h "$BUILD" "$HOME"
+    find "$BUILD" -type f \( -name '*.o' -o -name '*.obj' \) -delete
+    rm -rf "$BUILD/vcpkg_installed/vcpkg/buildtrees" \
+        "$BUILD/vcpkg_installed/vcpkg/packages" \
+        "$VCPKG_ROOT/buildtrees" "$VCPKG_ROOT/packages" \
+        "$VCPKG_ROOT/downloads" "$HOME/.cache/vcpkg"
+    echo "disk after cleanup"
+    df -h "$BUILD" "$HOME"
+}
+if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+    cleanup_ci_disk
+fi
+
 cmake --build "$BUILD" --target tqsdk-gw tqsdk-node tqsdk-archived tqsdk-archive-cli tqsdk_tests tqsdk_backtest -j $(nproc)
 rc=$?
 echo "build_rc=$rc"
 ((rc == 0)) || exit "$rc"
 
-# ASan RelWithDebInfo objects plus DuckDB/vcpkg build data can exhaust the
-# GitHub runner disk before ConfigPublishRegression installs its staging
-# prefix. The binaries are already linked and vcpkg will not be invoked
-# again, so these intermediates are disposable.
-echo "disk before test cleanup"
-df -h "$BUILD" "$HOME"
-find "$BUILD" -type f \( -name '*.o' -o -name '*.obj' \) -delete
-rm -rf "$BUILD/vcpkg_installed/vcpkg/buildtrees" \
-    "$BUILD/vcpkg_installed/vcpkg/packages" \
-    "$HOME/.cache/vcpkg"
-echo "disk after test cleanup"
-df -h "$BUILD" "$HOME"
+if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+    cleanup_ci_disk
+fi
 
 case "$MODE" in
     asan) SAN_OPTIONS="detect_leaks=1:halt_on_error=1:abort_on_error=1" ;;

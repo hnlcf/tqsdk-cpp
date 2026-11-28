@@ -65,6 +65,17 @@ jobs:
             -DTQSDK_BUILD_APPS=ON \
             -DTQSDK_BUILD_EXAMPLES=OFF
 
+      - name: Free vcpkg build data
+        run: |
+          df -h "$PWD" "$HOME"
+          du -sh "$VCPKG_ROOT"/buildtrees "$VCPKG_ROOT"/packages \
+            "$VCPKG_ROOT"/downloads "$HOME/.cache/vcpkg" 2>/dev/null || true
+          rm -rf "$VCPKG_ROOT/buildtrees" "$VCPKG_ROOT/packages" \
+            "$VCPKG_ROOT/downloads" "$HOME/.cache/vcpkg" \
+            build/vcpkg_installed/vcpkg/buildtrees \
+            build/vcpkg_installed/vcpkg/packages
+          df -h "$PWD" "$HOME"
+
       - name: Build
         run: |
           g++-14 --version
