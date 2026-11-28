@@ -11,7 +11,7 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_MANIFEST_DIR: ${{ github.workspace }}/ci

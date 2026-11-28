@@ -63,6 +63,19 @@ rc=$?
 echo "build_rc=$rc"
 ((rc == 0)) || exit "$rc"
 
+# ASan RelWithDebInfo objects plus DuckDB/vcpkg build data can exhaust the
+# GitHub runner disk before ConfigPublishRegression installs its staging
+# prefix. The binaries are already linked and vcpkg will not be invoked
+# again, so these intermediates are disposable.
+echo "disk before test cleanup"
+df -h "$BUILD" "$HOME"
+find "$BUILD" -type f \( -name '*.o' -o -name '*.obj' \) -delete
+rm -rf "$BUILD/vcpkg_installed/vcpkg/buildtrees" \
+    "$BUILD/vcpkg_installed/vcpkg/packages" \
+    "$HOME/.cache/vcpkg"
+echo "disk after test cleanup"
+df -h "$BUILD" "$HOME"
+
 case "$MODE" in
     asan) SAN_OPTIONS="detect_leaks=1:halt_on_error=1:abort_on_error=1" ;;
     tsan) SAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1" ;;
