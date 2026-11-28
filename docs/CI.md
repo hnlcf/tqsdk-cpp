@@ -98,7 +98,9 @@ artifacts/ubsan/ubsan.log
 - `native`：Linux .NET 10 Release 单测、性能 advisory、NativeAOT；
 - `native-windows`：Windows runner 上的 SQL 生成、Release 单测和 Named Pipe 指标 host 回归；
 
-- `cpp`：格式、Ubuntu 24.04 + GCC 14 + LLVM 21 工具链 + vcpkg 核心依赖、CTest、clang-tidy-21；
+- `cpp`：格式、Ubuntu 24.04 + GCC 14 + LLVM 21 工具链 + vcpkg 核心依赖、CTest；
+- `cpp-tidy`：`needs: cpp`，只做 configure 取 `compile_commands.json`，再并行跑 clang-tidy-21
+  （`TQSDK_TIDY_JOBS`，按文件并行、日志按原顺序合并）；从 `cpp` 关键路径上挪走约 25 分钟；
 - `sanitizer`：LLVM 21 ASan 独立构建，全量 C++ 测试和 PythonTests；
 - `python`：uv sync、策略注册表和 Python 绑定测试；
 - `web`：Board `pnpm typecheck/test/build` + WASM ABI 检查；
@@ -115,7 +117,19 @@ vcpkg 依赖改用文件系统二进制缓存（`VCPKG_BINARY_SOURCES=clear;defa
 既超时又耗尽 runner 磁盘。配置完成后会删除 `vcpkg_installed/vcpkg/blds`
 （旧版本叫 `buildtrees`）和 `packages`，但保留 `archives` 供缓存回写。
 `release.yml` 的 `backend` job 复用同一个 key 前缀，tag 构建可直接命中 main
-分支已生成的缓存。
+分支已生成的缓存。缓存里还包含 `~/.cache/vcpkg/registries` 和
+`build/vcpkg_installed` / `build-asan/vcpkg_installed`：命中后 configure 从
+55 分钟降到约 20 秒（实测 release backend 冷缓存 55 分钟 → `Configure C++ runtime` 21 秒）。
+
+CI 另外用 ccache 做增量编译（`CCACHE_DIR=$GITHUB_WORKSPACE/.ccache`，
+`key: ccache-<os>-<gcc14|clang21>-<sha>` + `restore-keys` 回退到最近一次）。ccache
+无法复用使用 PCH 的目标文件（`Could not use precompiled header`），所以 CI 传
+`-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON`；`CMakeLists.txt` 的 `tqsdk_pch()` 在这种情况下
+用 `-include` 强制包含同一份 pch 头，保证依赖 PCH 隐式包含 gtest 的测试源码继续编译。
+本地构建不受影响（仍然启用 PCH）。
+
+`ci.yml` 顶层带 `concurrency: ci-${{ github.ref }}` + `cancel-in-progress: true`，
+新推送会取消同一 ref 的旧运行，避免几十个 40-90 分钟的旧 job 白跑。
 
 ## 5. 短 soak、Fuzz 与多账户
 

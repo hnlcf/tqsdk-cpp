@@ -40,19 +40,73 @@ else
     mapfile -t FILES < <(find "$ROOT/src" "$ROOT/apps" -name '*.cpp' -type f -print | sort)
 fi
 
+JOBS="${TQSDK_TIDY_JOBS:-$(nproc)}"
+((JOBS > 0)) || JOBS=1
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+ACTIVE=0
+SKIPPED=()
+for file in "${FILES[@]}"; do
+    file="$(realpath "$file")"
+    # A CTP-disabled CI build intentionally has no compile command for CTP-only
+    # translation units; skip those instead of failing the gate.
+    if ! grep -Fq "\"file\": \"$file\"" "$BUILD/compile_commands.json"; then
+        SKIPPED+=("$file")
+        continue
+    fi
+    ACTIVE=$((ACTIVE + 1))
+    printf '%s\n' "$file" >"$WORK/$ACTIVE.file"
+done
+
+# clang-tidy needs only compile_commands.json, never build products, so the
+# files are independent. Each worker keeps its own log and exit status and the
+# merged log preserves the original file order.
+cat >"$WORK/worker.sh" <<'WORKER'
+#!/usr/bin/env bash
+set -uo pipefail
+i=$1
+work=$(dirname "$0")
+file=$(cat "$work/$i.file")
+{
+    echo "== $file =="
+    # shellcheck disable=SC2086
+    "$TIDY_BIN" -p "$TIDY_BUILD" -checks="$TIDY_CHECKS" --header-filter='^$' \
+        --warnings-as-errors='*' $TIDY_EXTRA "$file"
+} >"$work/$i.log" 2>&1
+echo $? >"$work/$i.rc"
+WORKER
+chmod +x "$WORK/worker.sh"
+
+if ((ACTIVE > 0)); then
+    seq 1 "$ACTIVE" |
+        TIDY_BIN="$TIDY" TIDY_BUILD="$BUILD" TIDY_CHECKS="$CHECKS" \
+            TIDY_EXTRA="${EXTRA_ARGS[*]:-}" \
+            xargs -P "$JOBS" -n1 "$WORK/worker.sh"
+fi
+
 {
     echo "clang-tidy checks: $CHECKS"
-    echo "files: ${#FILES[@]}"
-    for file in "${FILES[@]}"; do
-        file="$(realpath "$file")"
-        # A CTP-disabled CI build intentionally has no compile command for
-        # CTP-only translation units; skip those instead of failing the gate.
-        if ! grep -Fq "\"file\": \"$file\"" "$BUILD/compile_commands.json"; then
-            echo "== $file (skipped: no compile command) =="
-            continue
-        fi
-        echo "== $file =="
-        "$TIDY" -p "$BUILD" -checks="$CHECKS" --header-filter='^$' --warnings-as-errors='*' "${EXTRA_ARGS[@]}" "$file"
+    echo "files: $((ACTIVE + ${#SKIPPED[@]})) (parallel jobs: $JOBS)"
+    for file in "${SKIPPED[@]}"; do
+        echo "== $file (skipped: no compile command) =="
     done
-} 2>&1 | tee "$LOG"
+    for i in $(seq 1 "$ACTIVE"); do
+        cat "$WORK/$i.log"
+    done
+} >"$WORK/merged.log" 2>&1
+tee "$LOG" <"$WORK/merged.log"
+
+# The per-file statuses are read outside the output block: a pipeline would run
+# it in a subshell and any `status=1` would be lost before the exit check.
+status=0
+for i in $(seq 1 "$ACTIVE"); do
+    read -r rc_i <"$WORK/$i.rc"
+    ((rc_i == 0)) || status=1
+done
+
+if ((status != 0)); then
+    echo "clang-tidy: FAIL (log: $LOG)" >&2
+    exit 1
+fi
 echo "clang-tidy: PASS (log: $LOG)"

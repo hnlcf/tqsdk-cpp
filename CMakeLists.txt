@@ -177,6 +177,20 @@ set(TQSDK_COMMON_LIBS
     CLI11::CLI11
 )
 
+# Precompiled headers keep local rebuilds fast, but ccache cannot reuse objects
+# that consume a PCH ("Could not use precompiled header"), which is exactly what
+# CI relies on for incremental builds. When PCH is switched off with
+# -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON, force-include the same header so
+# translation units that relied on the implicit PCH include (notably the test
+# fixtures pulling in gtest) keep compiling.
+function(tqsdk_pch target header)
+    target_precompile_headers(${target} PRIVATE ${header})
+    if(CMAKE_DISABLE_PRECOMPILE_HEADERS)
+        target_compile_options(${target} PRIVATE
+            "$<$<COMPILE_LANGUAGE:CXX>:-include;${CMAKE_CURRENT_SOURCE_DIR}/${header}>")
+    endif()
+endfunction()
+
 function(tqsdk_component target)
     target_sources(${target} PRIVATE "${TQSDK_SQL_CATALOG_HEADER}")
     add_dependencies(${target} tqsdk_sql_catalog)
@@ -185,7 +199,7 @@ function(tqsdk_component target)
         $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/generated>
         $<INSTALL_INTERFACE:include>)
     target_compile_definitions(${target} PUBLIC SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_TRACE)
-    target_precompile_headers(${target} PRIVATE include/tqsdk/base/pch.h)
+    tqsdk_pch(${target} include/tqsdk/base/pch.h)
     target_link_libraries(${target} PUBLIC ${TQSDK_COMMON_LIBS})
     set_target_properties(${target} PROPERTIES
         VERSION ${PROJECT_VERSION}
@@ -346,7 +360,7 @@ if(TQSDK_ENABLE_CTP)
         src/gateway/ctp/ctp_order_store.cpp
         src/gateway/ctp/ctp_spi_impl.cpp
     )
-    target_precompile_headers(tqsdk_ctp PRIVATE include/tqsdk/base/pch.h)
+    tqsdk_pch(tqsdk_ctp include/tqsdk/base/pch.h)
     target_link_libraries(tqsdk_ctp
         PUBLIC tqsdk_base tqsdk_ipc
         PRIVATE ctp_trader ctp_md
@@ -499,7 +513,7 @@ if(TQSDK_BUILD_TESTS)
     )
     target_compile_definitions(tqsdk_tests PRIVATE
         TQSDK_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-    target_precompile_headers(tqsdk_tests PRIVATE tests/test_pch.h)
+    tqsdk_pch(tqsdk_tests tests/test_pch.h)
     target_sources(tqsdk_tests PRIVATE "${TQSDK_SQL_CATALOG_HEADER}")
     add_dependencies(tqsdk_tests tqsdk_sql_catalog)
 

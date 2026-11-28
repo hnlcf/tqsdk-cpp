@@ -41,11 +41,27 @@ if [[ -d "$VCPKG_INSTALLED" ]]; then
     VCPKG_ARGS=(-DVCPKG_INSTALLED_DIR="$VCPKG_INSTALLED" -DVCPKG_MANIFEST_MODE=OFF)
 fi
 
+# Optional ccache for CI: the instrumented build is the slowest job, and a
+# typical commit only touches a few translation units.
+LAUNCHER_ARGS=()
+if [[ "${TQSDK_SANITIZER_CCACHE:-0}" == "1" ]] && command -v ccache >/dev/null 2>&1; then
+    # ccache reports "Could not use precompiled header" for every translation
+    # unit that consumes a PCH, so the cache only becomes effective once PCH is
+    # disabled. It also stops the multi-GB PCH writes on the small CI disk.
+    LAUNCHER_ARGS=(
+        -DCMAKE_C_COMPILER_LAUNCHER=ccache
+        -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+        -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
+    )
+    ccache --zero-stats >/dev/null 2>&1 || true
+fi
+
 cmake -S "$ROOT" -B "$BUILD" -G Ninja \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
     -DVCPKG_MANIFEST_DIR="$ROOT/ci" \
     "${VCPKG_ARGS[@]}" \
+    "${LAUNCHER_ARGS[@]}" \
     -DCMAKE_CXX_COMPILER="$CXX" \
     -DCMAKE_CXX_FLAGS="-fsanitize=$SAN_FLAG -fno-omit-frame-pointer -g" \
     -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=$SAN_FLAG -fuse-ld=mold" \
@@ -146,6 +162,9 @@ else
     py_rc=0
 fi
 echo "python_ctest_rc=$py_rc"
+if ((${#LAUNCHER_ARGS[@]} > 0)); then
+    ccache --show-stats | sed -n '1,12p' || true
+fi
 if ((rc == 0)); then
     rc=$py_rc
 fi

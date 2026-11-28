@@ -5,6 +5,15 @@ on:
     branches: [main]
   pull_request:
 
+# A newer push supersedes the previous run for the same ref; without this the
+# stale 40-90 minute jobs keep burning runner time for nothing.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
   cpp:
     runs-on: ubuntu-24.04
@@ -17,6 +26,13 @@ jobs:
       # recompiles all 72 ports from source (~40 min and >10 GB of buildtrees).
       VCPKG_BINARY_SOURCES: "clear;default,readwrite"
       LLVM_VERSION: "21"
+      # Reuse object files across runs; a typical commit touches a handful of
+      # translation units, so the 196-target build drops from ~20 min to ~2.
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_NOHASHDIR: "1"
+      CCACHE_COMPRESS: "1"
+      CCACHE_MAXSIZE: 1500M
     steps:
       - uses: actions/checkout@v4
 
@@ -29,7 +45,7 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++-14 libstdc++-14-dev libssl-dev openssl curl zip unzip tar
+          sudo apt-get install -y cmake ninja-build g++-14 libstdc++-14-dev libssl-dev openssl curl zip unzip tar ccache
 
       - name: Install LLVM toolchain
         run: ./scripts/install_llvm.sh "$LLVM_VERSION"
@@ -47,10 +63,21 @@ jobs:
           fi
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 
-      - name: Cache vcpkg binaries
+      - name: Cache ccache
         uses: actions/cache@v4
         with:
-          path: ~/.cache/vcpkg/archives
+          path: .ccache
+          key: ccache-${{ runner.os }}-gcc14-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ runner.os }}-gcc14-
+
+      - name: Cache vcpkg binaries and installed tree
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/vcpkg/archives
+            ~/.cache/vcpkg/registries
+            build/vcpkg_installed
           key: vcpkg-bin-${{ runner.os }}-gcc14-${{ hashFiles('ci/vcpkg.json') }}
           restore-keys: |
             vcpkg-bin-${{ runner.os }}-gcc14-
@@ -62,6 +89,9 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_MANIFEST_DIR="$VCPKG_MANIFEST_DIR" \
             -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DTQSDK_BUILD_TESTS=ON \
             -DTQSDK_ENABLE_CTP=OFF \
@@ -103,12 +133,6 @@ jobs:
       - name: Run C++ tests
         run: ctest --test-dir build --output-on-failure -j $(nproc)
 
-      - name: Static analysis (clang-tidy)
-        env:
-          TQSDK_TIDY_BUILD_DIR: build
-          CLANG_TIDY: clang-tidy-21
-        run: ./scripts/clang_tidy.sh
-
       - name: Upload build/test logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -117,6 +141,76 @@ jobs:
           path: |
             build.log
             build/Testing/Temporary/
+          if-no-files-found: ignore
+
+  # clang-tidy only needs compile_commands.json and the vcpkg headers, so it
+  # runs after the build as its own job instead of adding ~25 serial minutes to
+  # the cpp job's critical path. `needs: cpp` also means the vcpkg binary and
+  # installed-tree caches are already saved, so this job configures in minutes
+  # instead of rebuilding all 72 ports.
+  cpp-tidy:
+    needs: cpp
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      VCPKG_MANIFEST_DIR: ${{ github.workspace }}/ci
+      VCPKG_BINARY_SOURCES: "clear;default,readwrite"
+      LLVM_VERSION: "21"
+      TQSDK_TIDY_BUILD_DIR: build
+      TQSDK_TIDY_JOBS: "4"
+      CLANG_TIDY: clang-tidy-21
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++-14 libstdc++-14-dev libssl-dev curl zip unzip tar
+
+      - name: Install LLVM toolchain
+        run: ./scripts/install_llvm.sh "$LLVM_VERSION"
+
+      - name: Checkout and bootstrap vcpkg
+        run: |
+          if [ ! -d "$VCPKG_ROOT" ]; then
+            git clone --depth 1 https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+          fi
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+
+      - name: Cache vcpkg binaries and installed tree
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/vcpkg/archives
+            ~/.cache/vcpkg/registries
+            build/vcpkg_installed
+          key: vcpkg-bin-${{ runner.os }}-gcc14-${{ hashFiles('ci/vcpkg.json') }}
+          restore-keys: |
+            vcpkg-bin-${{ runner.os }}-gcc14-
+
+      - name: Configure (compile database only)
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_MANIFEST_DIR="$VCPKG_MANIFEST_DIR" \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DTQSDK_BUILD_TESTS=ON \
+            -DTQSDK_ENABLE_CTP=OFF \
+            -DTQSDK_BUILD_APPS=ON \
+            -DTQSDK_BUILD_EXAMPLES=OFF
+
+      - name: Static analysis (clang-tidy)
+        run: ./scripts/clang_tidy.sh
+
+      - name: Upload clang-tidy log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clang-tidy-log
+          path: artifacts/static/clang-tidy.log
           if-no-files-found: ignore
 
   sanitizer:
@@ -131,12 +225,20 @@ jobs:
       LLVM_VERSION: "21"
       TQSDK_SANITIZER_CTP: "OFF"
       TQSDK_SANITIZER_CXX: clang++-21
+      # The instrumented build is the slowest job; ccache keeps unchanged
+      # translation units from being recompiled on every push.
+      TQSDK_SANITIZER_CCACHE: "1"
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_NOHASHDIR: "1"
+      CCACHE_COMPRESS: "1"
+      CCACHE_MAXSIZE: 1500M
     steps:
       - uses: actions/checkout@v4
       - name: Install sanitizer tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++-14 libstdc++-14-dev mold libssl-dev openssl curl zip unzip tar
+          sudo apt-get install -y cmake ninja-build g++-14 libstdc++-14-dev mold libssl-dev openssl curl zip unzip tar ccache
       - name: Install LLVM toolchain
         run: ./scripts/install_llvm.sh "$LLVM_VERSION"
       - name: Checkout and bootstrap vcpkg
@@ -145,10 +247,21 @@ jobs:
             git clone --depth 1 https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
           fi
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
-      - name: Cache vcpkg binaries
+      - name: Cache ccache
         uses: actions/cache@v4
         with:
-          path: ~/.cache/vcpkg/archives
+          path: .ccache
+          key: ccache-${{ runner.os }}-clang21-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ runner.os }}-clang21-
+
+      - name: Cache vcpkg binaries and installed tree
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/vcpkg/archives
+            ~/.cache/vcpkg/registries
+            build-asan/vcpkg_installed
           key: vcpkg-bin-${{ runner.os }}-clang21-${{ hashFiles('ci/vcpkg.json') }}
           restore-keys: |
             vcpkg-bin-${{ runner.os }}-clang21-
