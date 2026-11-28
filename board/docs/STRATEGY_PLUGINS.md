@@ -212,7 +212,9 @@ type MyStrategy() =
 
 > 当前没有策略清单和签名。放进去的 DLL 会被直接加载执行；只放可信代码。
 > F# 策略所需的 `FSharp.Core.dll` 随 StrategyHost 一起分发（`host/strategy/`），
-> 用户只需要放自己的插件 DLL。
+> 用户只需要放自己的插件 DLL。如果插件用更新的 F# SDK 编译、需要更高版本的
+> `FSharp.Core`，可把匹配的 `FSharp.Core.dll` 与插件 DLL 放到同一策略目录，
+> host 会优先从用户目录解析。
 
 ### 4.2 手动运行 host
 

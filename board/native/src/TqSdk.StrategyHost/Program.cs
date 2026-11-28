@@ -40,10 +40,16 @@ internal sealed class StrategyCatalog
         // FSharp.Core）；deps.json 不包含这些动态依赖时，从 host 目录解析。
         AssemblyLoadContext.Default.Resolving += (context, name) =>
         {
-            var candidate = Path.Combine(AppContext.BaseDirectory, name.Name + ".dll");
-            return File.Exists(candidate)
-                ? context.LoadFromAssemblyPath(candidate)
-                : null;
+            foreach (var directory in new[] { userDirectory, AppContext.BaseDirectory })
+            {
+                if (string.IsNullOrWhiteSpace(directory)) continue;
+                var candidate = Path.Combine(directory, name.Name + ".dll");
+                if (File.Exists(candidate))
+                {
+                    return context.LoadFromAssemblyPath(candidate);
+                }
+            }
+            return null;
         };
         var builtin = Path.Combine(builtinDirectory, "TqSdk.Strategies.BuiltIn.dll");
         if (File.Exists(builtin))

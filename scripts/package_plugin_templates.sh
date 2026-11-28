@@ -64,6 +64,8 @@ if [[ -z "$VERSION" ]]; then
     echo "version must not be empty" >&2
     exit 2
 fi
+mkdir -p "$OUT"
+OUT=$(cd "$OUT" && pwd)
 
 INDICATOR_SRC="$ROOT/board/native/src/TqSdk.Indicator.Contracts"
 STRATEGY_SRC="$ROOT/board/native/src/TqSdk.Strategy.Contracts"
