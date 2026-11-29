@@ -80,8 +80,10 @@
   （最终数字以本节末尾复跑结果为准。）
 - C++ CTest：449 项注册，**447 执行通过，2 项真实 TQ 网络用例按环境跳过**。
 - NativeAOT 完整 bundle 发布成功（Desktop 约 65MB，含 indicator/strategy host）。
-- 包：`tqsdk-native-0.5.0-1.x86_64.rpm`、`tqsdk-native-0.5.0-linux-x86_64.tar.gz`；
-  当前 Fedora 主机无 `dpkg-deb`，DEB 未在本机构建。
+- 包：`tqsdk-native_0.5.0.rc.1_amd64.deb`、`tqsdk-native-0.5.0-0.rc.1.x86_64.rpm`、
+  `tqsdk-native-0.5.0-rc.1-linux-x86_64.tar.gz`；本机 Fedora 无 `dpkg-deb`，
+  DEB 只由 CI release 构建。已修 release workflow 的 `tqsdk-native-*` 通配符
+  （deb 文件名是 `tqsdk-native_...` 下划线，旧 glob 会静默漏传）。
 - 新增 CTP SPI 回调测试（fake SPI）：Trader/Market SPI 的结构体拷贝、
   executor 调度、断线原因、`alive=false` 后丢弃回调。
 - 策略/指标插件 fuzz、TIP 协议、账户 vault、结算归档 PDF、期权列状态、
@@ -114,5 +116,5 @@ cd /home/hnlcf/dev/tqsdk_cpp
   但未做公网链路 1,000 quotes/s 长稳。
 - 当前开发机只有一块物理显示器；多显示器 clamp 为坐标模型验证，
   不代表真实双屏热插拔/截图基线。
-- DEB 包需在具备 `dpkg-deb` 的 Debian/Ubuntu 环境补跑；本文不宣称
-  DEB 已产出。
+- DEB 包未在本机 Fedora 构建；CI release 已纳入 tar/deb/rpm 三格式，
+  最终是否成功以对应 GitHub Actions 运行与 release 附件为准。

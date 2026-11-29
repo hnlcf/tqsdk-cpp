@@ -237,13 +237,18 @@ jobs:
           test -x artifacts/native-aot/linux-x64/host/TqSdk.IndicatorHost
           test -x artifacts/native-aot/linux-x64/host/compiler/TqSdk.Indicator.Compiler
           test -x artifacts/native-aot/linux-x64/host/strategy/TqSdk.StrategyHost
-          ls -lh dist-native/tqsdk-native-*
+          # deb 文件名是 tqsdk-native_<version>_<arch>.deb（下划线），
+          # 不能用 tqsdk-native-* 匹配，否则会静默漏上传。
+          test -f dist-native/tqsdk-native_*.deb
+          test -f dist-native/tqsdk-native-*.rpm
+          test -f dist-native/tqsdk-native-*.tar.gz
+          ls -lh dist-native/tqsdk-native*
 
       - name: Upload Linux native artifacts
         uses: actions/upload-artifact@v4
         with:
           name: release-native-linux
-          path: dist-native/tqsdk-native-*
+          path: dist-native/tqsdk-native*
           if-no-files-found: error
 
   native-windows:
