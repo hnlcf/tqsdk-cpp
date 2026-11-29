@@ -316,6 +316,8 @@ C# 策略模板解决方案：[`samples/strategies-csharp/`](samples/strategies-
   `TQSDK_ALLOW_STRATEGY_LIVE=1` 保护。
 
 回测按极速/快速/标准/慢速逐根回放，K 线/成交/日志/权益运行中持续刷新；
+运行中图表只渲染最近 600 根以控制刷新开销；回测结束后切换为完整区间
+（默认最多 50,000 根，`TQSDK_BACKTEST_MAX_BARS` 可调），可一路向左拖动回看起始日。
 合约、参数、周期、模式/账户、回测区间、初始资金和回放速度写入
 `strategy-workbench.json`（`TQSDK_STRATEGY_STATE_PATH` 可覆盖），重启自动恢复。
 成交/委托已改为完整表格（datetime、合约、方向、开平、手数、价格、

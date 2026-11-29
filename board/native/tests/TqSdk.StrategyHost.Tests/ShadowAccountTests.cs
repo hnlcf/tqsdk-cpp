@@ -138,4 +138,54 @@ public sealed class ShadowAccountTests
         Assert.Single(session.Symbols);
         Assert.Equal("KQ.i@SHFE.rb", session.Symbols[0]);
     }
+
+    [Fact]
+    public void LiveSessionKeepsMostRecentBarsOnly()
+    {
+        var session = new StrategySession(
+            Descriptor(),
+            new Dictionary<string, double>(),
+            86_400_000_000_000);
+        var bars = Enumerable.Range(0, 1_200)
+            .Select(index => new StrategyBar(index, 100, 101, 99, 100, 10))
+            .ToArray();
+        session.ReplaceBars("SHFE.rb2701", bars);
+
+        var stored = session.Bars("SHFE.rb2701");
+        Assert.Equal(StrategySession.LiveBarCapacity, stored.Count);
+        Assert.Equal(400, stored[0].TimeMs);
+        Assert.Equal(1_199, stored[^1].TimeMs);
+
+        session.AddBar("SHFE.rb2701", new StrategyBar(1_200, 100, 101, 99, 100, 10));
+        stored = session.BarsTail("SHFE.rb2701", 3);
+        Assert.Equal([1_198L, 1_199L, 1_200L], stored.Select(bar => bar.TimeMs));
+        Assert.Equal(StrategySession.LiveBarCapacity, session.Bars("SHFE.rb2701").Count);
+    }
+
+    [Fact]
+    public void BacktestSessionKeepsWholeLoadedRange()
+    {
+        var session = new StrategySession(
+            Descriptor(),
+            new Dictionary<string, double>(),
+            86_400_000_000_000)
+        {
+            IsBacktest = true,
+            BarCapacity = StrategySession.BacktestBarCapacity,
+        };
+        for (var index = 0; index < 5_000; index++)
+        {
+            session.AddBar("SHFE.rb2701", new StrategyBar(index, 100, 101, 99, 100, 10));
+        }
+
+        var stored = session.Bars("SHFE.rb2701");
+        Assert.Equal(5_000, stored.Count);
+        Assert.Equal(0, stored[0].TimeMs);
+        Assert.Equal(4_999, stored[^1].TimeMs);
+
+        var tail = session.BarsTail("SHFE.rb2701", 600);
+        Assert.Equal(600, tail.Count);
+        Assert.Equal(4_400, tail[0].TimeMs);
+        Assert.Equal(4_999, tail[^1].TimeMs);
+    }
 }

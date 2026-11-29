@@ -58,13 +58,22 @@ internal sealed class StrategyChartWidget : UserControl
             _chart.SetScene(EmptyScene(symbol ?? "--"));
             return;
         }
-        var source = session.Bars(symbol);
+        // 回测运行中只取最近窗口，避免每根 bar 刷新都复制完整历史；
+        // 回测结束后取完整区间，否则长区间只能看到最后约 600 根（日线约 2 年）。
+        var showFullHistory = session.IsBacktest && !session.IsRunning;
+        var source = showFullHistory
+            ? session.Bars(symbol)
+            : session.BarsTail(symbol, StrategyChartWindow.RunningWindowBars);
         if (source.Count == 0)
         {
             _chart.SetScene(EmptyScene(symbol));
             return;
         }
-        var bars = source.TakeLast(600).ToArray();
+        var bars = StrategyChartWindow.Select(source, showFullHistory).ToArray();
+        AppLog.Debug(
+            "Strategy",
+            $"chart {symbol} source={source.Count} bars={bars.Length} " +
+            $"backtest={session.IsBacktest} running={session.IsRunning}");
         var barsByTime = new Dictionary<long, int>(bars.Length);
         for (var index = 0; index < bars.Length; index++) barsByTime[bars[index].TimeMs] = index;
         var plots = session.Descriptor.Plots ?? [];
@@ -109,12 +118,12 @@ internal sealed class StrategyChartWidget : UserControl
         {
             var fills = session.Account.Fills
                 .Where(fill => string.Equals(fill.Symbol, symbol, StringComparison.Ordinal))
-                .TakeLast(300)
+                .TakeLast(5_000)
                 .ToArray();
             var showLabels = fills.Length <= 80;
             markers = fills
                 .Select(fill => new ChartMarker(
-                    NearestIndex(bars, fill.TimeMs),
+                    StrategyChartWindow.NearestIndex(bars, fill.TimeMs),
                     fill.Price,
                     fill.IsBuy ? ChartMarkerKind.Buy : ChartMarkerKind.Sell,
                     showLabels ? $"{(fill.IsBuy ? "B" : "S")} {fill.Quantity:G}" : null))
@@ -126,12 +135,12 @@ internal sealed class StrategyChartWidget : UserControl
             var records = session.ExecutionRecords
                 .Where(record => string.Equals(record.Symbol, symbol, StringComparison.Ordinal)
                                  && record.Status is "Submitted" or "Pending")
-                .TakeLast(300)
+                .TakeLast(5_000)
                 .ToArray();
             var showLabels = records.Length <= 80;
             markers = records
                 .Select(record => new ChartMarker(
-                    NearestIndex(bars, record.TimeMs),
+                    StrategyChartWindow.NearestIndex(bars, record.TimeMs),
                     record.LimitPrice,
                     record.IsBuy ? ChartMarkerKind.Buy : ChartMarkerKind.Sell,
                     showLabels
@@ -199,15 +208,6 @@ internal sealed class StrategyChartWidget : UserControl
             new ChartPane("volume", "成交量", ChartPaneKind.Volume, 1),
         ],
     };
-
-    private static int NearestIndex(IReadOnlyList<StrategyBar> bars, long timeMs)
-    {
-        for (var index = 0; index < bars.Count; index++)
-        {
-            if (bars[index].TimeMs >= timeMs) return index;
-        }
-        return bars.Count - 1;
-    }
 
     private static string PeriodLabel(long durationNs) => durationNs switch
     {

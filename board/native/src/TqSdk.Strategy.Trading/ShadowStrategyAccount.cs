@@ -272,6 +272,11 @@ public sealed class ShadowStrategyAccount
 /// <summary>客户端侧一次策略运行：影子账户 + 意图/日志 + 已处理 bar 游标。</summary>
 public sealed class StrategySession
 {
+    /// <summary>实盘/轮询只保留最近一段 K 线，避免无限增长。</summary>
+    public const int LiveBarCapacity = 800;
+    /// <summary>回测最多加载的 K 线数；与 <c>TQSDK_BACKTEST_MAX_BARS</c> 的上限一致。</summary>
+    public const int BacktestBarCapacity = 200_000;
+
     private readonly object _gate = new();
     private readonly List<string> _logs = [];
     private readonly List<ShadowIntentRecord> _intents = [];
@@ -281,6 +286,7 @@ public sealed class StrategySession
         new(StringComparer.Ordinal);
     private readonly List<StrategyExecutionRecord> _executionRecords = [];
     private readonly Dictionary<string, long> _executionPositions = new(StringComparer.Ordinal);
+    private int _barCapacity = LiveBarCapacity;
 
     public StrategySession(
         StrategyDescriptor descriptor,
@@ -352,6 +358,16 @@ public sealed class StrategySession
     public bool IsRunning => Status == StrategySessionStatus.Running;
     public bool IsWarmedUp { get; set; }
 
+    /// <summary>
+    /// 每个合约保留的 K 线上限。实盘默认最近 <see cref="LiveBarCapacity"/> 根；
+    /// 回测启动时提高到 <see cref="BacktestBarCapacity"/>，否则图表无法回看完整区间。
+    /// </summary>
+    public int BarCapacity
+    {
+        get => _barCapacity;
+        set => _barCapacity = Math.Max(1, value);
+    }
+
     public long ExecutionPosition(string symbol)
     {
         lock (_gate)
@@ -380,7 +396,8 @@ public sealed class StrategySession
 
     public void ReplaceBars(string symbol, IEnumerable<StrategyBar> bars)
     {
-        var values = bars.OrderBy(bar => bar.TimeMs).TakeLast(800).ToList();
+        var capacity = BarCapacity;
+        var values = bars.OrderBy(bar => bar.TimeMs).TakeLast(capacity).ToList();
         lock (_gate) _bars[symbol] = values;
     }
 
@@ -395,13 +412,26 @@ public sealed class StrategySession
             }
             if (bars.Count > 0 && bars[^1].TimeMs >= bar.TimeMs) return;
             bars.Add(bar);
-            if (bars.Count > 800) bars.RemoveRange(0, bars.Count - 800);
+            var capacity = BarCapacity;
+            if (bars.Count > capacity) bars.RemoveRange(0, bars.Count - capacity);
         }
     }
 
-    public IReadOnlyList<StrategyBar> Bars(string symbol)
+    public IReadOnlyList<StrategyBar> Bars(string symbol) => BarsTail(symbol, int.MaxValue);
+
+    /// <summary>复制最近 <paramref name="maxBars"/> 根 bar，避免回测逐根刷新时复制整段历史。</summary>
+    public IReadOnlyList<StrategyBar> BarsTail(string symbol, int maxBars)
     {
-        lock (_gate) return _bars.TryGetValue(symbol, out var bars) ? bars.ToArray() : [];
+        lock (_gate)
+        {
+            if (!_bars.TryGetValue(symbol, out var bars)) return [];
+            var count = Math.Min(bars.Count, Math.Max(0, maxBars));
+            if (count <= 0) return [];
+            if (count == bars.Count) return bars.ToArray();
+            var result = new StrategyBar[count];
+            bars.CopyTo(bars.Count - count, result, 0, count);
+            return result;
+        }
     }
 
     public bool ShouldAcceptBar(string symbol, long timeMs)

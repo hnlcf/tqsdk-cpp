@@ -90,4 +90,70 @@ public sealed class StrategyBacktestHistoryTests
         Assert.Equal(baseMs + 7 * 60_000L, bars[0].TimeMs);
         Assert.Equal(baseMs + 11 * 60_000L, bars[^1].TimeMs);
     }
+
+    [Fact]
+    public async Task EmptyServerPageStopsWithoutLooping()
+    {
+        var calls = 0;
+        var bars = await StrategyBacktestHistory.LoadAsync(
+            "SHFE.rb2701",
+            60_000_000_000,
+            null,
+            null,
+            100,
+            (_, _, _, _, _) =>
+            {
+                calls++;
+                return Task.FromResult<IReadOnlyList<KlineBarDto>>([]);
+            },
+            CancellationToken.None);
+
+        Assert.Empty(bars);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task FiftyThousandBarCapKeepsNewestBars()
+    {
+        var baseMs = new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero)
+            .ToUnixTimeMilliseconds();
+        const int total = 50_200;
+        const int pageSize = 201;
+        var all = Enumerable.Range(0, total)
+            .Select(index => new KlineBarDto
+            {
+                DateTime = TqTime.ToNanoseconds(baseMs + index * 60_000L),
+                Open = 100,
+                High = 101,
+                Low = 99,
+                Close = 100,
+                Volume = 1,
+            })
+            .ToArray();
+        var pages = 0;
+
+        var bars = await StrategyBacktestHistory.LoadAsync(
+            "SHFE.rb2701",
+            60_000_000_000,
+            null,
+            null,
+            50_000,
+            (_, _, _, beforeNs, _) =>
+            {
+                pages++;
+                var page = beforeNs is null
+                    ? all
+                    : all.Where(bar => TqTime.ToMilliseconds(bar.DateTime) <
+                                       TqTime.ToMilliseconds(beforeNs.Value)).ToArray();
+                return Task.FromResult<IReadOnlyList<KlineBarDto>>(
+                    page.TakeLast(pageSize).ToArray());
+            },
+            CancellationToken.None);
+
+        Assert.Equal(50_000, bars.Count);
+        Assert.Equal(baseMs + 200 * 60_000L, bars[0].TimeMs);
+        Assert.Equal(baseMs + (total - 1) * 60_000L, bars[^1].TimeMs);
+        Assert.Equal(249, pages);
+        Assert.True(bars.Zip(bars.Skip(1)).All(pair => pair.First.TimeMs < pair.Second.TimeMs));
+    }
 }

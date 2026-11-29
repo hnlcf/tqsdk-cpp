@@ -452,11 +452,12 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 
 | 文件 | 作用 |
 | --- | --- |
-| `src/TqSdk.Strategy.Trading/ShadowStrategyAccount.cs` | 影子成交/盈亏/权益/回撤；`StrategySession` 意图与日志 |
-| `src/TqSdk.Desktop/StrategyController.cs` | StrategyHost 生命周期、descriptor、bar 预热/轮询、事件串行化 |
+| `src/TqSdk.Strategy.Trading/ShadowStrategyAccount.cs` | 影子成交/盈亏/权益/回撤；`StrategySession` 意图/日志与可配置 K 线容量（实盘 800，回测完整区间） |
+| `src/TqSdk.Desktop/StrategyController.cs` | StrategyHost 生命周期、descriptor、bar 预热/轮询、回测逐根回放、事件串行化 |
 | `src/TqSdk.Desktop/StrategyWorkbenchState.cs` | 策略页选择/参数/周期共享状态 |
 | `src/TqSdk.Desktop/StrategyWorkbenchWidgets.cs` | 策略列表、回测合约选择（含 KQ.m/KQ.i）、监控（日志/意图/成交/权益） |
 | `src/TqSdk.Desktop/StrategyChartWidget.cs` | 策略 K 线 + 策略声明指标线（主图/副图/图例）+ 影子成交买卖点 |
+| `src/TqSdk.Desktop/StrategyChartWindow.cs` | 回测运行中取最近 600 根、结束后保留完整区间；成交时间到 bar 下标的二分定位 |
 | `src/TqSdk.Desktop/PluginManagerService.cs` | 指标/策略目录扫描、信任 allowlist、清单生成、卸载 |
 | `src/TqSdk.Desktop/PluginManagerWindow.cs` | 统一插件管理 UI |
 | `src/TqSdk.Desktop/CacheManagerWindow.cs` | 本地行情缓存规模查看/清理窗口（图表菜单） |

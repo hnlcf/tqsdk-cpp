@@ -186,6 +186,7 @@ internal sealed class StrategyController : IAsyncDisposable
             IsBacktest = true,
             BacktestStartMs = startMs,
             BacktestEndMs = endMs,
+            BarCapacity = StrategySession.BacktestBarCapacity,
         };
         var rangeText = (startMs, endMs) switch
         {
