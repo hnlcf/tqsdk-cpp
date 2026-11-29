@@ -17,7 +17,8 @@ HttpServer::HttpServer(TqApi*                      api,
                        TickStore*                  tick_store,
                        AuthOptions                 auth,
                        std::shared_ptr<audit::Log> audit,
-                       ContinuousTable*            continuous)
+                       ContinuousTable*            continuous,
+                       asio::io_context*           io_context)
     : HttpServer(api,
                  ex,
                  std::move(ws_options),
@@ -27,7 +28,8 @@ HttpServer::HttpServer(TqApi*                      api,
                  tick_store,
                  std::move(auth),
                  std::move(audit),
-                 continuous) {}
+                 continuous,
+                 io_context) {}
 
 HttpServer::HttpServer(TqApi*                      api,
                        asio::any_io_executor       io_ex,
@@ -38,7 +40,8 @@ HttpServer::HttpServer(TqApi*                      api,
                        TickStore*                  tick_store,
                        AuthOptions                 auth,
                        std::shared_ptr<audit::Log> audit,
-                       ContinuousTable*            continuous)
+                       ContinuousTable*            continuous,
+                       asio::io_context*           io_context)
     : api_(api),
       accounts_(accounts),
       tick_store_(tick_store),
@@ -47,6 +50,7 @@ HttpServer::HttpServer(TqApi*                      api,
       auth_(std::move(auth)),
       audit_(std::move(audit)),
       continuous_(continuous),
+      io_context_(io_context),
       io_ex_(std::move(io_ex)),
       data_ex_(data_ex ? std::move(data_ex) : io_ex_),
       acceptor_(io_ex_),
@@ -246,6 +250,7 @@ bool HttpServer::authorized(const http::request<http::string_body>& req) const {
 }
 
 ServeResult<void> HttpServer::listen(const std::string& address, uint16_t port) noexcept {
+    bind_address_ = address;
     tcp::endpoint ep;
     try {
         ep = tcp::endpoint{boost::asio::ip::make_address(address), port};

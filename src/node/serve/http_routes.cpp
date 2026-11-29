@@ -3,6 +3,7 @@
 #include "tqsdk/node/serve/http_server.h"
 
 #include "tqsdk/base/trading/holiday_calendar.h"
+#include "tqsdk/node/config/node_engine_factory.h"
 #include "tqsdk/node/trading/trading_status.h"
 #include "http_route_handlers.h"
 
@@ -51,11 +52,154 @@ asio::awaitable<ServeResult<json>> HttpServer::RouteHandlers::accounts() {
         if (!account) {
             continue;
         }
+        auto context = accounts_->find_context(id);
         out.push_back(json{{"account_id", id},
+                           {"label", context ? context->label() : std::string{}},
+                           {"primary", accounts_->is_primary_account(id)},
                            {"ready", account->ready()},
                            {"account", account_to_json(account->get_account())}});
     }
     co_return json{{"default", accounts_->default_account_id()}, {"accounts", std::move(out)}};
+}
+
+bool HttpServer::RouteHandlers::validate_dynamic_ipc(const DynamicIpcRequest& ipc,
+                                                     std::string&             error) const {
+    if (ipc.transport == "uds") {
+        if (ipc.socket.empty() || ipc.socket.front() != '/') {
+            error = "uds transport requires an absolute socket path";
+            return false;
+        }
+        return true;
+    }
+    if (ipc.transport != "tcp") {
+        error = "transport must be tcp or uds";
+        return false;
+    }
+    if (ipc.tcp_host != "127.0.0.1" && ipc.tcp_host != "::1" && ipc.tcp_host != "localhost") {
+        error = "dynamic account gateway must be loopback";
+        return false;
+    }
+    if (ipc.tcp_port == 0) {
+        error = "tcp_port is required";
+        return false;
+    }
+    return true;
+}
+
+asio::awaitable<ServeResult<json>>
+HttpServer::RouteHandlers::create_account(DynamicAccountRequest request) {
+    if (accounts_ == nullptr) {
+        co_return make_serve_error(http::status::service_unavailable,
+                                   json{{"error", "multi-account manager not enabled"}},
+                                   ServeErrorCode::service_unavailable);
+    }
+    if (!account_api_allowed()) {
+        co_return make_serve_error(http::status::forbidden,
+                                   json{{"error", "account API requires node auth or loopback"}},
+                                   ServeErrorCode::service_unavailable);
+    }
+    if (owner.io_context_ == nullptr) {
+        co_return make_serve_error(http::status::service_unavailable,
+                                   json{{"error", "dynamic account IO context unavailable"}},
+                                   ServeErrorCode::service_unavailable);
+    }
+    const auto valid_id = [](const std::string& id) {
+        return !id.empty() && id.size() <= 64 &&
+               std::all_of(id.begin(), id.end(), [](unsigned char c) {
+                   return std::isalnum(c) != 0 || c == '-' || c == '_' || c == '.';
+               });
+    };
+    if (!valid_id(request.id)) {
+        co_return make_serve_error(http::status::bad_request,
+                                   json{{"error", "account id must be 1-64 chars [A-Za-z0-9._-]"}},
+                                   ServeErrorCode::invalid_body);
+    }
+    if (request.label.size() > 80) {
+        co_return make_serve_error(http::status::bad_request,
+                                   json{{"error", "account label is too long"}},
+                                   ServeErrorCode::invalid_body);
+    }
+    if (request.id == accounts_->primary_account_id()) {
+        co_return make_serve_error(http::status::conflict,
+                                   json{{"error", "primary account already exists"}},
+                                   ServeErrorCode::invalid_body);
+    }
+    if (accounts_->find_account(request.id) != nullptr) {
+        co_return make_serve_error(http::status::conflict,
+                                   json{{"error", "account already exists"}},
+                                   ServeErrorCode::invalid_body);
+    }
+    std::string ipc_error;
+    if (!validate_dynamic_ipc(request.ipc, ipc_error)) {
+        co_return make_serve_error(http::status::bad_request,
+                                   json{{"error", std::move(ipc_error)}},
+                                   ServeErrorCode::invalid_body);
+    }
+
+    IpcConfig ipc;
+    ipc.name                  = fmt::format("dyn-{}", request.id);
+    ipc.transport             = request.ipc.transport == "uds" ? IpcTransport::Uds
+                                                               : IpcTransport::Tcp;
+    ipc.socket                = request.ipc.socket;
+    ipc.tcp_host              = request.ipc.tcp_host;
+    ipc.tcp_port              = request.ipc.tcp_port;
+    ipc.encoding              = request.ipc.encoding == "json"
+                                    ? ipc::FrameEncoding::Json
+                                    : ipc::FrameEncoding::MessagePack;
+    ipc.handshake_timeout     = std::chrono::milliseconds(request.ipc.handshake_timeout_ms);
+    ipc.heartbeat_interval    = std::chrono::milliseconds(request.ipc.heartbeat_interval_ms);
+    ipc.heartbeat_timeout     = std::chrono::milliseconds(request.ipc.heartbeat_timeout_ms);
+    auto account_cfg          = make_remote_engine_config(ipc, request.id);
+    auto account_result = co_await try_make_tqapi(
+        *owner.io_context_, account_cfg, owner.data_ex_, nullptr);
+    if (!account_result) {
+        co_return make_serve_error(
+            http::status::bad_gateway,
+            json{{"error", "dynamic account gateway connect failed"},
+                 {"detail", account_result.error().detail},
+                 {"code", gateway::gateway_error_name(account_result.error().code)}},
+            ServeErrorCode::service_unavailable);
+    }
+    auto api = std::shared_ptr<TqApi>(std::move(*account_result));
+    if (!accounts_->add_account(request.id, std::move(api), request.label)) {
+        co_return make_serve_error(http::status::conflict,
+                                   json{{"error", "account already exists"}},
+                                   ServeErrorCode::invalid_body);
+    }
+    SPDLOG_INFO("[node] dynamic account {} attached to {}:{}",
+                request.id,
+                request.ipc.tcp_host,
+                request.ipc.tcp_port);
+    co_return json{{"account_id", request.id},
+                   {"label", request.label},
+                   {"primary", false},
+                   {"ready", false}};
+}
+
+asio::awaitable<ServeResult<json>>
+HttpServer::RouteHandlers::delete_account(std::string account_id) {
+    if (accounts_ == nullptr) {
+        co_return make_serve_error(http::status::service_unavailable,
+                                   json{{"error", "multi-account manager not enabled"}},
+                                   ServeErrorCode::service_unavailable);
+    }
+    if (!account_api_allowed()) {
+        co_return make_serve_error(http::status::forbidden,
+                                   json{{"error", "account API requires node auth or loopback"}},
+                                   ServeErrorCode::service_unavailable);
+    }
+    if (accounts_->is_primary_account(account_id)) {
+        co_return make_serve_error(http::status::conflict,
+                                   json{{"error", "primary account cannot be removed"}},
+                                   ServeErrorCode::invalid_body);
+    }
+    if (!accounts_->remove_account(account_id)) {
+        co_return make_serve_error(http::status::not_found,
+                                   json{{"error", "account not found"}},
+                                   ServeErrorCode::not_found);
+    }
+    SPDLOG_INFO("[node] dynamic account {} removed", account_id);
+    co_return json{{"removed", true}, {"account_id", account_id}};
 }
 
 asio::awaitable<ServeResult<json>> HttpServer::RouteHandlers::holiday_status() {
@@ -86,7 +230,42 @@ void HttpServer::setup_routes() {
         {http::verb::get, "/readyz", make_entry([handlers]() { return handlers->readyz(); })},
         {http::verb::get, "/metrics", make_entry([handlers]() { return handlers->metrics(); })},
         {http::verb::get, "/portfolio", make_entry([handlers]() { return handlers->portfolio(); })},
+        {http::verb::get, "/settlement", make_entry([handlers](Query<SettlementQuery> query) {
+             return handlers->settlement(std::move(query));
+         })},
+        {http::verb::get, "/settlement/confirm-status", make_entry([handlers](Query<SettlementQuery> query) {
+             return handlers->settlement_confirm_status(std::move(query));
+         })},
+        {http::verb::post, "/settlement/confirm", make_entry([handlers](
+             Query<AccountQuery> query, SettlementConfirmRequest request) {
+             return handlers->settlement_confirm(std::move(query), std::move(request));
+         })},
+        {http::verb::get, "/transfer/banks", make_entry([handlers](Query<AccountQuery> query) {
+             return handlers->transfer_banks(std::move(query));
+         })},
+        {http::verb::get, "/transfer/registration", make_entry([handlers](Query<TransferSerialQuery> query) {
+             return handlers->transfer_registration(std::move(query));
+         })},
+        {http::verb::post, "/transfer/balance", make_entry([handlers](
+             Query<AccountQuery> query, BankBalanceRequest request) {
+             return handlers->transfer_balance(std::move(query), std::move(request));
+         })},
+        {http::verb::post, "/transfer", make_entry([handlers](
+             Query<AccountQuery> query, TransferRequest request) {
+             return handlers->transfer_submit(std::move(query), std::move(request));
+         })},
+        {http::verb::get, "/transfer/serial", make_entry([handlers](Query<TransferSerialQuery> query) {
+             return handlers->transfer_serial(std::move(query));
+         })},
         {http::verb::get, "/accounts", make_entry([handlers]() { return handlers->accounts(); })},
+        {http::verb::post, "/accounts", make_entry([handlers](DynamicAccountRequest request) {
+             return handlers->create_account(std::move(request));
+         })},
+        {http::verb::delete_,
+         "/accounts/{id}",
+         make_entry([handlers](std::string account_id) {
+             return handlers->delete_account(std::move(account_id));
+         })},
         {http::verb::get, "/holiday/status", make_entry([handlers]() {
              return handlers->holiday_status();
          })},

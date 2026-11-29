@@ -133,6 +133,7 @@ set(TQSDK_NODE_SOURCES
     src/node/serve/http_routes.cpp
     src/node/serve/http_routes_task_risk.cpp
     src/node/serve/http_routes_catalog.cpp
+    src/node/serve/http_routes_account.cpp
     src/node/serve/http_routes_market.cpp
     src/node/serve/http_routes_trading.cpp
     src/node/serve/account_router.cpp
@@ -359,6 +360,7 @@ if(TQSDK_ENABLE_CTP)
         src/gateway/ctp/ctp_task_queue.cpp
         src/gateway/ctp/ctp_order_store.cpp
         src/gateway/ctp/ctp_spi_impl.cpp
+        src/gateway/ctp/ctp_account_service.cpp
     )
     tqsdk_pch(tqsdk_ctp include/tqsdk/base/pch.h)
     target_link_libraries(tqsdk_ctp

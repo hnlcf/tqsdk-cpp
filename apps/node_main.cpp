@@ -313,7 +313,8 @@ int main(int argc, char** argv) {
                                                                           rt->tick_store.get(),
                                                                           std::move(auth_opts),
                                                                           rt->audit,
-                                                                          rt->continuous.get());
+                                                                          rt->continuous.get(),
+                                                                          &io);
         auto listen_result          = rt->http->listen(cfg.serve.bind, cfg.serve.port);
         if (!listen_result) {
             SPDLOG_CRITICAL("[node] HTTP serve failed: {} ({})",

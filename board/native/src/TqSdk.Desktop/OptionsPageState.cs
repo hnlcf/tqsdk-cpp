@@ -23,6 +23,10 @@ internal sealed class OptionsPageState
     public string? Product { get; set; }
     public string? Underlying { get; set; }
     public int PeriodIndex { get; set; } = UiTokens.OptionsPage.PeriodIndex;
+    /// <summary>期权链加载/订阅的最近行权价档位数，避免一次订阅整条链。</summary>
+    public int StrikeRange { get; set; } = 60;
+    /// <summary>T 型报价是否显示 Vega/Theta/Gamma/Delta 列。</summary>
+    public bool ShowGreeks { get; set; } = true;
     public double PayoffRange { get; set; } = UiTokens.OptionsPage.PayoffRange;
     public double PayoffIv { get; set; } = UiTokens.OptionsPage.PayoffIv;
     public double PayoffDays { get; set; } = UiTokens.OptionsPage.PayoffDays;
@@ -41,6 +45,8 @@ internal sealed class OptionsPageState
         Product = Product,
         Underlying = Underlying,
         PeriodIndex = Math.Clamp(PeriodIndex, 0, 5),
+        StrikeRange = Math.Clamp(StrikeRange, 10, 120),
+        ShowGreeks = ShowGreeks,
         PayoffRange = Math.Clamp(double.IsFinite(PayoffRange) ? PayoffRange : UiTokens.OptionsPage.PayoffRange, 5, 80),
         PayoffIv = Math.Clamp(double.IsFinite(PayoffIv) ? PayoffIv : UiTokens.OptionsPage.PayoffIv, 1, 500),
         PayoffDays = Math.Clamp(double.IsFinite(PayoffDays) ? PayoffDays : UiTokens.OptionsPage.PayoffDays, 0, 3650),

@@ -40,6 +40,12 @@ public:
     TradingCalendar::Phase session_phase() const override;
 
     Channel<TradeEvent>& event_output() override { return ch_; }
+    void register_services(ipc::GatewayServiceRegistry& registry) override;
+    asio::awaitable<TradingServiceResult>
+    request_service(std::string service,
+                    std::string method,
+                    nlohmann::json params = nlohmann::json::object(),
+                    std::chrono::milliseconds timeout = std::chrono::seconds(15)) override;
 
     // SPI 回调入口（core strand）。
     void handle_front_connected();
@@ -136,6 +142,46 @@ private:
                                                Offset           offset) const;
     asio::awaitable<bool> acquire_order_slot();
 
+    // ---- 低频附属服务：结算单/银期转账（只在 core strand） ----
+    struct ServiceWaiter {
+        bool                                          done = false;
+        bool                                          ok   = false;
+        nlohmann::json                                result = nlohmann::json::object();
+        std::string                                   error;
+        std::shared_ptr<boost::asio::steady_timer>    timer;
+    };
+    void complete_service(int request_id, bool ok, nlohmann::json result, std::string error);
+    void fail_pending_services(std::string_view reason);
+    void handle_qry_settlement(const CThostFtdcSettlementInfoField* row,
+                               const CThostFtdcRspInfoField*        info,
+                               int                                  request_id,
+                               bool                                 is_last);
+    void handle_qry_settlement_confirm(const CThostFtdcSettlementInfoConfirmField* row,
+                                       const CThostFtdcRspInfoField*               info,
+                                       int                                         request_id,
+                                       bool                                        is_last);
+    void handle_qry_transfer_bank(const CThostFtdcTransferBankField* row,
+                                  const CThostFtdcRspInfoField*      info,
+                                  int                                request_id,
+                                  bool                               is_last);
+    void handle_qry_transfer_serial(const CThostFtdcTransferSerialField* row,
+                                    const CThostFtdcRspInfoField*        info,
+                                    int                                  request_id,
+                                    bool                                 is_last);
+    void handle_qry_account_register(const CThostFtdcAccountregisterField* row,
+                                     const CThostFtdcRspInfoField*          info,
+                                     int                                    request_id,
+                                     bool                                   is_last);
+    void handle_rtn_bank_balance(const CThostFtdcNotifyQueryAccountField* row);
+    void handle_transfer_result(const CThostFtdcReqTransferField* row,
+                                const CThostFtdcRspInfoField*     info,
+                                int                               request_id,
+                                bool                              is_last,
+                                bool                              bank_to_future);
+    void handle_transfer_error(const CThostFtdcReqTransferField* row,
+                               const CThostFtdcRspInfoField*     info,
+                               bool                              bank_to_future);
+
     boost::asio::any_io_executor   ex_;
     CtpConfig                      cfg_;
     Channel<TradeEvent>            ch_;
@@ -165,6 +211,12 @@ private:
 
     std::map<std::string, std::string>    ref_to_rid_;
     std::map<std::string, std::string>    rid_to_ref_;
+    std::unordered_map<int, std::shared_ptr<ServiceWaiter>> service_waiters_;
+    std::unordered_map<int, nlohmann::json>                  service_accum_;
+    std::unordered_map<int, std::string>                     service_methods_;
+    int                                                       next_service_request_id_ = 100000;
+    int                                                       transfer_serial_ = 0;
+
     std::unique_ptr<ctp::CtpOrderStore>   order_store_;
     bool                                  positions_ready_            = false;
     bool                                  instruments_ready_          = false;

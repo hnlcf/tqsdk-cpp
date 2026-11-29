@@ -116,6 +116,118 @@ inline void from_json(const nlohmann::json& j, FlattenRequest& r) {
     r.symbol = j.value("symbol", std::string{});
 }
 
+/// 动态账户创建（POST /accounts）。只接受本机 loopback 的 gateway IPC 端点。
+struct DynamicIpcRequest {
+    std::string transport = "tcp";
+    std::string tcp_host  = "127.0.0.1";
+    uint16_t    tcp_port  = 0;
+    std::string socket;
+    std::string encoding              = "msgpack";
+    std::uint32_t handshake_timeout_ms = 5000;
+    std::uint32_t heartbeat_interval_ms = 5000;
+    std::uint32_t heartbeat_timeout_ms  = 15000;
+};
+inline void from_json(const json& j, DynamicIpcRequest& r) {
+    r.transport             = j.value("transport", std::string{"tcp"});
+    r.tcp_host              = j.value("tcp_host", std::string{"127.0.0.1"});
+    r.tcp_port              = j.value("tcp_port", std::uint16_t{0});
+    r.socket                = j.value("socket", std::string{});
+    r.encoding              = j.value("encoding", std::string{"msgpack"});
+    r.handshake_timeout_ms  = j.value("handshake_timeout_ms", std::uint32_t{5000});
+    r.heartbeat_interval_ms = j.value("heartbeat_interval_ms", std::uint32_t{5000});
+    r.heartbeat_timeout_ms  = j.value("heartbeat_timeout_ms", std::uint32_t{15000});
+}
+
+struct DynamicAccountRequest {
+    std::string        id;
+    std::string        label;
+    DynamicIpcRequest  ipc;
+};
+inline void from_json(const json& j, DynamicAccountRequest& r) {
+    r.id    = j.value("id", std::string{});
+    r.label = j.value("label", std::string{});
+    if (j.contains("ipc") && j["ipc"].is_object()) {
+        r.ipc = j["ipc"].get<DynamicIpcRequest>();
+    }
+}
+
+/// 结算单查询参数（密码等敏感字段不允许出现在 query）。
+struct SettlementQuery {
+    std::string account;
+    std::string trading_day;
+};
+inline void from_json(const json& j, SettlementQuery& q) {
+    q.account     = j.value("account", std::string{});
+    q.trading_day = j.value("trading_day", std::string{});
+}
+
+struct SettlementConfirmRequest {
+    std::string trading_day;
+};
+inline void from_json(const json& j, SettlementConfirmRequest& q) {
+    q.trading_day = j.value("trading_day", std::string{});
+}
+
+/// 银行余额查询。密码只放在 POST body，不进入 URL 或访问日志。
+struct BankBalanceRequest {
+    std::string bank_id;
+    std::string bank_branch_id;
+    std::string bank_account;
+    std::string bank_password;
+    std::string id_card_type = "1";
+    std::string id_card_no;
+    std::string customer_name;
+    std::string currency_id = "CNY";
+};
+inline void from_json(const json& j, BankBalanceRequest& q) {
+    q.bank_id          = j.value("bank_id", std::string{});
+    q.bank_branch_id   = j.value("bank_branch_id", std::string{});
+    q.bank_account     = j.value("bank_account", std::string{});
+    q.bank_password    = j.value("bank_password", std::string{});
+    q.id_card_type     = j.value("id_card_type", std::string{"1"});
+    q.id_card_no       = j.value("id_card_no", std::string{});
+    q.customer_name    = j.value("customer_name", std::string{});
+    q.currency_id      = j.value("currency_id", std::string{"CNY"});
+}
+
+/// 银期转账提交。payment/bank password 只在请求体；idempotency_key 由客户端生成。
+struct TransferRequest {
+    std::string direction;
+    std::string bank_id;
+    std::string bank_branch_id;
+    std::string bank_account;
+    std::string bank_password;
+    double      amount = 0.0;
+    std::string customer_name;
+    std::string id_card_type = "1";
+    std::string id_card_no;
+    std::string currency_id = "CNY";
+    std::string idempotency_key;
+};
+inline void from_json(const json& j, TransferRequest& q) {
+    q.direction       = j.value("direction", std::string{});
+    q.bank_id         = j.value("bank_id", std::string{});
+    q.bank_branch_id  = j.value("bank_branch_id", std::string{});
+    q.bank_account    = j.value("bank_account", std::string{});
+    q.bank_password   = j.value("bank_password", std::string{});
+    q.amount          = j.value("amount", 0.0);
+    q.customer_name   = j.value("customer_name", std::string{});
+    q.id_card_type    = j.value("id_card_type", std::string{"1"});
+    q.id_card_no      = j.value("id_card_no", std::string{});
+    q.currency_id     = j.value("currency_id", std::string{"CNY"});
+    q.idempotency_key = j.value("idempotency_key", std::string{});
+}
+
+/// 转账流水查询；bank_id 可留空。
+struct TransferSerialQuery {
+    std::string account;
+    std::string bank_id;
+};
+inline void from_json(const json& j, TransferSerialQuery& q) {
+    q.account = j.value("account", std::string{});
+    q.bank_id = j.value("bank_id", std::string{});
+}
+
 /// 账户选择查询参数：`?account=default`。
 struct AccountQuery {
     std::string account;
@@ -238,7 +350,8 @@ public:
                TickStore*                  tick_store = nullptr,
                AuthOptions                 auth       = {},
                std::shared_ptr<audit::Log> audit      = nullptr,
-               ContinuousTable*            continuous = nullptr);
+               ContinuousTable*            continuous = nullptr,
+               asio::io_context*           io_context = nullptr);
 
     /// 双 executor 构造：
     ///   - io_ex      ：accept / socket 读写（可跨多线程、每连接一条 strand）
@@ -253,7 +366,8 @@ public:
                TickStore*                  tick_store = nullptr,
                AuthOptions                 auth       = {},
                std::shared_ptr<audit::Log> audit      = nullptr,
-               ContinuousTable*            continuous = nullptr);
+               ContinuousTable*            continuous = nullptr,
+               asio::io_context*           io_context = nullptr);
 
     ~HttpServer();
 
@@ -313,6 +427,8 @@ private:
                     http::response<http::string_body>&      res) const;
     std::shared_ptr<audit::Log> audit_;
     ContinuousTable*            continuous_ = nullptr;
+    asio::io_context*           io_context_ = nullptr;
+    std::string                 bind_address_ = "127.0.0.1";
 
     std::unordered_map<std::string, TaskRegistry> task_registries_;
 

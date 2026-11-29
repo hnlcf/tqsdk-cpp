@@ -118,6 +118,33 @@ TEST(MultiAccount, RoutesOrdersByAccountAndAggregatesSnapshots) {
     test::pump(io, 20);
 }
 
+
+TEST(MultiAccount, LabelsAndPrimaryProtection) {
+    asio::io_context io;
+    auto             a = make_account(io, "SHFE.rb2701", 1'000'000.0, "A");
+    auto             b = make_account(io, "SHFE.rb2701", 2'000'000.0, "B");
+    MultiAccountManager manager;
+    ASSERT_TRUE(manager.add_account("A", a.api, "主账户"));
+    ASSERT_TRUE(manager.add_account("B", b.api, "备用账户"));
+    EXPECT_EQ(manager.primary_account_id(), "A");
+    EXPECT_TRUE(manager.is_primary_account("A"));
+    EXPECT_FALSE(manager.is_primary_account("B"));
+    EXPECT_TRUE(manager.set_account_label("B", "期货公司 B"));
+    auto context = manager.find_context("B");
+    ASSERT_NE(context, nullptr);
+    EXPECT_EQ(context->label(), "期货公司 B");
+    EXPECT_FALSE(manager.remove_account("A"));
+    const auto snap = manager.snapshot();
+    ASSERT_TRUE(snap.contains("B"));
+    EXPECT_EQ(snap["B"]["label"], "期货公司 B");
+    EXPECT_FALSE(snap["B"]["primary"].get<bool>());
+    EXPECT_FALSE(manager.remove_account("missing"));
+    EXPECT_TRUE(manager.remove_account("B"));
+    EXPECT_EQ(manager.account_ids().size(), 1u);
+    manager.close();
+    test::pump(io, 20);
+}
+
 TEST(MultiAccount, CloseRetiresApisUntilManagerDestruction) {
     asio::io_context     io;
     auto                 account = make_account(io, "SHFE.rb2701", 1'000'000.0, "retire");

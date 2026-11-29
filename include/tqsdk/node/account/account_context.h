@@ -15,14 +15,17 @@ class AccountContext {
 public:
     using AccountId = std::string;
 
-    AccountContext(AccountId id, std::shared_ptr<TqApi> api)
+    AccountContext(AccountId id, std::shared_ptr<TqApi> api, std::string label = {})
         : id_(std::move(id)),
-          api_(std::move(api)) {}
+          api_(std::move(api)),
+          label_(std::move(label)) {}
 
     AccountContext(const AccountContext&)            = delete;
     AccountContext& operator=(const AccountContext&) = delete;
 
     const AccountId&       id() const noexcept { return id_; }
+    const std::string&     label() const noexcept { return label_; }
+    void                   set_label(std::string label) { label_ = std::move(label); }
     bool                   valid() const noexcept { return api_ != nullptr; }
     TqApi*                 api() noexcept { return api_.get(); }
     const TqApi*           api() const noexcept { return api_.get(); }
@@ -38,6 +41,7 @@ public:
 private:
     AccountId              id_;
     std::shared_ptr<TqApi> api_;
+    std::string            label_;
 };
 
 } // namespace tqsdk

@@ -30,6 +30,7 @@ public sealed class OptionsPageStateTests : IDisposable
             QuoteWidth = 200,
             ChartRatio = 0.99,
             PeriodIndex = 42,
+            StrikeRange = 999,
             PayoffRange = -5,
             PayoffIv = 9000,
             PayoffDays = -1,
@@ -39,6 +40,7 @@ public sealed class OptionsPageStateTests : IDisposable
         Assert.Equal(240, state.QuoteWidth);
         Assert.Equal(0.75, state.ChartRatio);
         Assert.Equal(5, state.PeriodIndex);
+        Assert.Equal(120, state.StrikeRange);
         Assert.Equal(5, state.PayoffRange);
         Assert.Equal(500, state.PayoffIv);
         Assert.Equal(0, state.PayoffDays);
@@ -67,6 +69,8 @@ public sealed class OptionsPageStateTests : IDisposable
             Product = "m",
             Underlying = "DCE.m2701",
             PeriodIndex = 3,
+            StrikeRange = 30,
+            ShowGreeks = false,
             PayoffRange = 12,
             PayoffIv = 28,
             PayoffDays = 45,
@@ -86,6 +90,8 @@ public sealed class OptionsPageStateTests : IDisposable
         Assert.Equal("m", loaded.Product);
         Assert.Equal("DCE.m2701", loaded.Underlying);
         Assert.Equal(3, loaded.PeriodIndex);
+        Assert.Equal(30, loaded.StrikeRange);
+        Assert.False(loaded.ShowGreeks);
         Assert.Equal(12, loaded.PayoffRange, 3);
         Assert.Equal(28, loaded.PayoffIv, 3);
         Assert.Equal(45, loaded.PayoffDays, 3);

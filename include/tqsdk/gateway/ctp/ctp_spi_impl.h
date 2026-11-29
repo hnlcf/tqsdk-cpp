@@ -90,6 +90,42 @@ struct TdCallbacks {
         qry_account;
     std::function<void(const CThostFtdcInstrumentField*, const CThostFtdcRspInfoField*, int, bool)>
         qry_instrument;
+    std::function<void(const CThostFtdcSettlementInfoField*,
+                       const CThostFtdcRspInfoField*,
+                       int,
+                       bool)>
+        qry_settlement;
+    std::function<void(const CThostFtdcSettlementInfoConfirmField*,
+                       const CThostFtdcRspInfoField*,
+                       int,
+                       bool)>
+        qry_settlement_confirm;
+    std::function<void(const CThostFtdcTransferBankField*,
+                       const CThostFtdcRspInfoField*,
+                       int,
+                       bool)>
+        qry_transfer_bank;
+    std::function<void(const CThostFtdcTransferSerialField*,
+                       const CThostFtdcRspInfoField*,
+                       int,
+                       bool)>
+        qry_transfer_serial;
+    std::function<void(const CThostFtdcAccountregisterField*,
+                       const CThostFtdcRspInfoField*,
+                       int,
+                       bool)>
+        qry_account_register;
+    std::function<void(const CThostFtdcNotifyQueryAccountField*)> rtn_bank_balance;
+    std::function<void(const CThostFtdcReqTransferField*,
+                       const CThostFtdcRspInfoField*,
+                       int,
+                       bool,
+                       bool)>
+        transfer_result;
+    std::function<void(const CThostFtdcReqTransferField*,
+                       const CThostFtdcRspInfoField*,
+                       bool)>
+        transfer_error;
 };
 
 struct TdState {
@@ -155,6 +191,41 @@ public:
                             CThostFtdcRspInfoField*    pRspInfo,
                             int                        nRequestID,
                             bool                       bIsLast) override;
+    void OnRspQrySettlementInfo(CThostFtdcSettlementInfoField* pSettlementInfo,
+                                CThostFtdcRspInfoField*        pRspInfo,
+                                int                            nRequestID,
+                                bool                           bIsLast) override;
+    void OnRspQrySettlementInfoConfirm(CThostFtdcSettlementInfoConfirmField* pSettlementInfoConfirm,
+                                       CThostFtdcRspInfoField* pRspInfo,
+                                       int                     nRequestID,
+                                       bool                    bIsLast) override;
+    void OnRspQryTransferBank(CThostFtdcTransferBankField* pTransferBank,
+                              CThostFtdcRspInfoField*      pRspInfo,
+                              int                          nRequestID,
+                              bool                         bIsLast) override;
+    void OnRspQryTransferSerial(CThostFtdcTransferSerialField* pTransferSerial,
+                                CThostFtdcRspInfoField*        pRspInfo,
+                                int                            nRequestID,
+                                bool                           bIsLast) override;
+    void OnRspQryAccountregister(CThostFtdcAccountregisterField* pAccountregister,
+                                 CThostFtdcRspInfoField*          pRspInfo,
+                                 int                              nRequestID,
+                                 bool                             bIsLast) override;
+    void OnRtnQueryBankBalanceByFuture(CThostFtdcNotifyQueryAccountField* pNotifyQueryAccount) override;
+    void OnRspFromBankToFutureByFuture(CThostFtdcReqTransferField* pReqTransfer,
+                                       CThostFtdcRspInfoField*     pRspInfo,
+                                       int                         nRequestID,
+                                       bool                        bIsLast) override;
+    void OnRspFromFutureToBankByFuture(CThostFtdcReqTransferField* pReqTransfer,
+                                       CThostFtdcRspInfoField*     pRspInfo,
+                                       int                         nRequestID,
+                                       bool                        bIsLast) override;
+    void OnErrRtnBankToFutureByFuture(CThostFtdcReqTransferField* pReqTransfer,
+                                      CThostFtdcRspInfoField*     pRspInfo) override;
+    void OnErrRtnFutureToBankByFuture(CThostFtdcReqTransferField* pReqTransfer,
+                                      CThostFtdcRspInfoField*     pRspInfo) override;
+    void OnErrRtnQueryBankBalanceByFuture(CThostFtdcReqQueryAccountField* pReqQueryAccount,
+                                          CThostFtdcRspInfoField*         pRspInfo) override;
 
 private:
     std::shared_ptr<TdCallbacks> callbacks() const;

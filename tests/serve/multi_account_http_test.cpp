@@ -193,6 +193,77 @@ TEST(MultiAccountHttp, RoutesTradingAndSnapshotsByAccount) {
     io.run_for(std::chrono::milliseconds(100));
 }
 
+
+TEST(MultiAccountHttp, SettlementAndTransferRoutesFailClosedOnNonCtpGateway) {
+    asio::io_context io;
+    auto             a = make_account(io, 1'000'000);
+    tqsdk::MultiAccountManager manager;
+    ASSERT_TRUE(manager.add_account("A", a.api));
+    tqsdk::serve::HttpServer server(
+        a.api.get(), io.get_executor(), {}, io.get_executor(), nullptr, &manager);
+    ASSERT_TRUE(server.listen("127.0.0.1", 0));
+
+    unsigned settlement_status = 0;
+    json     settlement_body;
+    unsigned banks_status = 0;
+    unsigned transfer_status = 0;
+    json     transfer_body;
+    unsigned validation_status = 0;
+    asio::co_spawn(
+        io,
+        [&]() -> asio::awaitable<void> {
+            auto r1 = co_await request_json(io.get_executor(),
+                                            server.port(),
+                                            http::verb::get,
+                                            "/settlement?account=A&trading_day=20261128");
+            settlement_status = r1.first;
+            settlement_body   = std::move(r1.second);
+            auto r2 = co_await request_json(
+                io.get_executor(), server.port(), http::verb::get, "/transfer/banks?account=A");
+            banks_status = r2.first;
+            auto r3 = co_await request_json(
+                io.get_executor(),
+                server.port(),
+                http::verb::post,
+                "/transfer?account=A",
+                json{{"direction", "bank_to_future"},
+                     {"bank_id", "ICBC"},
+                     {"bank_branch_id", "0001"},
+                     {"bank_account", "6222"},
+                     {"bank_password", "secret"},
+                     {"amount", 1000},
+                     {"idempotency_key", "test-key-1"}});
+            transfer_status = r3.first;
+            transfer_body   = std::move(r3.second);
+            auto r4 = co_await request_json(
+                io.get_executor(),
+                server.port(),
+                http::verb::post,
+                "/transfer?account=A",
+                json{{"direction", "bank_to_future"},
+                     {"bank_id", "ICBC"},
+                     {"bank_account", "6222"},
+                     {"bank_password", "secret"},
+                     {"amount", 1000}});
+            validation_status = r4.first;
+            co_return;
+        },
+        [&](std::exception_ptr ep) {
+            if (ep) std::rethrow_exception(ep);
+            io.stop();
+        });
+    io.run();
+    EXPECT_EQ(settlement_status, 502u) << settlement_body.dump();
+    EXPECT_EQ(banks_status, 502u);
+    EXPECT_EQ(transfer_status, 502u) << transfer_body.dump();
+    EXPECT_EQ(validation_status, 400u);
+
+    io.restart();
+    server.stop();
+    manager.close();
+    io.run_for(std::chrono::milliseconds(100));
+}
+
 namespace {
 
 namespace beast_ws = boost::beast::websocket;

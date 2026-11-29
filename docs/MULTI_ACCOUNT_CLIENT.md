@@ -1,6 +1,7 @@
 # 客户端多账户、结算单与银期转账（E/F）
 
-> 状态：设计已确认，待实现。决策日期 2026-11-29。
+> 状态：客户端/网关/node 代码已实现；真实 CTP 结算/银期转账待柜台网络与权限验收。
+> 决策日期 2026-11-29；实现更新 2026-11-29。
 > 多账户默认逐账户展示，提供“逐账户 / 净敞口”两种视图切换。
 
 ## 1. 目标
@@ -17,9 +18,9 @@
 
 - 账户元数据（名称、期货公司/broker id、账号、front、标签、启用状态）和密文
   保存在本地 JSON；
-- 密码、auth code 使用 AES-GCM 加密；密钥优先放 OS keyring
-  （Windows DPAPI / Linux Secret Service），无 keyring 时退回权限 0600 的随机
-  密钥文件；
+- 密码、auth code 使用 AES-256-GCM 加密；首版密钥保存在权限 0600 的随机
+  密钥文件（目录 0700）。`TQSDK_ACCOUNT_KEY_PATH` 可指定路径；后续可在不改密文
+  格式的前提下替换为 Windows DPAPI / Linux Secret Service；
 - 凭据不写日志、不进入 URL、不出现在崩溃转储的普通文本字段；
 - 删除账户必须二次确认；默认只停用不删除密文，用户明确删除才清除。
 
@@ -27,8 +28,8 @@
 
 为每个 CTP 账户启动独立 `tqsdk-gw` 子进程：
 
-- 客户端生成仅当前用户可读的临时配置（0600），随机回环 TCP/UDS，密码只存在
-  子进程配置/内存中；启动成功后不必长期保留明文配置文件；
+- 客户端生成仅当前用户可读的配置（0600），随机回环 TCP，密码只存在子进程配置/
+  内存中；配置在 gateway 运行期保留以支持 supervisor 自动重启，停止时删除；
 - 客户端维护 GatewaySupervisor：启动、健康检查（IPC 握手）、指数退避重启、
   单账户失败隔离、日志按账户分离；
 - node 只拿到 IPC 地址，不接收明文密码。node 通过新增账户 API 连接该 gateway。
@@ -85,13 +86,16 @@
 CTP 接口：
 
 - `ReqQryTransferBank` 查询可转账银行；
-- `ReqQueryBankAccountMoneyByFuture` 查询银行资金；
+- `ReqQryAccountregister` 查询签约银行账户；
+- `ReqQueryBankAccountMoneyByFuture` 查询银行资金（余额在
+  `OnRtnQueryBankBalanceByFuture` 返回）；
 - `ReqFromBankToFutureByFuture` 银行→期货；
 - `ReqFromFutureToBankByFuture` 期货→银行；
 - `ReqQryTransferSerial` 查询转账流水。
 
-node REST：`GET /transfer/banks`、`GET /transfer/balance`、
-`POST /transfer`、`GET /transfer/serial`；客户端所有转账必须：
+node REST：`GET /transfer/banks`、`GET /transfer/registration`、
+`POST /transfer/balance`（密码不会进入 URL）、`POST /transfer`、
+`GET /transfer/serial`；客户端所有转账必须：
 
 - 展示账户、方向、金额、银行、手续费/限额，二次确认；
 - 幂等键 + 请求超时 + 结果不确定时只查询不重复提交；
@@ -108,3 +112,37 @@ node REST：`GET /transfer/banks`、`GET /transfer/balance`、
   - 汇总权益等于逐账户之和；净敞口视图不改变实际持仓；
   - 结算单可按交易日查询/确认/归档；
   - 银期转账在模拟环境完成查询、转入、转出、流水核对（需银行/期货公司开通权限）。
+
+## 8. 实现对照与验收状态（2026-11-29）
+
+### 已实现
+
+- `TqSdk.Accounts`：AES-256-GCM 保险箱、0600 密钥/原子 JSON、账户增删改、
+  分组/标签/启用/银期转账开关；
+- `GatewaySupervisor`：每账户独立 `tqsdk-gw`、随机回环端口、0600 配置、
+  supervisor 重启、按账户日志、停止清理；
+- node `POST/DELETE /accounts`：动态创建/删除独立 TqApi，主账户保护，重复 409，
+  loopback 或 node auth 限制，HTTP 审计；
+- Desktop 账户管理器、启动/停止/测试连接、顶部账户切换、账户汇总窗口
+  （总权益/可用/保证金/浮盈/手续费，逐账户/净敞口切换）；
+- CTP `ctp_account` gateway service：结算单查询/确认状态/确认、银行/签约账户/
+  银行资金/转账/流水；
+- node 结算/转账 REST、转账幂等键缓存、二次确认 UI、转账超时不确定时禁止重复提交；
+- `TQSDK_TRANSFER_MAX_AMOUNT`、`TQSDK_TRANSFER_DAILY_LIMIT` 进程级限额。
+
+### 已验证
+
+| 项目 | 结果 |
+|---|---|
+| 保险箱加密/明文不落盘/编辑保留密文/损坏密文 fail-closed | 7 个单元测试通过 |
+| account 动态注册/查询/删除、重复 409、主账户 409、审计 | mock gateway 端到端通过 |
+| node 非 CTP 网关结算/转账 | 502 fail-closed 测试通过 |
+| 汇总净敞口只聚合展示、不改账户明细 | 2 个单元测试通过 |
+| C++ multi-account label/primary | 3 个 gtest 通过 |
+| TqSdk client 请求体/URL 密码隔离 | 测试通过 |
+
+### 环境未完成
+
+- 2026-11-29 当前环境对 SimNow 全部前置端口（30001/30002/30003/40001 等）
+  TCP 连接均被拒绝，无法完成真实 CTP 登录、结算单、银行/转账验收；
+  代码与 fail-closed 路径已验证，但不得记为真实柜台 PASS。

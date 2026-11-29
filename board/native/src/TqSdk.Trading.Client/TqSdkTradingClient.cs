@@ -33,6 +33,33 @@ public sealed class TqSdkTradingClient : IDisposable
         await GetAsync("/accounts", ContractsJsonContext.Default.AccountsResponseDto, cancellationToken)
             .ConfigureAwait(false);
 
+    public async Task<PortfolioResponseDto> GetPortfolioAsync(CancellationToken cancellationToken = default) =>
+        await GetAsync("/portfolio", ContractsJsonContext.Default.PortfolioResponseDto, cancellationToken)
+            .ConfigureAwait(false);
+
+    public Task<AccountMutationResponseDto> CreateAccountAsync(
+        AccountRegistrationRequestDto request,
+        CancellationToken cancellationToken = default) =>
+        PostJsonAsync(
+            "/accounts",
+            request,
+            ContractsJsonContext.Default.AccountRegistrationRequestDto,
+            ContractsJsonContext.Default.AccountMutationResponseDto,
+            cancellationToken);
+
+    public async Task<AccountMutationResponseDto> DeleteAccountAsync(
+        string accountId,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await _http.DeleteAsync(
+            BuildUri($"/accounts/{Uri.EscapeDataString(accountId)}"),
+            cancellationToken).ConfigureAwait(false);
+        return await ReadJsonAsync(
+            response,
+            ContractsJsonContext.Default.AccountMutationResponseDto,
+            cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task<AccountSnapshotDto> GetAccountAsync(
         string? account = null,
         CancellationToken cancellationToken = default) =>
@@ -182,6 +209,83 @@ public sealed class TqSdkTradingClient : IDisposable
             cancellationToken).ConfigureAwait(false);
     }
 
+
+    public Task<SettlementDto> GetSettlementAsync(
+        string? account,
+        string tradingDay,
+        CancellationToken cancellationToken = default) =>
+        GetAsync(
+            AppendQuery("/settlement", ("account", account), ("trading_day", tradingDay)),
+            ContractsJsonContext.Default.SettlementDto,
+            cancellationToken);
+
+    public Task<SettlementConfirmStatusDto> GetSettlementConfirmStatusAsync(
+        string? account,
+        string tradingDay,
+        CancellationToken cancellationToken = default) =>
+        GetAsync(
+            AppendQuery("/settlement/confirm-status", ("account", account), ("trading_day", tradingDay)),
+            ContractsJsonContext.Default.SettlementConfirmStatusDto,
+            cancellationToken);
+
+    public Task<SettlementConfirmStatusDto> ConfirmSettlementAsync(
+        string? account,
+        string tradingDay,
+        CancellationToken cancellationToken = default) =>
+        PostJsonAsync(
+            AccountPath("/settlement/confirm", account),
+            new SettlementConfirmRequestDto { TradingDay = tradingDay },
+            ContractsJsonContext.Default.SettlementConfirmRequestDto,
+            ContractsJsonContext.Default.SettlementConfirmStatusDto,
+            cancellationToken);
+
+    public Task<TransferBanksResponseDto> GetTransferBanksAsync(
+        string? account,
+        CancellationToken cancellationToken = default) =>
+        GetAsync(
+            AccountPath("/transfer/banks", account),
+            ContractsJsonContext.Default.TransferBanksResponseDto,
+            cancellationToken);
+
+    public Task<BankRegistrationResponseDto> GetBankRegistrationsAsync(
+        string? account,
+        string? bankId = null,
+        CancellationToken cancellationToken = default) =>
+        GetAsync(
+            AppendQuery("/transfer/registration", ("account", account), ("bank_id", bankId)),
+            ContractsJsonContext.Default.BankRegistrationResponseDto,
+            cancellationToken);
+
+    public Task<BankBalanceDto> QueryBankBalanceAsync(
+        BankBalanceRequestDto request,
+        string? account = null,
+        CancellationToken cancellationToken = default) =>
+        PostJsonAsync(
+            AccountPath("/transfer/balance", account),
+            request,
+            ContractsJsonContext.Default.BankBalanceRequestDto,
+            ContractsJsonContext.Default.BankBalanceDto,
+            cancellationToken);
+
+    public Task<TransferResultDto> SubmitTransferAsync(
+        TransferRequestDto request,
+        string? account = null,
+        CancellationToken cancellationToken = default) =>
+        PostJsonAsync(
+            AccountPath("/transfer", account),
+            request,
+            ContractsJsonContext.Default.TransferRequestDto,
+            ContractsJsonContext.Default.TransferResultDto,
+            cancellationToken);
+
+    public Task<TransferSerialResponseDto> GetTransferSerialAsync(
+        string? account,
+        string? bankId = null,
+        CancellationToken cancellationToken = default) =>
+        GetAsync(
+            AppendQuery("/transfer/serial", ("account", account), ("bank_id", bankId)),
+            ContractsJsonContext.Default.TransferSerialResponseDto,
+            cancellationToken);
     private async Task<T> GetAsync<T>(
         string relative,
         JsonTypeInfo<T> typeInfo,
@@ -241,9 +345,19 @@ public sealed class TqSdkTradingClient : IDisposable
     }
 
     private static string AccountPath(string path, string? account) =>
-        string.IsNullOrWhiteSpace(account)
+        AppendQuery(path, ("account", account));
+
+    /// <summary>只追加非空查询参数；敏感信息（密码）不得通过 URL 传递。</summary>
+    private static string AppendQuery(string path, params (string Key, string? Value)[] pairs)
+    {
+        var query = pairs
+            .Where(pair => !string.IsNullOrWhiteSpace(pair.Value))
+            .Select(pair => $"{pair.Key}={Uri.EscapeDataString(pair.Value!)}")
+            .ToArray();
+        return query.Length == 0
             ? path
-            : $"{path}{(path.Contains('?') ? '&' : '?')}account={Uri.EscapeDataString(account)}";
+            : $"{path}{(path.Contains('?') ? '&' : '?')}{string.Join('&', query)}";
+    }
 
     public void Dispose()
     {

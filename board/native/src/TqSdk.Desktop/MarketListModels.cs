@@ -20,18 +20,29 @@ internal sealed record ContractRow(
     string MarginRateText,
     InstrumentDto Instrument)
 {
+    /// <summary>数值排序键；显示仍使用格式化文本，空值为 null 排在最后。</summary>
+    public double? LastSort { get; init; }
+    public double? OpenInterestSort { get; init; }
+    public double? MarginRateSort { get; init; }
+
     public static ContractRow From(InstrumentDto instrument, QuoteSnapshot? quote, int decimals)
     {
-        var last = quote?.LastPrice is > 0
-            ? quote.LastPrice.Value.ToString("F" + Math.Clamp(decimals, 0, 4), CultureInfo.InvariantCulture)
+        var lastValue = quote?.LastPrice is > 0
+            ? quote.LastPrice
             : instrument.LastPrice is > 0
-                ? instrument.LastPrice.Value.ToString("F" + Math.Clamp(decimals, 0, 4), CultureInfo.InvariantCulture)
-                : "--";
-        var openInterest = quote?.OpenInterest is > 0
-            ? quote.OpenInterest.Value.ToString("N0", CultureInfo.InvariantCulture)
+                ? instrument.LastPrice
+                : null;
+        var last = lastValue is > 0
+            ? lastValue.Value.ToString("F" + Math.Clamp(decimals, 0, 4), CultureInfo.InvariantCulture)
+            : "--";
+        var openInterestValue = quote?.OpenInterest is > 0
+            ? quote.OpenInterest
             : instrument.OpenInterest is > 0
-                ? instrument.OpenInterest.Value.ToString("N0", CultureInfo.InvariantCulture)
-                : "--";
+                ? instrument.OpenInterest
+                : null;
+        var openInterest = openInterestValue is > 0
+            ? openInterestValue.Value.ToString("N0", CultureInfo.InvariantCulture)
+            : "--";
         return new ContractRow(
             instrument.InstrumentId,
             instrument.Name,
@@ -48,7 +59,12 @@ internal sealed record ContractRow(
             last,
             openInterest,
             instrument.MarginRate is > 0 ? FormatPercent(instrument.MarginRate.Value) : "--",
-            instrument);
+            instrument)
+        {
+            LastSort = lastValue,
+            OpenInterestSort = openInterestValue,
+            MarginRateSort = instrument.MarginRate is > 0 ? instrument.MarginRate : null,
+        };
     }
 
     internal static string FormatPercent(double value) =>

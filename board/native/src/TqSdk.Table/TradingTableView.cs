@@ -651,7 +651,9 @@ public sealed class TradingTableView<T> : UserControl
 
         var filtered = RowFilter is null ? _rows : _rows.Where(RowFilter).ToList();
         var sorted = _sort.Apply(filtered, (row, key) =>
-            _columnsByKey.TryGetValue(key, out var column) ? column.Value(row) : null);
+            _columnsByKey.TryGetValue(key, out var column)
+                ? column.SortValue?.Invoke(row) ?? column.Value(row)
+                : null);
         var current = _table.ItemsSource as IEnumerable<T>;
         if (current is null || !current.SequenceEqual(sorted))
         {

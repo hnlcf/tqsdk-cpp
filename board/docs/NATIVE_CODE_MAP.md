@@ -26,6 +26,7 @@ board/native/
 ├── src/TqSdk.IndicatorHost.Client/ Desktop 侧 host 进程、IPC、FCS 编译进程启动
 ├── src/TqSdk.Indicator.Compiler/ FCS 源码编译、内容哈希缓存、DLL 安装
 ├── src/TqSdk.Supervisor/         C# 子进程 supervisor
+├── src/TqSdk.Accounts/           AES-GCM 账户保险箱 + 每账户 gateway supervisor
 ├── src/TqSdk.Chart.Core/         纯图表模型/坐标/布局，无 Avalonia/Skia
 ├── src/TqSdk.Chart.Skia/         只负责 SKCanvas 绘制
 ├── src/TqSdk.Chart.Avalonia/     TqChartControl：输入、视口、CustomDrawOperation
@@ -147,8 +148,14 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `IndicatorConfigWindow.cs` | `ShowAsync` | 单个指标的参数与输出样式配置对话框 |
 | `AlgoOrderWindow.cs` | `AlgoOrderDialog` / `AlgoOrdersWindow` | 冰山/增强冰山/TWAP 参数与任务列表/撤销 |
 | `MainWindow.axaml.cs` | `SubmitAlgoCoreAsync` / `ListAlgosAsync` / `CancelAlgoCoreAsync` | 算法任务 REST 入口 |
-| `MainWindow.MarketTabs.cs` | `RefreshContractList` / `LoadOptionChainAsync` / `ApplyOptionTopWidthColumns` | 合约列表两级筛选、期权链/收益腿/双 K 线、payoff 默认 3:1 与最小 T 型报价宽度 |
+| `MainWindow.MarketTabs.cs` | `RefreshContractList` / `RefreshContractQuotes` / `LoadOptionChainAsync` / `ApplyOptionTopWidthColumns` | 合约列表两级筛选、TradingTableView 列偏好、前 500 个合约行情订阅、期权链/收益腿/双 K 线、档位订阅与希腊值列开关 |
 | `ContractBrowser.cs` | `Apply` / `Products` / `Exchanges` | 合约列表纯过滤：期货白名单、期权/组合/现货/指数与大商所月均合约隐藏、交易所→品种两级 |
+| `AccountVault.cs` | `Upsert` / `GetSecret` / `Remove` | AES-256-GCM 凭据保险箱、0600 密钥/原子 JSON、编辑留空保留密文 |
+| `GatewayConfigBuilder.cs` / `GatewaySupervisor.cs` | `Build` / `StartAsync` | 每账户独立 gateway TOML/随机回环端口/进程重启与清理 |
+| `AccountWorkspace.cs` | `StartAsync` / `TestAsync` / `GetPortfolioAsync` | 保险箱 → gateway → node 动态账户注册、自动恢复、失败隔离 |
+| `AccountManagerWindow.cs` / `AccountSummaryWindow.cs` | `SaveFormAsync` / `RefreshAsync` | 账户增删改启停、分组/标签、汇总权益、逐账户/净敞口 |
+| `SettlementWindow.cs` / `TransferWindow.cs` | `QueryAsync` / `SubmitTransferAsync` | CTP 结算单归档/导出、银行/签约/余额/转账/流水、幂等与二次确认 |
+| `ScreenPlacementMath.cs` | `Clamp` | 多显示器工作区最大交集选择与高 DPI 像素尺寸换算 |
 | `TqSdk.StrategyHost/Program.cs` | 独立策略进程：list/start/event/stop，只返回意图 |
 | `TqSdk.StrategyHost.Client/StrategyHostClient.cs` | 策略 host IPC 客户端 |
 | `TqSdk.Strategy.Contracts/StrategyContracts.cs` | StrategyEvent/Decision/Intent 和 IStrategyPlugin |
@@ -331,7 +338,10 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 ## 8. 当前未完成 / 已知问题
 
 - 顶层自定义页支持右键删除/上移/下移和拖拽重排，静态三标签固定；主页面动态组件添加入口已接通；
-- 合约列表/期权表尚未接入列偏好持久化与个股行情订阅（期权仅订阅最近档位）；
+- 合约列表使用 `TradingTableView` 持久化列宽/显隐/顺序，并对当前筛选结果前 500 个合约
+  订阅行情；期权页按 10/20/30/60/120 档位控制加载与订阅范围，希腊值列可隐藏并持久化；
+- 多账户、结算单、银期转账代码与 fail-closed 测试已完成；真实 CTP 柜台验收需可用
+  SimNow 前置/银行权限（见 `docs/MULTI_ACCOUNT_CLIENT.md`）；
 - 交易表导出未实现；10k 行 Release 复测未做；
 - 浮动卡片跨页面/跨显示器停靠、长稳 2h/内存曲线未做；
 - 分时图当前按自然日聚合；夜盘跨日会拆成两个交易日，后续可按交易所交易日历聚合；
@@ -407,6 +417,10 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `TQSDK_OPTIONS_PAGE_PATH` | 期权页状态 JSON 路径，默认 `~/.local/share/tqsdk/board/options-page.json` |
 | `TQSDK_WATCHLIST_PATH` | 自选多标签 JSON 路径 |
 | `TQSDK_TABLE_LAYOUT_PATH` | 自选列宽/顺序 JSON 路径 |
+| `TQSDK_ACCOUNT_VAULT_PATH` / `TQSDK_ACCOUNT_KEY_PATH` | 账户保险箱/密钥路径 |
+| `TQSDK_ACCOUNT_STATE_DIR` / `TQSDK_GW_BIN` | 动态 gateway 状态目录/可执行文件 |
+| `TQSDK_SETTLEMENT_ARCHIVE_DIR` | 结算单本地归档目录 |
+| `TQSDK_TRANSFER_MAX_AMOUNT` / `TQSDK_TRANSFER_DAILY_LIMIT` | 转账单笔/日累计限额（0=不限制） |
 | `TQSDK_TRADE_PAGE_LAYOUT` / `TQSDK_TRADE_RIGHT_LAYOUT` | 主页面/右栏布局覆盖路径（隔离测试用） |
 | `TQSDK_SELFTEST_ACCOUNT_SWITCH=beta,alpha` | 启动后依次切换账户，结果写 `TQSDK_SELFTEST_OUTPUT` |
 | `TQSDK_SELFTEST_TABLE_EXPORT=watchlist\|orders\|positions\|trades` | 复制表格并导出 CSV，结果/CSV 写 `TQSDK_SELFTEST_OUTPUT` 同目录 |

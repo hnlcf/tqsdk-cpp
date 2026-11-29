@@ -50,7 +50,7 @@ TqSdk.Chart.Avalonia  Avalonia 控件 + ICustomDrawOperation + 输入
 
 - 直接拿 `SKCanvas` 绘制，**不能**每帧用高层 `DrawingContext` 逐根 K 线；
 - 只遍历可见区间；总数据 20k/100k 不应导致线性重绘；
-- 静态图层后续缓存为 `SKPicture`/bitmap，动态层只画十字光标、选中态、持仓线；
+- 静态图层（背景/网格/标题/时间轴）缓存为 `SKPicture`，动态层只画蜡烛/指标线、十字光标、最新价和选中态；
 - 网络线程不直接触发控件绘制；UI 线程按帧/定时器合并更新。
 
 ### 2.3 指标

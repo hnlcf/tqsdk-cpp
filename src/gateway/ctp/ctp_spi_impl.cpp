@@ -371,5 +371,179 @@ void CtpTdSpi::OnRspQryInstrument(CThostFtdcInstrumentField* pInstrument,
     });
 }
 
+
+void CtpTdSpi::OnRspQrySettlementInfo(CThostFtdcSettlementInfoField* pSettlementInfo,
+                                      CThostFtdcRspInfoField*        pRspInfo,
+                                      int                            nRequestID,
+                                      bool                           bIsLast) {
+    auto cb = callbacks();
+    if (!cb) return;
+    auto state = state_;
+    auto row   = copy_opt(pSettlementInfo);
+    auto info  = copy_opt(pRspInfo);
+    state->queue->push([state, cb, row, info, nRequestID, bIsLast]() {
+        if (state->alive.load(std::memory_order_acquire) && cb->qry_settlement) {
+            cb->qry_settlement(row.get(), info.get(), nRequestID, bIsLast);
+        }
+    });
+}
+
+void CtpTdSpi::OnRspQrySettlementInfoConfirm(
+    CThostFtdcSettlementInfoConfirmField* pSettlementInfoConfirm,
+    CThostFtdcRspInfoField*               pRspInfo,
+    int                                   nRequestID,
+    bool                                  bIsLast) {
+    auto cb = callbacks();
+    if (!cb) return;
+    auto state = state_;
+    auto row   = copy_opt(pSettlementInfoConfirm);
+    auto info  = copy_opt(pRspInfo);
+    state->queue->push([state, cb, row, info, nRequestID, bIsLast]() {
+        if (state->alive.load(std::memory_order_acquire) && cb->qry_settlement_confirm) {
+            cb->qry_settlement_confirm(row.get(), info.get(), nRequestID, bIsLast);
+        }
+    });
+}
+
+void CtpTdSpi::OnRspQryTransferBank(CThostFtdcTransferBankField* pTransferBank,
+                                    CThostFtdcRspInfoField*      pRspInfo,
+                                    int                          nRequestID,
+                                    bool                         bIsLast) {
+    auto cb = callbacks();
+    if (!cb) return;
+    auto state = state_;
+    auto row   = copy_opt(pTransferBank);
+    auto info  = copy_opt(pRspInfo);
+    state->queue->push([state, cb, row, info, nRequestID, bIsLast]() {
+        if (state->alive.load(std::memory_order_acquire) && cb->qry_transfer_bank) {
+            cb->qry_transfer_bank(row.get(), info.get(), nRequestID, bIsLast);
+        }
+    });
+}
+
+void CtpTdSpi::OnRspQryTransferSerial(CThostFtdcTransferSerialField* pTransferSerial,
+                                      CThostFtdcRspInfoField*        pRspInfo,
+                                      int                            nRequestID,
+                                      bool                           bIsLast) {
+    auto cb = callbacks();
+    if (!cb) return;
+    auto state = state_;
+    auto row   = copy_opt(pTransferSerial);
+    auto info  = copy_opt(pRspInfo);
+    state->queue->push([state, cb, row, info, nRequestID, bIsLast]() {
+        if (state->alive.load(std::memory_order_acquire) && cb->qry_transfer_serial) {
+            cb->qry_transfer_serial(row.get(), info.get(), nRequestID, bIsLast);
+        }
+    });
+}
+
+void CtpTdSpi::OnRspQryAccountregister(CThostFtdcAccountregisterField* pAccountregister,
+                                       CThostFtdcRspInfoField*          pRspInfo,
+                                       int                              nRequestID,
+                                       bool                             bIsLast) {
+    auto cb = callbacks();
+    if (!cb) return;
+    auto state = state_;
+    auto row   = copy_opt(pAccountregister);
+    auto info  = copy_opt(pRspInfo);
+    state->queue->push([state, cb, row, info, nRequestID, bIsLast]() {
+        if (state->alive.load(std::memory_order_acquire) && cb->qry_account_register) {
+            cb->qry_account_register(row.get(), info.get(), nRequestID, bIsLast);
+        }
+    });
+}
+
+void CtpTdSpi::OnRtnQueryBankBalanceByFuture(
+    CThostFtdcNotifyQueryAccountField* pNotifyQueryAccount) {
+    auto cb = callbacks();
+    if (!cb || pNotifyQueryAccount == nullptr) return;
+    auto state = state_;
+    auto row   = std::make_shared<CThostFtdcNotifyQueryAccountField>(*pNotifyQueryAccount);
+    state->queue->push_high([state, cb, row]() {
+        if (state->alive.load(std::memory_order_acquire) && cb->rtn_bank_balance) {
+            cb->rtn_bank_balance(row.get());
+        }
+    });
+}
+
+void CtpTdSpi::OnRspFromBankToFutureByFuture(CThostFtdcReqTransferField* pReqTransfer,
+                                             CThostFtdcRspInfoField*     pRspInfo,
+                                             int                         nRequestID,
+                                             bool                        bIsLast) {
+    auto cb = callbacks();
+    if (!cb) return;
+    auto state = state_;
+    auto row   = copy_opt(pReqTransfer);
+    auto info  = copy_opt(pRspInfo);
+    state->queue->push_high([state, cb, row, info, nRequestID, bIsLast]() {
+        if (state->alive.load(std::memory_order_acquire) && cb->transfer_result) {
+            cb->transfer_result(row.get(), info.get(), nRequestID, bIsLast, true);
+        }
+    });
+}
+
+void CtpTdSpi::OnRspFromFutureToBankByFuture(CThostFtdcReqTransferField* pReqTransfer,
+                                             CThostFtdcRspInfoField*     pRspInfo,
+                                             int                         nRequestID,
+                                             bool                        bIsLast) {
+    auto cb = callbacks();
+    if (!cb) return;
+    auto state = state_;
+    auto row   = copy_opt(pReqTransfer);
+    auto info  = copy_opt(pRspInfo);
+    state->queue->push_high([state, cb, row, info, nRequestID, bIsLast]() {
+        if (state->alive.load(std::memory_order_acquire) && cb->transfer_result) {
+            cb->transfer_result(row.get(), info.get(), nRequestID, bIsLast, false);
+        }
+    });
+}
+
+void CtpTdSpi::OnErrRtnBankToFutureByFuture(CThostFtdcReqTransferField* pReqTransfer,
+                                            CThostFtdcRspInfoField*     pRspInfo) {
+    auto cb = callbacks();
+    if (!cb || pReqTransfer == nullptr || pRspInfo == nullptr) return;
+    auto state = state_;
+    auto row   = std::make_shared<CThostFtdcReqTransferField>(*pReqTransfer);
+    auto info  = std::make_shared<CThostFtdcRspInfoField>(*pRspInfo);
+    state->queue->push_high([state, cb, row, info]() {
+        if (state->alive.load(std::memory_order_acquire) && cb->transfer_error) {
+            cb->transfer_error(row.get(), info.get(), true);
+        }
+    });
+}
+
+void CtpTdSpi::OnErrRtnFutureToBankByFuture(CThostFtdcReqTransferField* pReqTransfer,
+                                            CThostFtdcRspInfoField*     pRspInfo) {
+    auto cb = callbacks();
+    if (!cb || pReqTransfer == nullptr || pRspInfo == nullptr) return;
+    auto state = state_;
+    auto row   = std::make_shared<CThostFtdcReqTransferField>(*pReqTransfer);
+    auto info  = std::make_shared<CThostFtdcRspInfoField>(*pRspInfo);
+    state->queue->push_high([state, cb, row, info]() {
+        if (state->alive.load(std::memory_order_acquire) && cb->transfer_error) {
+            cb->transfer_error(row.get(), info.get(), false);
+        }
+    });
+}
+
+void CtpTdSpi::OnErrRtnQueryBankBalanceByFuture(
+    CThostFtdcReqQueryAccountField* pReqQueryAccount,
+    CThostFtdcRspInfoField*         pRspInfo) {
+    auto cb = callbacks();
+    if (!cb || pRspInfo == nullptr) return;
+    auto state = state_;
+    auto info  = std::make_shared<CThostFtdcRspInfoField>(*pRspInfo);
+    const int request_id = pReqQueryAccount != nullptr ? pReqQueryAccount->RequestID : 0;
+    state->queue->push_high([state, cb, info, request_id]() {
+        if (state->alive.load(std::memory_order_acquire) && cb->rtn_bank_balance) {
+            CThostFtdcNotifyQueryAccountField row{};
+            row.RequestID = request_id;
+            row.ErrorID   = info->ErrorID;
+            std::strncpy(row.ErrorMsg, info->ErrorMsg, sizeof(row.ErrorMsg) - 1);
+            cb->rtn_bank_balance(&row);
+        }
+    });
+}
+
 } // namespace ctp
 } // namespace tqsdk

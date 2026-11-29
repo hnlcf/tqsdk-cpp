@@ -9,6 +9,10 @@
 
 namespace tqsdk {
 
+namespace ipc {
+class GatewayServiceRegistry;
+}
+
 /// 报单请求（TqApi -> TradingGateway）。
 /// 所有字段都是"用户意图"，网关负责翻译成各家柜台的具体报单参数。
 struct InsertOrderReq {
@@ -91,6 +95,13 @@ struct CommandAck {
     std::string error_msg; // success == false 时有效
 };
 
+/// 低频交易附属服务（CTP 结算单/银期转账等）的响应。
+struct TradingServiceResult {
+    bool        ok = false;
+    nlohmann::json result = nlohmann::json::object();
+    std::string error;
+};
+
 /// 交易网关向上游(TqApi)推送的统一事件。
 struct TradeEvent {
     enum class Kind : uint8_t {
@@ -150,6 +161,22 @@ public:
 
     /// 当前交易阶段；CTP 在每日结算期间会主动断开，阶段用于区分预期断线和故障。
     virtual TradingCalendar::Phase session_phase() const { return TradingCalendar::Phase::Unknown; }
+
+    /// 低频交易附属服务：结算单、银期转账等。默认不支持；远端网关代理到 gw。
+    virtual asio::awaitable<TradingServiceResult>
+    request_service(std::string service,
+                    std::string method,
+                    nlohmann::json params = nlohmann::json::object(),
+                    std::chrono::milliseconds timeout = std::chrono::seconds(15)) {
+        (void)service;
+        (void)method;
+        (void)params;
+        (void)timeout;
+        co_return TradingServiceResult{false, nlohmann::json::object(), "trading service not supported"};
+    }
+
+    /// 允许网关向 GatewayHost 注册低频附属服务（结算单/银期转账等）。
+    virtual void register_services(ipc::GatewayServiceRegistry& registry) { (void)registry; }
 };
 
 } // namespace tqsdk

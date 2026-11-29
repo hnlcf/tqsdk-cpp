@@ -13,6 +13,8 @@ public sealed class TableColumn<T>
     public required string Key { get; init; }
     public required string Header { get; init; }
     public required Func<T, object?> Value { get; init; }
+    /// <summary>可选排序键；为空时使用 Value。用于显示文本但按数值排序的列。</summary>
+    public Func<T, object?>? SortValue { get; init; }
     public double Width { get; init; } = 100;
     public double MinWidth { get; init; } = 36;
     public HorizontalAlignment Alignment { get; init; } = HorizontalAlignment.Left;

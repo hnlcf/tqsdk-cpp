@@ -2,7 +2,8 @@
 
 > 关联决策：[ADR-0001](../../docs/ADR-0001-NATIVE-AVALONIA.md)
 > 关联代码：[board/native/README.md](../native/README.md)
-> 状态：阶段 1（图表垂直切片）完成；阶段 2–4 未完成。
+> 状态：阶段 1–4 已通过（sim 交易闭环）；真实账户验收与生产替换仍按阶段 5 条件推进。
+> 更新：2026-11-29，原生解决方案现为 250 项常规测试门禁。
 
 ## 1. 目的
 
@@ -40,7 +41,7 @@
 - [x] 4 pane 同时绘制；
 - [x] 2,000 根可见 K 线稳态 < 16ms（Debug 实测约 5ms）；
 - [x] 真实 node K 线 + WS 状态 + 实价更新；
-- [x] 阶段 1 时 17 个 .NET 测试通过（当前全解决方案 98 个）。
+- [x] 阶段 1 时 17 个 .NET 测试通过；当前全解决方案 250 项常规测试通过。
 
 ### 阶段 2：行情吞吐（部分完成）
 
@@ -110,10 +111,10 @@ No-Go 或延期条件：
 |---|---|---|
 | 20,000 根总数据、4 pane | 稳态 p95 < 16ms | 阶段 1 通过（Debug 约 5ms / 2k 可见） |
 | 2,000 根可见 K 线 | 稳态 < 16ms | 通过（Debug 约 5ms） |
-| 1,000 quote diffs/s | UI 线程不阻塞、无持续队列增长 | 合并层已测；UI/解析整链路未压测 |
-| 10,000 行虚拟表格 | 滚动 60fps | Spike 通过：≤30 次/秒滚动 p95≈17.4ms；生产封装已实现，10k 行复测待 Release |
-| 连续 2 小时 | 内存稳定，无持续增长 | 未测 |
-| 断线恢复 | 30s 内状态收敛 | 未测 |
+| 1,000 quote diffs/s | UI 线程不阻塞、无持续队列增长 | B1/B2 通过：2h 999.5/s，p95 4.35ms |
+| 10,000 行虚拟表格 | 滚动 60fps | Spike 与 NativeAOT 数据层基准通过（B5）；真实 GPU 滚动沿用 Spike 数据 |
+| 连续 2 小时 | 内存稳定，无持续增长 | B2 通过：RSS +4.04%，句柄 +0 |
+| 断线恢复 | 30s 内状态收敛 | IPC/WS 重连路径有单测；真实柜台 7 天 soak 仍待环境 |
 
 注意：当前数字是 Fedora 44 / Wayland / Debug 构建 / 单机；不能当作 release
 或跨机器承诺。正式基准需要：
@@ -131,8 +132,10 @@ No-Go 或延期条件：
 - headless 20k/180 可见：首帧约 32ms，稳态 0.9–3.3ms；
 - headless 20k/2000 可见：首帧约 36ms，稳态约 5.0ms；
 - Skia 版本必须与 Avalonia 对齐：Avalonia 12.2.0 → SkiaSharp 3.119.4；
-- 测试：`TqSdk.Chart.Core.Tests` 7、`TqSdk.Chart.Skia.Tests` 3、
-  `TqSdk.MarketData.Client.Tests` 7，共 17 个通过。
+- 测试：全解决方案 250 项常规门禁（另有 3 项性能用例单独 advisory）；
+- B3 图表 DPR 1.0/1.25/1.5/2.0、B4 SKPicture 静态层、B5 NativeAOT 10k 行基准
+  见 [NATIVE_PERF.md](NATIVE_PERF.md)；
+- 多账户/结算单/银期转账实现与验收边界见 [../../docs/MULTI_ACCOUNT_CLIENT.md](../../docs/MULTI_ACCOUNT_CLIENT.md)。
 
 ## 6. 风险与缓解
 

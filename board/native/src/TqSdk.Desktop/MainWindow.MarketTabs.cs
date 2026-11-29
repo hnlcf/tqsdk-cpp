@@ -4,11 +4,13 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using TqSdk.Chart.Core;
 using TqSdk.Contracts;
 using TqSdk.MarketData.Client;
+using TqSdk.Table;
 
 namespace TqSdk.Desktop;
 
@@ -19,10 +21,15 @@ namespace TqSdk.Desktop;
 public partial class MainWindow
 {
     private readonly ObservableCollection<ContractRow> _contractRows = [];
+    private readonly HashSet<string> _contractSymbols = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _contractRowIndex = new(StringComparer.Ordinal);
+    private TradingTableView<ContractRow> _contractTable = null!;
+    private const int ContractQuoteSubscriptionLimit = 500;
     private readonly ObservableCollection<OptionRow> _callRows = [];
     private readonly ObservableCollection<OptionRow> _putRows = [];
     private readonly OptionTQuoteControl _optionTQuote;
     private readonly HashSet<string> _optionSymbols = new(StringComparer.Ordinal);
+    private static readonly int[] OptionStrikeRanges = [10, 20, 30, 60, 120];
     private static readonly (string Label, long DurationNs)[] OptionChartPeriods =
     [
         ("1m", 60_000_000_000),
@@ -151,6 +158,93 @@ public partial class MainWindow
         ContractProductTabsScroll.IsVisible = true;
     }
 
+    private void InitializeContractTable()
+    {
+        _contractTable = new TradingTableView<ContractRow>(
+            "contract-list",
+            new TableColumn<ContractRow>[]
+            {
+                new()
+                {
+                    Key = "symbol",
+                    Header = "合约",
+                    Width = 180,
+                    Value = row => row.InstrumentId,
+                },
+                new()
+                {
+                    Key = "name",
+                    Header = "名称",
+                    Width = 130,
+                    Value = row => row.Name,
+                },
+                new()
+                {
+                    Key = "exchange",
+                    Header = "交易所",
+                    Width = 80,
+                    Value = row => row.ExchangeId,
+                },
+                new()
+                {
+                    Key = "product",
+                    Header = "品种",
+                    Width = 120,
+                    Value = row => row.ProductName,
+                },
+                new()
+                {
+                    Key = "class",
+                    Header = "类型",
+                    Width = 80,
+                    Value = row => row.ClassText,
+                },
+                new()
+                {
+                    Key = "expire",
+                    Header = "到期",
+                    Width = 100,
+                    Alignment = HorizontalAlignment.Right,
+                    Value = row => row.ExpireText,
+                },
+                new()
+                {
+                    Key = "last",
+                    Header = "最新价",
+                    Width = 90,
+                    Alignment = HorizontalAlignment.Right,
+                    Value = row => row.LastText,
+                    SortValue = row => row.LastSort,
+                },
+                new()
+                {
+                    Key = "open_interest",
+                    Header = "持仓量",
+                    Width = 90,
+                    Alignment = HorizontalAlignment.Right,
+                    Value = row => row.OpenInterestText,
+                    SortValue = row => row.OpenInterestSort,
+                },
+                new()
+                {
+                    Key = "margin",
+                    Header = "保证金率",
+                    Width = 90,
+                    Alignment = HorizontalAlignment.Right,
+                    Value = row => row.MarginRateText,
+                    SortValue = row => row.MarginRateSort,
+                },
+            },
+            _watchlistManager.TableLayouts,
+            row => row.InstrumentId,
+            AppTheme.TableTheme);
+        _contractTable.SetEmptyText("暂无匹配合约");
+        _contractTable.RowActivated += (_, row) => OpenContract(row);
+        _contractTable.ContextMenuFactory = BuildContractMenu;
+        _contractTable.DetachedFromVisualTree += (_, _) => _watchlistManager.SaveTableLayouts();
+        ContractTableHost.Content = _contractTable;
+    }
+
     private void RefreshContractList(string query)
     {
         if (_catalog is not { IsReady: true }) return;
@@ -158,23 +252,95 @@ public partial class MainWindow
             ? _catalog.All
             : _catalog.Search(query, 5_000).Select(result => result.Instrument);
         var items = ContractBrowser.Apply(
-            source, _contractScope, _contractExchange, _contractProduct);
+            source, _contractScope, _contractExchange, _contractProduct).ToArray();
         _contractRows.Clear();
+        _contractRowIndex.Clear();
         foreach (var instrument in items)
         {
+            _contractRowIndex[instrument.InstrumentId] = _contractRows.Count;
             _contractRows.Add(ContractRow.From(
                 instrument,
                 LookupQuote(instrument.InstrumentId),
                 instrument.PriceDecs ?? 1));
         }
-        ContractCountText.Text = $"{_contractRows.Count:N0} 个合约";
+        _contractTable.SetRows(_contractRows);
+        _contractSymbols.Clear();
+        foreach (var instrument in items.Take(ContractQuoteSubscriptionLimit))
+        {
+            _contractSymbols.Add(instrument.InstrumentId);
+        }
+        ContractCountText.Text = items.Length == _contractSymbols.Count
+            ? $"{items.Length:N0} 个合约 · 行情已订阅"
+            : $"{items.Length:N0} 个合约 · 行情订阅 {_contractSymbols.Count:N0}";
+        RefreshStreamSubscriptionIfChanged();
     }
 
-    private void OnContractTableDoubleTapped(object? sender, TappedEventArgs e)
+    /// <summary>
+    /// 合约列表只订阅当前筛选结果的前 500 个合约，避免“全部合约”一次订阅 2.8 万路；
+    /// 每 250ms 只刷新这些行的最新价/持仓量，表格滚动和选中由行键保持。
+    /// </summary>
+    private void RefreshContractQuotes()
     {
-        if (ContractTable.SelectedItem is not ContractRow row) return;
+        if (_contractRows.Count == 0 || _contractSymbols.Count == 0) return;
+        var changed = false;
+        foreach (var symbol in _contractSymbols)
+        {
+            if (!_contractRowIndex.TryGetValue(symbol, out var index)) continue;
+            var current = _contractRows[index];
+            var next = ContractRow.From(
+                current.Instrument,
+                LookupQuote(symbol),
+                current.Instrument.PriceDecs ?? 1);
+            if (next.LastText == current.LastText
+                && next.OpenInterestText == current.OpenInterestText)
+            {
+                continue;
+            }
+            _contractRows[index] = next;
+            changed = true;
+        }
+        if (changed) _contractTable.SetRows(_contractRows);
+    }
+
+    private void OpenContract(ContractRow row)
+    {
         MainTabs.SelectedIndex = 0;
         _ = OpenSymbolAsync(row.InstrumentId, row.Name);
+    }
+
+    private ContextMenu BuildContractMenu(ContractRow row)
+    {
+        var menu = new ContextMenu();
+        var open = new MenuItem { Header = "打开图表" };
+        open.Click += (_, _) => OpenContract(row);
+        var watch = new MenuItem { Header = "加入自选" };
+        watch.Click += (_, _) => _mainWatchlist.AddSymbol(row.InstrumentId, row.Name);
+        var copy = new MenuItem { Header = "复制合约代码" };
+        copy.Click += async (_, _) =>
+        {
+            if (Clipboard is { } clipboard) await clipboard.SetTextAsync(row.InstrumentId);
+        };
+        menu.Items.Add(open);
+        menu.Items.Add(watch);
+        menu.Items.Add(copy);
+        return menu;
+    }
+
+    private void OnContractSearchKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            _contractSearchTimer.Stop();
+            RefreshContractList(ContractSearchBox.Text ?? "");
+            var first = _contractTable.VisibleRows.FirstOrDefault();
+            if (first is not null) OpenContract(first);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            ContractSearchBox.Text = "";
+            e.Handled = true;
+        }
     }
 
     private void OnOptionExchangeChanged(object? sender, SelectionChangedEventArgs e)
@@ -195,6 +361,25 @@ public partial class MainWindow
         if (OptionContractBox.SelectedItem is OptionProductDto product)
         {
             await LoadOptionChainAsync(product.UnderlyingSymbol);
+        }
+    }
+
+    private void OnOptionShowGreeksChanged(object? sender, RoutedEventArgs e)
+    {
+        _optionsState.ShowGreeks = OptionShowGreeksBox.IsChecked == true;
+        _optionTQuote.SetShowGreeks(_optionsState.ShowGreeks);
+        QueueOptionsPageStateSave();
+    }
+
+    private void OnOptionStrikeRangeChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_optionSelectorsUpdating) return;
+        if (OptionStrikeRangeBox.SelectedItem is not int range) return;
+        _optionsState.StrikeRange = range;
+        QueueOptionsPageStateSave();
+        if (_optionsChainLoaded && !string.IsNullOrWhiteSpace(_optionUnderlying))
+        {
+            _ = LoadOptionChainAsync(_optionUnderlying);
         }
     }
 
@@ -270,6 +455,18 @@ public partial class MainWindow
         OptionPayoffDaysBox.Value = (decimal)_optionsState.PayoffDays;
         OptionChartPeriodBox.SelectedIndex =
             Math.Clamp(_optionsState.PeriodIndex, 0, OptionChartPeriods.Length - 1);
+        var strikeIndex = Array.FindIndex(OptionStrikeRanges, value => value == _optionsState.StrikeRange);
+        if (strikeIndex < 0)
+        {
+            strikeIndex = Enumerable.Range(0, OptionStrikeRanges.Length)
+                .OrderBy(index => Math.Abs(OptionStrikeRanges[index] - _optionsState.StrikeRange))
+                .First();
+        }
+        _optionSelectorsUpdating = true;
+        OptionStrikeRangeBox.SelectedIndex = strikeIndex;
+        OptionShowGreeksBox.IsChecked = _optionsState.ShowGreeks;
+        _optionTQuote.SetShowGreeks(_optionsState.ShowGreeks);
+        _optionSelectorsUpdating = false;
         AppLog.Info("Options", $"page state loaded exchange={_optionsState.Exchange} product={_optionsState.Product} underlying={_optionsState.Underlying} period={_optionsState.PeriodIndex}");
     }
 
@@ -400,6 +597,8 @@ public partial class MainWindow
                 .ToList();
         }
         _optionsState.PeriodIndex = Math.Clamp(OptionChartPeriodBox.SelectedIndex, 0, OptionChartPeriods.Length - 1);
+        _optionsState.StrikeRange = OptionStrikeRangeBox.SelectedItem as int? ?? _optionsState.StrikeRange;
+        _optionsState.ShowGreeks = OptionShowGreeksBox.IsChecked == true;
         _optionsState.PayoffRange = (double)(OptionPayoffRangeBox.Value ?? 20m);
         _optionsState.PayoffIv = (double)(OptionPayoffIvBox.Value ?? 20m);
         _optionsState.PayoffDays = (double)(OptionPayoffDaysBox.Value ?? 30m);
@@ -498,9 +697,10 @@ public partial class MainWindow
             var center = spot is > 0
                 ? spot.Value
                 : strikes.Count == 0 ? 0 : strikes[strikes.Count / 2];
+            var strikeRange = Math.Clamp(_optionsState.StrikeRange, 10, 120);
             var selectedStrikes = strikes
                 .OrderBy(value => Math.Abs(value - center))
-                .Take(60)
+                .Take(strikeRange)
                 .ToHashSet();
             calls = calls.Where(item => selectedStrikes.Contains(item.StrikePrice ?? 0)).ToList();
             puts = puts.Where(item => selectedStrikes.Contains(item.StrikePrice ?? 0)).ToList();
@@ -566,7 +766,7 @@ public partial class MainWindow
             UpdateOptionQuotes();
             OptionStatusText.Text =
                 $"{underlying} · CALL {_callRows.Count} / PUT {_putRows.Count} · "
-                + $"到期 {ContractRow.FormatExpire(expiry)} · 最近 {selectedStrikes.Count} 档行权价"
+                + $"到期 {ContractRow.FormatExpire(expiry)} · 最近 {selectedStrikes.Count} 档行权价/订阅"
                 + (spot is > 0 ? $" · 标的 {spot.Value:F2}" : "");
             AppLog.Info(
                 "Options",

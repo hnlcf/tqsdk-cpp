@@ -29,6 +29,9 @@ public sealed class MarketListModelTests
         Assert.Equal("1,234", row.OpenInterestText);
         Assert.Equal("12.00%", row.MarginRateText);
         Assert.Equal("2026-12-18", row.ExpireText);
+        Assert.Equal(88.2, row.LastSort);
+        Assert.Equal(1234, row.OpenInterestSort);
+        Assert.Equal(0.12, row.MarginRateSort);
     }
 
     [Fact]

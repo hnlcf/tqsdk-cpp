@@ -19,9 +19,16 @@ public:
     MultiAccountManager() = default;
 
     /// 注册账户；account_id 重复时保留原账户并返回 false。
-    bool add_account(AccountId account_id, std::shared_ptr<TqApi> api);
+    bool add_account(AccountId account_id,
+                     std::shared_ptr<TqApi> api,
+                     std::string label = {});
     bool add_account(AccountId account_id, std::shared_ptr<AccountContext> context);
+    /// 删除账户；主账户不可删除。
     bool remove_account(const AccountId& account_id);
+    /// 更新显示名；空 label 清除。
+    bool set_account_label(const AccountId& account_id, std::string label);
+    bool is_primary_account(const AccountId& account_id) const;
+    std::string primary_account_id() const;
 
     /// Called outside the manager lock after an account is removed/closed.
     /// HttpServer uses this to stop the account's lazily-created WS hub before

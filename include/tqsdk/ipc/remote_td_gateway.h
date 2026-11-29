@@ -40,6 +40,11 @@ public:
     asio::awaitable<CommandAck> insert_order(const InsertOrderReq& req,
                                              const OrderId&        rid) override;
     asio::awaitable<CommandAck> cancel_order(const CancelOrderReq& req) override;
+    asio::awaitable<TradingServiceResult>
+    request_service(std::string service,
+                    std::string method,
+                    nlohmann::json params = nlohmann::json::object(),
+                    std::chrono::milliseconds timeout = std::chrono::seconds(15)) override;
 
     Channel<TradeEvent>& event_output() override { return ch_; }
     nlohmann::json       metrics() const override;

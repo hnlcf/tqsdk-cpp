@@ -239,6 +239,7 @@ void CtpTdGateway::stop_impl() noexcept {
         return;
     }
     stopped_ = true;
+    fail_pending_services("gateway stopped");
     if (watchdog_alive_) {
         watchdog_alive_->store(false, std::memory_order_release);
     }
@@ -347,6 +348,7 @@ void CtpTdGateway::handle_front_disconnected(int reason) {
     settlement_confirmed_ = false;
     logged_in_            = false;
     authenticated_        = false;
+    fail_pending_services("CTP front disconnected");
     // CTP SDK usually reconnects by itself; the watchdog is the fallback for
     // the "front connected but no auth/login callback" case.
     arm_watchdog();
@@ -421,10 +423,29 @@ void CtpTdGateway::handle_settlement(const CThostFtdcSettlementInfoConfirmField*
                                      const CThostFtdcRspInfoField*               info,
                                      int                                         request_id,
                                      bool                                        is_last) {
-    (void)rsp;
-    (void)request_id;
-    (void)is_last;
     if (stopped_) {
+        return;
+    }
+    if (service_waiters_.contains(request_id)) {
+        if (!is_last) {
+            return;
+        }
+        if (info != nullptr && info->ErrorID != 0) {
+            complete_service(request_id, false, nlohmann::json::object(), info->ErrorMsg);
+            return;
+        }
+        nlohmann::json result = nlohmann::json::object();
+        if (rsp != nullptr) {
+            result = nlohmann::json{{"broker_id", rsp->BrokerID},
+                                    {"investor_id", rsp->InvestorID},
+                                    {"confirm_date", rsp->ConfirmDate},
+                                    {"confirm_time", rsp->ConfirmTime},
+                                    {"settlement_id", rsp->SettlementID},
+                                    {"account_id", rsp->AccountID},
+                                    {"currency", rsp->CurrencyID}};
+        }
+        settlement_confirmed_ = true;
+        complete_service(request_id, true, std::move(result), {});
         return;
     }
     if (info != nullptr && info->ErrorID != 0) {

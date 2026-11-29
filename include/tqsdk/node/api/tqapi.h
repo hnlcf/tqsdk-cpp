@@ -142,6 +142,12 @@ public:
     asio::awaitable<Order*>     insert_order(const InsertOrderReq&  req,
                                              std::optional<OrderId> order_id = std::nullopt);
     asio::awaitable<CommandAck> cancel_order(const CancelOrderReq& req);
+    /// 低频交易附属服务（结算单/银期转账）；远端网关代理到 gw，本地网关默认不支持。
+    asio::awaitable<TradingServiceResult>
+    request_trading_service(std::string service,
+                            std::string method,
+                            nlohmann::json params = nlohmann::json::object(),
+                            std::chrono::milliseconds timeout = std::chrono::seconds(15));
 
     // ---- 本地交易预检/批量运维 ----
     /// 基于当前 quote/account/position 做保证金、手续费和可开手数预估；不下单。

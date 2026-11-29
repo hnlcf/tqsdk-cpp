@@ -6,11 +6,13 @@
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/TqSdk.ReplaySoak/TqSdk.ReplaySoak.csproj" />
+    <Project Path="tools/TqSdk.TableBench/TqSdk.TableBench.csproj" />
   </Folder>
   <Folder Name="/spikes/">
     <Project Path="spikes/TqSdk.TableSpike/TqSdk.TableSpike.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/TqSdk.Accounts/TqSdk.Accounts.csproj" />
     <Project Path="src/TqSdk.Cache/TqSdk.Cache.csproj" />
     <Project Path="src/TqSdk.Catalog/TqSdk.Catalog.csproj" />
     <Project Path="src/TqSdk.Chart.Avalonia/TqSdk.Chart.Avalonia.csproj" />
@@ -39,6 +41,7 @@
     <Project Path="src/TqSdk.Ui/TqSdk.Ui.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/TqSdk.Accounts.Tests/TqSdk.Accounts.Tests.csproj" />
     <Project Path="tests/TqSdk.Cache.Tests/TqSdk.Cache.Tests.csproj" />
     <Project Path="tests/TqSdk.Desktop.Tests/TqSdk.Desktop.Tests.csproj" />
     <Project Path="tests/TqSdk.Catalog.Tests/TqSdk.Catalog.Tests.csproj" />

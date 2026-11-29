@@ -18,6 +18,9 @@ GatewayHost::GatewayHost(std::unique_ptr<MarketDataGateway> md,
     services_.add(std::make_unique<TqAuthService>(std::move(auth), ex));
     services_.add(std::make_unique<MetricsService>(md_.get(), td_.get()));
     services_.add(std::make_unique<KlineHistoryService>(md_.get()));
+    if (td_) {
+        td_->register_services(services_);
+    }
 }
 
 GatewayHost::~GatewayHost() {

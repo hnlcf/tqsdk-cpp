@@ -29,17 +29,15 @@ internal sealed class OptionTQuoteControl : UserControl
         ["Vega", "Theta", "Gamma", "Delta", "持仓", "成交量", "IV", "涨跌", "最新"];
     private static readonly string[] PutHeaders =
         ["最新", "涨跌", "IV", "成交量", "持仓", "Delta", "Gamma", "Theta", "Vega"];
-    private static readonly string[] Columns =
-    [
-        "*", "*", "*", "*", "*", "*", "*", "*", "*",
-        "32", "32", "76", "32", "32",
-        "*", "*", "*", "*", "*", "*", "*", "*", "*",
-    ];
-
     private readonly Action<string> _openOption;
     private readonly Action<OptionRow, bool, bool, bool> _toggleOption;
     private readonly Grid _body;
     private readonly ScrollViewer _scroll;
+    private readonly ContentControl _headerHost = new();
+    private OptionRow[] _calls = [];
+    private OptionRow[] _puts = [];
+    private double? _centerStrike;
+    private bool _showGreeks = true;
     private readonly List<RowUi> _rows = [];
     private readonly Dictionary<string, bool> _selected = new(StringComparer.Ordinal);
     private int _atmRowIndex = -1;
@@ -53,7 +51,7 @@ internal sealed class OptionTQuoteControl : UserControl
     {
         _openOption = openOption;
         _toggleOption = toggleOption;
-        var header = BuildHeader();
+        _headerHost.Content = BuildHeader();
         _body = new Grid
         {
             RowDefinitions = new RowDefinitions(),
@@ -86,7 +84,7 @@ internal sealed class OptionTQuoteControl : UserControl
         var root = new Grid
         {
             RowDefinitions = new RowDefinitions("46,*"),
-            Children = { header, _scroll },
+            Children = { _headerHost, _scroll },
         };
         Grid.SetRow(_scroll, 1);
         Content = root;
@@ -98,9 +96,31 @@ internal sealed class OptionTQuoteControl : UserControl
     /// </summary>
     public void SetChain(IReadOnlyList<OptionRow> calls, IReadOnlyList<OptionRow> puts, double? centerStrike = null)
     {
+        _calls = calls.ToArray();
+        _puts = puts.ToArray();
+        _centerStrike = centerStrike;
+        RenderChain();
+    }
+
+    /// <summary>显示/隐藏希腊值列；T 型报价结构、行权价与买卖勾选列保持不变。</summary>
+    public void SetShowGreeks(bool show)
+    {
+        if (_showGreeks == show) return;
+        _showGreeks = show;
+        _headerHost.Content = BuildHeader();
+        if (_calls.Length > 0 || _puts.Length > 0) RenderChain();
+    }
+
+    public bool ShowGreeks => _showGreeks;
+
+    private void RenderChain()
+    {
         _rows.Clear();
         _body.Children.Clear();
         _body.RowDefinitions.Clear();
+        var calls = _calls;
+        var puts = _puts;
+        var centerStrike = _centerStrike;
         var callByStrike = calls.ToDictionary(row => row.Strike);
         var putByStrike = puts.ToDictionary(row => row.Strike);
         var strikes = callByStrike.Keys.Concat(putByStrike.Keys)
@@ -242,7 +262,7 @@ internal sealed class OptionTQuoteControl : UserControl
         var isAtm = index == _atmRowIndex;
         var grid = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions(string.Join(',', Columns)),
+            ColumnDefinitions = new ColumnDefinitions(string.Join(',', BuildColumns())),
             Background = index % 2 == 0 ? Brushes.Transparent : AppTheme.PanelAlt,
         };
         var callCells = new List<TextBlock>();
@@ -250,6 +270,7 @@ internal sealed class OptionTQuoteControl : UserControl
         for (var column = 0; column < 9; column++)
         {
             var cell = Cell(call, column, isCall: true, isAtm);
+            cell.IsVisible = !IsHiddenColumn(column);
             callCells.Add(cell);
             grid.Children.Add(cell);
             Grid.SetColumn(cell, column);
@@ -292,6 +313,7 @@ internal sealed class OptionTQuoteControl : UserControl
         for (var column = 0; column < 9; column++)
         {
             var cell = Cell(put, column, isCall: false, isAtm);
+            cell.IsVisible = !IsHiddenColumn(14 + column);
             putCells.Add(cell);
             grid.Children.Add(cell);
             Grid.SetColumn(cell, 14 + column);
@@ -418,11 +440,36 @@ internal sealed class OptionTQuoteControl : UserControl
         };
     }
 
-    private static Control BuildHeader()
+    private string[] BuildColumns()
+    {
+        var columns = new[]
+        {
+            "*", "*", "*", "*", "*", "*", "*", "*", "*",
+            "32", "32", "76", "32", "32",
+            "*", "*", "*", "*", "*", "*", "*", "*", "*",
+        };
+        if (!_showGreeks)
+        {
+            columns[0] = "0";
+            columns[1] = "0";
+            columns[2] = "0";
+            columns[3] = "0";
+            columns[19] = "0";
+            columns[20] = "0";
+            columns[21] = "0";
+            columns[22] = "0";
+        }
+        return columns;
+    }
+
+    private bool IsHiddenColumn(int column) =>
+        !_showGreeks && column is >= 0 and <= 3 or >= 19 and <= 22;
+
+    private Control BuildHeader()
     {
         var grid = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions(string.Join(',', Columns)),
+            ColumnDefinitions = new ColumnDefinitions(string.Join(',', BuildColumns())),
             RowDefinitions = new RowDefinitions("22,28"),
             Background = AppTheme.Header,
         };
@@ -449,6 +496,7 @@ internal sealed class OptionTQuoteControl : UserControl
         for (var i = 0; i < CallHeaders.Length; i++)
         {
             var label = HeaderLabel(CallHeaders[i], AppTheme.Up);
+            label.IsVisible = !IsHiddenColumn(i);
             Grid.SetRow(label, 1);
             grid.Children.Add(label);
             Grid.SetColumn(label, i);
@@ -460,6 +508,7 @@ internal sealed class OptionTQuoteControl : UserControl
         for (var i = 0; i < PutHeaders.Length; i++)
         {
             var label = HeaderLabel(PutHeaders[i], AppTheme.Down);
+            label.IsVisible = !IsHiddenColumn(14 + i);
             Grid.SetRow(label, 1);
             grid.Children.Add(label);
             Grid.SetColumn(label, 14 + i);

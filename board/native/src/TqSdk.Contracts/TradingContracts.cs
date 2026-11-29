@@ -26,8 +26,39 @@ public sealed record AccountSnapshotDto
 public sealed record AccountInfoDto
 {
     public string AccountId { get; init; } = "";
+    public string Label { get; init; } = "";
+    public bool Primary { get; init; }
     public bool Ready { get; init; }
     public AccountSnapshotDto? Account { get; init; }
+}
+
+public sealed record IpcEndpointDto
+{
+    public string Transport { get; init; } = "tcp";
+    public string TcpHost { get; init; } = "127.0.0.1";
+    public int TcpPort { get; init; }
+    public string? Socket { get; init; }
+    public string Encoding { get; init; } = "msgpack";
+    public int HandshakeTimeoutMs { get; init; } = 5000;
+    public int HeartbeatIntervalMs { get; init; } = 5000;
+    public int HeartbeatTimeoutMs { get; init; } = 15000;
+}
+
+public sealed record AccountRegistrationRequestDto
+{
+    public string Id { get; init; } = "";
+    public string Label { get; init; } = "";
+    public IpcEndpointDto Ipc { get; init; } = new();
+}
+
+public sealed record AccountMutationResponseDto
+{
+    public string AccountId { get; init; } = "";
+    public string Label { get; init; } = "";
+    public bool Primary { get; init; }
+    public bool Ready { get; init; }
+    public bool Removed { get; init; }
+    public string? Error { get; init; }
 }
 
 public sealed record AccountsResponseDto
@@ -66,6 +97,7 @@ public sealed record PositionSnapshotDto
     public double? PriceTick { get; init; }
     public int? PriceDecs { get; init; }
     public string? InstrumentName { get; init; }
+    public string? AccountId { get; init; }
 }
 
 public sealed record OrderSnapshotDto
@@ -220,6 +252,165 @@ public sealed record PreInsertCheckDto
     public double? Commission { get; init; }
     public double? Available { get; init; }
     public long? MaxVolume { get; init; }
+}
+
+
+public sealed record PortfolioAccountDto
+{
+    public AccountSnapshotDto? Account { get; init; }
+    public string Label { get; init; } = "";
+    public bool Primary { get; init; }
+    public bool Ready { get; init; }
+    public IReadOnlyList<PositionSnapshotDto> Positions { get; init; } = [];
+    public IReadOnlyList<OrderSnapshotDto> Orders { get; init; } = [];
+    public IReadOnlyList<TradeSnapshotDto> Trades { get; init; } = [];
+}
+
+public sealed record PortfolioTotalsDto
+{
+    public double? Balance { get; init; }
+    public double? Available { get; init; }
+    public double? Margin { get; init; }
+    public double? FloatProfit { get; init; }
+    public double? CloseProfit { get; init; }
+    public double? Commission { get; init; }
+}
+
+public sealed record PortfolioResponseDto
+{
+    public Dictionary<string, PortfolioAccountDto> Accounts { get; init; } = new(StringComparer.Ordinal);
+    public IReadOnlyList<PositionSnapshotDto> Positions { get; init; } = [];
+    public PortfolioTotalsDto Totals { get; init; } = new();
+}
+
+
+public sealed record SettlementDto
+{
+    public string TradingDay { get; init; } = "";
+    public int? SettlementId { get; init; }
+    public string BrokerId { get; init; } = "";
+    public string AccountId { get; init; } = "";
+    public string Currency { get; init; } = "";
+    public string Content { get; init; } = "";
+}
+
+public sealed record SettlementConfirmStatusDto
+{
+    public string BrokerId { get; init; } = "";
+    public string InvestorId { get; init; } = "";
+    public string ConfirmDate { get; init; } = "";
+    public string ConfirmTime { get; init; } = "";
+    public int? SettlementId { get; init; }
+    public string AccountId { get; init; } = "";
+    public string Currency { get; init; } = "";
+}
+
+public sealed record SettlementConfirmRequestDto
+{
+    public string TradingDay { get; init; } = "";
+}
+
+public sealed record TransferBankDto
+{
+    public string BankId { get; init; } = "";
+    public string BankBranchId { get; init; } = "";
+    public string BankName { get; init; } = "";
+    public bool Active { get; init; }
+}
+
+public sealed record TransferBanksResponseDto
+{
+    public IReadOnlyList<TransferBankDto> Banks { get; init; } = [];
+}
+
+public sealed record BankRegistrationDto
+{
+    public string BankId { get; init; } = "";
+    public string BankBranchId { get; init; } = "";
+    public string BankAccount { get; init; } = "";
+    public string AccountId { get; init; } = "";
+    public string CustomerName { get; init; } = "";
+    public string BankAccountType { get; init; } = "";
+    public string CustType { get; init; } = "";
+    public string IdCardType { get; init; } = "";
+    public string IdCardNo { get; init; } = "";
+}
+
+public sealed record BankRegistrationResponseDto
+{
+    public IReadOnlyList<BankRegistrationDto> Accounts { get; init; } = [];
+}
+
+public sealed record BankBalanceRequestDto
+{
+    public string BankId { get; init; } = "";
+    public string BankBranchId { get; init; } = "";
+    public string BankAccount { get; init; } = "";
+    public string BankPassword { get; init; } = "";
+    public string IdCardType { get; init; } = "1";
+    public string IdCardNo { get; init; } = "";
+    public string CustomerName { get; init; } = "";
+    public string CurrencyId { get; init; } = "CNY";
+}
+
+public sealed record BankBalanceDto
+{
+    public string BankAccount { get; init; } = "";
+    public string AccountId { get; init; } = "";
+    public string Currency { get; init; } = "";
+    public double? BankAvailable { get; init; }
+    public double? BankFetch { get; init; }
+}
+
+public sealed record TransferRequestDto
+{
+    public string Direction { get; init; } = "";
+    public string BankId { get; init; } = "";
+    public string BankBranchId { get; init; } = "";
+    public string BankAccount { get; init; } = "";
+    public string BankPassword { get; init; } = "";
+    public double Amount { get; init; }
+    public string CustomerName { get; init; } = "";
+    public string IdCardType { get; init; } = "1";
+    public string IdCardNo { get; init; } = "";
+    public string CurrencyId { get; init; } = "CNY";
+    public string IdempotencyKey { get; init; } = "";
+}
+
+public sealed record TransferResultDto
+{
+    public bool Success { get; init; }
+    public string Direction { get; init; } = "";
+    public string BankId { get; init; } = "";
+    public string BankAccount { get; init; } = "";
+    public string AccountId { get; init; } = "";
+    public double? Amount { get; init; }
+    public string Currency { get; init; } = "";
+    public int? PlateSerial { get; init; }
+    public string TradeDate { get; init; } = "";
+    public string TradeTime { get; init; } = "";
+    public string IdempotencyKey { get; init; } = "";
+}
+
+public sealed record TransferSerialItemDto
+{
+    public int? PlateSerial { get; init; }
+    public string TradeDate { get; init; } = "";
+    public string TradingDay { get; init; } = "";
+    public string TradeTime { get; init; } = "";
+    public string TradeCode { get; init; } = "";
+    public string BankId { get; init; } = "";
+    public string BankAccount { get; init; } = "";
+    public string AccountId { get; init; } = "";
+    public string Currency { get; init; } = "";
+    public double? Amount { get; init; }
+    public int? ErrorId { get; init; }
+    public string ErrorMsg { get; init; } = "";
+}
+
+public sealed record TransferSerialResponseDto
+{
+    public IReadOnlyList<TransferSerialItemDto> Transactions { get; init; } = [];
 }
 
 /// <summary>node /trading-status 快照；phase/session 来自交易日历或网关阶段。</summary>

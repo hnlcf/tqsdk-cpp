@@ -105,6 +105,23 @@ asio::awaitable<CommandAck> RemoteTdGateway::cancel_order(const CancelOrderReq& 
     co_return *result;
 }
 
+asio::awaitable<TradingServiceResult> RemoteTdGateway::request_service(
+    std::string service,
+    std::string method,
+    nlohmann::json params,
+    std::chrono::milliseconds timeout) {
+    ServiceRequest request;
+    request.service = std::move(service);
+    request.method  = std::move(method);
+    request.params  = std::move(params);
+    auto response   = co_await client_.request_service(request, timeout);
+    if (!response) {
+        co_return TradingServiceResult{
+            false, nlohmann::json::object(), response.error().detail};
+    }
+    co_return TradingServiceResult{response->ok, response->result, response->error};
+}
+
 void RemoteTdGateway::push(TradeEvent ev) {
     co_spawn_logged(
         ex_,

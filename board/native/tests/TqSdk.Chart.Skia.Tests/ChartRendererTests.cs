@@ -80,6 +80,142 @@ public sealed class ChartRendererTests(ITestOutputHelper output)
         Assert.True(best < 16, $"best render took {best:F2} ms");
     }
 
+
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(1.25)]
+    [InlineData(1.5)]
+    [InlineData(2.0)]
+    public void RendersLogicalLayoutAtCommonDisplayScaling(double renderScaling)
+    {
+        const int width = 1600;
+        const int height = 900;
+        var scene = BuildScene(5_000);
+        var viewport = new ChartViewportSnapshot(scene.Bars.Count - 600, 600);
+        var renderer = new TqChartRenderer();
+        var pixelWidth = (int)Math.Ceiling(width * renderScaling);
+        var pixelHeight = (int)Math.Ceiling(height * renderScaling);
+        using var surface = SKSurface.Create(new SKImageInfo(pixelWidth, pixelHeight));
+        surface.Canvas.Scale((float)renderScaling);
+        var samples = new List<double>();
+        ChartRenderMetrics metrics = default;
+        for (var frame = 0; frame < 8; frame++)
+        {
+            metrics = renderer.Render(
+                surface.Canvas,
+                width,
+                height,
+                scene,
+                viewport,
+                new ChartCrosshairSnapshot(true, scene.Bars.Count - 20, 3_800, 800, 420),
+                ChartTheme.Dark);
+            if (frame > 0) samples.Add(metrics.FrameMilliseconds);
+        }
+        samples.Sort();
+        var median = samples[samples.Count / 2];
+        var p95 = samples[Math.Clamp((int)Math.Ceiling(samples.Count * 0.95) - 1, 0, samples.Count - 1)];
+        Assert.Equal(4, metrics.PaneCount);
+        Assert.Equal(600, metrics.VisibleBars);
+        Assert.True(p95 < 30, $"{renderScaling}x p95 took {p95:F2} ms");
+        using var image = surface.Snapshot();
+        Assert.Equal(pixelWidth, image.Width);
+        Assert.Equal(pixelHeight, image.Height);
+        using var bitmap = SKBitmap.FromImage(image);
+        var background = new SKColor(ChartTheme.Dark.Background.ToArgb());
+        var colored = 0;
+        for (var y = 0; y < bitmap.Height; y += Math.Max(1, bitmap.Height / 30))
+        {
+            for (var x = 0; x < bitmap.Width; x += Math.Max(1, bitmap.Width / 40))
+            {
+                var pixel = bitmap.GetPixel(x, y);
+                if (pixel != background) colored++;
+            }
+        }
+        Assert.True(colored > 50, $"{renderScaling}x rendered too few non-background pixels: {colored}");
+        output.WriteLine(
+            $"scale {renderScaling:0.##}: {pixelWidth}x{pixelHeight}px, "
+            + $"p50={median:F2} ms p95={p95:F2} ms, non-bg samples={colored}");
+    }
+
+
+    [Fact]
+    public void StaticLayerIsReusedWhenOnlyCrosshairMovesAndInvalidatedWhenRangeChanges()
+    {
+        var scene = BuildScene(5_000);
+        var viewport = new ChartViewportSnapshot(scene.Bars.Count - 600, 600);
+        var renderer = new TqChartRenderer();
+        using var surface = SKSurface.Create(new SKImageInfo(1_600, 900));
+
+        renderer.Render(surface.Canvas, 1_600, 900, scene, viewport, default, ChartTheme.Dark);
+        Assert.Equal(1, renderer.StaticLayerMisses);
+        Assert.Equal(0, renderer.StaticLayerHits);
+
+        renderer.Render(
+            surface.Canvas,
+            1_600,
+            900,
+            scene,
+            viewport,
+            new ChartCrosshairSnapshot(true, scene.Bars.Count - 2, 3_800, 700, 360),
+            ChartTheme.Dark);
+        Assert.Equal(1, renderer.StaticLayerMisses);
+        Assert.Equal(1, renderer.StaticLayerHits);
+
+        var bars = (Bar[])scene.Bars;
+        bars[^1] = bars[^1] with { High = bars[^1].High + 500 };
+        renderer.Render(surface.Canvas, 1_600, 900, scene, viewport, default, ChartTheme.Dark);
+        Assert.Equal(2, renderer.StaticLayerMisses);
+        Assert.Equal(1, renderer.StaticLayerHits);
+    }
+
+
+    [Fact]
+    [Trait("Category", "Performance")]
+    public void StaticLayerCacheReducesGridAndAxisRedrawCost()
+    {
+        var scene = BuildScene(5_000);
+        var viewport = new ChartViewportSnapshot(scene.Bars.Count - 600, 600);
+        var renderer = new TqChartRenderer();
+        using var surface = SKSurface.Create(new SKImageInfo(1_600, 900));
+        var cached = new List<double>();
+        var uncached = new List<double>();
+        for (var frame = 0; frame < 30; frame++)
+        {
+            var metrics = renderer.Render(
+                surface.Canvas,
+                1_600,
+                900,
+                scene,
+                viewport,
+                new ChartCrosshairSnapshot(true, scene.Bars.Count - 20, 3_800, 700, 360),
+                ChartTheme.Dark);
+            if (frame >= 5) cached.Add(metrics.FrameMilliseconds);
+        }
+        for (var frame = 0; frame < 30; frame++)
+        {
+            renderer.ClearStaticCache();
+            var metrics = renderer.Render(
+                surface.Canvas,
+                1_600,
+                900,
+                scene,
+                viewport,
+                new ChartCrosshairSnapshot(true, scene.Bars.Count - 20, 3_800, 700, 360),
+                ChartTheme.Dark);
+            if (frame >= 5) uncached.Add(metrics.FrameMilliseconds);
+        }
+        cached.Sort();
+        uncached.Sort();
+        var cachedMedian = cached[cached.Count / 2];
+        var uncachedMedian = uncached[uncached.Count / 2];
+        output.WriteLine(
+            $"static cache: hits={renderer.StaticLayerHits} misses={renderer.StaticLayerMisses} "
+            + $"cached p50={cachedMedian:F2} ms uncached p50={uncachedMedian:F2} ms");
+        Assert.True(renderer.StaticLayerHits > 10);
+        Assert.True(cachedMedian <= uncachedMedian * 1.25,
+            $"cache p50 {cachedMedian:F2} ms vs uncached {uncachedMedian:F2} ms");
+    }
+
     [Fact]
     public void UpCandleBodyIsHollow()
     {

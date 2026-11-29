@@ -351,8 +351,8 @@ Desktop 已新增「布局」入口，打开独立 `WorkspaceWindow`：
   `Avalonia.Fonts.Inter` 提供。目标机不需要预装 Roboto/Noto 才能显示中文。
   字体族回退顺序为 `Roboto, Inter, Noto Sans CJK SC`，不使用 monospace；
   字号/控件高度等统一来自 `TqSdk.Ui.UiTokens`，深色主题用 Regular、浅色用 Medium。
-- 盘口/分笔表头列分隔条为 4px 透明命中区；列宽只保存在当前运行实例，
-  后续可接入 `TableLayoutStore` 做跨重启持久化。
+- 盘口/分笔表头列分隔条为 4px 透明命中区；列宽写入 `MarketColumnStore`
+  (`market-columns.json`)，跨重启恢复。
 
 - 自定义顶层页签右键菜单支持重命名、上移/下移、删除；页面顺序写回
   `index.json`，删除前先抑制已卸载 View 的延迟保存，避免复活已删除页。
@@ -382,3 +382,25 @@ Desktop 已新增「布局」入口，打开独立 `WorkspaceWindow`：
   防止组合、期权、现货和月均合约从任一入口泄漏；
 - 全局键盘输入直接进入顶栏搜索：Enter 搜索并切换图表/下单板；
   若按下前焦点在自选面板内，则同时把合约加入当前自选标签。
+
+## 14. 列表打磨、多账户、结算/银期（2026-11-29）
+
+- 合约列表从原始 `TableView` 改为 `TradingTableView<ContractRow>`：列宽/显隐/顺序/
+  排序持久化，复制/CSV 导出可用；`RefreshContractQuotes` 只刷新当前筛选前 500 个
+  已订阅合约，搜索 Enter 打开首个结果；
+- 期权页新增 10/20/30/60/120 档位选择，加载与 WS 订阅只覆盖最近 N 档；希腊值列
+  可隐藏，档位与列显示写入 `options-page.json`；
+- 账户管理器：CTP/TQ 账户增删改、分组/标签、启用、银期转账开关、启动/停止/
+  测试连接；本地凭据在 `TqSdk.Accounts` AES-256-GCM 保险箱；
+- 每账户独立 `tqsdk-gw`：随机回环 TCP、0600 配置、状态目录/日志按账户隔离，
+  node 通过 `POST/DELETE /accounts` 动态注册；主账户不可删除；
+- 账户汇总窗口：总权益/可用/保证金/浮盈/手续费，逐账户/净敞口切换；净敞口只
+  聚合展示，不修改账户明细；
+- 结算单窗口：按交易日查询/确认状态/确认、本地文本归档、复制/导出；
+- 银期转账窗口：银行/签约账户/余额/转入/转出/流水；仅 CTP 账户且显式开启，
+  二次确认，幂等键 + 超时不确定时禁止自动重试；node 支持
+  `TQSDK_TRANSFER_MAX_AMOUNT` / `TQSDK_TRANSFER_DAILY_LIMIT`；
+- 多显示器 clamp 改为按最大交集工作区选择，DPR 1.0/1.25/1.5/2.0 图表有测试基线；
+  图表静态层缓存为 `SKPicture`；
+- 真实 CTP 结算/转账验收受当前 SimNow 前置不可达阻塞，不能标记 PASS；详见
+  `docs/MULTI_ACCOUNT_CLIENT.md`。

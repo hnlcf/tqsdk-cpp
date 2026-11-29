@@ -152,34 +152,14 @@ public partial class MainWindow : Window
     {
         if (Screens.All.Count == 0) return;
         var scaling = RenderScaling > 0 ? RenderScaling : 1;
-        var width = (int)Math.Ceiling(Width * scaling);
-        var height = (int)Math.Ceiling(Height * scaling);
+        var areas = Screens.All.Select(screen => screen.WorkingArea).ToArray();
+        var primary = Screens.Primary?.WorkingArea;
         var current = Position;
-        var screen = Screens.All.FirstOrDefault(candidate =>
-        {
-            var area = candidate.WorkingArea;
-            var intersectionWidth = Math.Min(area.Right, current.X + width) - Math.Max(area.X, current.X);
-            var intersectionHeight = Math.Min(area.Bottom, current.Y + height) - Math.Max(area.Y, current.Y);
-            return intersectionWidth > 0 && intersectionHeight > 0;
-        });
-        if (screen is null)
-        {
-            screen = Screens.Primary ?? Screens.All[0];
-            var area = screen.WorkingArea;
-            var x = area.X + Math.Max(0, (area.Width - width) / 2);
-            var y = area.Y + Math.Max(0, (area.Height - height) / 2);
-            Position = new PixelPoint(x, y);
-            AppLog.Info("Window", $"placement moved to primary screen {Position}");
-            return;
-        }
-
-        var working = screen.WorkingArea;
-        var minVisible = 80;
-        var clampedX = Math.Clamp(current.X, working.X - width + minVisible, working.Right - minVisible);
-        var clampedY = Math.Clamp(current.Y, working.Y, Math.Max(working.Y, working.Bottom - 40));
-        if (clampedX == current.X && clampedY == current.Y) return;
-        Position = new PixelPoint(clampedX, clampedY);
-        AppLog.Info("Window", $"placement clamped {current} -> {Position}");
+        var clamped = ScreenPlacementMath.Clamp(
+            current, Width, Height, scaling, areas, primary);
+        if (clamped == current) return;
+        Position = clamped;
+        AppLog.Info("Window", $"placement clamped {current} -> {Position} scaling={scaling:0.##}");
     }
 
     private void ScheduleWindowPlacementSave()
@@ -352,7 +332,7 @@ public partial class MainWindow : Window
         _watchlistManager.Changed += (_, _) => UpdateStreamSubscription();
         SearchBox.ItemsSource = _searchResults;
         SearchBox.KeyDown += OnSearchBoxKeyDown;
-        ContractTable.ItemsSource = _contractRows;
+        InitializeContractTable();
         _optionTQuote = new OptionTQuoteControl(SelectOptionForChart, TogglePayoffLeg);
         OptionTQuoteHost.Content = _optionTQuote;
         _payoff = new OptionPayoffControl();
@@ -361,6 +341,7 @@ public partial class MainWindow : Window
         UnderlyingChart.Palette = AppTheme.Chart;
         OptionChartPeriodBox.ItemsSource = OptionChartPeriods.Select(period => period.Label).ToArray();
         OptionChartPeriodBox.SelectedIndex = 0;
+        OptionStrikeRangeBox.ItemsSource = OptionStrikeRanges;
         ApplyOptionsPageState();
         UpdatePayoff();
         _tradePanelFactory = new MainTradePanelFactory(CreateWorkspaceContext());
@@ -1318,6 +1299,7 @@ public partial class MainWindow : Window
             {
                 await RunPluginManagerSelftestAsync();
             }
+            ScheduleCaptureWindows();
         };
         Closed += async (_, _) =>
         {
@@ -1339,6 +1321,10 @@ public partial class MainWindow : Window
                 await _strategyState.Controller.DisposeAsync();
             }
             await StopStreamAsync();
+            if (_accountWorkspace is not null)
+            {
+                await _accountWorkspace.DisposeAsync();
+            }
             _trading?.Dispose();
             _rest?.Dispose();
             _cache?.Dispose();
@@ -1378,6 +1364,7 @@ public partial class MainWindow : Window
 
             var catalogTask = Task.Run(() => _catalog.InitializeAsync());
             await LoadTradingAsync();
+            InitializeAccountWorkspace();
             await LoadChartAsync(_symbol, _symbolName, fit: true);
             SelectWatchlist(_symbol);
             StartStream();
@@ -1606,6 +1593,7 @@ public partial class MainWindow : Window
     private string[] StreamSymbols() =>
         _watchlistManager.AllSymbols
             .Append(_symbol)
+            .Concat(_contractSymbols)
             .Concat(_optionSymbols)
             .Concat(_tradingBook.Snapshot().Positions?.Keys ?? Enumerable.Empty<string>())
             .Distinct(StringComparer.Ordinal)
@@ -1668,6 +1656,7 @@ public partial class MainWindow : Window
         RefreshBlotters();
         RefreshAccount();
         UpdateOptionQuotes();
+        RefreshContractQuotes();
         RefreshStreamSubscriptionIfChanged();
         var stream = (MarketStreamStatus)Volatile.Read(ref _streamStatusCode);
         var metrics = Chart.LastMetrics;

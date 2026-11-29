@@ -2,11 +2,14 @@
 
 namespace tqsdk {
 
-bool MultiAccountManager::add_account(AccountId account_id, std::shared_ptr<TqApi> api) {
+bool MultiAccountManager::add_account(AccountId               account_id,
+                                      std::shared_ptr<TqApi> api,
+                                      std::string             label) {
     if (!api) {
         return false;
     }
-    auto context = std::make_shared<AccountContext>(account_id, std::move(api));
+    auto context =
+        std::make_shared<AccountContext>(account_id, std::move(api), std::move(label));
     return add_account(std::move(account_id), std::move(context));
 }
 
@@ -29,7 +32,7 @@ bool MultiAccountManager::remove_account(const AccountId& account_id) {
     {
         std::lock_guard lock(mutex_);
         auto            it = accounts_.find(account_id);
-        if (it == accounts_.end()) {
+        if (it == accounts_.end() || account_id == default_account_id_) {
             return false;
         }
         handler  = account_removed_handler_;
@@ -49,6 +52,26 @@ bool MultiAccountManager::remove_account(const AccountId& account_id) {
         retiring->api_ptr()->close();
     }
     return true;
+}
+
+bool MultiAccountManager::set_account_label(const AccountId& account_id, std::string label) {
+    std::lock_guard lock(mutex_);
+    auto            it = accounts_.find(account_id);
+    if (it == accounts_.end()) {
+        return false;
+    }
+    it->second->set_label(std::move(label));
+    return true;
+}
+
+bool MultiAccountManager::is_primary_account(const AccountId& account_id) const {
+    std::lock_guard lock(mutex_);
+    return !default_account_id_.empty() && account_id == default_account_id_;
+}
+
+std::string MultiAccountManager::primary_account_id() const {
+    std::lock_guard lock(mutex_);
+    return default_account_id_;
 }
 
 void MultiAccountManager::set_account_removed_handler(AccountRemovedHandler handler) {
@@ -199,8 +222,10 @@ nlohmann::json trades_json(const TqApi& api) {
 
 nlohmann::json MultiAccountManager::snapshot() const {
     std::vector<std::pair<AccountId, std::shared_ptr<AccountContext>>> copy;
+    std::string                                                       primary;
     {
         std::lock_guard lock(mutex_);
+        primary = default_account_id_;
         copy.reserve(accounts_.size());
         for (const auto& [id, context] : accounts_) {
             copy.emplace_back(id, context);
@@ -213,6 +238,9 @@ nlohmann::json MultiAccountManager::snapshot() const {
     for (const auto& [id, context] : copy) {
         const auto& api = *context->api();
         out[id]         = nlohmann::json{{"account", account_json(api)},
+                                         {"label", context->label()},
+                                         {"primary", id == primary},
+                                         {"ready", context->ready()},
                                          {"positions", positions_json(api)},
                                          {"orders", orders_json(api)},
                                          {"trades", trades_json(api)}};

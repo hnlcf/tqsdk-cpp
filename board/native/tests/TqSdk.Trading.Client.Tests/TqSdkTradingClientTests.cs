@@ -173,6 +173,186 @@ public sealed class TqSdkTradingClientTests
         Assert.Contains("\"volume\":2", body);
     }
 
+
+    [Fact]
+    public async Task ReadsPortfolioWithAllAccountsAndTotals()
+    {
+        HttpRequestMessage? captured = null;
+        var handler = new StubHandler(request =>
+        {
+            captured = request;
+            return JsonResponse(
+                """
+                {
+                  "accounts": {
+                    "beta": {
+                      "account": {"balance": 2000000, "available": 1500000, "margin": 100000, "float_profit": 500},
+                      "label": "账户 B",
+                      "primary": false,
+                      "ready": true,
+                      "positions": [{"instrument_id": "SHFE.rb2701", "volume_long": 2, "volume_short": 1, "float_profit": 500, "margin": 100000, "last_price": 3800}]
+                    }
+                  },
+                  "positions": [{"account_id": "beta", "instrument_id": "SHFE.rb2701", "volume_long": 2}],
+                  "totals": {"balance": 2000000, "available": 1500000, "margin": 100000, "float_profit": 500, "commission": 10}
+                }
+                """);
+        });
+        using var http = new HttpClient(handler);
+        using var client = new TqSdkTradingClient(Options(), http);
+
+        var portfolio = await client.GetPortfolioAsync();
+
+        Assert.Equal("/portfolio", captured?.RequestUri?.PathAndQuery);
+        Assert.Equal(2_000_000, portfolio.Totals.Balance);
+        Assert.Equal(500, portfolio.Totals.FloatProfit);
+        var account = portfolio.Accounts["beta"];
+        Assert.Equal("账户 B", account.Label);
+        Assert.True(account.Ready);
+        Assert.Single(account.Positions);
+        Assert.Equal(2, account.Positions[0].VolumeLong);
+    }
+
+    [Fact]
+    public async Task CreateAccountPostsLoopbackIpcSnakeCase()
+    {
+        string? body = null;
+        HttpRequestMessage? captured = null;
+        var handler = new StubHandler(request =>
+        {
+            captured = request;
+            body = request.Content?.ReadAsStringAsync().GetAwaiter().GetResult();
+            return JsonResponse(
+                """{"account_id":"ctp-a","label":"账户 A","primary":false,"ready":false}""");
+        });
+        using var http = new HttpClient(handler);
+        using var client = new TqSdkTradingClient(Options(), http);
+
+        var result = await client.CreateAccountAsync(new AccountRegistrationRequestDto
+        {
+            Id = "ctp-a",
+            Label = "账户 A",
+            Ipc = new IpcEndpointDto
+            {
+                Transport = "tcp",
+                TcpHost = "127.0.0.1",
+                TcpPort = 14602,
+                Encoding = "msgpack",
+            },
+        });
+
+        Assert.Equal(HttpMethod.Post, captured?.Method);
+        Assert.Equal("/accounts", captured?.RequestUri?.PathAndQuery);
+        Assert.Equal("ctp-a", result.AccountId);
+        Assert.Contains("\"id\":\"ctp-a\"", body);
+        Assert.Contains("\"tcp_host\":\"127.0.0.1\"", body);
+        Assert.Contains("\"tcp_port\":14602", body);
+        Assert.DoesNotContain("password", body, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task DeleteAccountUsesDynamicAccountEndpoint()
+    {
+        HttpRequestMessage? captured = null;
+        var handler = new StubHandler(request =>
+        {
+            captured = request;
+            return JsonResponse("""{"removed":true,"account_id":"ctp-a"}""");
+        });
+        using var http = new HttpClient(handler);
+        using var client = new TqSdkTradingClient(Options(), http);
+
+        var result = await client.DeleteAccountAsync("ctp/a");
+
+        Assert.True(result.Removed);
+        Assert.Equal(HttpMethod.Delete, captured?.Method);
+        Assert.Equal("/accounts/ctp%2Fa", captured?.RequestUri?.PathAndQuery);
+    }
+
+
+    [Fact]
+    public async Task SettlementQueryAndConfirmUseExpectedRoutes()
+    {
+        var requests = new List<HttpRequestMessage>();
+        var bodies = new List<string>();
+        var handler = new StubHandler(request =>
+        {
+            requests.Add(request);
+            bodies.Add(request.Content?.ReadAsStringAsync().GetAwaiter().GetResult() ?? "");
+            if (request.RequestUri?.AbsolutePath == "/settlement")
+            {
+                return JsonResponse(
+                    """{"trading_day":"20261128","settlement_id":12,"broker_id":"9999","account_id":"123","currency":"CNY","content":"结算单正文"}""");
+            }
+            return JsonResponse(
+                """{"broker_id":"9999","investor_id":"123","confirm_date":"20261128","confirm_time":"160000","settlement_id":12,"account_id":"123","currency":"CNY"}""");
+        });
+        using var http = new HttpClient(handler);
+        using var client = new TqSdkTradingClient(Options(), http);
+
+        var settlement = await client.GetSettlementAsync("ctp-a", "20261128");
+        var confirm = await client.ConfirmSettlementAsync("ctp-a", "20261128");
+
+        Assert.Equal("结算单正文", settlement.Content);
+        Assert.Equal("20261128", confirm.ConfirmDate);
+        Assert.Equal("/settlement?account=ctp-a&trading_day=20261128", requests[0].RequestUri?.PathAndQuery);
+        Assert.Equal(HttpMethod.Post, requests[1].Method);
+        Assert.Equal("/settlement/confirm?account=ctp-a", requests[1].RequestUri?.PathAndQuery);
+        Assert.Contains("\"trading_day\":\"20261128\"", bodies[1]);
+    }
+
+    [Fact]
+    public async Task BankBalanceAndTransferPostSecretsInBodyNotUrl()
+    {
+        var requests = new List<HttpRequestMessage>();
+        var bodies = new List<string>();
+        var handler = new StubHandler(request =>
+        {
+            requests.Add(request);
+            bodies.Add(request.Content?.ReadAsStringAsync().GetAwaiter().GetResult() ?? "");
+            if (request.RequestUri?.AbsolutePath == "/transfer/balance")
+            {
+                return JsonResponse(
+                    """{"bank_account":"6222","account_id":"123","currency":"CNY","bank_available":5000,"bank_fetch":4000}""");
+            }
+            return JsonResponse(
+                """{"success":true,"direction":"bank_to_future","bank_id":"ICBC","bank_account":"6222","account_id":"123","amount":1000,"currency":"CNY","plate_serial":9,"idempotency_key":"key-1"}""");
+        });
+        using var http = new HttpClient(handler);
+        using var client = new TqSdkTradingClient(Options(), http);
+
+        var balance = await client.QueryBankBalanceAsync(
+            new BankBalanceRequestDto
+            {
+                BankId = "ICBC",
+                BankBranchId = "0001",
+                BankAccount = "6222",
+                BankPassword = "very-secret-password",
+            },
+            "ctp-a");
+        var transfer = await client.SubmitTransferAsync(
+            new TransferRequestDto
+            {
+                Direction = "bank_to_future",
+                BankId = "ICBC",
+                BankBranchId = "0001",
+                BankAccount = "6222",
+                BankPassword = "very-secret-password",
+                Amount = 1000,
+                IdempotencyKey = "key-1",
+            },
+            "ctp-a");
+
+        Assert.Equal(5000, balance.BankAvailable);
+        Assert.True(transfer.Success);
+        Assert.Equal("/transfer/balance?account=ctp-a", requests[0].RequestUri?.PathAndQuery);
+        Assert.Equal("/transfer?account=ctp-a", requests[1].RequestUri?.PathAndQuery);
+        Assert.DoesNotContain("very-secret-password", requests[0].RequestUri?.ToString() ?? "");
+        Assert.DoesNotContain("very-secret-password", requests[1].RequestUri?.ToString() ?? "");
+        Assert.Contains("\"bank_password\":\"very-secret-password\"", bodies[0]);
+        Assert.Contains("\"idempotency_key\":\"key-1\"", bodies[1]);
+    }
+
     [Fact]
     public void TradingBookReplacesSnapshotsAndMergesDiffs()
     {

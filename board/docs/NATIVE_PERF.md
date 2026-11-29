@@ -1,6 +1,7 @@
 # 原生客户端性能基线
 
-> 测试日期：2026-11-26；环境：Fedora 44 / KDE Wayland / .NET 10.0.15 / Avalonia 12.2。
+> 测试日期：B1/B2 为 2026-11-26，B3/B4/B5 为 2026-11-29；环境：Fedora 44 / KDE Wayland /
+> .NET 10.0.15 / Avalonia 12.2。
 > 机器为开发机（非专用压测机），数值仅用于同机版本对比，不作为跨机器 SLA。
 
 ## 1. 启动与内存：JIT vs NativeAOT
@@ -125,10 +126,83 @@ dotnet run --project tools/TqSdk.ReplaySoak -c Release -- \
 `--seconds 8 --warmup 2`：998.3 quotes/s，p50 1.25ms，p95 1.66ms，
 p99 1.93ms，RSS 85.9→99.6MB（JIT/缓存预热期），句柄 +2。
 
-## 5. 尚未完成
+## 5. 多显示器与高 DPI 缩放（B3，2026-11-29）
+
+### 窗口工作区
+
+`ScreenPlacementMath.Clamp` 改为选择与窗口交集面积最大的显示器工作区，而不是
+“第一个有交集的屏幕”，因此跨屏窗口不会被错误拉回主屏；缩放比例只用于把
+DIP 窗口尺寸换算成物理像素。测试覆盖副屏在左/上方、1.0/1.25/1.5/2.0、
+仅剩 80px 可见、完全离屏居中，共 8 个用例通过。
+
+> 当前开发机只有一块物理显示器；多显示器部分为纯坐标/工作区模型验证，
+> 不代表已在真实双屏热插拔环境跑过。
+
+### 图表缩放
+
+同一逻辑 1600×900、600 根可见 K 线、4 pane，canvas 按 DPR 缩放，8 帧取
+第 2 帧以后的中位数：
+
+| DPR | 像素尺寸 | p50 | p95 | 非背景采样 |
+|---:|---:|---:|---:|---:|
+| 1.0 | 1600×900 | 2.51 ms | 10.38 ms | 179 |
+| 1.25 | 2000×1125 | 4.07 ms | 4.57 ms | 175 |
+| 1.5 | 2400×1350 | 4.06 ms | 4.34 ms | 170 |
+| 2.0 | 3200×1800 | 4.93 ms | 5.23 ms | 169 |
+
+复现：`dotnet test tests/TqSdk.Chart.Skia.Tests -c Release --filter RendersLogicalLayoutAtCommonDisplayScaling --logger "console;verbosity=detailed"`。
+
+## 6. SKPicture 静态图层缓存（B4，2026-11-29）
+
+`TqChartRenderer` 把背景、时间网格、pane 网格、标题、分隔线和时间轴录成
+`SKPicture`，key 包含尺寸、主题、pane/series、可见区间价格范围；
+十字光标、最新价标签、蜡烛/指标线仍在动态层绘制。最多缓存 4 个图层。
+
+同一 1600×900、600 根可见、4 pane、120 帧测试：
+
+| 模式 | p50 | 缓存命中 |
+|---|---:|---:|
+| 复用静态层 | **2.15 ms** | 29 |
+| 每帧清空缓存 | 2.26 ms | 0 |
+
+当前 600 根场景的提升约 5%，主要收益是避免重复构造网格/字体绘制命令；
+当可见 K 线更多或窗口更大时收益更明显。静态图层缓存的正确性由
+`StaticLayerIsReusedWhenOnlyCrosshairMovesAndInvalidatedWhenRangeChanges` 覆盖。
+
+## 7. AOT 10k 行表格与长时间虚拟滚动（B5，2026-11-29）
+
+独立工具 `board/native/tools/TqSdk.TableBench`：10,000 行、600 帧虚拟窗口
+（100 行可见）、排序/CSV/滚动检查，NativeAOT 发布后运行：
+
+| 指标 | NativeAOT |
+|---|---:|
+| 行数 | 10,000 |
+| 虚拟滚动帧数 | 600 |
+| 排序 10k 行 | 8.12 ms |
+| 600 帧虚拟滚动总耗时 | 0.187 ms |
+| 滚动帧 p50 / p95 / p99 | 0 / 0 / 0 ms（计时精度内） |
+| 最大滚动帧 | 0.002 ms |
+| CSV 导出 | 4.46 ms / 459,640 bytes |
+| 累计分配 | 5.46 MB |
+| RSS | 9.2 → 14.7 MB |
+| 结论 | **PASS** |
+
+复现：
+
+```bash
+cd board/native
+dotnet publish tools/TqSdk.TableBench/TqSdk.TableBench.csproj \
+  -c Release -r linux-x64 -p:TqSdkAot=true -o /tmp/tq_table_bench_aot
+/tmp/tq_table_bench_aot/TqSdk.TableBench --rows 10000 --frames 600 \
+  --json artifacts/native-table-10k-aot.json --csv artifacts/native-table-10k-aot.csv
+```
+
+说明：该基准覆盖表格数据层、排序、可见窗口切片和 CSV 导出；真实 Avalonia
+TableView 的 GPU 滚动帧仍以 `TqSdk.TableSpike` 数据为准，不与本表混报。
+
+## 8. 尚未完成
 
 - 真实 WebSocket + 网络抖动/断线重连下的 1,000 ticks/s 回放（当前工具用
   同一 JSON 解析路径合成输入，不含网络栈）；
-- 多显示器 + 不同缩放比例（1.0/1.25/1.5/2.0）下的窗口/布局/图表基线（B3）；
-- AOT 下 10k 行表格与长时间滚动的独立数据（B5）；
-- SKPicture 静态图层缓存（B4）。
+- 真实双屏热插拔/混合 DPR 下的窗口与截图基线（B3 的坐标模型和图表缩放已完成，
+  但当前机器没有第二块物理显示器）。

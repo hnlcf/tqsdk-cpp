@@ -13,7 +13,7 @@
 2. CTest 全量；
 3. Web `pnpm typecheck`、`pnpm test`、`pnpm build`；
 4. Native Avalonia：`dotnet restore`、`dotnet format --verify-no-changes`、
-   Release 构建与常规测试（198 项门禁）；
+   Release 构建与常规测试（250 项门禁）；
 5. `node scripts/check_wasm_plugins.mjs`；
 6. `./scripts/verify_deploy.sh`。
 
@@ -83,7 +83,7 @@ artifacts/ubsan/ubsan.log
   左拖历史分页并断言 200→500 根与 `before/limit` 请求、稀疏行情字段合并、
   K 线 pane/图例拖动、下单音效/异步拒单气泡、三张交易表排序/排序持久化、
   持仓线标签稳定 DOM 与固定行高）；Vitest 101 项；
-- Native Avalonia：198 项常规门禁通过；另有 2 项性能用例为 advisory（并行/CI runner 负载下可能抖动，单独运行通过）；`dotnet format --verify-no-changes` 与 linux-x64 NativeAOT 发布通过；
+- Native Avalonia：250 项常规门禁通过；另有 3 项性能用例为 advisory（并行/CI runner 负载下可能抖动，单独运行通过）；`dotnet format --verify-no-changes` 与 linux-x64 NativeAOT 发布通过；
 - Rust：`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`；
 - Desktop：`./scripts/check_desktop.sh`（扩展 host/Tauri 单测、clippy、Board typecheck、字体）；有 WebKitGTK 的 runner 可执行 `package_desktop.sh` 生成 DEB/RPM/AppImage；
 - 本地 Clang 与 GCC 构建均通过；

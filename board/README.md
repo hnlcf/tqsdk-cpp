@@ -67,8 +67,9 @@ pnpm --dir board desktop:dev
 `board/native/` 是纯原生 Avalonia + SkiaSharp 重写实验，不使用 WebView。
 当前已完成第一段垂直切片：真实 node REST K 线、WS 行情、4 pane 自绘图表、
 缩放/平移/十字光标和实时最后一根 K 线更新。它**还不是默认前端**，通过标准
-支持深/浅双主题（顶栏按钮或 `Ctrl+T`）、空心涨K、自定义 Dock 页面和
-`TqSdk.Table` 交易表；验证方法见 [docs/NATIVE_POC.md](docs/NATIVE_POC.md)。
+支持深/浅双主题（顶栏按钮或 `Ctrl+T`）、空心涨K、自定义 Dock 页面、
+`TqSdk.Table` 交易表、多账户/汇总/结算单/银期转账窗口、合约列表与期权档位控制；
+验证方法见 [docs/NATIVE_POC.md](docs/NATIVE_POC.md)。
 
 ```bash
 cd board/native

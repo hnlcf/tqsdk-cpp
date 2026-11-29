@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using SkiaSharp;
 using TqSdk.Chart.Core;
 using TqSdk.Ui;
@@ -13,6 +14,27 @@ public sealed class TqChartRenderer
     private static readonly SKTypeface CjkTypeface =
         SKFontManager.Default.MatchCharacter('中') ?? LatinTypeface;
 
+    private readonly object _staticCacheGate = new();
+    private readonly Dictionary<string, SKPicture> _staticCache = new(StringComparer.Ordinal);
+    private readonly Queue<string> _staticCacheOrder = new();
+    private long _staticLayerHits;
+    private long _staticLayerMisses;
+
+    /// <summary>静态图层（网格/坐标轴/标题）缓存命中次数，供性能测试与诊断读取。</summary>
+    public long StaticLayerHits => Interlocked.Read(ref _staticLayerHits);
+    public long StaticLayerMisses => Interlocked.Read(ref _staticLayerMisses);
+
+    /// <summary>释放所有缓存的 SKPicture；尺寸/主题大量变化时可显式调用。</summary>
+    public void ClearStaticCache()
+    {
+        lock (_staticCacheGate)
+        {
+            foreach (var picture in _staticCache.Values) picture.Dispose();
+            _staticCache.Clear();
+            _staticCacheOrder.Clear();
+        }
+    }
+
     public ChartRenderMetrics Render(
         SKCanvas canvas,
         double width,
@@ -25,23 +47,14 @@ public sealed class TqChartRenderer
     {
         var stopwatch = Stopwatch.StartNew();
         var layout = ChartLayoutEngine.Compute(width, height, scene.Panes);
-        canvas.Clear(ToColor(theme.Background));
+        var staticKey = BuildStaticKey(width, height, scene, viewport, theme, priceOverrides);
+        canvas.DrawPicture(GetStaticPicture(staticKey, width, height, scene, viewport, theme, priceOverrides));
 
-        using var gridPaint = Paint(theme.Grid, strokeWidth: 1);
-        using var borderPaint = Paint(theme.Border, strokeWidth: 1);
-        using var mutedPaint = Paint(theme.Muted, strokeWidth: 1);
-        using var textPaint = TextPaint(theme.Text);
-        using var mutedTextPaint = TextPaint(theme.Muted);
         using var labelFont = new SKFont(LatinTypeface, (float)UiTokens.Fonts.Caption, 1, 0);
-        using var titleFont = new SKFont(LatinTypeface, (float)UiTokens.Fonts.Subtitle, 1, 0);
-
-        DrawTimeGridAndVerticalLines(canvas, scene, viewport, layout, gridPaint);
-
         foreach (var pane in layout.Panes)
         {
             var range = RangeFor(scene, viewport, pane, priceOverrides);
             var scale = new PriceScale(pane.Plot, range);
-            DrawPaneGrid(canvas, pane, scale, scene, theme, gridPaint, mutedTextPaint, labelFont);
             var (start, end) = viewport.VisibleRange(scene.Bars.Count, 0);
 
             canvas.Save();
@@ -64,7 +77,75 @@ public sealed class TqChartRenderer
             }
             DrawDrawings(canvas, scene, viewport, pane, scale, theme, labelFont);
             canvas.Restore();
+        }
 
+        DrawLatestPriceTags(canvas, scene, viewport, layout, theme, labelFont, priceOverrides);
+        DrawCrosshair(canvas, scene, viewport, layout, crosshair, theme, labelFont);
+
+        stopwatch.Stop();
+        var (visibleStart, visibleEnd) = viewport.VisibleRange(scene.Bars.Count, 0);
+        return new ChartRenderMetrics(
+            stopwatch.Elapsed.TotalMilliseconds,
+            scene.Bars.Count,
+            Math.Max(0, visibleEnd - visibleStart),
+            scene.Panes.Count);
+    }
+
+    private SKPicture GetStaticPicture(
+        string key,
+        double width,
+        double height,
+        ChartScene scene,
+        ChartViewportSnapshot viewport,
+        ChartTheme theme,
+        IReadOnlyDictionary<string, PriceRange>? priceOverrides)
+    {
+        lock (_staticCacheGate)
+        {
+            if (_staticCache.TryGetValue(key, out var cached))
+            {
+                Interlocked.Increment(ref _staticLayerHits);
+                return cached;
+            }
+            Interlocked.Increment(ref _staticLayerMisses);
+            var picture = RecordStaticLayer(width, height, scene, viewport, theme, priceOverrides);
+            if (_staticCache.Count >= 4)
+            {
+                var oldest = _staticCacheOrder.Dequeue();
+                if (_staticCache.Remove(oldest, out var oldPicture)) oldPicture.Dispose();
+            }
+            _staticCache[key] = picture;
+            _staticCacheOrder.Enqueue(key);
+            return picture;
+        }
+    }
+
+    private static SKPicture RecordStaticLayer(
+        double width,
+        double height,
+        ChartScene scene,
+        ChartViewportSnapshot viewport,
+        ChartTheme theme,
+        IReadOnlyDictionary<string, PriceRange>? priceOverrides)
+    {
+        using var recorder = new SKPictureRecorder();
+        var canvas = recorder.BeginRecording(new SKRect(0, 0, (float)width, (float)height));
+        var layout = ChartLayoutEngine.Compute(width, height, scene.Panes);
+        canvas.Clear(ToColor(theme.Background));
+        using var gridPaint = Paint(theme.Grid, strokeWidth: 1);
+        using var borderPaint = Paint(theme.Border, strokeWidth: 1);
+        using var mutedPaint = Paint(theme.Muted, strokeWidth: 1);
+        using var textPaint = TextPaint(theme.Text);
+        using var mutedTextPaint = TextPaint(theme.Muted);
+        using var labelFont = new SKFont(LatinTypeface, (float)UiTokens.Fonts.Caption, 1, 0);
+        using var titleFont = new SKFont(LatinTypeface, (float)UiTokens.Fonts.Subtitle, 1, 0);
+
+        DrawTimeGridAndVerticalLines(canvas, scene, viewport, layout, gridPaint);
+        foreach (var pane in layout.Panes)
+        {
+            var range = RangeFor(scene, viewport, pane, priceOverrides);
+            var scale = new PriceScale(pane.Plot, range);
+            DrawPaneGrid(canvas, pane, scale, scene, theme, gridPaint, mutedTextPaint, labelFont);
             DrawPaneTitle(canvas, pane, scene, theme, titleFont, textPaint);
             if (pane.Plot.Y > layout.PlotArea.Y + 0.5)
             {
@@ -76,18 +157,103 @@ public sealed class TqChartRenderer
                     borderPaint);
             }
         }
-
-        DrawLatestPriceTags(canvas, scene, viewport, layout, theme, labelFont, priceOverrides);
         DrawTimeAxis(canvas, scene, viewport, layout, mutedPaint, mutedTextPaint, labelFont);
-        DrawCrosshair(canvas, scene, viewport, layout, crosshair, theme, labelFont);
+        return recorder.EndRecording();
+    }
 
-        stopwatch.Stop();
-        var (visibleStart, visibleEnd) = viewport.VisibleRange(scene.Bars.Count, 0);
-        return new ChartRenderMetrics(
-            stopwatch.Elapsed.TotalMilliseconds,
-            scene.Bars.Count,
-            Math.Max(0, visibleEnd - visibleStart),
-            scene.Panes.Count);
+    private static string BuildStaticKey(
+        double width,
+        double height,
+        ChartScene scene,
+        ChartViewportSnapshot viewport,
+        ChartTheme theme,
+        IReadOnlyDictionary<string, PriceRange>? priceOverrides)
+    {
+        var key = new StringBuilder(384);
+        key.Append(width.ToString("F1", CultureInfo.InvariantCulture)).Append('x')
+            .Append(height.ToString("F1", CultureInfo.InvariantCulture)).Append('|')
+            .Append(scene.Symbol).Append('|').Append(scene.PeriodLabel).Append('|')
+            .Append(scene.PriceDecimals).Append(scene.IsIntraday ? "|I" : "|C").Append('|')
+            .Append(scene.Bars.Count).Append('|')
+            .Append(viewport.StartIndex.ToString("F3", CultureInfo.InvariantCulture)).Append('|')
+            .Append(viewport.VisibleCount.ToString("F3", CultureInfo.InvariantCulture)).Append('|');
+        AppendTheme(key, theme);
+        foreach (var pane in scene.Panes)
+        {
+            key.Append(pane.Id).Append(',').Append(pane.Kind).Append(',')
+                .Append(pane.Weight.ToString("F2", CultureInfo.InvariantCulture)).Append(';');
+        }
+        foreach (var series in scene.Series)
+        {
+            key.Append(series.Id).Append(',').Append(series.PaneId).Append(',')
+                .Append(series.Values.Length).Append(';');
+        }
+        if (priceOverrides is not null)
+        {
+            foreach (var (pane, range) in priceOverrides.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+            {
+                key.Append(pane).Append(':')
+                    .Append(range.Min.ToString("F4", CultureInfo.InvariantCulture)).Append(',')
+                    .Append(range.Max.ToString("F4", CultureInfo.InvariantCulture)).Append(';');
+            }
+        }
+
+        var (start, end) = viewport.VisibleRange(scene.Bars.Count, 0);
+        start = Math.Clamp(start, 0, scene.Bars.Count);
+        end = Math.Clamp(end, start, scene.Bars.Count);
+        double min = double.PositiveInfinity, max = double.NegativeInfinity, maxVolume = 0;
+        for (var index = start; index < end; index++)
+        {
+            var bar = scene.Bars[index];
+            if (!bar.IsValid) continue;
+            min = Math.Min(min, bar.Low);
+            max = Math.Max(max, bar.High);
+            maxVolume = Math.Max(maxVolume, bar.Volume);
+        }
+        if (double.IsFinite(min))
+        {
+            key.Append(min.ToString("F4", CultureInfo.InvariantCulture)).Append(',')
+                .Append(max.ToString("F4", CultureInfo.InvariantCulture)).Append(',')
+                .Append(maxVolume.ToString("F4", CultureInfo.InvariantCulture)).Append('|');
+        }
+        if (end > start)
+        {
+            key.Append(scene.Bars[start].TimeMs).Append(',')
+                .Append(scene.Bars[end - 1].TimeMs).Append('|');
+        }
+        foreach (var series in scene.Series)
+        {
+            double seriesMin = double.PositiveInfinity, seriesMax = double.NegativeInfinity;
+            var count = Math.Min(series.Values.Length, end);
+            for (var index = start; index < count; index++)
+            {
+                var value = series.Values[index];
+                if (!double.IsFinite(value)) continue;
+                seriesMin = Math.Min(seriesMin, value);
+                seriesMax = Math.Max(seriesMax, value);
+            }
+            if (double.IsFinite(seriesMin))
+            {
+                key.Append(series.Id).Append(':')
+                    .Append(seriesMin.ToString("F4", CultureInfo.InvariantCulture)).Append(',')
+                    .Append(seriesMax.ToString("F4", CultureInfo.InvariantCulture)).Append(';');
+            }
+        }
+        return key.ToString();
+    }
+
+    private static void AppendTheme(StringBuilder builder, ChartTheme theme)
+    {
+        foreach (var color in new[]
+                 {
+                     theme.Background, theme.Panel, theme.Grid, theme.Border, theme.Text,
+                     theme.Muted, theme.Up, theme.Down, theme.Crosshair, theme.CrosshairLabel,
+                     theme.Accent, theme.LastPriceLine,
+                 })
+        {
+            builder.Append(color.ToArgb().ToString("X8", CultureInfo.InvariantCulture));
+        }
+        builder.Append('|');
     }
 
     private static void DrawTimeGridAndVerticalLines(
