@@ -1,5 +1,6 @@
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using TqSdk.Accounts;
 using TqSdk.Contracts;
 using TqSdk.MarketData;
@@ -232,13 +233,24 @@ public partial class MainWindow
             session ??= controller.Find(descriptor.Id);
             var summary = session?.BacktestSummary;
             var minimumBars = start is not null || end is not null ? 10 : 600;
+            var monitor = this.GetVisualDescendants()
+                              .OfType<StrategyMonitorWidget>()
+                              .FirstOrDefault(widget => widget.IsEffectivelyVisible)
+                          ?? this.GetVisualDescendants()
+                              .OfType<StrategyMonitorWidget>()
+                              .FirstOrDefault();
+            var monitorTabs = monitor is null
+                ? ""
+                : await monitor.CaptureTabLayoutAsync();
+            var monitorRowsOk = monitor is null || monitor.LastTabRowsOk;
             WriteSelftest("strategy-backtest", new
             {
                 ok = session is not null
                      && summary is not null
                      && session.Status == StrategySessionStatus.Stopped
                      && summary.Bars >= minimumBars
-                     && double.IsFinite(summary.TotalReturn),
+                     && double.IsFinite(summary.TotalReturn)
+                     && monitorRowsOk,
                 symbol,
                 bars = summary?.Bars,
                 fills = session?.Account.Fills.Count ?? 0,
@@ -255,6 +267,8 @@ public partial class MainWindow
                 status = session?.Status.ToString(),
                 replayMs,
                 samples,
+                monitorFound = monitor is not null,
+                monitorTabs,
                 error = session?.LastError,
             });
         }

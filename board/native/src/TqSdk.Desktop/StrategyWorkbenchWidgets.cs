@@ -631,6 +631,12 @@ internal sealed class StrategyMonitorWidget : UserControl
         HorizontalContentAlignment = HorizontalAlignment.Stretch,
     };
     private BacktestSummary? _summaryAutoSelectedFor;
+    private int _lastLogCount;
+    private int _lastIntentCount;
+    private int _lastFillCount;
+    private int _lastExecutionCount;
+    private int _lastSummaryCount;
+    internal bool LastTabRowsOk { get; private set; } = true;
     private readonly ComboBox _equityMode = new()
     {
         ItemsSource = new[] { "绝对权益", "收益率 %" },
@@ -866,6 +872,49 @@ internal sealed class StrategyMonitorWidget : UserControl
         }
     }
 
+    /// <summary>
+    /// 依次切到每个监控页签，等待可视树重新布局后统计实际生成的行数。
+    /// 用于 selftest：NativeAOT 下隐藏页签曾只保留一行，必须用真实容器数量验证。
+    /// </summary>
+    internal async Task<string> CaptureTabLayoutAsync()
+    {
+        if (TopLevel.GetTopLevel(this) is null)
+        {
+            LastTabRowsOk = false;
+            return "";
+        }
+        var result = new List<string>();
+        LastTabRowsOk = true;
+        for (var index = 0; index < _tabs.Items.Count; index++)
+        {
+            _tabs.SelectedIndex = index;
+            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+            RefreshActiveTabLayout();
+            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+            var content = (_tabs.SelectedItem as TabItem)?.Content as Control;
+            content?.UpdateLayout();
+            var realizedRows = content switch
+            {
+                ListBox list => list.GetVisualDescendants().OfType<ListBoxItem>().Count(),
+                Control control => control.GetVisualDescendants().OfType<TableViewRow>().Count(),
+                _ => 0,
+            };
+            var dataRows = index switch
+            {
+                0 => _lastLogCount,
+                1 => _lastIntentCount,
+                2 => _lastFillCount,
+                3 => _lastExecutionCount,
+                5 => _lastSummaryCount,
+                _ => 0,
+            };
+            LastTabRowsOk &= realizedRows >= dataRows;
+            var label = (_tabs.SelectedItem as TabItem)?.Header?.ToString() ?? index.ToString();
+            result.Add($"{label} {realizedRows}/{dataRows}");
+        }
+        return string.Join("; ", result);
+    }
+
     private static void RefreshListLayout(ListBox list)
     {
         if (TopLevel.GetTopLevel(list) is null) return;
@@ -898,6 +947,11 @@ internal sealed class StrategyMonitorWidget : UserControl
             _executionsTable.SetRows([]);
             _summaryTable.SetRows([]);
             _equity.SetPoints([], 0);
+            _lastLogCount = 0;
+            _lastIntentCount = 0;
+            _lastFillCount = 0;
+            _lastExecutionCount = 0;
+            _lastSummaryCount = 0;
             return;
         }
         _header.Text = $"{session.Descriptor.Name} · {Label(session)}";
@@ -915,14 +969,20 @@ internal sealed class StrategyMonitorWidget : UserControl
                 : $"{session.Execution.Mode} account={session.Execution.AccountId}  "
                   + $"净持仓 {session.ExecutionPosition(session.Symbols.FirstOrDefault() ?? "")}  "
                   + $"委托 {session.ExecutionRecords.Count}  影权益 {account.Equity:N2}";
-        SyncList(_logs, session.Logs.ToArray());
+        var logs = session.Logs;
+        _lastLogCount = logs.Count;
+        SyncList(_logs, logs);
+        var intents = session.Intents;
+        _lastIntentCount = intents.Count;
         SyncList(
             _intents,
-            session.Intents.Select(record =>
+            intents.Select(record =>
                 $"{StrategyTimeText(record.TimeMs)} {record.Kind,-14} {record.Symbol,-14} "
                 + $"{record.Quantity,8:F2} {(record.Executed ? "成交" : record.Note ?? "跳过")}")
                 .ToArray());
-        _fillsTable.SetRows(account.Fills
+        var fills = account.Fills;
+        _lastFillCount = fills.Count;
+        _fillsTable.SetRows(fills
             .Select((fill, index) => new StrategyFillRow(
                 $"{fill.TimeMs}-{index}",
                 StrategyTimeText(fill.TimeMs),
@@ -937,7 +997,9 @@ internal sealed class StrategyMonitorWidget : UserControl
                 fill.Reason ?? ""))
             .ToArray());
         _fillsTable.InvalidateMeasure();
-        _executionsTable.SetRows(session.ExecutionRecords
+        var executions = session.ExecutionRecords;
+        _lastExecutionCount = executions.Count;
+        _executionsTable.SetRows(executions
             .Select((record, index) => new StrategyExecutionRow(
                 $"{record.TimeMs}-{index}",
                 StrategyTimeText(record.TimeMs),
@@ -958,11 +1020,11 @@ internal sealed class StrategyMonitorWidget : UserControl
             _summaryAutoSelectedFor = backtestSummary;
             _tabs.SelectedIndex = 5;
         }
-        _summaryTable.SetRows(backtestSummary is null
-            ? []
-            : backtestSummary.Metrics()
-                .Select(item => new BacktestMetricRow(item.Label, item.Value))
-                .ToArray());
+        var summaryRows = backtestSummary?.Metrics().ToArray() ?? [];
+        _lastSummaryCount = summaryRows.Length;
+        _summaryTable.SetRows(summaryRows
+            .Select(item => new BacktestMetricRow(item.Label, item.Value))
+            .ToArray());
         _summaryTable.InvalidateMeasure();
         _equity.SetPoints(account.EquityCurve, account.InitialEquity);
     }
