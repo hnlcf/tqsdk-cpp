@@ -284,6 +284,8 @@ public sealed record OptionAnalyticsResponseDto
 [JsonSerializable(typeof(OptionSurfaceResponseDto))]
 [JsonSerializable(typeof(AccountSnapshotDto))]
 [JsonSerializable(typeof(AccountsResponseDto))]
+[JsonSerializable(typeof(TradingStatusDto))]
+[JsonSerializable(typeof(HolidayStatusDto))]
 [JsonSerializable(typeof(PositionSnapshotDto))]
 [JsonSerializable(typeof(OrderSnapshotDto))]
 [JsonSerializable(typeof(TradeSnapshotDto))]

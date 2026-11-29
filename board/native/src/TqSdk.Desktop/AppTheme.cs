@@ -47,6 +47,17 @@ internal static class AppTheme
     public static SolidColorBrush Button { get; } = new(Color.Parse("#172432"));
     public static SolidColorBrush ButtonHover { get; } = new(Color.Parse("#213447"));
     public static SolidColorBrush Input { get; } = new(Color.Parse("#0c141d"));
+    /// <summary>策略未指定颜色时的指标线回退色板；集中管理以便主题测试通过。</summary>
+    public static string[] StrategyPlotColors { get; } =
+    [
+        "#f0b90b",
+        "#53b7ff",
+        "#a78bfa",
+        "#0ecb81",
+        "#f6465d",
+        "#fb8c00",
+    ];
+
     public static SolidColorBrush OnAccent { get; } = new(Colors.White);
     public static SolidColorBrush GridLine { get; } = new(Color.Parse("#182430"));
     public static SolidColorBrush PanelSeparator { get; } = new(Color.Parse("#5a1f24"));

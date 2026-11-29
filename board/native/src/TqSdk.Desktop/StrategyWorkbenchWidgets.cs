@@ -18,6 +18,8 @@ internal sealed class StrategyListWidget : UserControl
     private readonly TextBlock _status = new() { Text = "策略未加载", Foreground = AppTheme.Muted };
     private bool _refreshing;
     private string? _detailsDescriptorId;
+    private Button? _startButton;
+    private Button? _stopButton;
 
     public StrategyListWidget(StrategyWorkbenchState state)
     {
@@ -48,6 +50,7 @@ internal sealed class StrategyListWidget : UserControl
         DockPanel.SetDock(actions, Dock.Right);
         header.Children.Add(actions);
         header.Children.Add(_status);
+        DockPanel.SetDock(header, Dock.Top);
         root.Children.Add(header);
         var detailsHost = new Border
         {
@@ -57,7 +60,11 @@ internal sealed class StrategyListWidget : UserControl
             Background = AppTheme.Panel,
             Padding = new Thickness(8),
         };
-        detailsHost.Child = _details;
+        detailsHost.Child = new ScrollViewer
+        {
+            Content = _details,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+        };
         root.Children.Add(detailsHost);
         _list.Background = AppTheme.Panel;
         _list.BorderBrush = AppTheme.Border;
@@ -141,7 +148,30 @@ internal sealed class StrategyListWidget : UserControl
             Text = $"{descriptor.Name}（{descriptor.Id}）",
             Foreground = AppTheme.Text,
             FontWeight = AppTheme.UiFontWeight,
+            TextWrapping = TextWrapping.Wrap,
         });
+        _details.Children.Add(new TextBlock
+        {
+            Text = "回测合约（可输入主连/指数）",
+            Foreground = AppTheme.Muted,
+            FontSize = UiTokens.Fonts.Caption,
+        });
+        var contractBox = new AutoCompleteBox
+        {
+            Text = _state.ContractFor(descriptor),
+            ItemsSource = _state.ContractSuggestions(descriptor),
+            Height = 26,
+            Background = AppTheme.Input,
+            Foreground = AppTheme.Text,
+            BorderBrush = AppTheme.Border,
+            FilterMode = AutoCompleteFilterMode.Contains,
+            MinimumPrefixLength = 0,
+        };
+        contractBox.LostFocus += (_, _) =>
+        {
+            _state.SetContract(descriptor.Id, contractBox.Text);
+        };
+        _details.Children.Add(contractBox);
         var parameters = _state.ParametersFor(descriptor);
         foreach (var parameter in descriptor.Parameters)
         {
@@ -161,15 +191,22 @@ internal sealed class StrategyListWidget : UserControl
                     _state.SetParameter(descriptor.Id, parameter.Id, parsed);
                 }
             };
-            var row = new DockPanel { LastChildFill = true };
-            DockPanel.SetDock(box, Dock.Right);
-            row.Children.Add(box);
-            row.Children.Add(new TextBlock
+            var row = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+            };
+            var label = new TextBlock
             {
                 Text = parameter.Label,
                 Foreground = AppTheme.Muted,
                 VerticalAlignment = VerticalAlignment.Center,
-            });
+                Margin = new Thickness(0, 0, 8, 0),
+            };
+            Grid.SetColumn(label, 0);
+            row.Children.Add(label);
+            Grid.SetColumn(box, 1);
+            box.HorizontalAlignment = HorizontalAlignment.Right;
+            row.Children.Add(box);
             _details.Children.Add(row);
         }
         var period = new ComboBox
@@ -205,6 +242,8 @@ internal sealed class StrategyListWidget : UserControl
             await _state.Controller.StopAsync(descriptor.Id);
             _state.Notify();
         };
+        _startButton = start;
+        _stopButton = stop;
         buttons.Children.Add(start);
         buttons.Children.Add(stop);
         _details.Children.Add(buttons);
@@ -227,7 +266,8 @@ internal sealed class StrategyListWidget : UserControl
             await _state.Controller.StartAsync(
                 descriptor,
                 parameters,
-                _state.SelectedPeriodNs);
+                _state.SelectedPeriodNs,
+                _state.ContractFor(descriptor));
             _state.Notify();
         }
         catch (Exception exception)
@@ -265,6 +305,9 @@ internal sealed class StrategyListWidget : UserControl
         var running = _state.Controller.Sessions.Count(session => session.IsRunning);
         _status.Text = $"策略 {_state.Controller.Descriptors.Count} 个，运行中 {running} 个";
         _status.Foreground = AppTheme.Muted;
+        var selectedRunning = _state.SelectedSession?.IsRunning == true;
+        if (_startButton is not null) _startButton.IsEnabled = !selectedRunning;
+        if (_stopButton is not null) _stopButton.IsEnabled = selectedRunning;
     }
 
     private static Button Button(string text) => new()

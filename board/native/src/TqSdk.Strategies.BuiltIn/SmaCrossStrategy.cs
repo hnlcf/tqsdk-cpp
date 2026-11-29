@@ -23,7 +23,14 @@ public sealed class SmaCrossStrategy : IStrategyPlugin
             new StrategyParameterDescriptor("fast", "快线", 5, 2, 200, 1),
             new StrategyParameterDescriptor("slow", "慢线", 20, 3, 500, 1),
         ],
-        ["SHFE.rb2701"]);
+        ["SHFE.rb2701"])
+    {
+        Plots =
+        [
+            new StrategyPlotDescriptor("fast", "快线 MA", StrategyPlotPane.Main, "#f0b90b"),
+            new StrategyPlotDescriptor("slow", "慢线 MA", StrategyPlotPane.Main, "#53b7ff"),
+        ],
+    };
 
     public void Start(IReadOnlyDictionary<string, double> parameters)
     {
@@ -49,6 +56,11 @@ public sealed class SmaCrossStrategy : IStrategyPlugin
         }
         var fast = _closes.Skip(_closes.Count - _fast).Average();
         var slow = _closes.Skip(_closes.Count - _slow).Average();
+        var plots = new[]
+        {
+            new StrategyPlotSample("fast", fast),
+            new StrategyPlotSample("slow", slow),
+        };
         StrategyIntent? intent = null;
         if (_previousFast is { } previousFast && _previousSlow is { } previousSlow)
         {
@@ -71,7 +83,10 @@ public sealed class SmaCrossStrategy : IStrategyPlugin
         }
         _previousFast = fast;
         _previousSlow = slow;
-        return new StrategyDecision(intent is null ? [] : [intent]);
+        return new StrategyDecision(intent is null ? [] : [intent])
+        {
+            Plots = plots,
+        };
     }
 
     public void Stop()

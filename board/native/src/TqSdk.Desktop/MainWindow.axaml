@@ -195,6 +195,7 @@
                         <TextBlock Text="浮盈" Classes="muted" />
                         <TextBlock x:Name="AccountProfitText" Text="--" Classes="mono" Foreground="{StaticResource TqGold}" />
                     </StackPanel>
+                    <TextBlock x:Name="TradingStatusText" Text="交易状态 --" Foreground="{StaticResource TqMuted}" Classes="mono" ToolTip.Tip="node 交易日历与当前交易阶段" />
                     <TextBlock x:Name="ConnectionText" Text="连接中" Foreground="{StaticResource TqSubtle}" Classes="mono" />
                 </StackPanel>
             </DockPanel>

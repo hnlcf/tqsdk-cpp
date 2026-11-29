@@ -60,6 +60,10 @@ public sealed class StrategyHostIntegrationTests
         Assert.Equal(StrategyIntentKind.TargetPosition, intent.Kind);
         Assert.Equal(1, intent.Quantity);
         Assert.Equal("SHFE.rb2701", intent.Symbol);
+        Assert.NotNull(crossed.Plots);
+        Assert.Contains(crossed.Plots!, sample => sample.PlotId == "fast");
+        Assert.Contains(crossed.Plots!, sample => sample.PlotId == "slow");
+        Assert.Equal(2, descriptor.Plots.Count);
 
         await host.Client.StopAsync(descriptor.Id, timeout.Token);
         Assert.NotNull(host.Client);

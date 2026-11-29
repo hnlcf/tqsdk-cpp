@@ -221,3 +221,24 @@ public sealed record PreInsertCheckDto
     public double? Available { get; init; }
     public long? MaxVolume { get; init; }
 }
+
+/// <summary>node /trading-status 快照；phase/session 来自交易日历或网关阶段。</summary>
+public sealed record TradingStatusDto
+{
+    public string Phase { get; init; } = "";
+    public bool Trading { get; init; }
+    public bool ExpectedDisconnect { get; init; }
+    public string TradingDay { get; init; } = "";
+    public string Session { get; init; } = "";
+    public long UpdatedAtNs { get; init; }
+}
+
+/// <summary>node /holiday/status：交易日历是否加载及数据源。</summary>
+public sealed record HolidayStatusDto
+{
+    public bool Enabled { get; init; }
+    public bool Loaded { get; init; }
+    public string Source { get; init; } = "";
+    public int Dates { get; init; }
+    public int Version { get; init; }
+}

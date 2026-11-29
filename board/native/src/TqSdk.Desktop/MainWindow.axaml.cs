@@ -61,6 +61,10 @@ public partial class MainWindow : Window
     private double? _lastAppliedPrice;
     private readonly HashSet<string> _liveQuoteLogged = new(StringComparer.Ordinal);
     private int _streamStatusCode = (int)MarketStreamStatus.Offline;
+    private DateTime _nextTradingStatusPollUtc;
+    private bool _tradingStatusPolling;
+    private TradingStatusDto? _tradingStatus;
+    private HolidayStatusDto? _holidayStatus;
     private string _streamSubscriptionSignature = "";
     private readonly bool _frameLogEnabled;
     private readonly MainTradePanelFactory _tradePanelFactory;
@@ -1678,6 +1682,8 @@ public partial class MainWindow : Window
             $"{_source} · {_viewModel.Positions.Count} 持仓 · {_viewModel.Orders.Count} 委托 · "
             + $"{_viewModel.Trades.Count} 成交 · 图表 {_bars?.Length ?? 0} bars");
         SetText(MetricsText, $"render {metrics.FrameMilliseconds:F2} ms · {_symbol}");
+        MaybeRefreshTradingStatus();
+        SetText(TradingStatusText, FormatTradingStatus());
     }
 
     // ---- 交易快照、持仓/委托/成交行 ---------------------------------------

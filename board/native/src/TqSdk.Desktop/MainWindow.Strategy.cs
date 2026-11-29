@@ -20,7 +20,9 @@ public partial class MainWindow
         var controller = new StrategyController(
             LoadStrategyBarsAsync,
             LookupStrategyMultiplier);
-        _strategyState = new StrategyWorkbenchState(controller);
+        _strategyState = new StrategyWorkbenchState(
+            controller,
+            query => SearchSymbols(query, 40));
         return _strategyState;
     }
 
@@ -55,7 +57,12 @@ public partial class MainWindow
             var descriptor = descriptors.FirstOrDefault(item => item.Id == "builtin.sma-cross")
                              ?? descriptors.FirstOrDefault()
                              ?? throw new InvalidOperationException("no strategy descriptors");
-            var symbol = descriptor.Symbols.FirstOrDefault() ?? "SHFE.rb2701";
+            var symbolOverride = Environment.GetEnvironmentVariable("TQSDK_SELFTEST_STRATEGY_SYMBOL");
+            var symbol = string.IsNullOrWhiteSpace(symbolOverride)
+                ? descriptor.Symbols.FirstOrDefault() ?? "SHFE.rb2701"
+                : symbolOverride.Trim();
+            StrategyState.SetContract(descriptor.Id, symbol);
+            StrategyState.SelectedPeriodNs = 60_000_000_000;
             await controller.StartAsync(
                 descriptor,
                 new Dictionary<string, double>
@@ -63,13 +70,14 @@ public partial class MainWindow
                     ["fast"] = 2,
                     ["slow"] = 3,
                 },
-                60_000_000_000);
+                60_000_000_000,
+                string.IsNullOrWhiteSpace(symbolOverride) ? null : symbolOverride);
             var deadline = DateTime.UtcNow.AddSeconds(25);
             StrategySession? session = null;
             while (DateTime.UtcNow < deadline)
             {
                 session = controller.Find(descriptor.Id);
-                if (session is { } current && current.Bars(symbol).Count >= 30) break;
+                if (session is { IsWarmedUp: true } current && current.Bars(symbol).Count >= 30) break;
                 await Task.Delay(250);
             }
             session = controller.Find(descriptor.Id);
@@ -87,7 +95,11 @@ public partial class MainWindow
                 equity = session?.Account.Equity ?? 0,
                 logs = session is null ? [] : session.Logs.TakeLast(5).ToArray(),
             });
-            if (session is not null) await controller.StopAsync(descriptor.Id);
+            if (session is not null
+                && Environment.GetEnvironmentVariable("TQSDK_SELFTEST_KEEP_RUNNING") != "1")
+            {
+                await controller.StopAsync(descriptor.Id);
+            }
         }
         catch (Exception exception)
         {

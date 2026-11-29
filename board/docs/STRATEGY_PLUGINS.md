@@ -244,6 +244,9 @@ TQSDK_STRATEGY_PLUGINS=/tmp/strategies \
 
 - **策略列表**：从 StrategyHost `list` 读取，显示名称/id/版本；参数按 descriptor
   生成输入框，每个策略独立选择运行周期（1m/3m/5m/15m/30m/1h/1d）；
+- **回测合约**：策略页可为每个策略单独输入/选择回测合约，支持普通合约、
+  主连 `KQ.m@SHFE.rb`、指数 `KQ.i@SHFE.rb` 以及同品种实际合约候选；选择
+  在启动时生效，停止后可重选再启动；
 - **启动/停止**：每个策略独立 start/stop；重复启动会被拒绝，停止后保留本次
   运行的日志、意图、成交和权益曲线用于复盘；
 - **影子模拟**：A1 **不向 node 下单**。`StrategyIntent` 只进入本地
@@ -251,6 +254,11 @@ TQSDK_STRATEGY_PLUGINS=/tmp/strategies \
   手续费、权益、最大回撤和逐笔成交；
 - **行情驱动**：启动时按策略 descriptor 的 1–8 个合约加载最近约 500 根 bar
   做历史预热，之后每 2 秒按该策略周期读取最新 K 线并只喂入新收盘 bar；
+- **指标线**：策略通过 `StrategyDescriptor.Plots` 声明自己使用的指标线，
+  通过每根 bar 的 `StrategyDecision.Plots` 返回 `PlotId/Value`；客户端按
+  `PlotPane.Main/Sub` 叠加到主图或策略副图，并在左上角显示图例。内置
+  `builtin.sma-cross` 会输出 `fast`/`slow` 两条均线。旧策略不声明 `Plots`
+  时仍可运行，只是不画指标线；
 - **可视化**：策略页内嵌首个合约的 K 线，按影子成交叠加 B/S 买卖点；监控面板
   提供日志、意图、成交、权益曲线和统计；
 - **限制**：轮询不是逐 tick 精确回放，未模拟滑点/部分成交/保证金；这些属于

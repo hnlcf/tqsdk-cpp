@@ -441,10 +441,12 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 | `src/TqSdk.Strategy.Trading/ShadowStrategyAccount.cs` | 影子成交/盈亏/权益/回撤；`StrategySession` 意图与日志 |
 | `src/TqSdk.Desktop/StrategyController.cs` | StrategyHost 生命周期、descriptor、bar 预热/轮询、事件串行化 |
 | `src/TqSdk.Desktop/StrategyWorkbenchState.cs` | 策略页选择/参数/周期共享状态 |
-| `src/TqSdk.Desktop/StrategyWorkbenchWidgets.cs` | 策略列表、监控（日志/意图/成交/权益） |
-| `src/TqSdk.Desktop/StrategyChartWidget.cs` | 策略 K 线 + 影子成交买卖点 |
+| `src/TqSdk.Desktop/StrategyWorkbenchWidgets.cs` | 策略列表、回测合约选择（含 KQ.m/KQ.i）、监控（日志/意图/成交/权益） |
+| `src/TqSdk.Desktop/StrategyChartWidget.cs` | 策略 K 线 + 策略声明指标线（主图/副图/图例）+ 影子成交买卖点 |
 | `src/TqSdk.Desktop/PluginManagerService.cs` | 指标/策略目录扫描、信任 allowlist、清单生成、卸载 |
 | `src/TqSdk.Desktop/PluginManagerWindow.cs` | 统一插件管理 UI |
+| `src/TqSdk.Desktop/CacheManagerWindow.cs` | 本地行情缓存规模查看/清理窗口（图表菜单） |
+| `src/TqSdk.Desktop/MainWindow.TradingStatus.cs` | 顶栏交易日/交易阶段轮询与交易日历 tooltip |
 | `src/TqSdk.Host.Contracts/PluginTrustPolicy.cs` | 指标/策略共享清单/哈希/签名信任策略 |
 | `tests/.../FuzzTests.cs` | TIP1/二进制/清单/信任/compiler 输入确定性 fuzz |
 | `tests/.../StrategyFuzzTests.cs` | 策略 IPC JSON/descriptor/影子账户 fuzz |

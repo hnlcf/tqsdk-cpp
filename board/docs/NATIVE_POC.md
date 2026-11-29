@@ -52,7 +52,7 @@
 
 仍需做：
 
-- [ ] 1,000 diffs/s 合成回放，记录 UI 帧时间和 GC；
+- [x] 1,000 diffs/s 合成回放，记录 UI 帧时间和 GC（B1/B2：999.5/s，2h p95 4.35ms，RSS +4.04%）；
 - [ ] 多合约 + 多 topic（account/position/order/trade）合并；
 - [ ] msgpack 支持与 JSON 路径的等价测试；
 - [ ] 断线重连后的状态收敛/缺口检测。

@@ -75,3 +75,16 @@ SLA。
   7 天通过证据；
 - 真实 5 个交易日完成前，不宣称 CTP 连续周验证通过；
 - 长稳失败时必须保留 CSV/JSON、gw/node 日志和配置快照，先定位再重启。
+
+
+## 6. 原生客户端 2 小时 replay soak（B2）
+
+工具：`board/native/tools/TqSdk.ReplaySoak`，入口与通过标准见
+`board/docs/NATIVE_PERF.md`。2026-11-29 开发机结果：
+
+- 999.5 quotes/s × 7,200s，7,196,624 条输入全部解析并合并；
+- 60fps 绘制 432,000 帧，p95 4.35ms、p99 4.83ms、最大 30.08ms；
+- RSS 99.8→103.8MB（+4.04%），句柄 67→67，结论 PASS。
+
+该 soak 覆盖解析/合并/采样/绘制主路径；真实 WS 网络栈和 node 背压仍由
+两进程 soak 覆盖。

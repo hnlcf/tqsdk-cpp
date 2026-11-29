@@ -79,9 +79,56 @@ TQSDK_SPIKE_SCROLL_MS=16 TQSDK_SPIKE_SMOOTH_SCROLL=1 TQSDK_SPIKE_AUTO_CLOSE_MS=1
 | 20,000 根总数据、2,000 根可见、4 pane | 首帧约 36ms，预热后约 5.0ms |
 | 真实 node：600 根、180 根可见、4 pane | UI 实测 1.62–3.29ms |
 
-## 4. 尚未完成
+## 4. 1,000 quotes/s 端到端回放（B1）与 2 小时 soak（B2）
 
-- 1,000 ticks/s 端到端回放（WS 解析→QuoteBook→250ms UI 采样→绘制）；
-- 2 小时长时间 soak 的 RSS/句柄/帧时间曲线；
-- 多显示器 + 不同缩放比例（1.0/1.25/1.5/2.0）下的窗口/布局/图表基线；
-- AOT 下 10k 行表格与长时间滚动的独立数据（当前 TableSpike 为 JIT Release）。
+测试工具：`board/native/tools/TqSdk.ReplaySoak`。它按 node `/stream` 的 JSON
+shape 合成 diff，经 `JsonDocument.Parse` → `MarketStreamProtocol.ParseQuotes` →
+`QuoteBook.Apply`，每 250ms 采样并重建 ChartScene，60fps 用 Skia 渲染
+1600×900、600 根 K 线、4 pane。不是真实网络/WS 收发，但覆盖解析、合并、
+采样和绘制主路径。
+
+### B2 2 小时结果（2026-11-29，开发机）
+
+命令：
+
+```bash
+cd board/native
+dotnet run --project tools/TqSdk.ReplaySoak -c Release -- \
+  --seconds 7200 --warmup 10 --rate 1000 --symbols 20 \
+  --report-seconds 60 \
+  --json artifacts/native-replay-2h.json \
+  --csv artifacts/native-replay-2h.csv
+```
+
+| 指标 | 结果 |
+|---|---:|
+| 运行时长 | 7,200s + 10s 预热 |
+| 目标/实际速率 | 1,000 / **999.5 quotes/s** |
+| 解析 quote 数 | 7,196,624（与输入一致） |
+| 采样次数 | 28,800（250ms） |
+| 绘制帧数 | 432,000（60fps） |
+| 帧 p50 / p95 / p99 | **3.41 / 4.35 / 4.83 ms** |
+| 最大帧 | 30.08 ms |
+| 250ms 采样 p95 | 0.021 ms |
+| RSS 基线→结束 | **99.8 → 103.8 MB（+4.04%）** |
+| 句柄 | **67 → 67（+0）** |
+| GC 堆 | 10.6 MB |
+| 累计分配 | 22,952 MB（gen0 回收） |
+| 单 quote 平均解析 | 16.7 µs |
+| 结论 | **PASS** |
+
+`Ok=true` 的判定条件：速率 ≥95%、帧 p95 ≤16.7ms、p99 ≤33ms、RSS 增长
+≤30%、句柄增长 ≤200、解析 quote 数不少于输入。
+
+### B1 短时 smoke
+
+`--seconds 8 --warmup 2`：998.3 quotes/s，p50 1.25ms，p95 1.66ms，
+p99 1.93ms，RSS 85.9→99.6MB（JIT/缓存预热期），句柄 +2。
+
+## 5. 尚未完成
+
+- 真实 WebSocket + 网络抖动/断线重连下的 1,000 ticks/s 回放（当前工具用
+  同一 JSON 解析路径合成输入，不含网络栈）；
+- 多显示器 + 不同缩放比例（1.0/1.25/1.5/2.0）下的窗口/布局/图表基线（B3）；
+- AOT 下 10k 行表格与长时间滚动的独立数据（B5）；
+- SKPicture 静态图层缓存（B4）。

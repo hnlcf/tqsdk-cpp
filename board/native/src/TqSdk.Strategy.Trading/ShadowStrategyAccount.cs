@@ -36,6 +36,8 @@ public sealed record EquityPoint(
     double RealizedPnl,
     double Commission);
 
+public readonly record struct StrategyPlotPoint(long TimeMs, double Value);
+
 /// <summary>
 /// 本地影子账户：只按最新价和策略意图模拟成交/盈亏，不触碰 node 交易接口。
 /// 首版所有成交都按市价、整笔立即成交；滑点/部分成交留给后续 sim 阶段。
@@ -222,20 +224,26 @@ public sealed class StrategySession
     private readonly List<ShadowIntentRecord> _intents = [];
     private readonly Dictionary<string, long> _lastBarMs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<StrategyBar>> _bars = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<StrategyPlotPoint>> _plotSeries =
+        new(StringComparer.Ordinal);
 
     public StrategySession(
         StrategyDescriptor descriptor,
         IReadOnlyDictionary<string, double> parameters,
         long periodNs,
-        ShadowStrategyAccount? account = null)
+        ShadowStrategyAccount? account = null,
+        IReadOnlyList<string>? symbols = null)
     {
         Descriptor = descriptor;
         Parameters = new Dictionary<string, double>(parameters, StringComparer.Ordinal);
         PeriodNs = periodNs;
         Account = account ?? new ShadowStrategyAccount();
+        Symbols = symbols is { Count: > 0 } ? symbols.ToArray() : descriptor.Symbols;
     }
 
     public StrategyDescriptor Descriptor { get; }
+    /// <summary>本次运行实际回测的合约；可由工作台覆盖 descriptor 的默认合约。</summary>
+    public IReadOnlyList<string> Symbols { get; }
     public Dictionary<string, double> Parameters { get; }
     public long PeriodNs { get; set; }
     public ShadowStrategyAccount Account { get; }
@@ -248,6 +256,9 @@ public sealed class StrategySession
 
     public bool IsRunning => Status == StrategySessionStatus.Running;
     public bool IsWarmedUp { get; set; }
+
+    public IReadOnlyList<StrategyPlotPoint> PlotSeries(string plotId) =>
+        _plotSeries.TryGetValue(plotId, out var points) ? points : [];
 
     public void MarkPrice(string symbol, double price, long timeMs) =>
         Account.Mark(symbol, price, timeMs);
@@ -282,6 +293,20 @@ public sealed class StrategySession
 
     public void Apply(StrategyDecision decision, long timeMs, string fallbackSymbol)
     {
+        foreach (var sample in decision.Plots ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(sample.PlotId) || !double.IsFinite(sample.Value))
+            {
+                continue;
+            }
+            if (!_plotSeries.TryGetValue(sample.PlotId, out var points))
+            {
+                points = [];
+                _plotSeries[sample.PlotId] = points;
+            }
+            points.Add(new StrategyPlotPoint(timeMs, sample.Value));
+            if (points.Count > 2_000) points.RemoveRange(0, points.Count - 2_000);
+        }
         if (!string.IsNullOrWhiteSpace(decision.Log))
         {
             AddLog(timeMs, decision.Log!);

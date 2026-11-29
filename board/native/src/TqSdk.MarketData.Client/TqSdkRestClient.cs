@@ -93,6 +93,26 @@ public sealed class TqSdkRestClient : IMarketDataApi, IDisposable
             .ConfigureAwait(false);
     }
 
+    public Task<TradingStatusDto> GetTradingStatusAsync(
+        string? account = null,
+        CancellationToken cancellationToken = default)
+    {
+        var query = string.IsNullOrWhiteSpace(account)
+            ? ""
+            : $"?account={Uri.EscapeDataString(account)}";
+        return GetJsonAsync(
+            "trading-status" + query,
+            ContractsJsonContext.Default.TradingStatusDto,
+            cancellationToken);
+    }
+
+    public Task<HolidayStatusDto> GetHolidayStatusAsync(
+        CancellationToken cancellationToken = default) =>
+        GetJsonAsync(
+            "holiday/status",
+            ContractsJsonContext.Default.HolidayStatusDto,
+            cancellationToken);
+
     public Task<OptionProductsResponseDto> GetOptionProductsAsync(
         CancellationToken cancellationToken = default) =>
         GetJsonAsync(

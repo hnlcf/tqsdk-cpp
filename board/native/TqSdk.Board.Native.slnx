@@ -4,6 +4,9 @@
     <Project Path="samples/strategies-csharp/TqSdk.Sample.CSharpStrategy.csproj" />
     <Project Path="samples/strategies-fsharp/TqSdk.Sample.FSharpStrategy.fsproj" />
   </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/TqSdk.ReplaySoak/TqSdk.ReplaySoak.csproj" />
+  </Folder>
   <Folder Name="/spikes/">
     <Project Path="spikes/TqSdk.TableSpike/TqSdk.TableSpike.csproj" />
   </Folder>

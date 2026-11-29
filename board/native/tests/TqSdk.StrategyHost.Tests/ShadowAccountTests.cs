@@ -109,12 +109,33 @@ public sealed class ShadowAccountTests
                     "SHFE.rb2701",
                     1,
                     "test")],
-                "买入"),
+                "买入")
+            {
+                Plots = [new StrategyPlotSample("fast", 101.5)],
+            },
             100,
             "SHFE.rb2701");
+        session.Apply(new StrategyDecision([])
+        {
+            Plots = [new StrategyPlotSample("fast", 102.5)],
+        }, 101, "SHFE.rb2701");
         Assert.Single(session.Intents);
+        Assert.Equal(2, session.PlotSeries("fast").Count);
+        Assert.Equal(102.5, session.PlotSeries("fast")[^1].Value);
         Assert.Contains(session.Logs, line => line.Contains("买入", StringComparison.Ordinal));
         Assert.Contains(session.Logs, line => line.Contains("TargetPosition", StringComparison.Ordinal));
         Assert.Equal(1, session.Account.Position("SHFE.rb2701"));
+    }
+
+    [Fact]
+    public void SessionCanOverrideBacktestSymbolWithContinuousOrIndex()
+    {
+        var session = new StrategySession(
+            Descriptor(),
+            new Dictionary<string, double>(),
+            60_000_000_000,
+            symbols: ["KQ.i@SHFE.rb"]);
+        Assert.Single(session.Symbols);
+        Assert.Equal("KQ.i@SHFE.rb", session.Symbols[0]);
     }
 }

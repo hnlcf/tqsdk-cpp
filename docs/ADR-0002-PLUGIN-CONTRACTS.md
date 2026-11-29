@@ -1,6 +1,6 @@
 # ADR-0002：插件契约 v1（指标/策略）与语言策略
 
-- 状态：指标契约 v1 已冻结；策略契约 v1 候选（代码已实现，UI/信任待补）
+- 状态：指标契约 v1 已冻结；策略契约 v1 候选（A1 工作台、A2 信任/清单已落地）
 - 日期：2026-11-28
 - 相关代码：
   [`board/native/src/TqSdk.Indicator.Contracts/`](../board/native/src/TqSdk.Indicator.Contracts/)、
@@ -108,6 +108,9 @@ contracts 工程；`scripts/package_plugin_templates.sh` 会生成内置 contrac
   风控、审计、下单/撤单与状态同步；
 - 客户端必须能在**不信任插件内部状态**的前提下重建策略行为：买卖点、订单、
   成交、权益、手续费曲线都从客户端自己的意图/委托/成交/账户事件生成；
+- 策略可在 `StrategyDescriptor.Plots` 声明指标线，并在每根 bar 的
+  `StrategyDecision.Plots` 返回采样值；客户端按 `StrategyPlotPane` 画到主图/副图，
+  不读取插件内部状态；
 - 策略可视化页面（A1）只消费这些事件流，不读取插件内存，也不把插件日志当作
   成交事实；A1 的实现是独立策略页 + 本地影子账户，按 bar 收盘驱动并绘制
   B/S 买卖点，完全不调用 node 交易接口。

@@ -639,6 +639,19 @@ public partial class MainWindow
             await PluginManagerWindow.ShowAsync(this);
         };
         panel.Children.Add(managerButton);
+        var cacheButton = new Button
+        {
+            Content = "缓存管理…",
+            FontSize = UiTokens.Fonts.Label,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+            Height = 26,
+        };
+        cacheButton.Click += async (_, _) =>
+        {
+            if (PaneMenuButton.Flyout is Flyout flyout) flyout.Hide();
+            await CacheManagerWindow.ShowAsync(this, _cache);
+        };
+        panel.Children.Add(cacheButton);
         PaneMenuButton.Flyout = new Flyout { Content = panel };
     }
 

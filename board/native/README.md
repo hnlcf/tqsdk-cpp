@@ -123,6 +123,8 @@ board/native/
 │   └── indicators/MultiEma.fs   # 可直接导入的多均线 EMA 插件模板
 ├── spikes/
 │   └── TqSdk.TableSpike/        # DataGrid/TableView 选型实验（非产品代码）
+├── tools/
+│   └── TqSdk.ReplaySoak/        # 1,000 quotes/s + 2h 行情/绘制 soak
 └── tests/
     ├── TqSdk.Chart.Core.Tests/
     ├── TqSdk.Chart.Skia.Tests/
@@ -294,9 +296,10 @@ C# 指标模板解决方案：[`samples/indicators-csharp/`](samples/indicators-
 C# 策略模板解决方案：[`samples/strategies-csharp/`](samples/strategies-csharp/README.md)
 （`TqSdk.Strategy.CSharp.Template.slnx`，构建后把 DLL 放入用户策略目录）。
 
-策略工作台：独立“策略”页面，支持选择/启停/参数/周期、影子模拟、日志/意图/
-成交/权益曲线和 K 线 B/S 买卖点；A1 不会向 node 下单。插件管理窗口统一
-处理指标与策略的清单、哈希 allowlist、签名状态和卸载。
+策略工作台：独立“策略”页面，支持回测合约选择（普通合约/主连 KQ.m@/指数
+KQ.i@）、启停、参数、周期、策略声明的指标线、影子模拟、日志/意图/成交/
+权益曲线和 K 线 B/S 买卖点；A1 不会向 node 下单。插件管理窗口统一处理
+指标与策略的清单、哈希 allowlist、签名状态和卸载。
 
 F# 策略模板解决方案：[`samples/strategies-fsharp/`](samples/strategies-fsharp/README.md)
 （`TqSdk.Strategy.FSharp.Template.slnx`；StrategyHost 已随包提供 `FSharp.Core.dll`）。

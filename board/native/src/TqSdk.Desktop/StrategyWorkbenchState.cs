@@ -1,10 +1,11 @@
 using Avalonia.Threading;
+using TqSdk.Catalog;
 using TqSdk.Strategy.Contracts;
 using TqSdk.Strategy.Trading;
 
 namespace TqSdk.Desktop;
 
-/// <summary>策略工作台 UI 共享状态：选择、参数、周期；由列表/图表/监控面板共用。</summary>
+/// <summary>策略工作台 UI 共享状态：选择、参数、周期和回测合约；由各面板共用。</summary>
 internal sealed class StrategyWorkbenchState
 {
     public static readonly (string Label, long DurationNs)[] Periods =
@@ -20,10 +21,15 @@ internal sealed class StrategyWorkbenchState
 
     private readonly Dictionary<string, Dictionary<string, double>> _parameters =
         new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _contracts = new(StringComparer.Ordinal);
+    private readonly Func<string, IReadOnlyList<InstrumentSearchResult>>? _search;
 
-    public StrategyWorkbenchState(StrategyController controller)
+    public StrategyWorkbenchState(
+        StrategyController controller,
+        Func<string, IReadOnlyList<InstrumentSearchResult>>? search = null)
     {
         Controller = controller;
+        _search = search;
         Controller.Updated += () => Dispatcher.UIThread.Post(() => Changed?.Invoke());
     }
 
@@ -34,6 +40,7 @@ internal sealed class StrategyWorkbenchState
     public string? SelectedDescriptorId { get; private set; }
     public string? SelectedSessionId { get; private set; }
     public long SelectedPeriodNs { get; set; } = Periods[0].DurationNs;
+
     public int SelectedPeriodIndex
     {
         get
@@ -65,6 +72,70 @@ internal sealed class StrategyWorkbenchState
         SelectedSessionId = id;
         if (id is not null) SelectedDescriptorId = id;
         Changed?.Invoke();
+    }
+
+    public string ContractFor(StrategyDescriptor descriptor)
+    {
+        if (_contracts.TryGetValue(descriptor.Id, out var value)
+            && !string.IsNullOrWhiteSpace(value))
+        {
+            return value;
+        }
+        return descriptor.Symbols.FirstOrDefault() ?? "";
+    }
+
+    public void SetContract(string strategyId, string? symbol)
+    {
+        if (string.IsNullOrWhiteSpace(symbol)) return;
+        _contracts[strategyId] = symbol.Trim();
+        Changed?.Invoke();
+    }
+
+    /// <summary>当前合约、主连/指数和同品种实际合约的候选列表。</summary>
+    public IReadOnlyList<string> ContractSuggestions(StrategyDescriptor descriptor)
+    {
+        var values = new List<string>();
+        var current = ContractFor(descriptor);
+        if (!string.IsNullOrWhiteSpace(current)) values.Add(current);
+        foreach (var symbol in descriptor.Symbols)
+        {
+            if (!string.IsNullOrWhiteSpace(symbol)) values.Add(symbol);
+        }
+        var product = ProductCode(current);
+        if (!string.IsNullOrWhiteSpace(product))
+        {
+            values.Add($"KQ.m@{product}");
+            values.Add($"KQ.i@{product}");
+            if (_search is not null)
+            {
+                foreach (var result in _search(product).Take(40))
+                {
+                    values.Add(result.Instrument.InstrumentId);
+                }
+            }
+        }
+        return values
+            .Where(value => !string.IsNullOrWhiteSpace(value))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    private static string ProductCode(string symbol)
+    {
+        var value = symbol.Trim();
+        foreach (var prefix in new[] { "KQ.m@", "KQ.i@" })
+        {
+            if (value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                value = value[prefix.Length..];
+                break;
+            }
+        }
+        var dot = value.IndexOf('.');
+        if (dot < 0) return value;
+        var exchange = value[..dot];
+        var product = value[(dot + 1)..].TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+        return string.IsNullOrWhiteSpace(product) ? value : exchange + "." + product;
     }
 
     public Dictionary<string, double> ParametersFor(StrategyDescriptor descriptor)

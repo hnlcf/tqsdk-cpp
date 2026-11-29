@@ -29,13 +29,37 @@ public sealed record StrategyParameterDescriptor(
     double Max,
     double Step = 1);
 
+public enum StrategyPlotPane
+{
+    Main,
+    Sub,
+}
+
+/// <summary>
+/// 策略声明自己使用的指标线；客户端只负责按这些元数据画图，不推断策略逻辑。
+/// Id 在单次策略运行内唯一，Color 为 #RRGGBB（可选）。
+/// </summary>
+public sealed record StrategyPlotDescriptor(
+    string Id,
+    string Title,
+    StrategyPlotPane Pane = StrategyPlotPane.Main,
+    string? Color = null);
+
+public sealed record StrategyPlotSample(
+    string PlotId,
+    double Value);
+
 public sealed record StrategyDescriptor(
     string Id,
     string Name,
     string Version,
     int ApiVersion,
     StrategyParameterDescriptor[] Parameters,
-    string[] Symbols);
+    string[] Symbols)
+{
+    /// <summary>可选图表声明；旧策略不提供时客户端只画 K 线和买卖点。</summary>
+    public IReadOnlyList<StrategyPlotDescriptor> Plots { get; init; } = [];
+}
 
 public sealed record StrategyBar(
     long TimeMs,
@@ -67,7 +91,11 @@ public sealed record StrategyIntent(
 
 public sealed record StrategyDecision(
     IReadOnlyList<StrategyIntent> Intents,
-    string? Log = null);
+    string? Log = null)
+{
+    /// <summary>当前 bar 的指标采样；客户端按 PlotId 累积成曲线。</summary>
+    public IReadOnlyList<StrategyPlotSample>? Plots { get; init; }
+}
 
 /// <summary>
 /// 策略只能产生意图；执行、风控、账户权限和审计全部由客户端负责。
@@ -89,12 +117,14 @@ public static class StrategyApi
     public const int Version = 1;
     public const int MaxParameters = 8;
     public const int MaxSymbols = 8;
+    public const int MaxPlots = 8;
 
     public static bool IsCompatible(StrategyDescriptor descriptor) =>
         descriptor.ApiVersion == Version
         && !string.IsNullOrWhiteSpace(descriptor.Id)
         && descriptor.Parameters.Length <= MaxParameters
-        && descriptor.Symbols.Length is > 0 and <= MaxSymbols;
+        && descriptor.Symbols.Length is > 0 and <= MaxSymbols
+        && (descriptor.Plots?.Count ?? 0) <= MaxPlots;
 }
 
 public static class StrategyOps
@@ -114,5 +144,6 @@ public static class StrategyOps
 [JsonSerializable(typeof(StrategyDescriptor[]))]
 [JsonSerializable(typeof(StrategyEvent))]
 [JsonSerializable(typeof(StrategyDecision))]
+[JsonSerializable(typeof(StrategyPlotSample[]))]
 [JsonSerializable(typeof(Dictionary<string, double>))]
 public partial class StrategyJsonContext : JsonSerializerContext;

@@ -61,6 +61,7 @@ internal sealed class StrategyController : IAsyncDisposable
         StrategyDescriptor descriptor,
         IReadOnlyDictionary<string, double> parameters,
         long periodNs,
+        string? symbol = null,
         CancellationToken cancellationToken = default)
     {
         if (Find(descriptor.Id) is { IsRunning: true })
@@ -82,7 +83,8 @@ internal sealed class StrategyController : IAsyncDisposable
             descriptor,
             parameters,
             periodNs,
-            new ShadowStrategyAccount(multiplier: _multiplier))
+            new ShadowStrategyAccount(multiplier: _multiplier),
+            string.IsNullOrWhiteSpace(symbol) ? null : [symbol.Trim()])
         {
             Status = StrategySessionStatus.Running,
             StartedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
@@ -121,7 +123,7 @@ internal sealed class StrategyController : IAsyncDisposable
 
     private async Task WarmUpAsync(StrategySession session, CancellationToken cancellationToken)
     {
-        foreach (var symbol in session.Descriptor.Symbols)
+        foreach (var symbol in session.Symbols)
         {
             if (cancellationToken.IsCancellationRequested || !session.IsRunning) return;
             try
@@ -168,7 +170,7 @@ internal sealed class StrategyController : IAsyncDisposable
                     .ToArray();
                 foreach (var session in running)
                 {
-                    foreach (var symbol in session.Descriptor.Symbols)
+                    foreach (var symbol in session.Symbols)
                     {
                         var bars = await _loadBars(symbol, session.PeriodNs, cancellationToken)
                             .ConfigureAwait(false);
