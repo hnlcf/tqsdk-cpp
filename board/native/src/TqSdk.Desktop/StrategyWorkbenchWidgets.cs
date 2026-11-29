@@ -630,12 +630,7 @@ internal sealed class StrategyMonitorWidget : UserControl
         VerticalContentAlignment = VerticalAlignment.Stretch,
         HorizontalContentAlignment = HorizontalAlignment.Stretch,
     };
-    private string? _summaryAutoSelectedFor;
-    private readonly int? _fixedTabIndex = int.TryParse(
-        Environment.GetEnvironmentVariable("TQSDK_STRATEGY_MONITOR_TAB"),
-        out var parsedTab)
-        ? Math.Clamp(parsedTab, 0, 5)
-        : null;
+    private BacktestSummary? _summaryAutoSelectedFor;
     private readonly ComboBox _equityMode = new()
     {
         ItemsSource = new[] { "绝对权益", "收益率 %" },
@@ -813,7 +808,6 @@ internal sealed class StrategyMonitorWidget : UserControl
             VerticalContentAlignment = VerticalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
         });
-        if (_fixedTabIndex is { } fixedTab) _tabs.SelectedIndex = fixedTab;
         _tabs.SelectionChanged += (_, _) =>
         {
             if (_tabs.SelectedItem is TabItem { Content: Control content })
@@ -959,10 +953,9 @@ internal sealed class StrategyMonitorWidget : UserControl
         _executionsTable.InvalidateMeasure();
         var backtestSummary = session.BacktestSummary;
         if (backtestSummary is not null
-            && _fixedTabIndex is null
-            && !string.Equals(_summaryAutoSelectedFor, session.Descriptor.Id, StringComparison.Ordinal))
+            && !ReferenceEquals(_summaryAutoSelectedFor, backtestSummary))
         {
-            _summaryAutoSelectedFor = session.Descriptor.Id;
+            _summaryAutoSelectedFor = backtestSummary;
             _tabs.SelectedIndex = 5;
         }
         _summaryTable.SetRows(backtestSummary is null
