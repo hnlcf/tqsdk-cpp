@@ -216,6 +216,12 @@ public sealed class TradingTableView<T> : UserControl
     public IReadOnlyList<T> VisibleRows =>
         (_table.ItemsSource as IEnumerable<T>)?.ToList() ?? [];
 
+    /// <summary>自检/诊断用：表格控件当前实际高度。</summary>
+    public double ViewportHeightForDiagnostics => _table.Bounds.Height;
+
+    /// <summary>自检/诊断用：宿主控件当前实际高度。</summary>
+    public double HostHeightForDiagnostics => Bounds.Height;
+
     /// <summary>导出全部可见行为 CSV 文本（含可见列表头）。</summary>
     public string BuildCsv() => TableExport.BuildCsv(ExportHeaders(), ExportValues(VisibleRows));
 

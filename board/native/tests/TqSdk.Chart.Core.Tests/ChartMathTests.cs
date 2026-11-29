@@ -75,4 +75,11 @@ public sealed class ChartMathTests
         var text = ChartTimeText.DateTime(1_760_000_000_000);
         Assert.Matches(@"^2025-10-09 16:53:20$", text);
     }
+
+    [Fact]
+    public void DateAxisFormattingUsesDateInsteadOfMidnightTime()
+    {
+        Assert.Equal("10-09", ChartTimeText.Date(1_760_000_000_000));
+        Assert.Equal("2025-10", ChartTimeText.Date(1_760_000_000_000, "yyyy-MM"));
+    }
 }

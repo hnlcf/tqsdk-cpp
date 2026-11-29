@@ -178,7 +178,11 @@ public partial class MainWindow
     /// 由 bar 构造不可变 ChartScene：主图叠加 EMA/BOLL，副图按用户选择加入
     /// 成交量/RSI/MACD/ATR；指标全部在 UI 线程外可复算的纯数组上生成。
     /// </summary>
-    private ChartScene BuildScene(string symbol, string period, IReadOnlyList<Bar> bars)
+    private ChartScene BuildScene(
+        string symbol,
+        string period,
+        IReadOnlyList<Bar> bars,
+        long? periodNs = null)
     {
         var closes = bars.Select(bar => bar.Close).ToArray();
         var series = new List<ChartSeries>();
@@ -308,6 +312,7 @@ public partial class MainWindow
         {
             Symbol = symbol,
             PeriodLabel = period,
+            PeriodNs = periodNs ?? _durationNs,
             PriceDecimals = Math.Clamp(decimals, 0, 4),
             IsIntraday = intraday,
             Bars = bars,

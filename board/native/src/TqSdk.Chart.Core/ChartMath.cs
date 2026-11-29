@@ -110,6 +110,9 @@ public static class ChartTimeText
     public static string Time(long unixMilliseconds, bool withSeconds = false) =>
         ToChinaTime(unixMilliseconds).ToString(withSeconds ? "HH:mm:ss" : "HH:mm");
 
+    public static string Date(long unixMilliseconds, string format = "MM-dd") =>
+        ToChinaTime(unixMilliseconds).ToString(format);
+
     public static string DateTime(long unixMilliseconds) =>
         ToChinaTime(unixMilliseconds).ToString("yyyy-MM-dd HH:mm:ss");
 }

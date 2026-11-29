@@ -1052,11 +1052,12 @@ public partial class MainWindow
             }
             else if (generation != Volatile.Read(ref _underlyingChartGeneration)) return;
             var bars = result.Bars.Select(ToBar).ToArray();
-            var baseScene = BuildScene(symbol, period, bars);
+            var baseScene = BuildScene(symbol, period, bars, duration);
             var plainScene = new ChartScene
             {
                 Symbol = baseScene.Symbol,
                 PeriodLabel = baseScene.PeriodLabel,
+                PeriodNs = baseScene.PeriodNs,
                 PriceDecimals = baseScene.PriceDecimals,
                 Bars = baseScene.Bars,
                 Panes =

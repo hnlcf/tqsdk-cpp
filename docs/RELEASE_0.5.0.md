@@ -84,7 +84,7 @@
 
 ### 5. 测试、CI 与发布
 
-- Native 常规门禁（Release，排除 Performance）：**290/290**。
+- Native 常规门禁（Release，排除 Performance）：**293/293**。
   （最终数字以本节末尾复跑结果为准。）
 - C++ CTest：449 项注册，**447 执行通过，2 项真实 TQ 网络用例按环境跳过**。
 - NativeAOT 完整 bundle 发布成功（Desktop 约 65MB）；StrategyHost 已从

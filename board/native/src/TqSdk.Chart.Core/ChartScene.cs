@@ -56,6 +56,8 @@ public sealed class ChartScene
 {
     public string Symbol { get; init; } = "";
     public string PeriodLabel { get; init; } = "";
+    /// <summary>K 线周期（纳秒）；日线及以上时间轴显示日期。</summary>
+    public long PeriodNs { get; init; }
     /// <summary>分时模式：主图用价格/均价线，不画蜡烛。</summary>
     public bool IsIntraday { get; init; }
     public int PriceDecimals { get; init; } = 2;

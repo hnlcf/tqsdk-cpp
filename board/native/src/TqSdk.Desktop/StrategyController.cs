@@ -235,7 +235,7 @@ internal sealed class StrategyController : IAsyncDisposable
             {
                 throw new InvalidOperationException("所选时间区间没有 K 线");
             }
-            session.ReplaceBars(target, bars);
+            // 不要把整段历史一次性塞进图表：从第一根开始喂，K 线随回放进度推进。
             var effectiveStart = startMs ?? bars[0].TimeMs;
             var effectiveEnd = endMs ?? bars[^1].TimeMs;
             for (var index = 0; index < bars.Count; index++)

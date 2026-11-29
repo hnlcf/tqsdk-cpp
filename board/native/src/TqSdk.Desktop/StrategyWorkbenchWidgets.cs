@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using TqSdk.Chart.Core;
 using TqSdk.Strategy.Contracts;
 using TqSdk.Strategy.Trading;
@@ -619,8 +620,21 @@ internal sealed class StrategyMonitorWidget : UserControl
     private readonly TradingTableView<StrategyExecutionRow> _executionsTable;
     private readonly TradingTableView<BacktestMetricRow> _summaryTable;
     private readonly EquityCurveControl _equity = new();
-    private readonly TabControl _tabs = new() { Padding = new Thickness(0) };
+    private readonly TabControl _tabs = new()
+    {
+        Padding = new Thickness(0),
+        VerticalAlignment = VerticalAlignment.Stretch,
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        VerticalContentAlignment = VerticalAlignment.Stretch,
+        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+    };
     private string? _summaryAutoSelectedFor;
+    private string? _diagnosticSummaryFor;
+    private readonly int? _fixedTabIndex = int.TryParse(
+        Environment.GetEnvironmentVariable("TQSDK_STRATEGY_MONITOR_TAB"),
+        out var parsedTab)
+        ? Math.Clamp(parsedTab, 0, 5)
+        : null;
     private readonly ComboBox _equityMode = new()
     {
         ItemsSource = new[] { "绝对权益", "收益率 %" },
@@ -718,10 +732,44 @@ internal sealed class StrategyMonitorWidget : UserControl
         DockPanel.SetDock(top, Dock.Top);
         root.Children.Add(top);
 
-        _tabs.Items.Add(new TabItem { Header = "日志", Content = _logs });
-        _tabs.Items.Add(new TabItem { Header = "意图", Content = _intents });
-        _tabs.Items.Add(new TabItem { Header = "成交", Content = _fillsTable });
-        _tabs.Items.Add(new TabItem { Header = "委托", Content = _executionsTable });
+        _logs.VerticalAlignment = VerticalAlignment.Stretch;
+        _logs.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _intents.VerticalAlignment = VerticalAlignment.Stretch;
+        _intents.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _fillsTable.VerticalAlignment = VerticalAlignment.Stretch;
+        _fillsTable.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _executionsTable.VerticalAlignment = VerticalAlignment.Stretch;
+        _executionsTable.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _summaryTable.VerticalAlignment = VerticalAlignment.Stretch;
+        _summaryTable.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _tabs.Items.Add(new TabItem
+        {
+            Header = "日志",
+            Content = _logs,
+            VerticalContentAlignment = VerticalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        });
+        _tabs.Items.Add(new TabItem
+        {
+            Header = "意图",
+            Content = _intents,
+            VerticalContentAlignment = VerticalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        });
+        _tabs.Items.Add(new TabItem
+        {
+            Header = "成交",
+            Content = _fillsTable,
+            VerticalContentAlignment = VerticalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        });
+        _tabs.Items.Add(new TabItem
+        {
+            Header = "委托",
+            Content = _executionsTable,
+            VerticalContentAlignment = VerticalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        });
         var equityPanel = new DockPanel { LastChildFill = true };
         var equityToolbar = new StackPanel
         {
@@ -739,8 +787,30 @@ internal sealed class StrategyMonitorWidget : UserControl
         DockPanel.SetDock(equityToolbar, Dock.Top);
         equityPanel.Children.Add(equityToolbar);
         equityPanel.Children.Add(_equity);
-        _tabs.Items.Add(new TabItem { Header = "权益", Content = equityPanel });
-        _tabs.Items.Add(new TabItem { Header = "回测汇总", Content = _summaryTable });
+        _tabs.Items.Add(new TabItem
+        {
+            Header = "权益",
+            Content = equityPanel,
+            VerticalContentAlignment = VerticalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        });
+        _tabs.Items.Add(new TabItem
+        {
+            Header = "回测汇总",
+            Content = _summaryTable,
+            VerticalContentAlignment = VerticalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        });
+        if (_fixedTabIndex is { } fixedTab) _tabs.SelectedIndex = fixedTab;
+        _tabs.SelectionChanged += (_, _) =>
+        {
+            if (_tabs.SelectedItem is TabItem { Content: Control content })
+            {
+                content.InvalidateMeasure();
+                content.InvalidateArrange();
+            }
+            Dispatcher.UIThread.Post(Refresh);
+        };
         root.Children.Add(_tabs);
         _equityMode.SelectionChanged += (_, _) =>
         {
@@ -810,6 +880,7 @@ internal sealed class StrategyMonitorWidget : UserControl
                 fill.IsClose ? "平仓" : "开仓",
                 fill.Reason ?? ""))
             .ToArray());
+        _fillsTable.InvalidateMeasure();
         _executionsTable.SetRows(session.ExecutionRecords
             .Select((record, index) => new StrategyExecutionRow(
                 $"{record.TimeMs}-{index}",
@@ -823,8 +894,10 @@ internal sealed class StrategyMonitorWidget : UserControl
                 record.OrderId ?? "",
                 record.Error ?? ""))
             .ToArray());
+        _executionsTable.InvalidateMeasure();
         var backtestSummary = session.BacktestSummary;
         if (backtestSummary is not null
+            && _fixedTabIndex is null
             && !string.Equals(_summaryAutoSelectedFor, session.Descriptor.Id, StringComparison.Ordinal))
         {
             _summaryAutoSelectedFor = session.Descriptor.Id;
@@ -835,6 +908,23 @@ internal sealed class StrategyMonitorWidget : UserControl
             : backtestSummary.Metrics()
                 .Select(item => new BacktestMetricRow(item.Label, item.Value))
                 .ToArray());
+        _summaryTable.InvalidateMeasure();
+        if (backtestSummary is not null
+            && !string.Equals(_diagnosticSummaryFor, session.Descriptor.Id, StringComparison.Ordinal))
+        {
+            _diagnosticSummaryFor = session.Descriptor.Id;
+            Dispatcher.UIThread.Post(() => AppLog.Info(
+                "StrategyUi",
+                $"backtest summary ready logs={session.Logs.Count} intents={session.Intents.Count} "
+                + $"fills={session.Account.Fills.Count} fillRows={_fillsTable.VisibleRows.Count} "
+                + $"execRows={_executionsTable.VisibleRows.Count} "
+                + $"summaryRows={_summaryTable.VisibleRows.Count} "
+                + $"monitorH={Bounds.Height:F0} tabsH={_tabs.Bounds.Height:F0} "
+                + $"fillHostH={_fillsTable.HostHeightForDiagnostics:F0} "
+                + $"fillViewH={_fillsTable.ViewportHeightForDiagnostics:F0} "
+                + $"summaryHostH={_summaryTable.HostHeightForDiagnostics:F0} "
+                + $"summaryViewH={_summaryTable.ViewportHeightForDiagnostics:F0}"));
+        }
         _equity.SetPoints(account.EquityCurve, account.InitialEquity);
     }
 
@@ -855,6 +945,7 @@ internal sealed class StrategyMonitorWidget : UserControl
         }
         list.Items.Clear();
         foreach (var value in values) list.Items.Add(value);
+        list.InvalidateMeasure();
         if (list.Items.Count > 0) list.ScrollIntoView(list.Items.Count - 1);
     }
 

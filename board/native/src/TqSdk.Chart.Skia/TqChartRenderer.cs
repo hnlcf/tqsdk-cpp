@@ -779,11 +779,17 @@ public sealed class TqChartRenderer
             (float)layout.TimeAxis.Right,
             (float)layout.TimeAxis.Y,
             mutedPaint);
+        var daily = scene.PeriodNs >= 86_400_000_000_000;
+        var dateFormat = scene.Bars[^1].TimeMs - scene.Bars[0].TimeMs > 300L * 86_400_000
+            ? "yyyy-MM"
+            : "MM-dd";
         foreach (var tick in TickMath.BarTicks(scene.Bars, viewport, 7))
         {
             var x = (float)viewport.IndexToX(tick.Index, layout.TimeAxis.X, layout.TimeAxis.Width);
             canvas.DrawLine(x, (float)layout.TimeAxis.Y, x, (float)layout.TimeAxis.Y + 3, mutedPaint);
-            var text = ChartTimeText.Time(tick.TimeMs);
+            var text = daily
+                ? ChartTimeText.Date(tick.TimeMs, dateFormat)
+                : ChartTimeText.Time(tick.TimeMs);
             var measured = MeasureText(text, font.Size, textPaint);
             var left = Math.Clamp(x - measured / 2, (float)layout.TimeAxis.X, (float)(layout.TimeAxis.Right - measured));
             DrawText(canvas, text, left, (float)layout.TimeAxis.Y + 17, SKTextAlign.Left, font, textPaint);

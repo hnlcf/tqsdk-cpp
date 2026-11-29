@@ -144,6 +144,7 @@ internal sealed class StrategyChartWidget : UserControl
         {
             Symbol = symbol,
             PeriodLabel = PeriodLabel(_state.SelectedPeriodNs),
+            PeriodNs = _state.SelectedPeriodNs,
             PriceDecimals = 2,
             Bars = bars.Select(bar => new Bar(
                 bar.TimeMs, bar.Open, bar.High, bar.Low, bar.Close, bar.Volume)).ToArray(),

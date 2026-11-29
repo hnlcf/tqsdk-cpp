@@ -134,54 +134,30 @@ public partial class MainWindow
         long? endMs,
         CancellationToken cancellationToken)
     {
-        if (_marketData is null) return [];
+        var marketData = _marketData;
+        if (marketData is null) return [];
         var maxBars = int.TryParse(
             Environment.GetEnvironmentVariable("TQSDK_BACKTEST_MAX_BARS"),
             out var parsedMax)
             ? Math.Clamp(parsedMax, 100, 200_000)
             : 50_000;
-        const int pageSize = 2_000;
-        var byTime = new Dictionary<long, StrategyBar>();
-        long? before = endMs is > 0 ? endMs + 1 : null;
-        while (byTime.Count < maxBars)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var result = await _marketData.GetKlineAsync(
-                symbol,
-                durationNs,
-                pageSize,
-                before: before,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-            if (result.Bars.Count == 0) break;
-            long earliest = long.MaxValue;
-            foreach (var bar in result.Bars)
+        return await StrategyBacktestHistory.LoadAsync(
+            symbol,
+            durationNs,
+            startMs,
+            endMs,
+            maxBars,
+            async (target, duration, limit, beforeNs, token) =>
             {
-                var timeMs = TqTime.ToMilliseconds(bar.DateTime);
-                earliest = Math.Min(earliest, timeMs);
-                if (startMs is > 0 && timeMs < startMs.Value) continue;
-                if (endMs is > 0 && timeMs > endMs.Value) continue;
-                byTime[timeMs] = new StrategyBar(
-                    timeMs,
-                    bar.Open,
-                    bar.High,
-                    bar.Low,
-                    bar.Close,
-                    bar.Volume);
-            }
-            if (startMs is > 0 && earliest <= startMs.Value) break;
-            if (result.Bars.Count < pageSize) break;
-            if (before is not null && earliest >= before.Value) break;
-            before = earliest;
-        }
-        var values = byTime.Values.OrderBy(bar => bar.TimeMs).ToList();
-        if (values.Count > maxBars)
-        {
-            AppLog.Info(
-                "Strategy",
-                $"backtest bars truncated to {maxBars} (requested {values.Count})");
-            values = values.TakeLast(maxBars).ToList();
-        }
-        return values;
+                var result = await marketData.GetKlineAsync(
+                    target,
+                    duration,
+                    limit,
+                    before: beforeNs,
+                    cancellationToken: token).ConfigureAwait(false);
+                return result.Bars;
+            },
+            cancellationToken).ConfigureAwait(false);
     }
 
     internal async Task RunStrategyBacktestSelftestAsync()
@@ -196,7 +172,12 @@ public partial class MainWindow
             var symbol = Environment.GetEnvironmentVariable("TQSDK_SELFTEST_STRATEGY_SYMBOL");
             if (string.IsNullOrWhiteSpace(symbol)) symbol = descriptor.Symbols.FirstOrDefault() ?? "SHFE.rb2701";
             StrategyState.SetContract(descriptor.Id, symbol);
-            StrategyState.SelectedPeriodNs = 60_000_000_000;
+            var periodNs = long.TryParse(
+                Environment.GetEnvironmentVariable("TQSDK_SELFTEST_BACKTEST_PERIOD_NS"),
+                out var parsedPeriod)
+                ? Math.Clamp(parsedPeriod, 1_000_000_000, 30L * 24 * 3600 * 1_000_000_000)
+                : 60_000_000_000;
+            StrategyState.SelectedPeriodNs = periodNs;
             long? ReadTime(string name)
             {
                 var text = Environment.GetEnvironmentVariable(name);
@@ -214,13 +195,14 @@ public partial class MainWindow
             await controller.StartBacktestAsync(
                 descriptor,
                 new Dictionary<string, double> { ["fast"] = 2, ["slow"] = 3 },
-                60_000_000_000,
+                periodNs,
                 symbol,
                 start,
                 end,
                 StrategyState.BacktestInitialCapitalFor(descriptor),
                 replayMs);
-            var deadline = DateTime.UtcNow.AddSeconds(120);
+            StrategyState.SelectSession(descriptor.Id);
+            var deadline = DateTime.UtcNow.AddSeconds(300);
             StrategySession? session = null;
             var samples = new List<object>();
             var lastProgress = -1.0;
