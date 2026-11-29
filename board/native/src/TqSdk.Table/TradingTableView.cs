@@ -12,6 +12,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Platform.Storage;
 
@@ -55,7 +56,8 @@ public sealed class TradingTableView<T> : UserControl
         IEnumerable<TableColumn<T>> columns,
         TableLayoutStore? layouts = null,
         Func<T, string>? rowKey = null,
-        TableTheme? theme = null)
+        TableTheme? theme = null,
+        bool virtualizeRows = true)
     {
         _tableId = tableId;
         _layouts = layouts;
@@ -82,7 +84,18 @@ public sealed class TradingTableView<T> : UserControl
             FontSize = UiTokens.Fonts.Body,
             CanUserResizeColumns = true,
             SelectionMode = Avalonia.Controls.SelectionMode.Single,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
         };
+        if (!virtualizeRows)
+        {
+            // 页签内的策略表格需要在隐藏→可见切换后一次性完成行实现。
+            // NativeAOT 下虚拟化 TableView 偶尔停留在旧视口，只渲染首行。
+            _table.ItemsPanel = new FuncTemplate<Panel?>(() => new StackPanel
+            {
+                Orientation = Orientation.Vertical,
+            });
+        }
         foreach (var column in _columns) AddColumn(column);
         _table.SelectionChanged += (_, _) => SelectionChanged?.Invoke(this, EventArgs.Empty);
         _table.AddHandler(
@@ -215,12 +228,6 @@ public sealed class TradingTableView<T> : UserControl
     /// <summary>当前经过筛选/排序后的可见行（与表格显示顺序一致）。</summary>
     public IReadOnlyList<T> VisibleRows =>
         (_table.ItemsSource as IEnumerable<T>)?.ToList() ?? [];
-
-    /// <summary>自检/诊断用：表格控件当前实际高度。</summary>
-    public double ViewportHeightForDiagnostics => _table.Bounds.Height;
-
-    /// <summary>自检/诊断用：宿主控件当前实际高度。</summary>
-    public double HostHeightForDiagnostics => Bounds.Height;
 
     /// <summary>导出全部可见行为 CSV 文本（含可见列表头）。</summary>
     public string BuildCsv() => TableExport.BuildCsv(ExportHeaders(), ExportValues(VisibleRows));
@@ -379,6 +386,58 @@ public sealed class TradingTableView<T> : UserControl
     public void SetEmptyText(string text) => _empty.Text = text;
 
     public void RefreshView() => ApplyView();
+
+    /// <summary>
+    /// 页签从隐藏变为可见时强制重建行容器。Avalonia 的虚拟化 ListBox 在
+    /// NativeAOT 下如果先在隐藏状态测量为一行，再显示时可能继续沿用旧的
+    /// 视口，只实现第一行；重挂 ItemsSource 并重新布局可修复该状态。
+    /// </summary>
+    public void RefreshLayout()
+    {
+        if (TopLevel.GetTopLevel(_table) is null) return;
+        var selectedKey = _table.SelectedItem is T selected && _rowKey is not null
+            ? _rowKey(selected)
+            : null;
+        var source = _table.ItemsSource;
+        if (source is null)
+        {
+            ApplyView();
+            return;
+        }
+        _table.ItemsSource = null;
+        _table.InvalidateMeasure();
+        _table.UpdateLayout();
+        _table.ItemsSource = source;
+        _table.InvalidateMeasure();
+        _table.InvalidateArrange();
+        _table.UpdateLayout();
+        var presenter = _table.GetVisualDescendants().OfType<ItemsPresenter>().FirstOrDefault();
+        var scroll = presenter?
+            .GetVisualAncestors()
+            .OfType<ScrollViewer>()
+            .FirstOrDefault();
+        presenter?.InvalidateMeasure();
+        presenter?.UpdateLayout();
+        scroll?.InvalidateMeasure();
+        scroll?.InvalidateArrange();
+        scroll?.UpdateLayout();
+        if (source.Cast<T>().FirstOrDefault() is { } first)
+        {
+            _table.ScrollIntoView(first);
+            _table.UpdateLayout();
+        }
+        if (selectedKey is not null && _rowKey is not null)
+        {
+            var match = source.Cast<T>().FirstOrDefault(
+                row => string.Equals(_rowKey(row), selectedKey, StringComparison.Ordinal));
+            if (match is not null) _table.SelectedItem = match;
+        }
+        if (scroll is not null) scroll.Offset = default;
+        presenter?.InvalidateMeasure();
+        presenter?.UpdateLayout();
+        scroll?.UpdateLayout();
+        _table.InvalidateVisual();
+    }
 
     private void AddColumn(TableColumn<T> column)
     {

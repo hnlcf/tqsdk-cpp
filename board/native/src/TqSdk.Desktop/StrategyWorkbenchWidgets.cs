@@ -1,10 +1,12 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using TqSdk.Chart.Core;
 using TqSdk.Strategy.Contracts;
 using TqSdk.Strategy.Trading;
@@ -629,7 +631,6 @@ internal sealed class StrategyMonitorWidget : UserControl
         HorizontalContentAlignment = HorizontalAlignment.Stretch,
     };
     private string? _summaryAutoSelectedFor;
-    private string? _diagnosticSummaryFor;
     private readonly int? _fixedTabIndex = int.TryParse(
         Environment.GetEnvironmentVariable("TQSDK_STRATEGY_MONITOR_TAB"),
         out var parsedTab)
@@ -685,7 +686,8 @@ internal sealed class StrategyMonitorWidget : UserControl
                 new() { Key = "reason", Header = "备注", Width = 180, Value = row => row.Reason },
             },
             rowKey: row => row.Key,
-            theme: AppTheme.TableTheme);
+            theme: AppTheme.TableTheme,
+            virtualizeRows: false);
         _fillsTable.SetEmptyText("暂无成交");
 
         _executionsTable = new TradingTableView<StrategyExecutionRow>(
@@ -711,7 +713,8 @@ internal sealed class StrategyMonitorWidget : UserControl
                 new() { Key = "error", Header = "错误", Width = 180, Value = row => row.Error },
             },
             rowKey: row => row.Key,
-            theme: AppTheme.TableTheme);
+            theme: AppTheme.TableTheme,
+            virtualizeRows: false);
         _executionsTable.SetEmptyText("暂无委托");
 
         _summaryTable = new TradingTableView<BacktestMetricRow>(
@@ -722,7 +725,8 @@ internal sealed class StrategyMonitorWidget : UserControl
                 new() { Key = "value", Header = "数值", Width = 320, Value = row => row.Value },
             },
             rowKey: row => row.Metric,
-            theme: AppTheme.TableTheme);
+            theme: AppTheme.TableTheme,
+            virtualizeRows: false);
         _summaryTable.SetEmptyText("回测完成后显示收益、夏普、胜率、盈亏比、回撤等汇总");
 
         var root = new DockPanel { LastChildFill = true, Margin = new Thickness(6) };
@@ -734,8 +738,16 @@ internal sealed class StrategyMonitorWidget : UserControl
 
         _logs.VerticalAlignment = VerticalAlignment.Stretch;
         _logs.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _logs.ItemsPanel = new Avalonia.Controls.Templates.FuncTemplate<Panel?>(() => new StackPanel
+        {
+            Orientation = Orientation.Vertical,
+        });
         _intents.VerticalAlignment = VerticalAlignment.Stretch;
         _intents.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _intents.ItemsPanel = new Avalonia.Controls.Templates.FuncTemplate<Panel?>(() => new StackPanel
+        {
+            Orientation = Orientation.Vertical,
+        });
         _fillsTable.VerticalAlignment = VerticalAlignment.Stretch;
         _fillsTable.HorizontalAlignment = HorizontalAlignment.Stretch;
         _executionsTable.VerticalAlignment = VerticalAlignment.Stretch;
@@ -809,7 +821,13 @@ internal sealed class StrategyMonitorWidget : UserControl
                 content.InvalidateMeasure();
                 content.InvalidateArrange();
             }
-            Dispatcher.UIThread.Post(Refresh);
+            Dispatcher.UIThread.Post(
+                () =>
+                {
+                    Refresh();
+                    RefreshActiveTabLayout();
+                },
+                DispatcherPriority.Background);
         };
         root.Children.Add(_tabs);
         _equityMode.SelectionChanged += (_, _) =>
@@ -821,11 +839,55 @@ internal sealed class StrategyMonitorWidget : UserControl
         {
             _state.Changed += OnStateChanged;
             Refresh();
+            Dispatcher.UIThread.Post(RefreshActiveTabLayout, DispatcherPriority.Background);
         };
         Unloaded += (_, _) => _state.Changed -= OnStateChanged;
     }
 
     private void OnStateChanged() => Refresh();
+
+    /// <summary>
+    /// 页签内容在隐藏状态下只测量到一行。切换/回测结束时必须等新内容进入
+    /// 可视树后重新布局，不能只 Refresh 数据。
+    /// </summary>
+    private void RefreshActiveTabLayout()
+    {
+        switch (_tabs.SelectedIndex)
+        {
+            case 0:
+                RefreshListLayout(_logs);
+                break;
+            case 1:
+                RefreshListLayout(_intents);
+                break;
+            case 2:
+                _fillsTable.RefreshLayout();
+                break;
+            case 3:
+                _executionsTable.RefreshLayout();
+                break;
+            case 5:
+                _summaryTable.RefreshLayout();
+                break;
+        }
+    }
+
+    private static void RefreshListLayout(ListBox list)
+    {
+        if (TopLevel.GetTopLevel(list) is null) return;
+        var values = list.Items.Cast<object>().ToArray();
+        list.Items.Clear();
+        foreach (var value in values) list.Items.Add(value);
+        list.InvalidateMeasure();
+        list.InvalidateArrange();
+        list.UpdateLayout();
+        if (list.Items.Count == 0) return;
+        if (list.Items[0] is { } first) list.ScrollIntoView(first);
+        list.UpdateLayout();
+        if (list.Items[list.Items.Count - 1] is { } last) list.ScrollIntoView(last);
+        list.UpdateLayout();
+        list.InvalidateVisual();
+    }
 
     private void Refresh()
     {
@@ -909,22 +971,6 @@ internal sealed class StrategyMonitorWidget : UserControl
                 .Select(item => new BacktestMetricRow(item.Label, item.Value))
                 .ToArray());
         _summaryTable.InvalidateMeasure();
-        if (backtestSummary is not null
-            && !string.Equals(_diagnosticSummaryFor, session.Descriptor.Id, StringComparison.Ordinal))
-        {
-            _diagnosticSummaryFor = session.Descriptor.Id;
-            Dispatcher.UIThread.Post(() => AppLog.Info(
-                "StrategyUi",
-                $"backtest summary ready logs={session.Logs.Count} intents={session.Intents.Count} "
-                + $"fills={session.Account.Fills.Count} fillRows={_fillsTable.VisibleRows.Count} "
-                + $"execRows={_executionsTable.VisibleRows.Count} "
-                + $"summaryRows={_summaryTable.VisibleRows.Count} "
-                + $"monitorH={Bounds.Height:F0} tabsH={_tabs.Bounds.Height:F0} "
-                + $"fillHostH={_fillsTable.HostHeightForDiagnostics:F0} "
-                + $"fillViewH={_fillsTable.ViewportHeightForDiagnostics:F0} "
-                + $"summaryHostH={_summaryTable.HostHeightForDiagnostics:F0} "
-                + $"summaryViewH={_summaryTable.ViewportHeightForDiagnostics:F0}"));
-        }
         _equity.SetPoints(account.EquityCurve, account.InitialEquity);
     }
 
