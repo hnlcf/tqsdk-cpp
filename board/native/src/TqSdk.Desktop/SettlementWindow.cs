@@ -25,6 +25,12 @@ internal sealed class SettlementWindow : Window
         Width = 120,
         Height = 28,
     };
+    private readonly ComboBox _archivePicker = new()
+    {
+        Width = 120,
+        Height = 28,
+        PlaceholderText = "本地归档",
+    };
     private readonly TextBox _content = new()
     {
         IsReadOnly = true,
@@ -48,6 +54,7 @@ internal sealed class SettlementWindow : Window
     private readonly List<Button> _buttons = [];
     private SettlementDto? _settlement;
     private bool _busy;
+    private bool _refreshingArchive;
 
     private SettlementWindow(AccountWorkspace workspace, AccountRecord account)
     {
@@ -88,6 +95,8 @@ internal sealed class SettlementWindow : Window
         toolbar.Children.Add(ActionButton("确认结算单", ConfirmAsync));
         toolbar.Children.Add(ActionButton("复制全文", CopyAsync));
         toolbar.Children.Add(ActionButton("导出文本", ExportAsync));
+        toolbar.Children.Add(ActionButton("导出 PDF", ExportPdfAsync));
+        toolbar.Children.Add(_archivePicker);
         var root = new Grid
         {
             RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto"),
@@ -123,8 +132,15 @@ internal sealed class SettlementWindow : Window
         Grid.SetRow(bottom, 3);
         root.Children.Add(bottom);
         Content = root;
+        _archivePicker.SelectionChanged += async (_, _) =>
+        {
+            if (_refreshingArchive || _archivePicker.SelectedItem is not string day) return;
+            _tradingDay.Text = day;
+            await LoadArchiveAsync(day);
+        };
         Loaded += async (_, _) =>
         {
+            RefreshArchiveDays();
             await ConfirmStatusAsync();
             await QueryAsync();
         };
@@ -194,6 +210,7 @@ internal sealed class SettlementWindow : Window
                 $"结算日期 {_settlement.TradingDay} · 结算编号 {_settlement.SettlementId} · "
                 + $"经纪商 {_settlement.BrokerId} · 币种 {_settlement.Currency}";
             var archive = await ArchiveAsync(_settlement);
+            RefreshArchiveDays();
             _status.Text = archive is null
                 ? "查询成功"
                 : $"查询成功 · 已归档 {archive}";
@@ -225,6 +242,11 @@ internal sealed class SettlementWindow : Window
             + "确认后 CTP 将视为投资者已阅。",
             "确认");
         if (!confirmed) return;
+        if (!await AuthorizationWindow.ShowAsync(
+                this, _workspace, _account.Id, "确认结算单"))
+        {
+            return;
+        }
         await RunBusyAsync(async () =>
         {
             _status.Text = "提交结算确认…";
@@ -245,6 +267,36 @@ internal sealed class SettlementWindow : Window
             await clipboard.SetTextAsync(text);
             _status.Text = "结算单全文已复制";
         }
+    }
+
+    private async Task ExportPdfAsync()
+    {
+        var text = _content.Text ?? "";
+        if (text.Length == 0) return;
+        var top = TopLevel.GetTopLevel(this);
+        if (top is null) return;
+        var file = await top.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "导出结算单 PDF",
+            SuggestedFileName = $"settlement-{_account.Id}-{TradingDay}.pdf",
+            DefaultExtension = "pdf",
+            FileTypeChoices =
+            [
+                new FilePickerFileType("PDF 文件") { Patterns = ["*.pdf"] },
+            ],
+        });
+        if (file is null) return;
+        var path = file.TryGetLocalPath();
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            _status.Text = "当前存储提供程序不返回本地路径，无法生成 PDF";
+            return;
+        }
+        SettlementArchive.ExportPdf(
+            path,
+            $"CTP 结算单 · {_account.Label} · {TradingDay}",
+            text);
+        _status.Text = "结算单 PDF 已导出";
     }
 
     private async Task ExportAsync()
@@ -270,36 +322,44 @@ internal sealed class SettlementWindow : Window
         _status.Text = "结算单已导出";
     }
 
-    private async Task<string?> ArchiveAsync(SettlementDto settlement)
+    private Task<string?> ArchiveAsync(SettlementDto settlement) =>
+        Task.FromResult(SettlementArchive.Write(_account.Id, settlement, TradingDay));
+
+    private void RefreshArchiveDays()
     {
+        _refreshingArchive = true;
         try
         {
-            var root = Environment.GetEnvironmentVariable("TQSDK_SETTLEMENT_ARCHIVE_DIR")
-                       ?? Path.Combine(
-                           Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                           "tqsdk", "board", "settlements");
-            var accountDir = Path.Combine(root, SafeName(_account.Id));
-            Directory.CreateDirectory(accountDir);
-            var day = string.IsNullOrWhiteSpace(settlement.TradingDay)
-                ? TradingDay
-                : settlement.TradingDay;
-            var path = Path.Combine(accountDir, SafeName(day) + ".txt");
-            var text =
-                $"# CTP settlement {day}\n"
-                + $"# account={_account.Id}\n"
-                + $"# broker={settlement.BrokerId}\n"
-                + $"# settlement_id={settlement.SettlementId}\n\n"
-                + settlement.Content;
-            var temporary = path + ".tmp";
-            await File.WriteAllTextAsync(temporary, text);
-            File.Move(temporary, path, overwrite: true);
-            return path;
+            var days = SettlementArchive.ListDays(_account.Id);
+            var selected = _archivePicker.SelectedItem as string;
+            _archivePicker.ItemsSource = days;
+            if (selected is not null && days.Contains(selected, StringComparer.Ordinal))
+            {
+                _archivePicker.SelectedItem = selected;
+            }
+            else if (days.Count > 0 && days[0] == TradingDay)
+            {
+                _archivePicker.SelectedItem = days[0];
+            }
         }
-        catch (Exception exception)
+        finally
         {
-            AppLog.Warn("Settlement", "archive failed", exception);
-            return null;
+            _refreshingArchive = false;
         }
+    }
+
+    private async Task LoadArchiveAsync(string day)
+    {
+        var text = SettlementArchive.Read(_account.Id, day);
+        if (text is null)
+        {
+            _status.Text = $"未找到 {day} 的本地归档";
+            return;
+        }
+        _content.Text = text;
+        _confirmStatus.Text = $"本地归档 · {day}";
+        _status.Text = "已加载本地归档";
+        await Task.CompletedTask;
     }
 
     private async Task RunBusyAsync(Func<Task> action)
@@ -322,9 +382,4 @@ internal sealed class SettlementWindow : Window
             foreach (var button in _buttons) button.IsEnabled = true;
         }
     }
-
-    private static string SafeName(string value) =>
-        string.Concat(value.Select(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '_' or '-'
-            ? ch
-            : '_'));
 }

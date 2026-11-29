@@ -239,6 +239,14 @@ public sealed class TqSdkTradingClient : IDisposable
             ContractsJsonContext.Default.SettlementConfirmStatusDto,
             cancellationToken);
 
+    public Task<TransferLimitsDto> GetTransferLimitsAsync(
+        string? account,
+        CancellationToken cancellationToken = default) =>
+        GetAsync(
+            AccountPath("/transfer/limits", account),
+            ContractsJsonContext.Default.TransferLimitsDto,
+            cancellationToken);
+
     public Task<TransferBanksResponseDto> GetTransferBanksAsync(
         string? account,
         CancellationToken cancellationToken = default) =>

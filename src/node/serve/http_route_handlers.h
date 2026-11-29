@@ -68,10 +68,10 @@ struct HttpServer::RouteHandlers {
                                                         ReversePositionRequest request);
     asio::awaitable<ServeResult<json>> portfolio();
     asio::awaitable<ServeResult<json>> settlement(Query<SettlementQuery> query);
-    asio::awaitable<ServeResult<json>>
-    settlement_confirm_status(Query<SettlementQuery> query);
-    asio::awaitable<ServeResult<json>> settlement_confirm(Query<AccountQuery> query,
+    asio::awaitable<ServeResult<json>> settlement_confirm_status(Query<SettlementQuery> query);
+    asio::awaitable<ServeResult<json>> settlement_confirm(Query<AccountQuery>      query,
                                                           SettlementConfirmRequest request);
+    asio::awaitable<ServeResult<json>> transfer_limits(Query<AccountQuery> query);
     asio::awaitable<ServeResult<json>> transfer_banks(Query<AccountQuery> query);
     asio::awaitable<ServeResult<json>> transfer_registration(Query<TransferSerialQuery> query);
     asio::awaitable<ServeResult<json>> transfer_balance(Query<AccountQuery> query,
@@ -79,9 +79,8 @@ struct HttpServer::RouteHandlers {
     asio::awaitable<ServeResult<json>> transfer_submit(Query<AccountQuery> query,
                                                        TransferRequest     request);
     asio::awaitable<ServeResult<json>> transfer_serial(Query<TransferSerialQuery> query);
-    asio::awaitable<ServeResult<json>> ctp_service(std::string account,
-                                                   std::string method,
-                                                   json        params);
+    asio::awaitable<ServeResult<json>>
+    ctp_service(std::string account, std::string method, json params);
     asio::awaitable<ServeResult<json>> cancel_order(std::string         order_id,
                                                     Query<AccountQuery> query);
     asio::awaitable<ServeResult<json>> target_create(Query<AccountQuery> query,
@@ -102,15 +101,15 @@ struct HttpServer::RouteHandlers {
     asio::awaitable<ServeResult<json>> risk_add(Query<AccountQuery> query, RiskRuleRequest request);
     asio::awaitable<Response>          websocket_upgrade();
 
-    HttpServer&           owner;
-    TqApi*&               api_;
-    MultiAccountManager*& accounts_;
-    InstrumentCatalog*&   catalog_;
-    TickStore*&           tick_store_;
-    ContinuousTable*&     continuous_;
-    std::mutex                                 transfer_mutex_;
-    std::unordered_map<std::string, json>      transfer_results_;
-    std::unordered_map<std::string, double>    transfer_daily_;
+    HttpServer&                             owner;
+    TqApi*&                                 api_;
+    MultiAccountManager*&                   accounts_;
+    InstrumentCatalog*&                     catalog_;
+    TickStore*&                             tick_store_;
+    ContinuousTable*&                       continuous_;
+    std::mutex                              transfer_mutex_;
+    std::unordered_map<std::string, json>   transfer_results_;
+    std::unordered_map<std::string, double> transfer_daily_;
 };
 
 } // namespace serve

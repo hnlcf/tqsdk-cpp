@@ -371,6 +371,25 @@ public partial class MainWindow
         QueueOptionsPageStateSave();
     }
 
+    private async void OnOptionColumnsClick(object? sender, RoutedEventArgs e)
+    {
+        if (TopLevel.GetTopLevel(this) is not Window owner) return;
+        var selection = await OptionColumnsWindow.ShowAsync(
+            owner,
+            _optionsState.OptionColumns,
+            _optionsState.HiddenOptionColumns,
+            _optionsState.CompactRows);
+        if (selection is null) return;
+        _optionsState.OptionColumns = selection.Order;
+        _optionsState.HiddenOptionColumns = selection.Hidden;
+        _optionsState.CompactRows = selection.Compact;
+        _optionTQuote.SetColumns(
+            _optionsState.OptionColumns,
+            _optionsState.HiddenOptionColumns,
+            _optionsState.CompactRows);
+        QueueOptionsPageStateSave();
+    }
+
     private void OnOptionStrikeRangeChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (_optionSelectorsUpdating) return;
@@ -466,6 +485,10 @@ public partial class MainWindow
         OptionStrikeRangeBox.SelectedIndex = strikeIndex;
         OptionShowGreeksBox.IsChecked = _optionsState.ShowGreeks;
         _optionTQuote.SetShowGreeks(_optionsState.ShowGreeks);
+        _optionTQuote.SetColumns(
+            _optionsState.OptionColumns,
+            _optionsState.HiddenOptionColumns,
+            _optionsState.CompactRows);
         _optionSelectorsUpdating = false;
         AppLog.Info("Options", $"page state loaded exchange={_optionsState.Exchange} product={_optionsState.Product} underlying={_optionsState.Underlying} period={_optionsState.PeriodIndex}");
     }
@@ -599,6 +622,9 @@ public partial class MainWindow
         _optionsState.PeriodIndex = Math.Clamp(OptionChartPeriodBox.SelectedIndex, 0, OptionChartPeriods.Length - 1);
         _optionsState.StrikeRange = OptionStrikeRangeBox.SelectedItem as int? ?? _optionsState.StrikeRange;
         _optionsState.ShowGreeks = OptionShowGreeksBox.IsChecked == true;
+        _optionsState.OptionColumns = _optionTQuote.ColumnOrder.ToList();
+        _optionsState.HiddenOptionColumns = _optionTQuote.HiddenColumns.ToList();
+        _optionsState.CompactRows = _optionTQuote.CompactRows;
         _optionsState.PayoffRange = (double)(OptionPayoffRangeBox.Value ?? 20m);
         _optionsState.PayoffIv = (double)(OptionPayoffIvBox.Value ?? 20m);
         _optionsState.PayoffDays = (double)(OptionPayoffDaysBox.Value ?? 30m);

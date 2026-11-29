@@ -24,20 +24,35 @@ internal sealed class OptionTQuoteControl : UserControl
 {
     private const double CheckColumnWidth = 32;
     private const double StrikeColumnWidth = 76;
-    private const double RowHeight = 26;
-    private static readonly string[] CallHeaders =
-        ["Vega", "Theta", "Gamma", "Delta", "持仓", "成交量", "IV", "涨跌", "最新"];
-    private static readonly string[] PutHeaders =
-        ["最新", "涨跌", "IV", "成交量", "持仓", "Delta", "Gamma", "Theta", "Vega"];
+    private const double DefaultRowHeight = 26;
+    private const double CompactRowHeight = 22;
+    private static readonly Dictionary<string, string> ColumnLabels = new(StringComparer.Ordinal)
+    {
+        ["vega"] = "Vega",
+        ["theta"] = "Theta",
+        ["gamma"] = "Gamma",
+        ["delta"] = "Delta",
+        ["oi"] = "持仓",
+        ["volume"] = "成交量",
+        ["iv"] = "IV",
+        ["change"] = "涨跌",
+        ["last"] = "最新",
+    };
+    private static readonly HashSet<string> GreekColumns =
+        new(["vega", "theta", "gamma", "delta"], StringComparer.Ordinal);
     private readonly Action<string> _openOption;
     private readonly Action<OptionRow, bool, bool, bool> _toggleOption;
     private readonly Grid _body;
     private readonly ScrollViewer _scroll;
     private readonly ContentControl _headerHost = new();
+    private readonly HashSet<string> _hiddenColumns = new(StringComparer.Ordinal);
+    private string[] _columnOrder = OptionsPageState.DefaultOptionColumns.ToArray();
     private OptionRow[] _calls = [];
     private OptionRow[] _puts = [];
     private double? _centerStrike;
     private bool _showGreeks = true;
+    private bool _compact;
+    private double CurrentRowHeight => _compact ? CompactRowHeight : DefaultRowHeight;
     private readonly List<RowUi> _rows = [];
     private readonly Dictionary<string, bool> _selected = new(StringComparer.Ordinal);
     private int _atmRowIndex = -1;
@@ -107,11 +122,50 @@ internal sealed class OptionTQuoteControl : UserControl
     {
         if (_showGreeks == show) return;
         _showGreeks = show;
+        Rebuild();
+    }
+
+    /// <summary>应用列顺序（CALL 侧；PUT 自动镜像）、隐藏列与紧凑行高。</summary>
+    public void SetColumns(
+        IReadOnlyList<string>? order,
+        IReadOnlyCollection<string>? hidden,
+        bool compact)
+    {
+        var next = (order ?? [])
+            .Where(OptionsPageState.DefaultOptionColumns.Contains)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        foreach (var key in OptionsPageState.DefaultOptionColumns)
+        {
+            if (!next.Contains(key)) next.Add(key);
+        }
+        _columnOrder = next.ToArray();
+        _hiddenColumns.Clear();
+        foreach (var key in hidden ?? Array.Empty<string>())
+        {
+            if (OptionsPageState.DefaultOptionColumns.Contains(key)) _hiddenColumns.Add(key);
+        }
+        _compact = compact;
+        Rebuild();
+    }
+
+    public bool ShowGreeks => _showGreeks;
+    internal IReadOnlyList<string> ColumnOrder => _columnOrder;
+    internal IReadOnlyCollection<string> HiddenColumns => _hiddenColumns;
+    internal bool CompactRows => _compact;
+    internal static string LabelFor(string key) => ColumnLabels.GetValueOrDefault(key, key);
+
+    private void Rebuild()
+    {
         _headerHost.Content = BuildHeader();
         if (_calls.Length > 0 || _puts.Length > 0) RenderChain();
     }
 
-    public bool ShowGreeks => _showGreeks;
+    private string KeyAt(bool isCall, int slot) =>
+        isCall ? _columnOrder[slot] : _columnOrder[_columnOrder.Length - 1 - slot];
+
+    private bool IsVisibleKey(string key) =>
+        !_hiddenColumns.Contains(key) && (_showGreeks || !GreekColumns.Contains(key));
 
     private void RenderChain()
     {
@@ -143,7 +197,7 @@ internal sealed class OptionTQuoteControl : UserControl
             putByStrike.TryGetValue(strike, out var put);
             var row = BuildRow(call, put, strike, index);
             Grid.SetRow(row.Border, index);
-            _body.RowDefinitions.Add(new RowDefinition(new GridLength(RowHeight)));
+            _body.RowDefinitions.Add(new RowDefinition(new GridLength(CurrentRowHeight)));
             _body.Children.Add(row.Border);
             _rows.Add(row);
         }
@@ -159,9 +213,9 @@ internal sealed class OptionTQuoteControl : UserControl
         {
             if (_atmRowIndex < 0 || _scroll.Viewport.Height <= 0) return null;
             if (_scroll.Extent.Height <= _scroll.Viewport.Height + 1) return true;
-            var rowCenter = _topPadding + _atmRowIndex * RowHeight + RowHeight / 2;
+            var rowCenter = _topPadding + _atmRowIndex * CurrentRowHeight + CurrentRowHeight / 2;
             var viewCenter = _scroll.Offset.Y + _scroll.Viewport.Height / 2;
-            return Math.Abs(rowCenter - viewCenter) <= RowHeight;
+            return Math.Abs(rowCenter - viewCenter) <= CurrentRowHeight;
         }
     }
 
@@ -177,7 +231,7 @@ internal sealed class OptionTQuoteControl : UserControl
     {
         var viewport = _scroll.Viewport.Height;
         if (viewport <= 1) return;
-        var padding = Math.Max(0, viewport / 2 - RowHeight / 2);
+        var padding = Math.Max(0, viewport / 2 - CurrentRowHeight / 2);
         if (Math.Abs(_topPadding - padding) < 0.5) return;
         _topPadding = padding;
         _body.Margin = new Thickness(0, padding, 0, padding);
@@ -190,7 +244,7 @@ internal sealed class OptionTQuoteControl : UserControl
         if (viewport <= 1) return;
         var maxOffset = Math.Max(0, _scroll.Extent.Height - viewport);
         if (maxOffset <= 0) return;
-        var target = _topPadding + _atmRowIndex * RowHeight + RowHeight / 2 - viewport / 2;
+        var target = _topPadding + _atmRowIndex * CurrentRowHeight + CurrentRowHeight / 2 - viewport / 2;
         _scroll.Offset = new Vector(_scroll.Offset.X, Math.Clamp(target, 0, maxOffset));
     }
 
@@ -224,38 +278,31 @@ internal sealed class OptionTQuoteControl : UserControl
         }
     }
 
-    private static void UpdateSide(OptionRow? row, IReadOnlyList<TextBlock> cells, bool isCall)
+    private void UpdateSide(OptionRow? row, IReadOnlyList<TextBlock> cells, bool isCall)
     {
-        if (row is null || cells.Count < 9) return;
-        if (isCall)
+        if (row is null) return;
+        for (var slot = 0; slot < cells.Count && slot < 9; slot++)
         {
-            cells[0].Text = row.Vega;
-            cells[1].Text = row.Theta;
-            cells[2].Text = row.Gamma;
-            cells[3].Text = row.Delta;
-            cells[4].Text = row.OpenInterest;
-            cells[5].Text = row.Volume;
-            cells[6].Text = row.Iv;
-            cells[7].Text = row.Change;
-            cells[8].Text = row.Last;
-            cells[7].Foreground = row.Tone;
-            cells[8].Foreground = row.Tone;
-        }
-        else
-        {
-            cells[0].Text = row.Last;
-            cells[1].Text = row.Change;
-            cells[2].Text = row.Iv;
-            cells[3].Text = row.Volume;
-            cells[4].Text = row.OpenInterest;
-            cells[5].Text = row.Delta;
-            cells[6].Text = row.Gamma;
-            cells[7].Text = row.Theta;
-            cells[8].Text = row.Vega;
-            cells[0].Foreground = row.Tone;
-            cells[1].Foreground = row.Tone;
+            var key = KeyAt(isCall, slot);
+            cells[slot].Text = Value(row, key);
+            cells[slot].Foreground = key is "change" or "last"
+                ? row.Tone
+                : AppTheme.Text;
         }
     }
+
+    private static string Value(OptionRow row, string key) => key switch
+    {
+        "vega" => row.Vega,
+        "theta" => row.Theta,
+        "gamma" => row.Gamma,
+        "delta" => row.Delta,
+        "oi" => row.OpenInterest,
+        "volume" => row.Volume,
+        "iv" => row.Iv,
+        "change" => row.Change,
+        _ => row.Last,
+    };
 
     private RowUi BuildRow(OptionRow? call, OptionRow? put, double strike, int index)
     {
@@ -267,13 +314,13 @@ internal sealed class OptionTQuoteControl : UserControl
         };
         var callCells = new List<TextBlock>();
         var putCells = new List<TextBlock>();
-        for (var column = 0; column < 9; column++)
+        for (var slot = 0; slot < 9; slot++)
         {
-            var cell = Cell(call, column, isCall: true, isAtm);
-            cell.IsVisible = !IsHiddenColumn(column);
+            var cell = Cell(call, slot, isCall: true, isAtm);
+            cell.IsVisible = IsVisibleKey(KeyAt(true, slot));
             callCells.Add(cell);
             grid.Children.Add(cell);
-            Grid.SetColumn(cell, column);
+            Grid.SetColumn(cell, slot);
         }
         var callSelection = call is null ? default : BuildSelectionPair(call, isCall: true);
         if (callSelection.Buy is not null)
@@ -310,18 +357,18 @@ internal sealed class OptionTQuoteControl : UserControl
             grid.Children.Add(putSelection.Sell);
             Grid.SetColumn(putSelection.Sell, 13);
         }
-        for (var column = 0; column < 9; column++)
+        for (var slot = 0; slot < 9; slot++)
         {
-            var cell = Cell(put, column, isCall: false, isAtm);
-            cell.IsVisible = !IsHiddenColumn(14 + column);
+            var cell = Cell(put, slot, isCall: false, isAtm);
+            cell.IsVisible = IsVisibleKey(KeyAt(false, slot));
             putCells.Add(cell);
             grid.Children.Add(cell);
-            Grid.SetColumn(cell, 14 + column);
+            Grid.SetColumn(cell, 14 + slot);
         }
         var border = new Border
         {
             Child = grid,
-            Height = RowHeight,
+            Height = CurrentRowHeight,
             BorderBrush = AppTheme.Border,
             BorderThickness = new Thickness(0, 0, 0, 1),
         };
@@ -394,76 +441,44 @@ internal sealed class OptionTQuoteControl : UserControl
         _toggleOption(row, isCall, isLong, selected);
     }
 
-    private static TextBlock Cell(OptionRow? row, int column, bool isCall, bool isAtm)
+    private TextBlock Cell(OptionRow? row, int slot, bool isCall, bool isAtm)
     {
         // 行数据由 UpdateSide 写入；这里只创建可复用控件。
-        var text = row is null
-            ? "--"
-            : isCall
-                ? column switch
-                {
-                    0 => row.Vega,
-                    1 => row.Theta,
-                    2 => row.Gamma,
-                    3 => row.Delta,
-                    4 => row.OpenInterest,
-                    5 => row.Volume,
-                    6 => row.Iv,
-                    7 => row.Change,
-                    _ => row.Last,
-                }
-                : column switch
-                {
-                    0 => row.Last,
-                    1 => row.Change,
-                    2 => row.Iv,
-                    3 => row.Volume,
-                    4 => row.OpenInterest,
-                    5 => row.Delta,
-                    6 => row.Gamma,
-                    7 => row.Theta,
-                    _ => row.Vega,
-                };
+        var key = KeyAt(isCall, slot);
         return new TextBlock
         {
-            Text = text,
+            Text = row is null ? "--" : Value(row, key),
             FontFamily = AppTheme.UiFontFamily,
-            FontSize = UiTokens.Fonts.Body,
+            FontSize = _compact ? UiTokens.Fonts.Caption : UiTokens.Fonts.Body,
             FontWeight = isAtm ? FontWeight.Bold : FontWeight.Normal,
-            Foreground = (isCall ? column is 7 or 8 : column is 0 or 1)
+            Foreground = key is "change" or "last"
                 ? row?.Tone ?? AppTheme.Muted
                 : AppTheme.Text,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(4, 0, 4, 0),
+            Margin = new Thickness(_compact ? 2 : 4, 0, _compact ? 2 : 4, 0),
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
     }
 
     private string[] BuildColumns()
     {
-        var columns = new[]
+        var columns = new string[23];
+        for (var slot = 0; slot < 9; slot++)
         {
-            "*", "*", "*", "*", "*", "*", "*", "*", "*",
-            "32", "32", "76", "32", "32",
-            "*", "*", "*", "*", "*", "*", "*", "*", "*",
-        };
-        if (!_showGreeks)
+            columns[slot] = IsVisibleKey(KeyAt(true, slot)) ? "*" : "0";
+        }
+        columns[9] = "32";
+        columns[10] = "32";
+        columns[11] = "76";
+        columns[12] = "32";
+        columns[13] = "32";
+        for (var slot = 0; slot < 9; slot++)
         {
-            columns[0] = "0";
-            columns[1] = "0";
-            columns[2] = "0";
-            columns[3] = "0";
-            columns[19] = "0";
-            columns[20] = "0";
-            columns[21] = "0";
-            columns[22] = "0";
+            columns[14 + slot] = IsVisibleKey(KeyAt(false, slot)) ? "*" : "0";
         }
         return columns;
     }
-
-    private bool IsHiddenColumn(int column) =>
-        !_showGreeks && column is >= 0 and <= 3 or >= 19 and <= 22;
 
     private Control BuildHeader()
     {
@@ -493,25 +508,27 @@ internal sealed class OptionTQuoteControl : UserControl
         grid.Children.Add(putGroup);
         Grid.SetColumn(putGroup, 14);
         Grid.SetColumnSpan(putGroup, 9);
-        for (var i = 0; i < CallHeaders.Length; i++)
+        for (var slot = 0; slot < 9; slot++)
         {
-            var label = HeaderLabel(CallHeaders[i], AppTheme.Up);
-            label.IsVisible = !IsHiddenColumn(i);
+            var key = KeyAt(true, slot);
+            var label = HeaderLabel(ColumnLabels[key], AppTheme.Up);
+            label.IsVisible = IsVisibleKey(key);
             Grid.SetRow(label, 1);
             grid.Children.Add(label);
-            Grid.SetColumn(label, i);
+            Grid.SetColumn(label, slot);
         }
         var strike = HeaderLabel("", AppTheme.Gold);
         Grid.SetRow(strike, 1);
         grid.Children.Add(strike);
         Grid.SetColumn(strike, 11);
-        for (var i = 0; i < PutHeaders.Length; i++)
+        for (var slot = 0; slot < 9; slot++)
         {
-            var label = HeaderLabel(PutHeaders[i], AppTheme.Down);
-            label.IsVisible = !IsHiddenColumn(14 + i);
+            var key = KeyAt(false, slot);
+            var label = HeaderLabel(ColumnLabels[key], AppTheme.Down);
+            label.IsVisible = IsVisibleKey(key);
             Grid.SetRow(label, 1);
             grid.Children.Add(label);
-            Grid.SetColumn(label, 14 + i);
+            Grid.SetColumn(label, 14 + slot);
         }
         return grid;
     }

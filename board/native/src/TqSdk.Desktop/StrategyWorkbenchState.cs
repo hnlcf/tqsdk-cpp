@@ -22,14 +22,22 @@ internal sealed class StrategyWorkbenchState
     private readonly Dictionary<string, Dictionary<string, double>> _parameters =
         new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _contracts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, StrategyExecutionSettings> _execution =
+        new(StringComparer.Ordinal);
     private readonly Func<string, IReadOnlyList<InstrumentSearchResult>>? _search;
+    private readonly Func<IReadOnlyList<string>>? _accounts;
+    private readonly Func<string?>? _defaultAccount;
 
     public StrategyWorkbenchState(
         StrategyController controller,
-        Func<string, IReadOnlyList<InstrumentSearchResult>>? search = null)
+        Func<string, IReadOnlyList<InstrumentSearchResult>>? search = null,
+        Func<IReadOnlyList<string>>? accounts = null,
+        Func<string?>? defaultAccount = null)
     {
         Controller = controller;
         _search = search;
+        _accounts = accounts;
+        _defaultAccount = defaultAccount;
         Controller.Updated += () => Dispatcher.UIThread.Post(() => Changed?.Invoke());
     }
 
@@ -71,6 +79,35 @@ internal sealed class StrategyWorkbenchState
     {
         SelectedSessionId = id;
         if (id is not null) SelectedDescriptorId = id;
+        Changed?.Invoke();
+    }
+
+    public IReadOnlyList<string> Accounts =>
+        _accounts?.Invoke() ?? [];
+
+    public string DefaultAccountId =>
+        _defaultAccount?.Invoke() ?? Accounts.FirstOrDefault() ?? "";
+
+    public StrategyExecutionSettings ExecutionFor(StrategyDescriptor descriptor)
+    {
+        if (_execution.TryGetValue(descriptor.Id, out var value))
+        {
+            return string.IsNullOrWhiteSpace(value.AccountId)
+                ? value with { AccountId = DefaultAccountId }
+                : value;
+        }
+        value = new StrategyExecutionSettings
+        {
+            Mode = StrategyExecutionMode.Shadow,
+            AccountId = DefaultAccountId,
+        };
+        _execution[descriptor.Id] = value;
+        return value;
+    }
+
+    public void SetExecution(string strategyId, StrategyExecutionSettings settings)
+    {
+        _execution[strategyId] = settings;
         Changed?.Invoke();
     }
 

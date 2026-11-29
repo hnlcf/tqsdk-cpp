@@ -36,6 +36,8 @@ internal sealed class AccountManagerWindow : Window
     private readonly TextBox _mdFront = Field();
     private readonly TextBox _password = SecretField("留空保持已保存密码");
     private readonly TextBox _authCode = SecretField("留空保持已保存授权码");
+    private readonly TextBox _localAuthCode = SecretField("留空保持已保存授权码");
+    private readonly CheckBox _clearLocalAuth = new() { Content = "清除已保存授权码" };
     private readonly TextBox _tqBrokerName = Field();
     private readonly TextBox _tqUserId = Field();
     private readonly TextBox _tqBrokerId = Field();
@@ -126,12 +128,19 @@ internal sealed class AccountManagerWindow : Window
         _tqAuthUrl.Text = "https://auth.shinnytech.com";
         _type.SelectionChanged += (_, _) => ApplyTypeVisibility();
 
+        var localAuthRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children = { _localAuthCode, _clearLocalAuth },
+        };
         var basic = Section("账户信息", new Control[]
         {
             Row("账户 ID（不可改）", _id),
             Row("显示名称", _label),
             Row("分组", _group),
             Row("账户类型", _type),
+            Row("本地敏感操作授权码", localAuthRow),
             Row("", _enabled),
             Row("", _allowTransfer),
         });
@@ -313,6 +322,8 @@ internal sealed class AccountManagerWindow : Window
         _tqAuthUrl.Text = record.TqAuthUrl;
         _password.Text = "";
         _authCode.Text = "";
+        _localAuthCode.Text = "";
+        _clearLocalAuth.IsChecked = false;
         _tqBrokerName.Text = record.BrokerName;
         _tqUserId.Text = record.UserId;
         _tqBrokerId.Text = record.BrokerId;
@@ -344,6 +355,8 @@ internal sealed class AccountManagerWindow : Window
         _tqAuthUrl.Text = "https://auth.shinnytech.com";
         _password.Text = "";
         _authCode.Text = "";
+        _localAuthCode.Text = "";
+        _clearLocalAuth.IsChecked = false;
         _tqBrokerName.Text = "";
         _tqUserId.Text = "";
         _tqBrokerId.Text = "";
@@ -518,8 +531,12 @@ internal sealed class AccountManagerWindow : Window
                 AuthCode = tq ? "" : (_authCode.Text ?? ""),
                 TqAuthUserName = tq ? (_tqAuthUser.Text ?? "") : "",
                 TqAuthPassword = tq ? (_tqAuthPassword.Text ?? "") : "",
+                LocalAuthCode = _localAuthCode.Text ?? "",
+                ClearAuthorizationCode = _clearLocalAuth.IsChecked == true,
             };
             _workspace.SaveAccount(input);
+            _localAuthCode.Text = "";
+            _clearLocalAuth.IsChecked = false;
             _editingExisting = true;
             _id.IsReadOnly = true;
             await RefreshAsync();

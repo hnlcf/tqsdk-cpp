@@ -323,6 +323,13 @@ public sealed record TransferBanksResponseDto
     public IReadOnlyList<TransferBankDto> Banks { get; init; } = [];
 }
 
+public sealed record TransferLimitsDto
+{
+    public double MaxAmount { get; init; }
+    public double DailyLimit { get; init; }
+    public double DailyUsed { get; init; }
+}
+
 public sealed record BankRegistrationDto
 {
     public string BankId { get; init; } = "";

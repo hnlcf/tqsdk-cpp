@@ -77,13 +77,52 @@ asio::awaitable<ServeResult<json>>
 HttpServer::RouteHandlers::settlement_confirm(Query<AccountQuery>      query,
                                               SettlementConfirmRequest request) {
     if (!account_api_allowed()) {
+        if (owner.audit_) {
+            owner.audit_->record_detail(
+                "settlement.confirm",
+                "POST",
+                "/settlement/confirm",
+                403,
+                {},
+                json{{"account", query.value.account}, {"trading_day", request.trading_day}}
+                    .dump());
+        }
         co_return make_serve_error(
             http::status::forbidden,
             json{{"error", "settlement confirm requires node auth or loopback"}},
             ServeErrorCode::service_unavailable);
     }
-    co_return co_await ctp_service(
+    auto result = co_await ctp_service(
         query.value.account, "settlement.confirm", json{{"trading_day", request.trading_day}});
+    if (owner.audit_) {
+        const int status = result ? 200 : static_cast<int>(result.error().status);
+        auto detail = json{{"account", query.value.account}, {"trading_day", request.trading_day}};
+        if (!result) {
+            detail["error"] = result.error().body.value("error", "settlement confirm failed");
+        }
+        owner.audit_->record_detail(
+            "settlement.confirm", "POST", "/settlement/confirm", status, {}, detail.dump());
+    }
+    co_return result;
+}
+
+asio::awaitable<ServeResult<json>>
+HttpServer::RouteHandlers::transfer_limits(Query<AccountQuery> query) {
+    if (!account_api_allowed()) {
+        co_return make_serve_error(http::status::forbidden,
+                                   json{{"error", "transfer API requires node auth or loopback"}},
+                                   ServeErrorCode::service_unavailable);
+    }
+    const double max_amount  = env_limit("TQSDK_TRANSFER_MAX_AMOUNT");
+    const double daily_limit = env_limit("TQSDK_TRANSFER_DAILY_LIMIT");
+    double       daily_used  = 0;
+    {
+        const std::string daily_key = query.value.account + "|" + utc_day();
+        std::lock_guard   lock(transfer_mutex_);
+        daily_used = transfer_daily_[daily_key];
+    }
+    co_return json{
+        {"max_amount", max_amount}, {"daily_limit", daily_limit}, {"daily_used", daily_used}};
 }
 
 asio::awaitable<ServeResult<json>>
@@ -118,28 +157,48 @@ HttpServer::RouteHandlers::transfer_balance(Query<AccountQuery> query, BankBalan
 
 asio::awaitable<ServeResult<json>>
 HttpServer::RouteHandlers::transfer_submit(Query<AccountQuery> query, TransferRequest request) {
+    auto audit_transfer =
+        [&](int status, std::string_view error = {}, std::string_view order_id = {}) {
+            if (!owner.audit_) {
+                return;
+            }
+            json detail{{"account", query.value.account},
+                        {"direction", request.direction},
+                        {"amount", request.amount},
+                        {"bank_id", request.bank_id},
+                        {"idempotency_key", request.idempotency_key},
+                        {"error", error},
+                        {"order_id", order_id}};
+            owner.audit_->record_detail(
+                "transfer.submit", "POST", "/transfer", status, {}, detail.dump());
+        };
     if (!account_api_allowed()) {
+        audit_transfer(403, "requires node auth or loopback");
         co_return make_serve_error(http::status::forbidden,
                                    json{{"error", "transfer API requires node auth or loopback"}},
                                    ServeErrorCode::service_unavailable);
     }
     if (request.idempotency_key.empty() || request.idempotency_key.size() > 128) {
+        audit_transfer(400, "idempotency_key is required (1-128 chars)");
         co_return make_serve_error(http::status::bad_request,
                                    json{{"error", "idempotency_key is required (1-128 chars)"}},
                                    ServeErrorCode::invalid_body);
     }
     if (request.direction != "bank_to_future" && request.direction != "future_to_bank") {
+        audit_transfer(400, "direction must be bank_to_future or future_to_bank");
         co_return make_serve_error(
             http::status::bad_request,
             json{{"error", "direction must be bank_to_future or future_to_bank"}},
             ServeErrorCode::invalid_body);
     }
     if (!std::isfinite(request.amount) || request.amount <= 0) {
+        audit_transfer(400, "amount must be positive");
         co_return make_serve_error(http::status::bad_request,
                                    json{{"error", "amount must be positive"}},
                                    ServeErrorCode::invalid_body);
     }
     if (request.bank_id.empty() || request.bank_account.empty() || request.bank_password.empty()) {
+        audit_transfer(400, "bank_id, bank_account and bank_password are required");
         co_return make_serve_error(
             http::status::bad_request,
             json{{"error", "bank_id, bank_account and bank_password are required"}},
@@ -149,11 +208,13 @@ HttpServer::RouteHandlers::transfer_submit(Query<AccountQuery> query, TransferRe
     {
         std::lock_guard lock(transfer_mutex_);
         if (auto it = transfer_results_.find(cache_key); it != transfer_results_.end()) {
+            audit_transfer(200, "idempotent replay", it->second.value("order_id", std::string{}));
             co_return it->second;
         }
     }
     const double max_amount = env_limit("TQSDK_TRANSFER_MAX_AMOUNT");
     if (max_amount > 0 && request.amount > max_amount) {
+        audit_transfer(400, "amount exceeds TQSDK_TRANSFER_MAX_AMOUNT");
         co_return make_serve_error(
             http::status::bad_request,
             json{{"error", "amount exceeds TQSDK_TRANSFER_MAX_AMOUNT"}, {"max_amount", max_amount}},
@@ -164,6 +225,7 @@ HttpServer::RouteHandlers::transfer_submit(Query<AccountQuery> query, TransferRe
     if (daily_limit > 0) {
         std::lock_guard lock(transfer_mutex_);
         if (transfer_daily_[daily_key] + request.amount > daily_limit) {
+            audit_transfer(429, "amount exceeds TQSDK_TRANSFER_DAILY_LIMIT");
             co_return make_serve_error(http::status::too_many_requests,
                                        json{{"error", "amount exceeds TQSDK_TRANSFER_DAILY_LIMIT"},
                                             {"daily_limit", daily_limit},
@@ -187,6 +249,8 @@ HttpServer::RouteHandlers::transfer_submit(Query<AccountQuery> query, TransferRe
     if (result) {
         nlohmann::json cached     = *result;
         cached["idempotency_key"] = request.idempotency_key;
+        const auto order_id       = cached.value("order_id", std::string{});
+        audit_transfer(200, {}, order_id);
         std::lock_guard lock(transfer_mutex_);
         if (transfer_results_.size() > 256) {
             transfer_results_.clear();
@@ -195,6 +259,7 @@ HttpServer::RouteHandlers::transfer_submit(Query<AccountQuery> query, TransferRe
         transfer_daily_[daily_key] += request.amount;
         co_return cached;
     }
+    audit_transfer(502, result.error().body.value("error", std::string{"gateway transfer failed"}));
     co_return result;
 }
 

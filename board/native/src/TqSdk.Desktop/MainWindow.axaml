@@ -142,10 +142,10 @@
                                      SelectionChanged="OnSearchSelectionChanged">
                         <AutoCompleteBox.ItemTemplate>
                             <DataTemplate>
-                                <Grid ColumnDefinitions="150,120,*" Margin="4,1">
-                                    <TextBlock Text="{Binding Instrument.InstrumentId}" FontFamily="{StaticResource TqFontFamily}" Foreground="{StaticResource TqText}" />
-                                    <TextBlock Grid.Column="1" Text="{Binding Instrument.Name}" Foreground="{StaticResource TqMuted}" Margin="8,0,0,0" />
-                                    <TextBlock Grid.Column="2" Text="{Binding Instrument.ProductName}" Foreground="{StaticResource TqSubtle}" Margin="8,0,0,0" />
+                                <Grid ColumnDefinitions="150,140,*" Margin="4,1">
+                                    <TextBlock Text="{Binding Title}" FontFamily="{StaticResource TqFontFamily}" Foreground="{StaticResource TqText}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Subtitle}" Foreground="{StaticResource TqMuted}" Margin="8,0,0,0" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="2" Text="{Binding Tag}" Foreground="{StaticResource TqSubtle}" Margin="8,0,0,0" TextTrimming="CharacterEllipsis" />
                                 </Grid>
                             </DataTemplate>
                         </AutoCompleteBox.ItemTemplate>
@@ -315,6 +315,7 @@
                                   Click="OnOptionShowGreeksChanged"
                                   ToolTip.Tip="显示/隐藏 Vega/Theta/Gamma/Delta 列（持久化）" />
                         <TextBlock Text="勾选叠加 · 点击加载K线" Classes="muted" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="190" />
+                        <Button x:Name="OptionColumnsButton" Content="列设置" Height="{StaticResource TqSmallControlHeight}" Padding="8,0" FontSize="{StaticResource TqFontLabel}" Click="OnOptionColumnsClick" ToolTip.Tip="按可见性/顺序/紧凑模式配置 T 型报价列" />
                         <Button x:Name="OptionTermStructureButton" Content="期限结构" Height="{StaticResource TqSmallControlHeight}" Padding="8,0" FontSize="{StaticResource TqFontLabel}" Click="OnOptionTermStructureClick" ToolTip.Tip="查看 ATM 隐含波动率期限结构" />
                     </StackPanel>
                 </Grid>

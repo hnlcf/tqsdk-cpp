@@ -35,7 +35,7 @@ public partial class MainWindow : Window
     private ObservableCollection<WatchItem> _watchlist = [];
     private readonly WatchlistManager _watchlistManager;
     private WatchlistView _mainWatchlist = null!;
-    private readonly ObservableCollection<InstrumentSearchResult> _searchResults = [];
+    private readonly ObservableCollection<GlobalSearchEntry> _searchResults = [];
 
     private readonly DispatcherTimer _timer;
     private readonly DispatcherTimer _resizeTimer;
@@ -1299,6 +1299,11 @@ public partial class MainWindow : Window
             {
                 await RunPluginManagerSelftestAsync();
             }
+            if (!string.IsNullOrWhiteSpace(
+                    Environment.GetEnvironmentVariable("TQSDK_SELFTEST_GLOBAL_SEARCH")))
+            {
+                await RunGlobalSearchSelftestAsync();
+            }
             ScheduleCaptureWindows();
         };
         Closed += async (_, _) =>
@@ -1428,6 +1433,7 @@ public partial class MainWindow : Window
     private void UpdateAccountPicker(AccountsResponseDto accounts, string? selected)
     {
         _accounts = accounts;
+        _strategyState?.Notify();
         var ids = AccountSelection.Ids(accounts);
         _updatingAccountPicker = true;
         try
@@ -2590,10 +2596,10 @@ public partial class MainWindow : Window
     {
         if (_updatingSearch || _catalog is not { IsReady: true }) return;
         var generation = Interlocked.Increment(ref _searchGeneration);
-        IReadOnlyList<InstrumentSearchResult> results;
+        IReadOnlyList<InstrumentSearchResult> instruments;
         try
         {
-            results = await Task.Run(() => _catalog.Search(query, 20));
+            instruments = await Task.Run(() => _catalog.Search(query, 20));
         }
         catch
         {
@@ -2602,28 +2608,29 @@ public partial class MainWindow : Window
         if (generation != Volatile.Read(ref _searchGeneration)) return;
         _updatingSearch = true;
         _searchResults.Clear();
-        foreach (var result in results) _searchResults.Add(result);
+        foreach (var command in GlobalSearchCatalog.MatchCommands(query)) _searchResults.Add(command);
+        foreach (var result in instruments) _searchResults.Add(GlobalSearchEntry.FromInstrument(result));
         _updatingSearch = false;
     }
 
     private void OnSearchSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (_updatingSearch || SearchBox.SelectedItem is not InstrumentSearchResult result) return;
-        CommitSearchResult(result);
+        if (_updatingSearch || SearchBox.SelectedItem is not GlobalSearchEntry entry) return;
+        CommitSearchEntry(entry);
     }
 
     private void OnSearchBoxKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter) return;
-        var result = SearchBox.SelectedItem as InstrumentSearchResult
-                     ?? _searchResults.FirstOrDefault();
-        if (result is null) return;
+        var entry = SearchBox.SelectedItem as GlobalSearchEntry
+                    ?? _searchResults.FirstOrDefault();
+        if (entry is null) return;
         e.Handled = true;
-        CommitSearchResult(result);
+        CommitSearchEntry(entry);
     }
 
-    /// <summary>回车/点选搜索结果：切换交易页图表与下单板，按需加入当前自选。</summary>
-    private void CommitSearchResult(InstrumentSearchResult result)
+    /// <summary>回车/点选搜索结果：合约切换到图表/下单板，命令直达账户、结算或期权页。</summary>
+    private void CommitSearchEntry(GlobalSearchEntry entry)
     {
         _searchTimer.Stop();
         Interlocked.Increment(ref _searchGeneration);
@@ -2632,13 +2639,38 @@ public partial class MainWindow : Window
         SearchBox.Text = "";
         _searchResults.Clear();
         _updatingSearch = false;
-        var addToWatchlist = _searchAddsToWatchlist;
-        _searchAddsToWatchlist = false;
-        MainTabs.SelectedIndex = 0;
-        _ = OpenSymbolAsync(
-            result.Instrument.InstrumentId,
-            result.Instrument.Name,
-            addToWatchlist: addToWatchlist);
+        switch (entry.Route)
+        {
+            case GlobalSearchRoute.Instrument when entry.Instrument is { } instrument:
+                {
+                    var addToWatchlist = _searchAddsToWatchlist;
+                    _searchAddsToWatchlist = false;
+                    MainTabs.SelectedIndex = 0;
+                    _ = OpenSymbolAsync(
+                        instrument.Instrument.InstrumentId,
+                        instrument.Instrument.Name,
+                        addToWatchlist: addToWatchlist);
+                    break;
+                }
+            case GlobalSearchRoute.TradePage:
+                MainTabs.SelectedIndex = 0;
+                break;
+            case GlobalSearchRoute.OptionsPage:
+                MainTabs.SelectedIndex = 2;
+                break;
+            case GlobalSearchRoute.AccountManager:
+                _ = OpenAccountManagerAsync();
+                break;
+            case GlobalSearchRoute.AccountSummary:
+                _ = OpenAccountSummaryAsync();
+                break;
+            case GlobalSearchRoute.Settlement:
+                _ = OpenSettlementAsync();
+                break;
+            case GlobalSearchRoute.Transfer:
+                _ = OpenTransferAsync();
+                break;
+        }
     }
 
     private void OnGlobalPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -2687,13 +2719,46 @@ public partial class MainWindow : Window
         return false;
     }
 
+    /// <summary>
+    /// 自检入口：验证全局搜索命令词表命中，并对交易/期权页执行真实路由。
+    /// 账户类命令只验证命中，避免自检过程弹出模态窗口。
+    /// </summary>
+    internal async Task RunGlobalSearchSelftestAsync()
+    {
+        var query = Environment.GetEnvironmentVariable("TQSDK_SELFTEST_GLOBAL_SEARCH") ?? "";
+        var entry = GlobalSearchCatalog.MatchCommands(query).FirstOrDefault();
+        var before = MainTabs.SelectedIndex;
+        var target = entry?.Route switch
+        {
+            GlobalSearchRoute.TradePage => 0,
+            GlobalSearchRoute.OptionsPage => 2,
+            _ => (int?)null,
+        };
+        if (entry is not null && target is not null) CommitSearchEntry(entry);
+        await Task.Delay(250);
+        WriteSelftest("global-search", new
+        {
+            ok = entry is not null
+                 && (target is null || MainTabs.SelectedIndex == target)
+                 && (target is not null || before == MainTabs.SelectedIndex),
+            query,
+            route = entry?.Route.ToString(),
+            before,
+            after = MainTabs.SelectedIndex,
+        });
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_EXIT") == "1")
+        {
+            Dispatcher.UIThread.Post(Close);
+        }
+    }
+
     /// <summary>自检入口：用第一条搜索结果验证切换合约与“是否加入自选”的行为。</summary>
     internal async Task<bool> SearchFirstAndOpenForTest(string query, bool addToWatchlist)
     {
         var result = SearchSymbols(query, 5).FirstOrDefault();
         if (result is null) return false;
         _searchAddsToWatchlist = addToWatchlist;
-        CommitSearchResult(result);
+        CommitSearchEntry(GlobalSearchEntry.FromInstrument(result));
         await Task.Delay(600);
         return string.Equals(_symbol, result.Instrument.InstrumentId, StringComparison.Ordinal);
     }

@@ -27,30 +27,60 @@ internal sealed class OptionsPageState
     public int StrikeRange { get; set; } = 60;
     /// <summary>T 型报价是否显示 Vega/Theta/Gamma/Delta 列。</summary>
     public bool ShowGreeks { get; set; } = true;
+    /// <summary>T 型报价 CALL 侧的列顺序；PUT 侧自动镜像。</summary>
+    public static readonly string[] DefaultOptionColumns =
+        ["vega", "theta", "gamma", "delta", "oi", "volume", "iv", "change", "last"];
+    public List<string> OptionColumns { get; set; } = [];
+    public List<string> HiddenOptionColumns { get; set; } = [];
+    /// <summary>紧凑行高与更小字号。</summary>
+    public bool CompactRows { get; set; }
     public double PayoffRange { get; set; } = UiTokens.OptionsPage.PayoffRange;
     public double PayoffIv { get; set; } = UiTokens.OptionsPage.PayoffIv;
     public double PayoffDays { get; set; } = UiTokens.OptionsPage.PayoffDays;
     /// <summary>T 型报价中已勾选的组合腿；只在当前 Underlying 下恢复。</summary>
     public List<OptionLegState> SelectedLegs { get; set; } = [];
 
-    public OptionsPageState Normalized() => new()
+    public OptionsPageState Normalized()
     {
-        SchemaVersion = 2,
-        TopRatio = Math.Clamp(double.IsFinite(TopRatio) ? TopRatio : UiTokens.OptionsPage.TopRatio, 0.25, 0.8),
-        QuoteWidth = double.IsFinite(QuoteWidth) && QuoteWidth > 1
+        var order = (OptionColumns ?? [])
+            .Where(DefaultOptionColumns.Contains)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        foreach (var key in DefaultOptionColumns)
+        {
+            if (!order.Contains(key)) order.Add(key);
+        }
+        var hidden = (HiddenOptionColumns ?? [])
+            .Where(DefaultOptionColumns.Contains)
+            .Distinct(StringComparer.Ordinal)
+            .ToHashSet(StringComparer.Ordinal);
+        if (SchemaVersion < 3 && !ShowGreeks)
+        {
+            foreach (var key in DefaultOptionColumns.Take(4)) hidden.Add(key);
+        }
+        return new OptionsPageState
+        {
+            SchemaVersion = 3,
+            TopRatio = Math.Clamp(double.IsFinite(TopRatio) ? TopRatio : UiTokens.OptionsPage.TopRatio, 0.25, 0.8),
+            QuoteWidth = double.IsFinite(QuoteWidth) && QuoteWidth > 1
             ? Math.Clamp(QuoteWidth, UiTokens.OptionsPage.PayoffMinWidth, UiTokens.OptionsPage.PayoffMaxWidth)
             : 0,
-        ChartRatio = Math.Clamp(double.IsFinite(ChartRatio) ? ChartRatio : UiTokens.OptionsPage.ChartRatio, 0.25, 0.75),
-        Exchange = Exchange,
-        Product = Product,
-        Underlying = Underlying,
-        PeriodIndex = Math.Clamp(PeriodIndex, 0, 5),
-        StrikeRange = Math.Clamp(StrikeRange, 10, 120),
-        ShowGreeks = ShowGreeks,
-        PayoffRange = Math.Clamp(double.IsFinite(PayoffRange) ? PayoffRange : UiTokens.OptionsPage.PayoffRange, 5, 80),
-        PayoffIv = Math.Clamp(double.IsFinite(PayoffIv) ? PayoffIv : UiTokens.OptionsPage.PayoffIv, 1, 500),
-        PayoffDays = Math.Clamp(double.IsFinite(PayoffDays) ? PayoffDays : UiTokens.OptionsPage.PayoffDays, 0, 3650),
-        SelectedLegs = (SelectedLegs ?? [])
+            ChartRatio = Math.Clamp(double.IsFinite(ChartRatio) ? ChartRatio : UiTokens.OptionsPage.ChartRatio, 0.25, 0.75),
+            Exchange = Exchange,
+            Product = Product,
+            Underlying = Underlying,
+            PeriodIndex = Math.Clamp(PeriodIndex, 0, 5),
+            StrikeRange = Math.Clamp(StrikeRange, 10, 120),
+            ShowGreeks = ShowGreeks,
+            OptionColumns = order,
+            HiddenOptionColumns = hidden
+            .OrderBy(key => Array.IndexOf(DefaultOptionColumns, key))
+            .ToList(),
+            CompactRows = CompactRows,
+            PayoffRange = Math.Clamp(double.IsFinite(PayoffRange) ? PayoffRange : UiTokens.OptionsPage.PayoffRange, 5, 80),
+            PayoffIv = Math.Clamp(double.IsFinite(PayoffIv) ? PayoffIv : UiTokens.OptionsPage.PayoffIv, 1, 500),
+            PayoffDays = Math.Clamp(double.IsFinite(PayoffDays) ? PayoffDays : UiTokens.OptionsPage.PayoffDays, 0, 3650),
+            SelectedLegs = (SelectedLegs ?? [])
             .Where(leg => !string.IsNullOrWhiteSpace(leg.InstrumentId))
             .GroupBy(leg => leg.InstrumentId.Trim(), StringComparer.Ordinal)
             .Select(group => new OptionLegState
@@ -61,7 +91,8 @@ internal sealed class OptionsPageState
             })
             .Take(32)
             .ToList(),
-    };
+        };
+    }
 }
 
 internal sealed class OptionsPageStateStore

@@ -30,6 +30,15 @@ public:
                 int              status,
                 std::string_view remote = {});
 
+    /// 业务审计：detail 必须是 JSON object 字符串，且不得包含密码/认证码。
+    /// 解析失败时按普通字符串保存；日志层仍会再做一次敏感字段脱敏。
+    void record_detail(std::string_view event,
+                       std::string_view method,
+                       std::string_view target,
+                       int              status,
+                       std::string_view remote,
+                       std::string_view detail);
+
 private:
     bool                            enabled_ = false;
     std::string                     name_;

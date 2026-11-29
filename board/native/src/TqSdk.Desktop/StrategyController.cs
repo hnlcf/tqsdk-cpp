@@ -12,6 +12,9 @@ internal sealed class StrategyController : IAsyncDisposable
 {
     private readonly Func<string, long, CancellationToken, Task<IReadOnlyList<StrategyBar>>> _loadBars;
     private readonly Func<string, double> _multiplier;
+    private readonly Func<StrategyExecutionSettings, IStrategyOrderSink?>? _sinkFactory;
+    private readonly Func<string, (double PriceTick, int PriceDecimals)> _instrumentSpec;
+    private readonly StrategyExecutionEngine _executionEngine;
     private readonly SemaphoreSlim _hostGate = new(1, 1);
     private readonly SemaphoreSlim _eventGate = new(1, 1);
     private readonly Dictionary<string, StrategySession> _sessions = new(StringComparer.Ordinal);
@@ -25,10 +28,17 @@ internal sealed class StrategyController : IAsyncDisposable
 
     public StrategyController(
         Func<string, long, CancellationToken, Task<IReadOnlyList<StrategyBar>>> loadBars,
-        Func<string, double> multiplier)
+        Func<string, double> multiplier,
+        Func<StrategyExecutionSettings, IStrategyOrderSink?>? sinkFactory = null,
+        StrategyExecutionJournal? executionJournal = null,
+        Func<string, (double PriceTick, int PriceDecimals)>? instrumentSpec = null)
     {
         _loadBars = loadBars;
         _multiplier = multiplier;
+        _sinkFactory = sinkFactory;
+        _instrumentSpec = instrumentSpec ?? (_ => (0.01, 2));
+        _executionEngine = new StrategyExecutionEngine(
+            executionJournal ?? new StrategyExecutionJournal());
     }
 
     public event Action? Updated;
@@ -62,11 +72,29 @@ internal sealed class StrategyController : IAsyncDisposable
         IReadOnlyDictionary<string, double> parameters,
         long periodNs,
         string? symbol = null,
+        StrategyExecutionSettings? execution = null,
         CancellationToken cancellationToken = default)
     {
         if (Find(descriptor.Id) is { IsRunning: true })
         {
             throw new InvalidOperationException($"策略 {descriptor.Id} 已在运行");
+        }
+        execution ??= new StrategyExecutionSettings();
+        IStrategyOrderSink? orderSink = null;
+        if (execution.Mode != StrategyExecutionMode.Shadow)
+        {
+            if (string.IsNullOrWhiteSpace(execution.AccountId))
+            {
+                throw new InvalidOperationException("非影子策略必须绑定交易账户");
+            }
+            if (execution.Mode == StrategyExecutionMode.Live
+                && Environment.GetEnvironmentVariable("TQSDK_ALLOW_STRATEGY_LIVE") != "1")
+            {
+                throw new InvalidOperationException(
+                    "实盘策略默认禁用；确认风险后设置 TQSDK_ALLOW_STRATEGY_LIVE=1");
+            }
+            orderSink = _sinkFactory?.Invoke(execution)
+                        ?? throw new InvalidOperationException("交易执行器不可用，node 未连接？");
         }
         var client = await EnsureHostAsync(cancellationToken).ConfigureAwait(false);
         await _eventGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -84,12 +112,19 @@ internal sealed class StrategyController : IAsyncDisposable
             parameters,
             periodNs,
             new ShadowStrategyAccount(multiplier: _multiplier),
-            string.IsNullOrWhiteSpace(symbol) ? null : [symbol.Trim()])
+            string.IsNullOrWhiteSpace(symbol) ? null : [symbol.Trim()],
+            execution,
+            orderSink)
         {
             Status = StrategySessionStatus.Running,
             StartedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
         };
-        session.AddLog(session.StartedAtMs, "策略已启动（影子模拟，不下单）");
+        session.AddLog(
+            session.StartedAtMs,
+            execution.Mode == StrategyExecutionMode.Shadow
+                ? "策略已启动（影子模拟，不下单）"
+                : $"策略已启动（{execution.Mode} account={execution.AccountId} "
+                  + $"max={execution.MaxPosition}）");
         lock (_sessionGate)
         {
             _sessions[descriptor.Id] = session;
@@ -134,7 +169,7 @@ internal sealed class StrategyController : IAsyncDisposable
                 foreach (var bar in bars)
                 {
                     if (!session.IsRunning) return;
-                    await FeedBarAsync(session, symbol, bar, cancellationToken)
+                    await FeedBarAsync(session, symbol, bar, cancellationToken, historical: true)
                         .ConfigureAwait(false);
                 }
             }
@@ -203,16 +238,35 @@ internal sealed class StrategyController : IAsyncDisposable
         StrategySession session,
         string symbol,
         StrategyBar bar,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool historical = false)
     {
         if (!session.IsRunning || !session.ShouldAcceptBar(symbol, bar.TimeMs)) return;
         session.MarkPrice(symbol, bar.Close, bar.TimeMs);
         session.AddBar(symbol, bar);
         var client = _client;
         if (client is null) return;
+        var position = session.ExecutionPosition(symbol);
+        if (session.OrderSink is not null
+            && session.Execution.Mode != StrategyExecutionMode.Shadow
+            && !string.IsNullOrWhiteSpace(session.Execution.AccountId))
+        {
+            try
+            {
+                position = await session.OrderSink.GetNetPositionAsync(
+                    session.Execution.AccountId!, symbol, cancellationToken).ConfigureAwait(false);
+                session.SetExecutionPosition(symbol, position);
+            }
+            catch (Exception exception)
+            {
+                session.AddLog(
+                    bar.TimeMs,
+                    "读取执行账户持仓失败: " + exception.Message);
+            }
+        }
         var state = new StrategyState(
             symbol,
-            session.Account.Position(symbol),
+            position,
             session.Account.Equity,
             bar.TimeMs);
         var value = new StrategyEvent(StrategyEventKind.Bar, symbol, bar, state);
@@ -233,7 +287,60 @@ internal sealed class StrategyController : IAsyncDisposable
         {
             _eventGate.Release();
         }
-        session.Apply(decision, bar.TimeMs, symbol);
+        if (session.Execution.Mode == StrategyExecutionMode.Shadow || session.OrderSink is null)
+        {
+            session.Apply(decision, bar.TimeMs, symbol);
+            return;
+        }
+        session.ApplyPlotsAndLog(decision, bar.TimeMs);
+        if (historical)
+        {
+            session.RecordSuppressedIntents(
+                decision, bar.TimeMs, symbol, "历史预热，不报单");
+            return;
+        }
+        var spec = _instrumentSpec(symbol);
+        try
+        {
+            var records = await _executionEngine.ExecuteAsync(
+                session.Descriptor.Id,
+                session.Execution,
+                session.Execution.AccountId!,
+                decision.Intents,
+                symbol,
+                bar.TimeMs,
+                bar.Close,
+                spec.PriceTick,
+                spec.PriceDecimals,
+                session.OrderSink,
+                cancellationToken).ConfigureAwait(false);
+            session.ApplyExecution(decision, records, bar.TimeMs, symbol);
+        }
+        catch (Exception exception)
+        {
+            session.AddLog(bar.TimeMs, "策略执行失败: " + exception.Message);
+            session.LastError = exception.Message;
+        }
+    }
+
+    /// <summary>
+    /// 诊断/验收专用：向运行中的 session 注入确定性 live bar，走与轮询完全相同的
+    /// 事件→意图→执行路径。仅在 TQSDK_SELFTEST_STRATEGY_INJECT 下由自检调用。
+    /// </summary>
+    internal async Task InjectBarsForDiagnosticsAsync(
+        string strategyId,
+        string symbol,
+        IReadOnlyList<StrategyBar> bars,
+        CancellationToken cancellationToken = default)
+    {
+        var session = Find(strategyId)
+                      ?? throw new InvalidOperationException($"策略 {strategyId} 未运行");
+        foreach (var bar in bars)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await FeedBarAsync(session, symbol, bar, cancellationToken).ConfigureAwait(false);
+        }
+        Updated?.Invoke();
     }
 
     private static string ResolveStrategyDirectory() =>

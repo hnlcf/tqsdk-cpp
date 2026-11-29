@@ -193,10 +193,9 @@ TEST(MultiAccountHttp, RoutesTradingAndSnapshotsByAccount) {
     io.run_for(std::chrono::milliseconds(100));
 }
 
-
 TEST(MultiAccountHttp, SettlementAndTransferRoutesFailClosedOnNonCtpGateway) {
-    asio::io_context io;
-    auto             a = make_account(io, 1'000'000);
+    asio::io_context           io;
+    auto                       a = make_account(io, 1'000'000);
     tqsdk::MultiAccountManager manager;
     ASSERT_TRUE(manager.add_account("A", a.api));
     tqsdk::serve::HttpServer server(
@@ -205,51 +204,51 @@ TEST(MultiAccountHttp, SettlementAndTransferRoutesFailClosedOnNonCtpGateway) {
 
     unsigned settlement_status = 0;
     json     settlement_body;
-    unsigned banks_status = 0;
+    unsigned banks_status    = 0;
     unsigned transfer_status = 0;
     json     transfer_body;
     unsigned validation_status = 0;
     asio::co_spawn(
         io,
         [&]() -> asio::awaitable<void> {
-            auto r1 = co_await request_json(io.get_executor(),
-                                            server.port(),
-                                            http::verb::get,
-                                            "/settlement?account=A&trading_day=20261128");
+            auto r1           = co_await request_json(io.get_executor(),
+                                                      server.port(),
+                                                      http::verb::get,
+                                                      "/settlement?account=A&trading_day=20261128");
             settlement_status = r1.first;
             settlement_body   = std::move(r1.second);
-            auto r2 = co_await request_json(
+            auto r2           = co_await request_json(
                 io.get_executor(), server.port(), http::verb::get, "/transfer/banks?account=A");
-            banks_status = r2.first;
-            auto r3 = co_await request_json(
-                io.get_executor(),
-                server.port(),
-                http::verb::post,
-                "/transfer?account=A",
-                json{{"direction", "bank_to_future"},
-                     {"bank_id", "ICBC"},
-                     {"bank_branch_id", "0001"},
-                     {"bank_account", "6222"},
-                     {"bank_password", "secret"},
-                     {"amount", 1000},
-                     {"idempotency_key", "test-key-1"}});
-            transfer_status = r3.first;
-            transfer_body   = std::move(r3.second);
-            auto r4 = co_await request_json(
-                io.get_executor(),
-                server.port(),
-                http::verb::post,
-                "/transfer?account=A",
-                json{{"direction", "bank_to_future"},
-                     {"bank_id", "ICBC"},
-                     {"bank_account", "6222"},
-                     {"bank_password", "secret"},
-                     {"amount", 1000}});
+            banks_status      = r2.first;
+            auto r3           = co_await request_json(io.get_executor(),
+                                                      server.port(),
+                                                      http::verb::post,
+                                                      "/transfer?account=A",
+                                                      json{{"direction", "bank_to_future"},
+                                                           {"bank_id", "ICBC"},
+                                                           {"bank_branch_id", "0001"},
+                                                           {"bank_account", "6222"},
+                                                           {"bank_password", "secret"},
+                                                           {"amount", 1000},
+                                                           {"idempotency_key", "test-key-1"}});
+            transfer_status   = r3.first;
+            transfer_body     = std::move(r3.second);
+            auto r4           = co_await request_json(io.get_executor(),
+                                                      server.port(),
+                                                      http::verb::post,
+                                                      "/transfer?account=A",
+                                                      json{{"direction", "bank_to_future"},
+                                                           {"bank_id", "ICBC"},
+                                                           {"bank_account", "6222"},
+                                                           {"bank_password", "secret"},
+                                                           {"amount", 1000}});
             validation_status = r4.first;
             co_return;
         },
         [&](std::exception_ptr ep) {
-            if (ep) std::rethrow_exception(ep);
+            if (ep) {
+                std::rethrow_exception(ep);
+            }
             io.stop();
         });
     io.run();
@@ -257,6 +256,66 @@ TEST(MultiAccountHttp, SettlementAndTransferRoutesFailClosedOnNonCtpGateway) {
     EXPECT_EQ(banks_status, 502u);
     EXPECT_EQ(transfer_status, 502u) << transfer_body.dump();
     EXPECT_EQ(validation_status, 400u);
+
+    io.restart();
+    server.stop();
+    manager.close();
+    io.run_for(std::chrono::milliseconds(100));
+}
+
+TEST(MultiAccountHttp, TransferLimitsReportsConfiguredValues) {
+    struct EnvGuard {
+        std::string                name;
+        std::optional<std::string> previous;
+        EnvGuard(const char* key, const char* value)
+            : name(key) {
+            if (const char* current = std::getenv(key)) {
+                previous = std::string(current);
+            }
+            ::setenv(key, value, 1);
+        }
+        ~EnvGuard() {
+            if (previous) {
+                ::setenv(name.c_str(), previous->c_str(), 1);
+            } else {
+                ::unsetenv(name.c_str());
+            }
+        }
+    };
+    EnvGuard max_guard("TQSDK_TRANSFER_MAX_AMOUNT", "50000");
+    EnvGuard daily_guard("TQSDK_TRANSFER_DAILY_LIMIT", "200000");
+
+    asio::io_context           io;
+    auto                       a = make_account(io, 1'000'000);
+    tqsdk::MultiAccountManager manager;
+    ASSERT_TRUE(manager.add_account("A", a.api));
+    tqsdk::serve::HttpServer server(
+        a.api.get(), io.get_executor(), {}, io.get_executor(), nullptr, &manager);
+    ASSERT_TRUE(server.listen("127.0.0.1", 0));
+
+    unsigned status = 0;
+    json     body;
+    asio::co_spawn(
+        io,
+        [&]() -> asio::awaitable<void> {
+            auto result = co_await request_json(
+                io.get_executor(), server.port(), http::verb::get, "/transfer/limits?account=A");
+            status = result.first;
+            body   = std::move(result.second);
+            co_return;
+        },
+        [&](std::exception_ptr ep) {
+            if (ep) {
+                std::rethrow_exception(ep);
+            }
+            io.stop();
+        });
+    io.run();
+
+    EXPECT_EQ(status, 200u) << body.dump();
+    EXPECT_EQ(body["max_amount"], 50000);
+    EXPECT_EQ(body["daily_limit"], 200000);
+    EXPECT_TRUE(body["daily_used"].is_number());
 
     io.restart();
     server.stop();
@@ -616,6 +675,68 @@ TEST(MultiAccountHttp, RemovedAccountDropsHubAndRejectsStream) {
     manager.close();
     c.reset();
     io.run_for(std::chrono::milliseconds(200));
+}
+
+TEST(MultiAccountHttp, SettlementConfirmAuditsActualFailureStatus) {
+    asio::io_context           io;
+    auto                       a = make_account(io, 1'000'000);
+    tqsdk::MultiAccountManager manager;
+    ASSERT_TRUE(manager.add_account("A", a.api));
+
+    const auto      audit_path = std::filesystem::temp_directory_path() /
+                                 ("tqsdk_settle_audit_" + std::to_string(::getpid()) + ".log");
+    std::error_code cleanup_ec;
+    std::filesystem::remove(audit_path, cleanup_ec);
+    tqsdk::audit::Options audit_options;
+    audit_options.enabled = true;
+    audit_options.file    = audit_path.string();
+    auto audit            = std::make_shared<tqsdk::audit::Log>(audit_options);
+
+    tqsdk::serve::HttpServer server(a.api.get(),
+                                    io.get_executor(),
+                                    {},
+                                    io.get_executor(),
+                                    nullptr,
+                                    &manager,
+                                    nullptr,
+                                    {},
+                                    audit);
+    ASSERT_TRUE(server.listen("127.0.0.1", 0));
+
+    unsigned status = 0;
+    asio::co_spawn(
+        io,
+        [&]() -> asio::awaitable<void> {
+            auto result = co_await request_json(io.get_executor(),
+                                                server.port(),
+                                                http::verb::post,
+                                                "/settlement/confirm?account=A",
+                                                json{{"trading_day", "20261128"}});
+            status      = result.first;
+            co_return;
+        },
+        [&](std::exception_ptr ep) {
+            if (ep) {
+                std::rethrow_exception(ep);
+            }
+            io.stop();
+        });
+    io.run();
+    EXPECT_EQ(status, 502u);
+
+    std::ifstream audit_input(audit_path);
+    ASSERT_TRUE(audit_input.good());
+    std::string audit_text((std::istreambuf_iterator<char>(audit_input)),
+                           std::istreambuf_iterator<char>());
+    EXPECT_NE(audit_text.find("\"event\":\"settlement.confirm\""), std::string::npos);
+    EXPECT_NE(audit_text.find("\"status\":502"), std::string::npos);
+    EXPECT_NE(audit_text.find("\"trading_day\":\"20261128\""), std::string::npos);
+    std::filesystem::remove(audit_path, cleanup_ec);
+
+    io.restart();
+    server.stop();
+    manager.close();
+    io.run_for(std::chrono::milliseconds(100));
 }
 
 TEST(MultiAccountHttp, AuthProtectsRestAndWebSocket) {

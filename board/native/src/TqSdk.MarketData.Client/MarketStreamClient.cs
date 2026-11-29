@@ -32,6 +32,7 @@ public sealed class MarketStreamClient : IAsyncDisposable
     private ClientWebSocket? _socket;
     private volatile bool _online;
     private int _retry;
+    private bool _disposed;
 
     public MarketStreamClient(TqSdkConnectionOptions options, QuoteBook? quotes = null)
     {
@@ -279,6 +280,8 @@ public sealed class MarketStreamClient : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (_disposed) return;
+        _disposed = true;
         _cts?.Cancel();
         var socket = _socket;
         if (socket is { State: WebSocketState.Open })

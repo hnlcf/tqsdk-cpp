@@ -67,6 +67,17 @@ internal sealed class AccountWorkspace : IAsyncDisposable
 
     public AccountSecret GetSecret(string id) => _vault.GetSecret(id);
 
+    public bool HasAuthorizationCode(string id) => _vault.HasAuthorizationCode(id);
+
+    public bool VerifyAuthorizationCode(string id, string code) =>
+        _vault.VerifyAuthorizationCode(id, code);
+
+    public void SetAuthorizationCode(string id, string? code)
+    {
+        _vault.SetAuthorizationCode(id, code);
+        Changed?.Invoke();
+    }
+
     public AccountRuntimeStatus GetStatus(string id)
     {
         lock (_gate)

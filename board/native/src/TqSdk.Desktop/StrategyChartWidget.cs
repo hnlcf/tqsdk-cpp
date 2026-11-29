@@ -104,19 +104,42 @@ internal sealed class StrategyChartWidget : UserControl
             AddLegend(plot.Title, color);
         }
 
-        var fills = session.Account.Fills
-            .Where(fill => string.Equals(fill.Symbol, symbol, StringComparison.Ordinal))
-            .TakeLast(300)
-            .ToArray();
-        var showLabels = fills.Length <= 80;
-        var markers = fills
-            .Select(fill => new ChartMarker(
-                NearestIndex(bars, fill.TimeMs),
-                fill.Price,
-                fill.IsBuy ? ChartMarkerKind.Buy : ChartMarkerKind.Sell,
-                showLabels ? $"{(fill.IsBuy ? "B" : "S")} {fill.Quantity:G}" : null))
-            .Where(marker => marker.BarIndex >= 0)
-            .ToArray();
+        ChartMarker[] markers;
+        if (session.Execution.Mode == StrategyExecutionMode.Shadow)
+        {
+            var fills = session.Account.Fills
+                .Where(fill => string.Equals(fill.Symbol, symbol, StringComparison.Ordinal))
+                .TakeLast(300)
+                .ToArray();
+            var showLabels = fills.Length <= 80;
+            markers = fills
+                .Select(fill => new ChartMarker(
+                    NearestIndex(bars, fill.TimeMs),
+                    fill.Price,
+                    fill.IsBuy ? ChartMarkerKind.Buy : ChartMarkerKind.Sell,
+                    showLabels ? $"{(fill.IsBuy ? "B" : "S")} {fill.Quantity:G}" : null))
+                .Where(marker => marker.BarIndex >= 0)
+                .ToArray();
+        }
+        else
+        {
+            var records = session.ExecutionRecords
+                .Where(record => string.Equals(record.Symbol, symbol, StringComparison.Ordinal)
+                                 && record.Status is "Submitted" or "Pending")
+                .TakeLast(300)
+                .ToArray();
+            var showLabels = records.Length <= 80;
+            markers = records
+                .Select(record => new ChartMarker(
+                    NearestIndex(bars, record.TimeMs),
+                    record.LimitPrice,
+                    record.IsBuy ? ChartMarkerKind.Buy : ChartMarkerKind.Sell,
+                    showLabels
+                        ? $"{(record.IsBuy ? "B" : "S")} {record.Offset} {record.Quantity}"
+                        : null))
+                .Where(marker => marker.BarIndex >= 0)
+                .ToArray();
+        }
         _chart.SetScene(new ChartScene
         {
             Symbol = symbol,

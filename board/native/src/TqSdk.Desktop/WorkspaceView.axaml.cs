@@ -126,7 +126,8 @@ public partial class WorkspaceView : UserControl
         CancelAlgo = _ => Task.FromResult((false, "设计模式")),
         Strategy = new StrategyWorkbenchState(new StrategyController(
             (_, _, _) => Task.FromResult<IReadOnlyList<TqSdk.Strategy.Contracts.StrategyBar>>([]),
-            _ => 1.0)),
+            _ => 1.0,
+            instrumentSpec: _ => (0.01, 2))),
     };
 
     internal Task SaveNowAsync() => SaveCurrentAsync();

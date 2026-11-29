@@ -85,8 +85,10 @@ TQSDK_SPIKE_SCROLL_MS=16 TQSDK_SPIKE_SMOOTH_SCROLL=1 TQSDK_SPIKE_AUTO_CLOSE_MS=1
 测试工具：`board/native/tools/TqSdk.ReplaySoak`。它按 node `/stream` 的 JSON
 shape 合成 diff，经 `JsonDocument.Parse` → `MarketStreamProtocol.ParseQuotes` →
 `QuoteBook.Apply`，每 250ms 采样并重建 ChartScene，60fps 用 Skia 渲染
-1600×900、600 根 K 线、4 pane。不是真实网络/WS 收发，但覆盖解析、合并、
-采样和绘制主路径。
+1600×900、600 根 K 线、4 pane。ReplaySoak 本身不走真实网络，覆盖解析、
+合并、采样和绘制主路径；真实本机 WebSocket 的欢迎帧、抖动推送、服务端断线
+和指数退避重连由 `TqSdk.MarketData.Client.Tests.ReconnectIntegrationTests`
+覆盖（1 秒内完成两段会话），但不做 1,000 quotes/s 的公网长稳。
 
 ### B2 2 小时结果（2026-11-29，开发机）
 
@@ -145,10 +147,10 @@ DIP 窗口尺寸换算成物理像素。测试覆盖副屏在左/上方、1.0/1.
 
 | DPR | 像素尺寸 | p50 | p95 | 非背景采样 |
 |---:|---:|---:|---:|---:|
-| 1.0 | 1600×900 | 2.51 ms | 10.38 ms | 179 |
-| 1.25 | 2000×1125 | 4.07 ms | 4.57 ms | 175 |
-| 1.5 | 2400×1350 | 4.06 ms | 4.34 ms | 170 |
-| 2.0 | 3200×1800 | 4.93 ms | 5.23 ms | 169 |
+| 1.0 | 1600×900 | 2.34 ms | 9.58 ms | 179 |
+| 1.25 | 2000×1125 | 3.58 ms | 3.79 ms | 175 |
+| 1.5 | 2400×1350 | 3.94 ms | 4.07 ms | 170 |
+| 2.0 | 3200×1800 | 5.18 ms | 5.60 ms | 169 |
 
 复现：`dotnet test tests/TqSdk.Chart.Skia.Tests -c Release --filter RendersLogicalLayoutAtCommonDisplayScaling --logger "console;verbosity=detailed"`。
 
@@ -198,11 +200,42 @@ dotnet publish tools/TqSdk.TableBench/TqSdk.TableBench.csproj \
 ```
 
 说明：该基准覆盖表格数据层、排序、可见窗口切片和 CSV 导出；真实 Avalonia
-TableView 的 GPU 滚动帧仍以 `TqSdk.TableSpike` 数据为准，不与本表混报。
+TableView 的 GPU 滚动帧以 `TqSdk.TableSpike` 数据为准，不与本表混报。
+
+### 真实 TableView + NativeAOT（2026-11-29 补充）
+
+`TqSdk.TableSpike` 以 NativeAOT 发布（`PublishAot=true`，25MB ELF），切换
+`TQSDK_SPIKE_MODE=tableview`，10,000 行、每 250ms 更新 250 行、16ms 定时
+`ScrollIntoView`（步长 997），运行 12 秒后由线程池兜底自动关闭并落盘 metrics：
+
+| 指标 | NativeAOT TableView |
+|---|---:|
+| 行数 / 更新次数 | 10,000 / 12,000 |
+| 帧采样 | 240 帧 |
+| 帧 p50 / p95 / p99 | **17.26 / 17.55 / 17.69 ms** |
+| 最后滚动位置 | 4,909（5 次 × 997） |
+| 单批 250 行更新 | 0.009 ms |
+| 结论 | **PASS** |
+
+复现：
+
+```bash
+cd board/native
+dotnet publish spikes/TqSdk.TableSpike/TqSdk.TableSpike.csproj \
+  -c Release -r linux-x64 -p:PublishAot=true -p:PublishTrimmed=true \
+  -p:SuppressTrimAnalysisWarnings=true -p:SuppressAotAnalysisWarnings=true \
+  -p:IlcTreatWarningsAsErrors=false -o /tmp/tq_spike_aot
+WAYLAND_DISPLAY=wayland-1 TQSDK_SPIKE_MODE=tableview TQSDK_SPIKE_ROWS=10000 \
+  TQSDK_SPIKE_UPDATES=1 TQSDK_SPIKE_SCROLL_MS=16 TQSDK_SPIKE_SCROLL_STEP=997 \
+  TQSDK_SPIKE_AUTO_CLOSE_MS=12000 /tmp/tq_spike_aot/TqSdk.TableSpike
+```
+
+AOT 下 `DispatcherTimer` 的自动关闭曾偶发不触发，spike 已加线程池兜底；
+JSON metrics 改为 `JsonSerializerContext` 源生成，避免 NativeAOT 反射序列化被禁用。
 
 ## 8. 尚未完成
 
-- 真实 WebSocket + 网络抖动/断线重连下的 1,000 ticks/s 回放（当前工具用
-  同一 JSON 解析路径合成输入，不含网络栈）；
+- 公网真实 WebSocket + 网络抖动/断线重连下的 1,000 ticks/s 长稳回放；
+  本机 WS 抖动/重连集成测试和短时 ReplaySoak 已通过，但不等同公网长稳；
 - 真实双屏热插拔/混合 DPR 下的窗口与截图基线（B3 的坐标模型和图表缩放已完成，
   但当前机器没有第二块物理显示器）。

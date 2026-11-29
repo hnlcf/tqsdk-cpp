@@ -71,6 +71,10 @@ public sealed class AccountSecret
     public string AuthCode { get; set; } = "";
     public string TqAuthUserName { get; set; } = "";
     public string TqAuthPassword { get; set; } = "";
+    /// <summary>本地敏感操作授权码的 PBKDF2 摘要；与凭据一起 AES-GCM 加密。</summary>
+    public string LocalAuthCodeHash { get; set; } = "";
+    public string LocalAuthCodeSalt { get; set; } = "";
+    public int LocalAuthCodeIterations { get; set; }
 
     public override string ToString() => "AccountSecret(***)";
 }
@@ -97,6 +101,9 @@ public sealed class AccountInput
     public string AuthCode { get; set; } = "";
     public string TqAuthUserName { get; set; } = "";
     public string TqAuthPassword { get; set; } = "";
+    /// <summary>留空保持已保存授权码；与账户密码独立。</summary>
+    public string LocalAuthCode { get; set; } = "";
+    public bool ClearAuthorizationCode { get; set; }
 
     public override string ToString() =>
         $"{Label} ({Id}, {Type}, {(Enabled ? "enabled" : "disabled")})";

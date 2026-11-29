@@ -73,5 +73,38 @@ void Log::record(std::string_view event,
     }
 }
 
+void Log::record_detail(std::string_view event,
+                        std::string_view method,
+                        std::string_view target,
+                        int              status,
+                        std::string_view remote,
+                        std::string_view detail) {
+    if (!enabled_ || !logger_) {
+        return;
+    }
+    const std::string safe_target = redact_secrets(target);
+    const std::string safe_detail = redact_secrets(detail);
+    nlohmann::json    detail_value;
+    try {
+        detail_value = nlohmann::json::parse(safe_detail, nullptr, false);
+    } catch (...) {
+        detail_value = safe_detail;
+    }
+    nlohmann::json row{
+        {"ts", now_ms()},
+        {"event", event},
+        {"method", method},
+        {"target", safe_target},
+        {"status", status},
+        {"remote", remote},
+        {"detail", std::move(detail_value)},
+    };
+    try {
+        logger_->info("{}", row.dump());
+    } catch (...) {
+        // Audit must never break request handling.
+    }
+}
+
 } // namespace audit
 } // namespace tqsdk

@@ -44,7 +44,7 @@ public sealed class OptionsPageStateTests : IDisposable
         Assert.Equal(5, state.PayoffRange);
         Assert.Equal(500, state.PayoffIv);
         Assert.Equal(0, state.PayoffDays);
-        Assert.Equal(2, state.SchemaVersion);
+        Assert.Equal(3, state.SchemaVersion);
     }
 
     [Fact]
@@ -71,6 +71,9 @@ public sealed class OptionsPageStateTests : IDisposable
             PeriodIndex = 3,
             StrikeRange = 30,
             ShowGreeks = false,
+            OptionColumns = ["last", "change", "iv", "volume", "oi", "delta", "gamma", "theta", "vega"],
+            HiddenOptionColumns = ["vega", "theta"],
+            CompactRows = true,
             PayoffRange = 12,
             PayoffIv = 28,
             PayoffDays = 45,
@@ -92,6 +95,11 @@ public sealed class OptionsPageStateTests : IDisposable
         Assert.Equal(3, loaded.PeriodIndex);
         Assert.Equal(30, loaded.StrikeRange);
         Assert.False(loaded.ShowGreeks);
+        Assert.Equal("last", loaded.OptionColumns[0]);
+        Assert.Equal("vega", loaded.OptionColumns[^1]);
+        Assert.Contains("vega", loaded.HiddenOptionColumns);
+        Assert.Contains("theta", loaded.HiddenOptionColumns);
+        Assert.True(loaded.CompactRows);
         Assert.Equal(12, loaded.PayoffRange, 3);
         Assert.Equal(28, loaded.PayoffIv, 3);
         Assert.Equal(45, loaded.PayoffDays, 3);
@@ -102,6 +110,28 @@ public sealed class OptionsPageStateTests : IDisposable
         Assert.Equal("CFFEX.IO2612-P-3900", loaded.SelectedLegs[1].InstrumentId);
         Assert.False(loaded.SelectedLegs[1].IsLong);
         Assert.Equal(3, loaded.SelectedLegs[1].Quantity);
+    }
+
+    [Fact]
+    public void NormalizedRepairsColumnsAndMigratesGreekToggle()
+    {
+        var state = new OptionsPageState
+        {
+            SchemaVersion = 2,
+            ShowGreeks = false,
+            OptionColumns = ["last", "bogus", "last", "iv"],
+            HiddenOptionColumns = ["iv", "bogus"],
+        }.Normalized();
+
+        Assert.Equal(OptionsPageState.DefaultOptionColumns.Length, state.OptionColumns.Count);
+        Assert.Equal("last", state.OptionColumns[0]);
+        Assert.Equal("iv", state.OptionColumns[1]);
+        Assert.Equal(OptionsPageState.DefaultOptionColumns.Length,
+            state.OptionColumns.Distinct().Count());
+        Assert.Contains("vega", state.HiddenOptionColumns);
+        Assert.Contains("delta", state.HiddenOptionColumns);
+        Assert.Contains("iv", state.HiddenOptionColumns);
+        Assert.DoesNotContain("bogus", state.HiddenOptionColumns);
     }
 
     [Fact]
@@ -147,7 +177,8 @@ public sealed class OptionsPageStateTests : IDisposable
         Assert.Equal(0.6, loaded.TopRatio, 3);
         Assert.Equal(0, loaded.QuoteWidth, 3);
         Assert.Equal(0.5, loaded.ChartRatio, 3);
-        Assert.Equal(2, loaded.SchemaVersion);
+        Assert.Equal(3, loaded.SchemaVersion);
+        Assert.NotEmpty(loaded.OptionColumns);
     }
 
     [Fact]
@@ -158,6 +189,7 @@ public sealed class OptionsPageStateTests : IDisposable
             {
               "topRatio": 0.55,
               "quoteWidth": 380,
+              "showGreeks": false,
               "underlying": "CFFEX.IO2612",
               "selectedLegs": [
                 { "instrumentId": "CFFEX.IO2612-C-3900", "isLong": true, "quantity": 1 }
@@ -169,7 +201,9 @@ public sealed class OptionsPageStateTests : IDisposable
 
         Assert.Equal(0.55, loaded.TopRatio, 3);
         Assert.Equal(0, loaded.QuoteWidth, 3);
-        Assert.Equal(2, loaded.SchemaVersion);
+        Assert.Equal(3, loaded.SchemaVersion);
+        Assert.Contains("vega", loaded.HiddenOptionColumns);
+        Assert.Contains("delta", loaded.HiddenOptionColumns);
         Assert.Single(loaded.SelectedLegs);
     }
 }

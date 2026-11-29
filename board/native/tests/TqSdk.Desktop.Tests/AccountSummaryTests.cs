@@ -72,6 +72,53 @@ public sealed class AccountSummaryTests
     }
 
     [Fact]
+    public void NetExposureGroupFilterOnlyAggregatesSelectedAccounts()
+    {
+        var portfolio = new PortfolioResponseDto
+        {
+            Accounts = new Dictionary<string, PortfolioAccountDto>(StringComparer.Ordinal)
+            {
+                ["alpha"] = new()
+                {
+                    Positions =
+                    [
+                        new PositionSnapshotDto
+                        {
+                            InstrumentId = "SHFE.rb2701",
+                            VolumeLong = 2,
+                            Margin = 200,
+                        },
+                    ],
+                },
+                ["beta"] = new()
+                {
+                    Positions =
+                    [
+                        new PositionSnapshotDto
+                        {
+                            InstrumentId = "SHFE.rb2701",
+                            VolumeShort = 1,
+                            Margin = 100,
+                        },
+                    ],
+                },
+            },
+        };
+
+        var rows = AccountSummaryMath.BuildNetPositions(
+            portfolio,
+            new HashSet<string>(["beta"], StringComparer.Ordinal),
+            "分组 B · 净敞口");
+
+        var row = Assert.Single(rows);
+        Assert.Equal("SHFE.rb2701", row.InstrumentId);
+        Assert.Equal(0, row.VolumeLong);
+        Assert.Equal(1, row.VolumeShort);
+        Assert.Equal(-1, row.Net);
+        Assert.Equal(100, row.Margin);
+    }
+
+    [Fact]
     public void NetExposureTreatsMissingValuesAsZeroAndSkipsNullSums()
     {
         var portfolio = new PortfolioResponseDto

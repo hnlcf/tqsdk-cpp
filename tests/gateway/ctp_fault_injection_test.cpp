@@ -1,6 +1,7 @@
 #include "tqsdk/base/pch.h"
 
 #include "tqsdk/gateway/ctp/ctp_convert.h"
+#include "tqsdk/gateway/ctp/ctp_spi_impl.h"
 #include "tqsdk/gateway/ctp/ctp_td_gateway.h"
 
 namespace asio = boost::asio;
@@ -135,4 +136,92 @@ TEST_F(CtpFaultInjectionTest, FrontDisconnectInvalidatesSnapshotAndMarksReconnec
     EXPECT_FALSE(logged_in());
     // 不在这里断言 Reconnecting：该测试可能在周末/闭市运行，日历阶段应为 Closed。
     EXPECT_NE(gw_->session_phase(), tqsdk::TradingCalendar::Phase::Unknown);
+}
+
+TEST(CtpSpiCallbacks, TraderSpiCopiesFieldsAndDispatchesOnExecutor) {
+    asio::io_context         io;
+    auto                     state = std::make_shared<tqsdk::ctp::TdState>(io.get_executor());
+    auto                     cb    = std::make_shared<tqsdk::ctp::TdCallbacks>();
+    std::vector<std::string> events;
+    std::string              auth_user;
+    int                      auth_error = -1;
+    cb->front_connected                 = [&]() { events.emplace_back("connected"); };
+    cb->front_disconnected              = [&](int reason) {
+        events.emplace_back("disconnected:" + std::to_string(reason));
+    };
+    cb->authenticate = [&](const CThostFtdcRspAuthenticateField* field,
+                           const CThostFtdcRspInfoField*         info,
+                           int                                   request_id,
+                           bool                                  last) {
+        auth_user  = field == nullptr ? "" : field->UserID;
+        auth_error = info == nullptr ? -2 : info->ErrorID;
+        events.emplace_back("authenticate:" + std::to_string(request_id) + ":" +
+                            (last ? "1" : "0"));
+    };
+    {
+        std::lock_guard lock(state->cb_mu);
+        state->callbacks = cb;
+    }
+    tqsdk::ctp::CtpTdSpi spi(state);
+
+    CThostFtdcRspAuthenticateField auth{};
+    std::strncpy(auth.UserID, "fake-user", sizeof(auth.UserID) - 1);
+    CThostFtdcRspInfoField info{};
+    info.ErrorID = 0;
+
+    spi.OnFrontConnected();
+    spi.OnRspAuthenticate(&auth, &info, 7, true);
+    spi.OnFrontDisconnected(0x2002);
+    io.run_for(std::chrono::milliseconds(100));
+
+    ASSERT_EQ(events.size(), 3u);
+    EXPECT_EQ(events[0], "connected");
+    EXPECT_EQ(events[1], "authenticate:7:1");
+    EXPECT_EQ(events[2], "disconnected:8194");
+    EXPECT_EQ(auth_user, "fake-user");
+    EXPECT_EQ(auth_error, 0);
+
+    state->alive.store(false);
+    io.restart();
+    spi.OnFrontConnected();
+    io.run_for(std::chrono::milliseconds(30));
+    EXPECT_EQ(events.size(), 3u);
+}
+
+TEST(CtpSpiCallbacks, MarketSpiCopiesDepthAndLoginFields) {
+    asio::io_context io;
+    auto             state = std::make_shared<tqsdk::ctp::MdState>(io.get_executor());
+    auto             cb    = std::make_shared<tqsdk::ctp::MdCallbacks>();
+    std::string      login_user;
+    std::string      depth_symbol;
+    double           depth_price = 0;
+    cb->front_connected          = []() {};
+    cb->login =
+        [&](const CThostFtdcRspUserLoginField& field, const CThostFtdcRspInfoField*, int, bool) {
+            login_user = field.UserID;
+        };
+    cb->depth = [&](const CThostFtdcDepthMarketDataField& field) {
+        depth_symbol = field.InstrumentID;
+        depth_price  = field.LastPrice;
+    };
+    {
+        std::lock_guard lock(state->cb_mu);
+        state->callbacks = cb;
+    }
+    tqsdk::ctp::CtpMdSpi spi(state);
+
+    CThostFtdcRspUserLoginField login{};
+    std::strncpy(login.UserID, "md-user", sizeof(login.UserID) - 1);
+    CThostFtdcDepthMarketDataField depth{};
+    std::strncpy(depth.InstrumentID, "rb2701", sizeof(depth.InstrumentID) - 1);
+    depth.LastPrice = 3800.5;
+
+    spi.OnFrontConnected();
+    spi.OnRspUserLogin(&login, nullptr, 1, true);
+    spi.OnRtnDepthMarketData(&depth);
+    io.run_for(std::chrono::milliseconds(100));
+
+    EXPECT_EQ(login_user, "md-user");
+    EXPECT_EQ(depth_symbol, "rb2701");
+    EXPECT_DOUBLE_EQ(depth_price, 3800.5);
 }

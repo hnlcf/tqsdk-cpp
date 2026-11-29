@@ -18,6 +18,7 @@ internal sealed class StrategyListWidget : UserControl
     private readonly TextBlock _status = new() { Text = "策略未加载", Foreground = AppTheme.Muted };
     private bool _refreshing;
     private string? _detailsDescriptorId;
+    private string _detailsAccounts = "";
     private Button? _startButton;
     private Button? _stopButton;
 
@@ -127,9 +128,11 @@ internal sealed class StrategyListWidget : UserControl
                 _state.SelectDescriptor(descriptors[_list.SelectedIndex].Id);
             }
             var current = _state.SelectedDescriptor;
-            if (current?.Id != _detailsDescriptorId)
+            var accountSignature = string.Join('|', _state.Accounts);
+            if (current?.Id != _detailsDescriptorId || accountSignature != _detailsAccounts)
             {
                 _detailsDescriptorId = current?.Id;
+                _detailsAccounts = accountSignature;
                 _details.Children.Clear();
                 if (current is not null) BuildDetails(current);
             }
@@ -229,12 +232,105 @@ internal sealed class StrategyListWidget : UserControl
             FontSize = UiTokens.Fonts.Caption,
         });
         _details.Children.Add(period);
+        var execution = _state.ExecutionFor(descriptor);
+        _details.Children.Add(new TextBlock
+        {
+            Text = "执行模式（非影子模式会经 node 真正报单）",
+            Foreground = AppTheme.Muted,
+            FontSize = UiTokens.Fonts.Caption,
+        });
+        var mode = new ComboBox
+        {
+            ItemsSource = new[] { "影子模拟（不下单）", "模拟账户", "实盘账户" },
+            SelectedIndex = (int)execution.Mode,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Background = AppTheme.Input,
+            Foreground = AppTheme.Text,
+        };
+        _details.Children.Add(mode);
+        var accounts = _state.Accounts;
+        var account = new ComboBox
+        {
+            ItemsSource = accounts,
+            SelectedItem = accounts.Contains(execution.AccountId ?? "")
+                ? execution.AccountId
+                : _state.DefaultAccountId,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Background = AppTheme.Input,
+            Foreground = AppTheme.Text,
+            IsEnabled = execution.Mode != StrategyExecutionMode.Shadow,
+        };
+        _details.Children.Add(new TextBlock
+        {
+            Text = "执行账户（必须已连接 node）",
+            Foreground = AppTheme.Muted,
+            FontSize = UiTokens.Fonts.Caption,
+        });
+        _details.Children.Add(account);
+        var maxPosition = new TextBox
+        {
+            Text = execution.MaxPosition.ToString(),
+            Width = 92,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Background = AppTheme.Input,
+            Foreground = AppTheme.Text,
+            BorderBrush = AppTheme.Border,
+        };
+        var allowShort = new CheckBox
+        {
+            Content = "允许空头",
+            IsChecked = execution.AllowShort,
+            Foreground = AppTheme.Text,
+        };
+        var riskRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = "最大净持仓",
+                    Foreground = AppTheme.Muted,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+                maxPosition,
+                allowShort,
+            },
+        };
+        _details.Children.Add(riskRow);
+        Button? start = null;
+        void SaveExecution()
+        {
+            var parsedMax = int.TryParse(maxPosition.Text, out var value)
+                ? Math.Clamp(value, 1, 10_000)
+                : 1;
+            _state.SetExecution(
+                descriptor.Id,
+                execution with
+                {
+                    Mode = (StrategyExecutionMode)Math.Clamp(mode.SelectedIndex, 0, 2),
+                    AccountId = account.SelectedItem as string
+                                ?? _state.DefaultAccountId,
+                    MaxPosition = parsedMax,
+                    AllowShort = allowShort.IsChecked == true,
+                });
+        }
+        mode.SelectionChanged += (_, _) =>
+        {
+            account.IsEnabled = mode.SelectedIndex != 0;
+            SaveExecution();
+            UpdateStartLabel();
+        };
+        account.SelectionChanged += (_, _) => SaveExecution();
+        maxPosition.LostFocus += (_, _) => SaveExecution();
+        allowShort.IsCheckedChanged += (_, _) => SaveExecution();
         var buttons = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 6,
         };
-        var start = Button("启动（影子模拟）");
+        start = Button("启动");
         start.Click += async (_, _) => await StartAsync(descriptor);
         var stop = Button("停止");
         stop.Click += async (_, _) =>
@@ -244,6 +340,17 @@ internal sealed class StrategyListWidget : UserControl
         };
         _startButton = start;
         _stopButton = stop;
+        void UpdateStartLabel()
+        {
+            if (start is null) return;
+            start.Content = (StrategyExecutionMode)Math.Clamp(mode.SelectedIndex, 0, 2) switch
+            {
+                StrategyExecutionMode.Shadow => "启动（影子模拟）",
+                StrategyExecutionMode.Sim => "启动（模拟账户）",
+                _ => "启动（实盘）",
+            };
+        }
+        UpdateStartLabel();
         buttons.Children.Add(start);
         buttons.Children.Add(stop);
         _details.Children.Add(buttons);
@@ -262,12 +369,31 @@ internal sealed class StrategyListWidget : UserControl
     {
         try
         {
+            var settings = _state.ExecutionFor(descriptor);
+            if (settings.Mode != StrategyExecutionMode.Shadow
+                && string.IsNullOrWhiteSpace(settings.AccountId))
+            {
+                throw new InvalidOperationException("非影子模式必须选择执行账户");
+            }
+            if (settings.Mode == StrategyExecutionMode.Live)
+            {
+                var owner = TopLevel.GetTopLevel(this) as Window;
+                if (owner is null) return;
+                var confirmed = await ConfirmWindow.ShowAsync(
+                    owner,
+                    "启动实盘策略",
+                    $"策略 {descriptor.Name} 将通过账户 {settings.AccountId} 真实报单。"
+                    + "确认已了解策略逻辑和风险。",
+                    "启动实盘");
+                if (!confirmed) return;
+            }
             var parameters = _state.ParametersFor(descriptor);
             await _state.Controller.StartAsync(
                 descriptor,
                 parameters,
                 _state.SelectedPeriodNs,
-                _state.ContractFor(descriptor));
+                _state.ContractFor(descriptor),
+                settings);
             _state.Notify();
         }
         catch (Exception exception)
@@ -329,6 +455,7 @@ internal sealed class StrategyMonitorWidget : UserControl
     private readonly ListBox _logs = new();
     private readonly ListBox _intents = new();
     private readonly ListBox _fills = new();
+    private readonly ListBox _executions = new();
     private readonly EquityCurveControl _equity = new();
     private string? _lastSessionId;
 
@@ -345,6 +472,7 @@ internal sealed class StrategyMonitorWidget : UserControl
         tabs.Items.Add(new TabItem { Header = "日志", Content = _logs });
         tabs.Items.Add(new TabItem { Header = "意图", Content = _intents });
         tabs.Items.Add(new TabItem { Header = "成交", Content = _fills });
+        tabs.Items.Add(new TabItem { Header = "委托", Content = _executions });
         tabs.Items.Add(new TabItem { Header = "权益", Content = _equity });
         root.Children.Add(tabs);
         Content = root;
@@ -370,15 +498,19 @@ internal sealed class StrategyMonitorWidget : UserControl
             _logs.Items.Clear();
             _intents.Items.Clear();
             _fills.Items.Clear();
+            _executions.Items.Clear();
             _equity.SetPoints([], 0);
             return;
         }
-        _header.Text = $"{session.Descriptor.Name} · {Label(session.Status)}";
+        _header.Text = $"{session.Descriptor.Name} · {Label(session)}";
         var account = session.Account;
-        _stats.Text =
-            $"权益 {account.Equity:N2}  已实现 {account.RealizedPnl:N2}  "
-            + $"手续费 {account.Commission:N2}  回撤 {account.MaxDrawdown:P1}  "
-            + $"成交 {account.Fills.Count}";
+        _stats.Text = session.Execution.Mode == StrategyExecutionMode.Shadow
+            ? $"权益 {account.Equity:N2}  已实现 {account.RealizedPnl:N2}  "
+              + $"手续费 {account.Commission:N2}  回撤 {account.MaxDrawdown:P1}  "
+              + $"成交 {account.Fills.Count}"
+            : $"{session.Execution.Mode} account={session.Execution.AccountId}  "
+              + $"净持仓 {session.ExecutionPosition(session.Symbols.FirstOrDefault() ?? "")}  "
+              + $"委托 {session.ExecutionRecords.Count}  影权益 {account.Equity:N2}";
         SyncList(_logs, session.Logs.Select(line => line).ToArray());
         SyncList(
             _intents,
@@ -392,6 +524,14 @@ internal sealed class StrategyMonitorWidget : UserControl
                 $"{StrategyTimeText(fill.TimeMs)} {(fill.IsBuy ? "买" : "卖"),-2} "
                 + $"{fill.Symbol,-14} {fill.Quantity,8:F2} @ {fill.Price,10:F2} "
                 + $"盈亏 {fill.RealizedPnl,10:F2} 手续费 {fill.Commission:F2}")
+                .ToArray());
+        SyncList(
+            _executions,
+            session.ExecutionRecords.Select(record =>
+                $"{StrategyTimeText(record.TimeMs)} {record.Status,-10} "
+                + $"{record.Side,-4} {record.Offset,-5} {record.Symbol,-14} "
+                + $"{record.Quantity,4} @ {record.LimitPrice,10:F3} "
+                + $"#{record.OrderId ?? "-"} {record.Error}")
                 .ToArray());
         _equity.SetPoints(account.EquityCurve, account.InitialEquity);
         if (_lastSessionId != session.Descriptor.Id)
@@ -420,12 +560,14 @@ internal sealed class StrategyMonitorWidget : UserControl
         if (list.Items.Count > 0) list.ScrollIntoView(list.Items.Count - 1);
     }
 
-    private static string Label(StrategySessionStatus status) => status switch
+    private static string Label(StrategySession session) => session.Status switch
     {
-        StrategySessionStatus.Running => "运行中（影子模拟）",
+        StrategySessionStatus.Running when session.Execution.Mode == StrategyExecutionMode.Shadow =>
+            "运行中（影子模拟）",
+        StrategySessionStatus.Running => $"运行中（{session.Execution.Mode}）",
         StrategySessionStatus.Stopped => "已停止",
         StrategySessionStatus.Faulted => "异常",
-        _ => status.ToString(),
+        _ => session.Status.ToString(),
     };
 
     private static string StrategyTimeText(long timeMs) =>

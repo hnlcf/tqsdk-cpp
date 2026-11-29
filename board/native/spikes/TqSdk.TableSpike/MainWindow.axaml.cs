@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -13,6 +14,7 @@ public partial class MainWindow : Window
     private readonly SpikeViewModel _viewModel;
     private readonly DispatcherTimer _updateTimer;
     private readonly DispatcherTimer? _autoCloseTimer;
+    private readonly System.Threading.Timer? _autoCloseFallback;
     private readonly DispatcherTimer? _scrollTimer;
     private readonly bool _smoothScroll;
     private readonly int _scrollStep;
@@ -59,6 +61,16 @@ public partial class MainWindow : Window
                     Close();
                 });
             _autoCloseTimer.Stop();
+            // AOT 下 DispatcherTimer 偶发不触发；再加一条线程池兜底，保证基准测试一定退出。
+            _autoCloseFallback = new System.Threading.Timer(
+                _ => Dispatcher.UIThread.Post(() =>
+                {
+                    DumpMetrics();
+                    Close();
+                }),
+                null,
+                autoCloseMs,
+                Timeout.Infinite);
         }
 
         _smoothScroll = Environment.GetEnvironmentVariable("TQSDK_SPIKE_SMOOTH_SCROLL") == "1";
@@ -94,6 +106,7 @@ public partial class MainWindow : Window
         {
             _updateTimer.Stop();
             _autoCloseTimer?.Stop();
+            _autoCloseFallback?.Dispose();
             _scrollTimer?.Stop();
             _viewModel.Stop();
             DumpMetrics();
@@ -195,7 +208,7 @@ public partial class MainWindow : Window
     private static string WriteWidths(IReadOnlyList<ColumnWidth> widths)
     {
         var path = Path.Combine(Path.GetTempPath(), "tqsdk_table_spike_widths.json");
-        File.WriteAllText(path, JsonSerializer.Serialize(widths, JsonOptions));
+        File.WriteAllText(path, JsonSerializer.Serialize(widths.ToList(), SpikeJsonContext.Default.ListColumnWidth));
         return path;
     }
 
@@ -205,35 +218,58 @@ public partial class MainWindow : Window
         _metricsDumped = true;
         var mode = Tabs.SelectedIndex == 0 ? "DataGrid" : "TableView";
         var snapshot = _viewModel.SnapshotMetrics();
-        var payload = new
-        {
+        var payload = new SpikeMetricsPayload(
             mode,
-            rows = snapshot.Rows,
-            updates = snapshot.Updates,
-            lastBatchMs = snapshot.LastBatchMs,
-            frameP50Ms = snapshot.Frames.P50,
-            frameP95Ms = snapshot.Frames.P95,
-            frameP99Ms = snapshot.Frames.P99,
-            frameSamples = snapshot.Frames.Samples,
-            actionClicks = snapshot.ActionClicks,
-            selected = Tabs.SelectedIndex == 0
+            snapshot.Rows,
+            snapshot.Updates,
+            snapshot.LastBatchMs,
+            snapshot.Frames.P50,
+            snapshot.Frames.P95,
+            snapshot.Frames.P99,
+            snapshot.Frames.Samples,
+            snapshot.ActionClicks,
+            Tabs.SelectedIndex == 0
                 ? (Grid.SelectedItem as PositionRow)?.Symbol
                 : (TableView.SelectedItem as PositionRow)?.Symbol,
-            scrollMs = Environment.GetEnvironmentVariable("TQSDK_SPIKE_SCROLL_MS"),
-            smoothScroll = _smoothScroll,
-            scrollStep = _scrollStep,
-            updatesEnabled = _updatesEnabled,
-            widths = CaptureWidths(),
-            at = DateTimeOffset.Now,
-        };
-        var json = JsonSerializer.Serialize(payload, JsonOptions);
+            Environment.GetEnvironmentVariable("TQSDK_SPIKE_SCROLL_MS"),
+            _smoothScroll,
+            _scrollStep,
+            _updatesEnabled,
+            _scrollIndex,
+            _scrollTicks,
+            CaptureWidths(),
+            DateTimeOffset.Now);
+        var json = JsonSerializer.Serialize(payload, SpikeJsonContext.Default.SpikeMetricsPayload);
         var path = Path.Combine(Path.GetTempPath(), "tqsdk_table_spike_metrics.json");
         File.WriteAllText(path, json);
         Console.WriteLine("TABLE_SPIKE_METRICS " + json.Replace('\n', ' '));
         WidthText.Text = $"metrics: {path}";
     }
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
-
-    private sealed record ColumnWidth(string Header, double Width, bool Visible);
 }
+
+internal sealed record ColumnWidth(string Header, double Width, bool Visible);
+
+internal sealed record SpikeMetricsPayload(
+    string Mode,
+    int Rows,
+    long Updates,
+    double LastBatchMs,
+    double FrameP50Ms,
+    double FrameP95Ms,
+    double FrameP99Ms,
+    int FrameSamples,
+    int ActionClicks,
+    string? Selected,
+    string? ScrollMs,
+    bool SmoothScroll,
+    int ScrollStep,
+    bool UpdatesEnabled,
+    int ScrollIndex,
+    int ScrollTicks,
+    IReadOnlyList<ColumnWidth> Widths,
+    DateTimeOffset At);
+
+[JsonSerializable(typeof(List<ColumnWidth>))]
+[JsonSerializable(typeof(SpikeMetricsPayload))]
+internal partial class SpikeJsonContext : JsonSerializerContext;

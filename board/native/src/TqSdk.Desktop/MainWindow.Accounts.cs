@@ -50,7 +50,10 @@ public partial class MainWindow
         }
     }
 
-    private async void OnAccountManagerClick(object? sender, RoutedEventArgs e)
+    private async void OnAccountManagerClick(object? sender, RoutedEventArgs e) =>
+        await OpenAccountManagerAsync();
+
+    private async Task OpenAccountManagerAsync()
     {
         if (_accountWorkspace is null)
         {
@@ -69,7 +72,10 @@ public partial class MainWindow
         }
     }
 
-    private async void OnAccountSummaryClick(object? sender, RoutedEventArgs e)
+    private async void OnAccountSummaryClick(object? sender, RoutedEventArgs e) =>
+        await OpenAccountSummaryAsync();
+
+    private async Task OpenAccountSummaryAsync()
     {
         if (_accountWorkspace is null)
         {
@@ -87,7 +93,10 @@ public partial class MainWindow
         }
     }
 
-    private async void OnSettlementClick(object? sender, RoutedEventArgs e)
+    private async void OnSettlementClick(object? sender, RoutedEventArgs e) =>
+        await OpenSettlementAsync();
+
+    private async Task OpenSettlementAsync()
     {
         if (_accountWorkspace is null)
         {
@@ -106,7 +115,10 @@ public partial class MainWindow
         }
     }
 
-    private async void OnTransferClick(object? sender, RoutedEventArgs e)
+    private async void OnTransferClick(object? sender, RoutedEventArgs e) =>
+        await OpenTransferAsync();
+
+    private async Task OpenTransferAsync()
     {
         if (_accountWorkspace is null)
         {

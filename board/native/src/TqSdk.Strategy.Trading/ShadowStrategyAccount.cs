@@ -226,19 +226,25 @@ public sealed class StrategySession
     private readonly Dictionary<string, List<StrategyBar>> _bars = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<StrategyPlotPoint>> _plotSeries =
         new(StringComparer.Ordinal);
+    private readonly List<StrategyExecutionRecord> _executionRecords = [];
+    private readonly Dictionary<string, long> _executionPositions = new(StringComparer.Ordinal);
 
     public StrategySession(
         StrategyDescriptor descriptor,
         IReadOnlyDictionary<string, double> parameters,
         long periodNs,
         ShadowStrategyAccount? account = null,
-        IReadOnlyList<string>? symbols = null)
+        IReadOnlyList<string>? symbols = null,
+        StrategyExecutionSettings? execution = null,
+        IStrategyOrderSink? orderSink = null)
     {
         Descriptor = descriptor;
         Parameters = new Dictionary<string, double>(parameters, StringComparer.Ordinal);
         PeriodNs = periodNs;
         Account = account ?? new ShadowStrategyAccount();
         Symbols = symbols is { Count: > 0 } ? symbols.ToArray() : descriptor.Symbols;
+        Execution = execution ?? new StrategyExecutionSettings();
+        OrderSink = orderSink;
     }
 
     public StrategyDescriptor Descriptor { get; }
@@ -250,12 +256,21 @@ public sealed class StrategySession
     public StrategySessionStatus Status { get; set; } = StrategySessionStatus.Idle;
     public long StartedAtMs { get; set; }
     public string? LastError { get; set; }
+    public StrategyExecutionSettings Execution { get; }
+    public IStrategyOrderSink? OrderSink { get; }
     public IReadOnlyList<string> Logs => _logs;
     public IReadOnlyList<ShadowIntentRecord> Intents => _intents;
+    public IReadOnlyList<StrategyExecutionRecord> ExecutionRecords => _executionRecords;
     public IReadOnlyDictionary<string, long> LastBarMs => _lastBarMs;
 
     public bool IsRunning => Status == StrategySessionStatus.Running;
     public bool IsWarmedUp { get; set; }
+
+    public long ExecutionPosition(string symbol) =>
+        _executionPositions.GetValueOrDefault(symbol, (long)Math.Round(Account.Position(symbol)));
+
+    public void SetExecutionPosition(string symbol, long position) =>
+        _executionPositions[symbol] = position;
 
     public IReadOnlyList<StrategyPlotPoint> PlotSeries(string plotId) =>
         _plotSeries.TryGetValue(plotId, out var points) ? points : [];
@@ -293,6 +308,12 @@ public sealed class StrategySession
 
     public void Apply(StrategyDecision decision, long timeMs, string fallbackSymbol)
     {
+        ApplyPlotsAndLog(decision, timeMs);
+        ApplyShadowIntents(decision, timeMs, fallbackSymbol);
+    }
+
+    public void ApplyPlotsAndLog(StrategyDecision decision, long timeMs)
+    {
         foreach (var sample in decision.Plots ?? [])
         {
             if (string.IsNullOrWhiteSpace(sample.PlotId) || !double.IsFinite(sample.Value))
@@ -311,6 +332,10 @@ public sealed class StrategySession
         {
             AddLog(timeMs, decision.Log!);
         }
+    }
+
+    public void ApplyShadowIntents(StrategyDecision decision, long timeMs, string fallbackSymbol)
+    {
         foreach (var intent in decision.Intents)
         {
             var symbol = string.IsNullOrWhiteSpace(intent.Symbol) ? fallbackSymbol : intent.Symbol;
@@ -318,7 +343,7 @@ public sealed class StrategySession
             Account.Apply(normalized, timeMs, out var note);
             var executed = note is null && (intent.Kind is StrategyIntentKind.TargetPosition
                 or StrategyIntentKind.Open or StrategyIntentKind.Close);
-            _intents.Add(new ShadowIntentRecord(
+            AddIntentRecord(new ShadowIntentRecord(
                 timeMs,
                 intent.Kind,
                 symbol,
@@ -331,10 +356,82 @@ public sealed class StrategySession
                 $"{intent.Kind} {symbol} qty={intent.Quantity:F2}"
                 + (note is null ? "" : $"，{note}")
                 + (string.IsNullOrWhiteSpace(intent.Reason) ? "" : $"（{intent.Reason}）"));
-            if (_intents.Count > 5_000)
-            {
-                _intents.RemoveRange(0, _intents.Count - 5_000);
-            }
+        }
+    }
+
+    public void RecordSuppressedIntents(
+        StrategyDecision decision,
+        long timeMs,
+        string fallbackSymbol,
+        string reason)
+    {
+        foreach (var intent in decision.Intents)
+        {
+            var symbol = string.IsNullOrWhiteSpace(intent.Symbol) ? fallbackSymbol : intent.Symbol;
+            AddIntentRecord(new ShadowIntentRecord(
+                timeMs,
+                intent.Kind,
+                symbol,
+                intent.Quantity,
+                intent.Reason,
+                false,
+                reason));
+            AddLog(timeMs, $"{intent.Kind} {symbol} qty={intent.Quantity:F2}，{reason}");
+        }
+    }
+
+    public void ApplyExecution(
+        StrategyDecision decision,
+        IReadOnlyList<StrategyExecutionRecord> records,
+        long timeMs,
+        string fallbackSymbol)
+    {
+        _executionRecords.AddRange(records);
+        if (_executionRecords.Count > 5_000)
+        {
+            _executionRecords.RemoveRange(0, _executionRecords.Count - 5_000);
+        }
+        for (var index = 0; index < decision.Intents.Count; index++)
+        {
+            var intent = decision.Intents[index];
+            var symbol = string.IsNullOrWhiteSpace(intent.Symbol) ? fallbackSymbol : intent.Symbol;
+            var related = records
+                .Where(record => string.Equals(record.Symbol, symbol, StringComparison.Ordinal)
+                                 && record.TimeMs == timeMs)
+                .ToArray();
+            var note = related.Length == 0
+                ? "无实际委托"
+                : string.Join(", ", related.Select(record =>
+                    $"{record.Side} {record.Offset} {record.Quantity} {record.Status}"
+                    + (string.IsNullOrWhiteSpace(record.OrderId) ? "" : $" #{record.OrderId}")
+                    + (string.IsNullOrWhiteSpace(record.Error) ? "" : $" ({record.Error})")));
+            AddIntentRecord(new ShadowIntentRecord(
+                timeMs,
+                intent.Kind,
+                symbol,
+                intent.Quantity,
+                intent.Reason,
+                related.Any(record => record.Status is "Submitted" or "Pending"),
+                note));
+            AddLog(
+                timeMs,
+                $"{intent.Kind} {symbol} qty={intent.Quantity:F2}，{note}");
+        }
+        foreach (var record in records)
+        {
+            _executionPositions[record.Symbol] = ExecutionPosition(record.Symbol)
+                + (record.Status is "Submitted" or "Pending"
+                    ? (record.IsBuy ? record.Quantity : -record.Quantity)
+                    : 0);
+        }
+    }
+
+    private void AddIntentRecord(ShadowIntentRecord record)
+    {
+        _intents.Add(record);
+        if (_intents.Count > 5_000)
+        {
+            _intents.RemoveRange(0, _intents.Count - 5_000);
         }
     }
 

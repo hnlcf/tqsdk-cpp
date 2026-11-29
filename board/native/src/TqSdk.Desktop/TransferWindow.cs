@@ -71,6 +71,11 @@ internal sealed class TransferWindow : Window
         TextWrapping = TextWrapping.Wrap,
         MinHeight = 32,
     };
+    private readonly TextBlock _limits = new()
+    {
+        Foreground = AppTheme.Muted,
+        TextWrapping = TextWrapping.Wrap,
+    };
     private readonly TradingTableView<TransferSerialRow> _serialTable;
     private readonly List<Button> _buttons = [];
     private readonly List<TransferBankDto> _banks = [];
@@ -189,6 +194,7 @@ internal sealed class TransferWindow : Window
                     },
                 }),
                 _balance,
+                _limits,
                 _status,
             },
         };
@@ -260,6 +266,7 @@ internal sealed class TransferWindow : Window
         Content = root;
         Loaded += async (_, _) =>
         {
+            await RefreshLimitsAsync();
             await RefreshBanksAsync();
             await RefreshSerialAsync();
         };
@@ -288,6 +295,23 @@ internal sealed class TransferWindow : Window
         _customerName.Text = item.CustomerName;
         _idCardType.Text = item.IdCardType;
         _idCardNo.Text = item.IdCardNo;
+    }
+
+    private async Task RefreshLimitsAsync()
+    {
+        try
+        {
+            var limits = await _workspace.Node.GetTransferLimitsAsync(_account.Id);
+            var max = limits.MaxAmount > 0 ? limits.MaxAmount.ToString("N2") : "未限制";
+            var daily = limits.DailyLimit > 0 ? limits.DailyLimit.ToString("N2") : "未限制";
+            _limits.Text =
+                $"限额：单笔 {max} · 日累计 {limits.DailyUsed:N2}/{daily}（由 node 环境变量配置）";
+        }
+        catch (Exception exception)
+        {
+            _limits.Text = "限额信息不可用: " + exception.Message;
+            AppLog.Warn("Transfer", "transfer limits failed", exception);
+        }
     }
 
     private async Task RefreshBanksAsync()
@@ -388,6 +412,11 @@ internal sealed class TransferWindow : Window
             + "请确认银行密码和金额正确；转账提交后不可撤销。",
             "确认转账");
         if (!confirmed) return;
+        if (!await AuthorizationWindow.ShowAsync(
+                this, _workspace, _account.Id, "银期转账"))
+        {
+            return;
+        }
         _pendingKey ??= Guid.NewGuid().ToString("N");
         await RunBusyAsync(async () =>
         {
@@ -418,6 +447,7 @@ internal sealed class TransferWindow : Window
                 _uncertain = false;
                 if (_resetButton is not null) _resetButton.IsEnabled = false;
                 await LoadSerialAsync();
+                await RefreshLimitsAsync();
             }
             catch (Exception exception)
             {

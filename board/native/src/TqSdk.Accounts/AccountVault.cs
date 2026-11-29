@@ -18,6 +18,8 @@ public sealed class AccountVault
     private const int KeyBytes = 32;
     private const int NonceBytes = 12;
     private const int TagBytes = 16;
+    private const int AuthHashBytes = 32;
+    private const int AuthIterations = 120_000;
 
     private readonly object _gate = new();
     private List<AccountRecord>? _records;
@@ -120,7 +122,20 @@ public sealed class AccountVault
                 TqAuthPassword = string.IsNullOrEmpty(input.TqAuthPassword)
                     ? existingSecret.TqAuthPassword
                     : input.TqAuthPassword,
+                LocalAuthCodeHash = existingSecret.LocalAuthCodeHash,
+                LocalAuthCodeSalt = existingSecret.LocalAuthCodeSalt,
+                LocalAuthCodeIterations = existingSecret.LocalAuthCodeIterations,
             };
+            if (input.ClearAuthorizationCode)
+            {
+                secret.LocalAuthCodeHash = "";
+                secret.LocalAuthCodeSalt = "";
+                secret.LocalAuthCodeIterations = 0;
+            }
+            else if (!string.IsNullOrEmpty(input.LocalAuthCode))
+            {
+                SetAuthHash(secret, input.LocalAuthCode);
+            }
             var (nonce, ciphertext, tag) = EncryptLocked(id, secret);
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var record = new AccountRecord
@@ -164,6 +179,92 @@ public sealed class AccountVault
             if (removed) SaveLocked();
             return removed;
         }
+    }
+
+    public bool HasAuthorizationCode(string id)
+    {
+        var normalized = NormalizeId(id);
+        lock (_gate)
+        {
+            EnsureLoadedLocked();
+            var record = _records!.FirstOrDefault(
+                item => string.Equals(item.Id, normalized, StringComparison.Ordinal))
+                ?? throw new KeyNotFoundException($"account {normalized} not found");
+            var secret = DecryptLocked(record);
+            return !string.IsNullOrWhiteSpace(secret.LocalAuthCodeHash);
+        }
+    }
+
+    public bool VerifyAuthorizationCode(string id, string code)
+    {
+        if (string.IsNullOrWhiteSpace(code)) return false;
+        var normalized = NormalizeId(id);
+        lock (_gate)
+        {
+            EnsureLoadedLocked();
+            var record = _records!.FirstOrDefault(
+                item => string.Equals(item.Id, normalized, StringComparison.Ordinal))
+                ?? throw new KeyNotFoundException($"account {normalized} not found");
+            var secret = DecryptLocked(record);
+            if (string.IsNullOrWhiteSpace(secret.LocalAuthCodeHash)
+                || string.IsNullOrWhiteSpace(secret.LocalAuthCodeSalt))
+            {
+                return true;
+            }
+            var salt = Convert.FromBase64String(secret.LocalAuthCodeSalt);
+            var expected = Convert.FromBase64String(secret.LocalAuthCodeHash);
+            var iterations = secret.LocalAuthCodeIterations > 0
+                ? secret.LocalAuthCodeIterations
+                : AuthIterations;
+            var actual = Rfc2898DeriveBytes.Pbkdf2(
+                code, salt, iterations, HashAlgorithmName.SHA256, expected.Length);
+            return CryptographicOperations.FixedTimeEquals(actual, expected);
+        }
+    }
+
+    public void SetAuthorizationCode(string id, string? code)
+    {
+        var normalized = NormalizeId(id);
+        lock (_gate)
+        {
+            EnsureLoadedLocked();
+            var record = _records!.FirstOrDefault(
+                item => string.Equals(item.Id, normalized, StringComparison.Ordinal))
+                ?? throw new KeyNotFoundException($"account {normalized} not found");
+            var secret = DecryptLocked(record);
+            if (string.IsNullOrWhiteSpace(code))
+            {
+                secret.LocalAuthCodeHash = "";
+                secret.LocalAuthCodeSalt = "";
+                secret.LocalAuthCodeIterations = 0;
+            }
+            else
+            {
+                SetAuthHash(secret, code);
+            }
+            var (nonce, ciphertext, tag) = EncryptLocked(normalized, secret);
+            record.SecretNonce = nonce;
+            record.SecretCiphertext = ciphertext;
+            record.SecretTag = tag;
+            record.UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            SaveLocked();
+        }
+    }
+
+    private static void SetAuthHash(AccountSecret secret, string code)
+    {
+        var normalized = code.Trim();
+        if (normalized.Length is < 4 or > 32)
+        {
+            throw new ArgumentException("本地授权码必须为 4-32 个字符", nameof(code));
+        }
+        var salt = new byte[16];
+        RandomNumberGenerator.Fill(salt);
+        var hash = Rfc2898DeriveBytes.Pbkdf2(
+            normalized, salt, AuthIterations, HashAlgorithmName.SHA256, AuthHashBytes);
+        secret.LocalAuthCodeSalt = Convert.ToBase64String(salt);
+        secret.LocalAuthCodeHash = Convert.ToBase64String(hash);
+        secret.LocalAuthCodeIterations = AuthIterations;
     }
 
     public bool SetEnabled(string id, bool enabled)
@@ -318,7 +419,7 @@ public sealed class AccountVault
         }
         if (File.Exists(KeyPath))
         {
-            _key = File.ReadAllBytes(KeyPath);
+            _key = KeyProtection.Unprotect(File.ReadAllBytes(KeyPath));
             if (_key.Length != KeyBytes)
             {
                 throw new InvalidDataException($"账户密钥长度必须为 {KeyBytes} 字节: {KeyPath}");
@@ -328,7 +429,7 @@ public sealed class AccountVault
         }
         var key = RandomNumberGenerator.GetBytes(KeyBytes);
         var temporary = KeyPath + ".tmp";
-        File.WriteAllBytes(temporary, key);
+        File.WriteAllBytes(temporary, KeyProtection.Protect(key));
         RestrictFile(temporary);
         File.Move(temporary, KeyPath);
         RestrictFile(KeyPath);

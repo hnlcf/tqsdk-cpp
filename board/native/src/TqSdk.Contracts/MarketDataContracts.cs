@@ -295,6 +295,7 @@ public sealed record OptionAnalyticsResponseDto
 [JsonSerializable(typeof(SettlementConfirmRequestDto))]
 [JsonSerializable(typeof(TransferBankDto))]
 [JsonSerializable(typeof(TransferBanksResponseDto))]
+[JsonSerializable(typeof(TransferLimitsDto))]
 [JsonSerializable(typeof(BankRegistrationDto))]
 [JsonSerializable(typeof(BankRegistrationResponseDto))]
 [JsonSerializable(typeof(BankBalanceRequestDto))]

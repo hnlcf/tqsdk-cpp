@@ -19,8 +19,10 @@
 - 认证/审计/systemd/TLS 部署模板、DEB/RPM/TGZ/容器、桌面 DEB/RPM/AppImage；
 - TQ OTG 全部 aid 的结构化消息与 TqTdGateway；
 - error handling 已统一到 `std::expected` / noexcept 边界；
-- 原生客户端多账户/逐账户-净敞口、CTP 结算单、银期转账、静态图层缓存、
-  10k 行 AOT 基准与高 DPI 图表基线（真实 CTP 仍需可用前置/银行权限验收）。
+- 原生客户端多账户/账户组过滤、CTP 结算单归档/PDF、银期转账限额、
+  策略 Shadow/Sim/Live 执行与 journal 去重、期权列设置、全局搜索命令、
+  静态图层缓存、10k 行真实 Avalonia AOT 滚动和混合 DPR 基线
+  （真实 CTP 仍需可用前置/银行权限验收）。
 
 ## 2. 当前优先级
 

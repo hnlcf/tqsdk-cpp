@@ -173,6 +173,35 @@ public sealed class AccountVaultTests : IDisposable
     }
 
     [Fact]
+    public void LocalAuthorizationCodeIsHashedAndVerified()
+    {
+        var vault = new AccountVault(VaultPath, KeyPath);
+        vault.Upsert(new AccountInput
+        {
+            Id = "ctp-a",
+            Label = "A",
+            Type = AccountType.Ctp,
+            BrokerId = "9999",
+            UserId = "1",
+            Password = "x",
+            LocalAuthCode = "246810",
+        });
+        Assert.True(vault.HasAuthorizationCode("ctp-a"));
+        Assert.True(vault.VerifyAuthorizationCode("ctp-a", "246810"));
+        Assert.False(vault.VerifyAuthorizationCode("ctp-a", "000000"));
+        var secret = vault.GetSecret("ctp-a");
+        Assert.False(string.IsNullOrWhiteSpace(secret.LocalAuthCodeHash));
+        Assert.DoesNotContain("246810", secret.LocalAuthCodeHash);
+
+        vault.SetAuthorizationCode("ctp-a", "135790");
+        Assert.True(vault.VerifyAuthorizationCode("ctp-a", "135790"));
+        Assert.False(vault.VerifyAuthorizationCode("ctp-a", "246810"));
+        vault.SetAuthorizationCode("ctp-a", null);
+        Assert.False(vault.HasAuthorizationCode("ctp-a"));
+        Assert.True(vault.VerifyAuthorizationCode("ctp-a", "anything"));
+    }
+
+    [Fact]
     public void CorruptCiphertextFailsClosed()
     {
         var vault = new AccountVault(VaultPath, KeyPath);
