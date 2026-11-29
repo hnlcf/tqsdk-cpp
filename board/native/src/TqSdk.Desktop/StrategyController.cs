@@ -153,6 +153,7 @@ internal sealed class StrategyController : IAsyncDisposable
         long? startMs,
         long? endMs,
         double initialCapital = 10_000_000,
+        int replayDelayMs = 0,
         CancellationToken cancellationToken = default)
     {
         if (Find(descriptor.Id) is { IsRunning: true })
@@ -200,7 +201,13 @@ internal sealed class StrategyController : IAsyncDisposable
         }
         Updated?.Invoke();
         _ = Task.Run(
-            () => RunBacktestAsync(session, symbol, startMs, endMs, CancellationToken.None),
+            () => RunBacktestAsync(
+                session,
+                symbol,
+                startMs,
+                endMs,
+                Math.Clamp(replayDelayMs, 0, 2_000),
+                CancellationToken.None),
             CancellationToken.None);
         return true;
     }
@@ -210,6 +217,7 @@ internal sealed class StrategyController : IAsyncDisposable
         string? symbol,
         long? startMs,
         long? endMs,
+        int replayDelayMs,
         CancellationToken cancellationToken)
     {
         try
@@ -238,7 +246,19 @@ internal sealed class StrategyController : IAsyncDisposable
                 if (bar.TimeMs > effectiveEnd) break;
                 await FeedBarAsync(session, target, bar, cancellationToken).ConfigureAwait(false);
                 session.BacktestProgress = (double)(index + 1) / bars.Count;
-                if (index % 25 == 0 || index == bars.Count - 1) Updated?.Invoke();
+                if (index % 2 == 0 || index == bars.Count - 1) Updated?.Invoke();
+                var reportEvery = Math.Max(1, bars.Count / 20);
+                if (index % reportEvery == 0 && index > 0)
+                {
+                    session.AddLog(
+                        bar.TimeMs,
+                        $"回测回放 {session.BacktestProgress:P0} · K {index + 1:N0}/{bars.Count:N0} "
+                        + $"· 权益 {session.Account.Equity:N2}");
+                }
+                if (replayDelayMs > 0)
+                {
+                    await Task.Delay(replayDelayMs, cancellationToken).ConfigureAwait(false);
+                }
             }
             if (!session.IsRunning) return;
             session.BacktestSummary = BacktestMetrics.Compute(

@@ -266,6 +266,11 @@ TQSDK_STRATEGY_PLUGINS=/tmp/strategies \
     平均每笔、手续费等汇总，并在回测结束时自动切到“回测汇总”；
 - **指标线**：策略通过 `StrategyDescriptor.Plots` 声明指标线，通过
   `StrategyDecision.Plots` 返回采样；主图/副图图例保持可用；
+- **实时回放**：回测按选择的“极速/快速/标准/慢速”节奏逐根喂 bar，
+  K 线、成交、日志、权益在运行过程中持续刷新，不是跑完一次性显示结果；
+- **配置持久化**：合约、参数、周期、模式/账户、回测起止、初始资金、
+  回放速度写入 `<LocalAppData>/tqsdk/board/strategy-workbench.json`，
+  可用 `TQSDK_STRATEGY_STATE_PATH` 覆盖；重启后自动恢复；
 - **限制**：回测仍是 bar 级影子撮合，不含滑点/部分成交/保证金；
   实盘真实成交以柜台回报为准，不把模拟结果冒充实盘验收。
 

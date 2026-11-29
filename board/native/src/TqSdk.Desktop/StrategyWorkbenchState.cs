@@ -30,17 +30,24 @@ internal sealed class StrategyWorkbenchState
     private readonly Func<string, IReadOnlyList<InstrumentSearchResult>>? _search;
     private readonly Func<IReadOnlyList<StrategyTradingAccount>>? _accounts;
     private readonly Func<string?>? _defaultAccount;
+    private readonly StrategyWorkbenchStore? _store;
+    private bool _loading;
+    private long _selectedPeriodNs = Periods[0].DurationNs;
+    private int _backtestReplayMs = 20;
 
     public StrategyWorkbenchState(
         StrategyController controller,
         Func<string, IReadOnlyList<InstrumentSearchResult>>? search = null,
         Func<IReadOnlyList<StrategyTradingAccount>>? accounts = null,
-        Func<string?>? defaultAccount = null)
+        Func<string?>? defaultAccount = null,
+        StrategyWorkbenchStore? store = null)
     {
         Controller = controller;
         _search = search;
         _accounts = accounts;
         _defaultAccount = defaultAccount;
+        _store = store;
+        LoadPreferences();
         Controller.Updated += () => Dispatcher.UIThread.Post(() => Changed?.Invoke());
     }
 
@@ -50,7 +57,30 @@ internal sealed class StrategyWorkbenchState
     public void Notify() => Changed?.Invoke();
     public string? SelectedDescriptorId { get; private set; }
     public string? SelectedSessionId { get; private set; }
-    public long SelectedPeriodNs { get; set; } = Periods[0].DurationNs;
+
+    public long SelectedPeriodNs
+    {
+        get => _selectedPeriodNs;
+        set
+        {
+            if (value == _selectedPeriodNs) return;
+            _selectedPeriodNs = value;
+            SavePreferences();
+        }
+    }
+
+    /// <summary>回测回放速度（毫秒/根）；0 表示不等待、尽快跑完。</summary>
+    public int BacktestReplayMs
+    {
+        get => _backtestReplayMs;
+        set
+        {
+            var next = Math.Clamp(value, 0, 2_000);
+            if (next == _backtestReplayMs) return;
+            _backtestReplayMs = next;
+            SavePreferences();
+        }
+    }
 
     public int SelectedPeriodIndex
     {
@@ -75,6 +105,7 @@ internal sealed class StrategyWorkbenchState
     {
         SelectedDescriptorId = id;
         SelectedSessionId = Controller.Find(id)?.Descriptor.Id;
+        SavePreferences();
         Changed?.Invoke();
     }
 
@@ -82,6 +113,7 @@ internal sealed class StrategyWorkbenchState
     {
         SelectedSessionId = id;
         if (id is not null) SelectedDescriptorId = id;
+        SavePreferences();
         Changed?.Invoke();
     }
 
@@ -118,6 +150,7 @@ internal sealed class StrategyWorkbenchState
         if (double.IsFinite(value) && value > 0)
         {
             _backtestCapital[strategyId] = Math.Clamp(value, 1_000, 10_000_000_000);
+            SavePreferences();
         }
     }
 
@@ -134,11 +167,13 @@ internal sealed class StrategyWorkbenchState
             (startMs, endMs) = (endMs, startMs);
         }
         _ranges[strategyId] = new StrategyBacktestRange(startMs, endMs);
+        SavePreferences();
     }
 
     public void SetExecution(string strategyId, StrategyExecutionSettings settings)
     {
         _execution[strategyId] = settings;
+        SavePreferences();
         Changed?.Invoke();
     }
 
@@ -156,6 +191,7 @@ internal sealed class StrategyWorkbenchState
     {
         if (string.IsNullOrWhiteSpace(symbol)) return;
         _contracts[strategyId] = symbol.Trim();
+        SavePreferences();
         Changed?.Invoke();
     }
 
@@ -227,6 +263,80 @@ internal sealed class StrategyWorkbenchState
             values = ParametersFor(descriptor);
         }
         values[parameterId] = value;
+        SavePreferences();
+    }
+    private void LoadPreferences()
+    {
+        if (_store is null) return;
+        var loaded = _store.Load();
+        _loading = true;
+        try
+        {
+            SelectedDescriptorId = loaded.SelectedDescriptorId;
+            if (loaded.SelectedPeriodNs > 0) _selectedPeriodNs = loaded.SelectedPeriodNs;
+            _backtestReplayMs = Math.Clamp(loaded.BacktestReplayMs, 0, 2_000);
+            foreach (var item in loaded.Strategies)
+            {
+                if (string.IsNullOrWhiteSpace(item.StrategyId)) continue;
+                if (!string.IsNullOrWhiteSpace(item.Contract))
+                {
+                    _contracts[item.StrategyId] = item.Contract.Trim();
+                }
+                if (item.Parameters.Count > 0)
+                {
+                    _parameters[item.StrategyId] = new Dictionary<string, double>(
+                        item.Parameters,
+                        StringComparer.Ordinal);
+                }
+                if (item.Execution is not null) _execution[item.StrategyId] = item.Execution;
+                _ranges[item.StrategyId] = new StrategyBacktestRange(
+                    item.BacktestStartMs,
+                    item.BacktestEndMs);
+                if (item.BacktestInitialCapital > 0)
+                {
+                    _backtestCapital[item.StrategyId] = item.BacktestInitialCapital;
+                }
+            }
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void SavePreferences()
+    {
+        if (_store is null || _loading) return;
+        var ids = _contracts.Keys
+            .Concat(_parameters.Keys)
+            .Concat(_execution.Keys)
+            .Concat(_ranges.Keys)
+            .Concat(_backtestCapital.Keys)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var preferences = new StrategyWorkbenchPreferences
+        {
+            SelectedDescriptorId = SelectedDescriptorId,
+            SelectedPeriodNs = _selectedPeriodNs,
+            BacktestReplayMs = _backtestReplayMs,
+            Strategies = ids.Select(id =>
+            {
+                var range = _ranges.GetValueOrDefault(id, new StrategyBacktestRange(null, null));
+                return new StrategyPreference
+                {
+                    StrategyId = id,
+                    Contract = _contracts.GetValueOrDefault(id),
+                    Parameters = _parameters.TryGetValue(id, out var parameters)
+                        ? new Dictionary<string, double>(parameters, StringComparer.Ordinal)
+                        : new Dictionary<string, double>(StringComparer.Ordinal),
+                    Execution = _execution.GetValueOrDefault(id),
+                    BacktestStartMs = range.StartMs,
+                    BacktestEndMs = range.EndMs,
+                    BacktestInitialCapital = _backtestCapital.GetValueOrDefault(id, 10_000_000),
+                };
+            }).ToList(),
+        };
+        _store.Save(preferences);
     }
 }
 

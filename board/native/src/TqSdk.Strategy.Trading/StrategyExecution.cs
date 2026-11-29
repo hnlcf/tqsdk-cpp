@@ -16,7 +16,7 @@ public sealed record StrategyExecutionSettings
 {
     public StrategyExecutionMode Mode { get; init; } = StrategyExecutionMode.Shadow;
     public string? AccountId { get; init; }
-    public int MaxPosition { get; init; } = 1;
+    public int MaxPosition { get; init; }
     public bool AllowShort { get; init; } = true;
     public double PriceOffsetTicks { get; init; } = 1;
 }

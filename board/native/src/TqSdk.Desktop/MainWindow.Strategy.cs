@@ -54,7 +54,8 @@ public partial class MainWindow
                         "节点账户"))
                     .ToArray() ?? [];
             },
-            () => _account ?? _accounts?.Default);
+            () => _account ?? _accounts?.Default,
+            new StrategyWorkbenchStore());
         return _strategyState;
     }
 
@@ -205,6 +206,11 @@ public partial class MainWindow
             }
             var start = ReadTime("TQSDK_SELFTEST_BACKTEST_START");
             var end = ReadTime("TQSDK_SELFTEST_BACKTEST_END");
+            var replayMs = int.TryParse(
+                Environment.GetEnvironmentVariable("TQSDK_SELFTEST_BACKTEST_REPLAY_MS"),
+                out var parsedReplay)
+                ? Math.Clamp(parsedReplay, 0, 2_000)
+                : 0;
             await controller.StartBacktestAsync(
                 descriptor,
                 new Dictionary<string, double> { ["fast"] = 2, ["slow"] = 3 },
@@ -212,12 +218,28 @@ public partial class MainWindow
                 symbol,
                 start,
                 end,
-                StrategyState.BacktestInitialCapitalFor(descriptor));
+                StrategyState.BacktestInitialCapitalFor(descriptor),
+                replayMs);
             var deadline = DateTime.UtcNow.AddSeconds(120);
             StrategySession? session = null;
+            var samples = new List<object>();
+            var lastProgress = -1.0;
+            var started = DateTime.UtcNow;
             while (DateTime.UtcNow < deadline)
             {
                 session = controller.Find(descriptor.Id);
+                if (session is not null && session.BacktestProgress > lastProgress + 0.0001)
+                {
+                    lastProgress = session.BacktestProgress;
+                    samples.Add(new
+                    {
+                        elapsedMs = (long)(DateTime.UtcNow - started).TotalMilliseconds,
+                        progress = session.BacktestProgress,
+                        fills = session.Account.Fills.Count,
+                        logs = session.Logs.Count,
+                        equity = session.Account.Equity,
+                    });
+                }
                 if (session?.BacktestSummary is not null
                     || session?.Status is StrategySessionStatus.Stopped or StrategySessionStatus.Faulted)
                 {
@@ -249,6 +271,8 @@ public partial class MainWindow
                 winRate = summary?.WinRate,
                 profitFactor = summary?.ProfitFactor,
                 status = session?.Status.ToString(),
+                replayMs,
+                samples,
                 error = session?.LastError,
             });
         }

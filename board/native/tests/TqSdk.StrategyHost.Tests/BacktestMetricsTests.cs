@@ -37,6 +37,9 @@ public sealed class BacktestMetricsTests
         Assert.Equal(100_096, summary.FinalEquity, 6);
         Assert.True(summary.TotalReturn > 0);
         Assert.True(double.IsPositiveInfinity(summary.ProfitFactor));
+        Assert.Equal(19, summary.Metrics().Count);
+        Assert.Contains(summary.Metrics(), item => item.Label == "夏普比率");
+        Assert.Contains(summary.Metrics(), item => item.Label == "最大回撤");
         Assert.Equal("∞", summary.Metrics().Single(item => item.Label == "盈亏比").Value);
     }
 

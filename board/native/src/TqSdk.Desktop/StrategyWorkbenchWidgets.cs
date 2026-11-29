@@ -323,6 +323,31 @@ internal sealed class StrategyListWidget : UserControl
             FontSize = UiTokens.Fonts.Caption,
         });
         _details.Children.Add(capital);
+        var replayDelays = new[] { 0, 5, 20, 100 };
+        var replayLabels = new[] { "极速（不等待）", "快速（5ms/根）", "标准（20ms/根）", "慢速（100ms/根）" };
+        var selectedReplay = Array.IndexOf(
+            replayDelays,
+            replayDelays.OrderBy(value => Math.Abs(value - _state.BacktestReplayMs)).First());
+        var replay = new ComboBox
+        {
+            ItemsSource = replayLabels,
+            SelectedIndex = Math.Clamp(selectedReplay, 0, replayLabels.Length - 1),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Background = AppTheme.Input,
+            Foreground = AppTheme.Text,
+        };
+        replay.SelectionChanged += (_, _) =>
+        {
+            var index = Math.Clamp(replay.SelectedIndex, 0, replayDelays.Length - 1);
+            _state.BacktestReplayMs = replayDelays[index];
+        };
+        _details.Children.Add(new TextBlock
+        {
+            Text = "回放速度（K 线/成交/权益实时推进，不是一次算完）",
+            Foreground = AppTheme.Muted,
+            FontSize = UiTokens.Fonts.Caption,
+        });
+        _details.Children.Add(replay);
 
         var execution = _state.ExecutionFor(descriptor);
         _details.Children.Add(new TextBlock
@@ -383,7 +408,7 @@ internal sealed class StrategyListWidget : UserControl
             {
                 new TextBlock
                 {
-                    Text = "最大净持仓",
+                    Text = "执行层最大净持仓（0=不限制）",
                     Foreground = AppTheme.Muted,
                     VerticalAlignment = VerticalAlignment.Center,
                 },
@@ -396,8 +421,8 @@ internal sealed class StrategyListWidget : UserControl
         void SaveExecution()
         {
             var parsedMax = int.TryParse(maxPosition.Text, out var value)
-                ? Math.Clamp(value, 1, 10_000)
-                : 1;
+                ? Math.Clamp(value, 0, 10_000)
+                : 0;
             _state.SetExecution(
                 descriptor.Id,
                 execution with
@@ -444,7 +469,8 @@ internal sealed class StrategyListWidget : UserControl
                 descriptor,
                 selectedRange.StartMs,
                 selectedRange.EndMs,
-                _state.BacktestInitialCapitalFor(descriptor));
+                _state.BacktestInitialCapitalFor(descriptor),
+                _state.BacktestReplayMs);
         };
         _startButton = start;
         _stopButton = stop;
@@ -508,7 +534,8 @@ internal sealed class StrategyListWidget : UserControl
         StrategyDescriptor descriptor,
         long? startMs,
         long? endMs,
-        double initialCapital)
+        double initialCapital,
+        int replayDelayMs)
     {
         try
         {
@@ -519,7 +546,8 @@ internal sealed class StrategyListWidget : UserControl
                 _state.ContractFor(descriptor),
                 startMs,
                 endMs,
-                initialCapital);
+                initialCapital,
+                replayDelayMs);
             _state.SelectSession(descriptor.Id);
         }
         catch (Exception exception)
@@ -879,8 +907,18 @@ internal sealed class EquityCurveControl : Control
 {
     private IReadOnlyList<EquityPoint> _points = [];
     private double _initial;
+    private bool _showPercentage;
 
-    public bool ShowPercentage { get; set; }
+    public bool ShowPercentage
+    {
+        get => _showPercentage;
+        set
+        {
+            if (_showPercentage == value) return;
+            _showPercentage = value;
+            InvalidateVisual();
+        }
+    }
 
     public void SetPoints(IReadOnlyList<EquityPoint> points, double initialEquity)
     {

@@ -15,6 +15,7 @@ namespace TqSdk.Desktop;
 [JsonSerializable(typeof(PluginIndicatorSettings))]
 [JsonSerializable(typeof(ChartDrawingState))]
 [JsonSerializable(typeof(OptionsPageState))]
+[JsonSerializable(typeof(StrategyWorkbenchPreferences))]
 internal partial class DesktopJsonContext : JsonSerializerContext;
 
 /// <summary>自选文件保持历史 PascalCase 字段，单独生成上下文避免破坏旧文件。</summary>

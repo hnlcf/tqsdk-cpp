@@ -315,6 +315,9 @@ C# 策略模板解决方案：[`samples/strategies-csharp/`](samples/strategies-
   真实报单；启动需确认，运行后手动停止；仍受
   `TQSDK_ALLOW_STRATEGY_LIVE=1` 保护。
 
+回测按极速/快速/标准/慢速逐根回放，K 线/成交/日志/权益运行中持续刷新；
+合约、参数、周期、模式/账户、回测区间、初始资金和回放速度写入
+`strategy-workbench.json`（`TQSDK_STRATEGY_STATE_PATH` 可覆盖），重启自动恢复。
 成交/委托已改为完整表格（datetime、合约、方向、开平、手数、价格、
 平仓盈亏、手续费），权益图有坐标轴并支持绝对权益/百分比切换。账户启用后，
 每天 08:30/20:30 自动重连，覆盖日盘/夜盘结算后的恢复。插件管理窗口统一
