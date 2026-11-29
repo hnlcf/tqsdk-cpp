@@ -211,7 +211,7 @@ type MyStrategy() =
 [`samples/strategies-csharp/README.md`](../native/samples/strategies-csharp/README.md)。
 
 > 当前没有策略清单和签名。放进去的 DLL 会被直接加载执行；只放可信代码。
-> F# 策略所需的 `FSharp.Core.dll` 随 StrategyHost 一起分发（`host/strategy/`），
+> F# 策略所需的 `FSharp.Core.dll` 随 StrategyHost 一起分发（`host/`），
 > 用户只需要放自己的插件 DLL。如果插件用更新的 F# SDK 编译、需要更高版本的
 > `FSharp.Core`，可把匹配的 `FSharp.Core.dll` 与插件 DLL 放到同一策略目录，
 > host 会优先从用户目录解析。
@@ -220,7 +220,7 @@ type MyStrategy() =
 
 ```bash
 TQSDK_STRATEGY_PLUGINS=/tmp/strategies \
-  ./host/strategy/TqSdk.StrategyHost --transport unix --endpoint /tmp/tqsdk-strategy.sock
+  ./host/TqSdk.StrategyHost --transport unix --endpoint /tmp/tqsdk-strategy.sock
 ```
 
 启动后 stderr 会打印 `strategies=N errors=M user=...`，stdout 打印
@@ -237,35 +237,41 @@ TQSDK_STRATEGY_PLUGINS=/tmp/strategies \
 
 自动化参考：`board/native/tests/TqSdk.StrategyHost.Tests/StrategyHostIntegrationTests.cs`。
 
-## 5. 策略工作台（A1）
+## 5. 策略工作台
 
 独立“策略”工作区页面（固定页 id `strategy-workbench`，首次启动自动创建，
-布局可像其他页面一样保存/恢复）：
+布局可像其他页面一样保存/恢复）；顶栏“插件”菜单提供导入、插件管理、
+策略页面入口，策略页也提供“导入策略…”按钮：
 
 - **策略列表**：从 StrategyHost `list` 读取，显示名称/id/版本；参数按 descriptor
   生成输入框，每个策略独立选择运行周期（1m/3m/5m/15m/30m/1h/1d）；
-- **回测合约**：策略页可为每个策略单独输入/选择回测合约，支持普通合约、
-  主连 `KQ.m@SHFE.rb`、指数 `KQ.i@SHFE.rb` 以及同品种实际合约候选；选择
-  在启动时生效，停止后可重选再启动；
-- **启动/停止**：每个策略独立 start/stop；重复启动会被拒绝，停止后保留本次
-  运行的日志、意图、成交和权益曲线用于复盘；
-- **影子模拟**：A1 **不向 node 下单**。`StrategyIntent` 只进入本地
-  `ShadowStrategyAccount`，按最新 bar 收盘价立即成交；计算持仓、已实现/浮动盈亏、
-  手续费、权益、最大回撤和逐笔成交；
-- **行情驱动**：启动时按策略 descriptor 的 1–8 个合约加载最近约 500 根 bar
-  做历史预热，之后每 2 秒按该策略周期读取最新 K 线并只喂入新收盘 bar；
-- **指标线**：策略通过 `StrategyDescriptor.Plots` 声明自己使用的指标线，
-  通过每根 bar 的 `StrategyDecision.Plots` 返回 `PlotId/Value`；客户端按
-  `PlotPane.Main/Sub` 叠加到主图或策略副图，并在左上角显示图例。内置
-  `builtin.sma-cross` 会输出 `fast`/`slow` 两条均线。旧策略不声明 `Plots`
-  时仍可运行，只是不画指标线；
-- **可视化**：策略页内嵌首个合约的 K 线，按影子成交叠加 B/S 买卖点；监控面板
-  提供日志、意图、成交、权益曲线和统计；
-- **限制**：轮询不是逐 tick 精确回放，未模拟滑点/部分成交/保证金；这些属于
-  后续 sim/回放阶段。工作台只使用影子账户，不存在误触真实委托的路径。
+  左侧列表与配置面板之间有 `GridSplitter`，配置区高度可拖动调整；
+- **运行模式**：只保留两个用户入口——
+  - **回测**：本地模拟账户，不向 node 下单；可修改初始资金（默认
+    10,000,000），用日历 + 24 小时时间滚轮选择起止时间；留空表示
+    最早/最新。回测按时间顺序吃完数据，到区间末尾/最新 bar 自动停止；
+  - **实盘**：从 vault 选择已启用的 CTP 直连或 TQ TD 账户，经 node
+    `/order` 真实报单；启动需确认，运行后由用户手动停止；启动仍受
+    `TQSDK_ALLOW_STRATEGY_LIVE=1` 保护。
+- **历史数据**：回测从 end 向 start 分页回溯，最多加载
+  `TQSDK_BACKTEST_MAX_BARS`（默认 50,000）根，避免分钟线一次拉整段拖垮 UI；
+  修复了此前只加载 500 根、导致 1m 回测只从当月开始的问题；
+- **自动重连**：账户启用后，主窗口常驻调度在每天 **08:30 / 20:30**
+  重连启用账户，覆盖日盘/夜盘结算后的会话恢复；实盘策略本身不会自动停止；
+- **监控与汇总**：日志/意图/成交/委托/权益/回测汇总六个 tab；
+  - 成交与委托改为 `TradingTableView`，成交列包含完整 datetime、合约、
+    方向、开平、手数、价格、平仓盈亏、手续费、备注；
+  - 权益图有横纵坐标，纵轴可切换绝对权益/收益率 %；
+  - 回测自动生成收益、年化、最大回撤、夏普、胜率、盈亏比、盈利/亏损总额、
+    平均每笔、手续费等汇总，并在回测结束时自动切到“回测汇总”；
+- **指标线**：策略通过 `StrategyDescriptor.Plots` 声明指标线，通过
+  `StrategyDecision.Plots` 返回采样；主图/副图图例保持可用；
+- **限制**：回测仍是 bar 级影子撮合，不含滑点/部分成交/保证金；
+  实盘真实成交以柜台回报为准，不把模拟结果冒充实盘验收。
 
-相关代码：`TqSdk.Strategy.Trading`（影子账户/会话）、`StrategyController`
-（host 生命周期、bar 轮询、预热）、`StrategyWorkbenchWidgets`、`StrategyChartWidget`。
+相关代码：`TqSdk.Strategy.Trading`（影子账户/会话/回测指标）、
+`StrategyController`（host 生命周期、区间加载、回测自动结束）、
+`StrategyWorkbenchWidgets`、`StrategyChartWidget`、`DateTimePickerField`。
 
 ## 6. 插件信任与清单（A2）
 

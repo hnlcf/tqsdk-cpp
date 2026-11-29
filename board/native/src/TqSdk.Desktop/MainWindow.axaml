@@ -173,6 +173,15 @@
                     </Button>
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                    <Button Content="插件" Height="{StaticResource TqSmallControlHeight}" Padding="10,0"
+                            FontSize="{StaticResource TqFontLabel}" ToolTip.Tip="导入 / 删除指标与策略插件、信任策略">
+                        <Button.Flyout>
+                            <MenuFlyout>
+                                <MenuItem Header="插件管理…" Click="OnPluginManagerClick" />
+                                <MenuItem Header="策略页面" Click="OnStrategyPageClick" />
+                            </MenuFlyout>
+                        </Button.Flyout>
+                    </Button>
                     <Button Content="账户" Height="{StaticResource TqSmallControlHeight}" Padding="10,0"
                             FontSize="{StaticResource TqFontLabel}" ToolTip.Tip="本地账户管理 / 多账户汇总">
                         <Button.Flyout>

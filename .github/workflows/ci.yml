@@ -421,7 +421,7 @@ jobs:
           test -x artifacts/native-aot/linux-x64/TqSdk.Desktop
           test -x artifacts/native-aot/linux-x64/host/TqSdk.IndicatorHost
           test -x artifacts/native-aot/linux-x64/host/compiler/TqSdk.Indicator.Compiler
-          test -x artifacts/native-aot/linux-x64/host/strategy/TqSdk.StrategyHost
+          test -x artifacts/native-aot/linux-x64/host/TqSdk.StrategyHost
           file artifacts/native-aot/linux-x64/TqSdk.Desktop
 
       - name: Upload native test results

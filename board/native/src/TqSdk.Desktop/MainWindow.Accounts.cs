@@ -1,3 +1,4 @@
+using Avalonia.Threading;
 using Avalonia.Interactivity;
 using TqSdk.Accounts;
 
@@ -7,6 +8,8 @@ public partial class MainWindow
 {
     private AccountWorkspace? _accountWorkspace;
     private bool _accountAutoStarting;
+    private DispatcherTimer? _accountReconnectTimer;
+    private string? _lastScheduledReconnect;
 
     internal AccountWorkspace? AccountWorkspaceForTests => _accountWorkspace;
 
@@ -15,6 +18,41 @@ public partial class MainWindow
         if (_trading is null || _accountWorkspace is not null) return;
         _accountWorkspace = new AccountWorkspace(_trading);
         _ = AutoStartVaultAccountsAsync();
+        StartAccountReconnectScheduler();
+    }
+
+    /// <summary>每天 08:30 / 20:30 重连启用账户，覆盖日盘/夜盘结算后的会话恢复。</summary>
+    private void StartAccountReconnectScheduler()
+    {
+        _accountReconnectTimer ??= new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(20),
+        };
+        _accountReconnectTimer.Tick -= OnAccountReconnectTick;
+        _accountReconnectTimer.Tick += OnAccountReconnectTick;
+        _accountReconnectTimer.Start();
+    }
+
+    private async void OnAccountReconnectTick(object? sender, EventArgs e)
+    {
+        if (_accountWorkspace is null) return;
+        var now = DateTimeOffset.Now;
+        var slot = AccountReconnectSchedule.SlotAt(now);
+        if (slot is null) return;
+        var key = AccountReconnectSchedule.Key(now, slot);
+        if (string.Equals(_lastScheduledReconnect, key, StringComparison.Ordinal)) return;
+        _lastScheduledReconnect = key;
+        try
+        {
+            await _accountWorkspace.ReconnectEnabledAsync();
+            await RefreshAfterAccountChangeAsync();
+            StatusText.Text = $"已按 {slot} 计划重连启用账户";
+        }
+        catch (Exception exception)
+        {
+            StatusText.Text = "定时重连失败: " + exception.Message;
+            AppLog.Warn("Accounts", $"{slot} reconnect failed", exception);
+        }
     }
 
     private async Task AutoStartVaultAccountsAsync()

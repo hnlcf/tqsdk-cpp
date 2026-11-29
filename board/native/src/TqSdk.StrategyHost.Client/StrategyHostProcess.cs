@@ -161,6 +161,8 @@ public sealed class StrategyHostProcess : IAsyncDisposable
                  {
                      Path.Combine(baseDirectory, executable),
                      Path.Combine(baseDirectory, "host", executable),
+                     // 兼容旧布局：0.5.0-rc.1 之前 StrategyHost 在 host/strategy。
+                     Path.Combine(baseDirectory, "host", "strategy", executable),
                  })
         {
             if (IsHostExecutable(candidate)) return candidate;

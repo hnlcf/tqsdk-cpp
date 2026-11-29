@@ -19,7 +19,8 @@ public sealed record ShadowFill(
     double Price,
     double RealizedPnl,
     double Commission,
-    string? Reason);
+    string? Reason,
+    bool IsClose);
 
 public sealed record ShadowIntentRecord(
     long TimeMs,
@@ -47,6 +48,7 @@ public sealed class ShadowStrategyAccount
     private readonly Dictionary<string, double> _positions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, double> _averagePrices = new(StringComparer.Ordinal);
     private readonly Dictionary<string, double> _lastPrices = new(StringComparer.Ordinal);
+    private readonly object _gate = new();
     private readonly List<ShadowFill> _fills = [];
     private readonly List<EquityPoint> _equity = [];
     private readonly Func<string, double>? _multiplier;
@@ -71,31 +73,68 @@ public sealed class ShadowStrategyAccount
     public double RealizedPnl { get; private set; }
     public double Commission { get; private set; }
     public double MaxDrawdown { get; private set; }
-    public IReadOnlyList<ShadowFill> Fills => _fills;
-    public IReadOnlyList<EquityPoint> EquityCurve => _equity;
-    public IReadOnlyDictionary<string, double> Positions => _positions;
+    public IReadOnlyList<ShadowFill> Fills
+    {
+        get
+        {
+            lock (_gate) return _fills.ToArray();
+        }
+    }
+
+    public IReadOnlyList<EquityPoint> EquityCurve
+    {
+        get
+        {
+            lock (_gate) return _equity.ToArray();
+        }
+    }
+
+    public IReadOnlyDictionary<string, double> Positions
+    {
+        get
+        {
+            lock (_gate) return new Dictionary<string, double>(_positions, StringComparer.Ordinal);
+        }
+    }
 
     public double UnrealizedPnl
     {
         get
         {
-            var total = 0.0;
-            foreach (var (symbol, position) in _positions)
-            {
-                if (Math.Abs(position) < double.Epsilon) continue;
-                if (!_lastPrices.TryGetValue(symbol, out var last)) continue;
-                var average = _averagePrices.GetValueOrDefault(symbol);
-                total += (last - average) * position * Multiplier(symbol);
-            }
-            return total;
+            lock (_gate) return UnrealizedPnlLocked();
         }
     }
 
-    public double Equity => Cash + UnrealizedPnl;
+    private double UnrealizedPnlLocked()
+    {
+        var total = 0.0;
+        foreach (var (symbol, position) in _positions)
+        {
+            if (Math.Abs(position) < double.Epsilon) continue;
+            if (!_lastPrices.TryGetValue(symbol, out var last)) continue;
+            var average = _averagePrices.GetValueOrDefault(symbol);
+            total += (last - average) * position * Multiplier(symbol);
+        }
+        return total;
+    }
 
-    public double Position(string symbol) => _positions.GetValueOrDefault(symbol);
+    public double Equity
+    {
+        get
+        {
+            lock (_gate) return Cash + UnrealizedPnlLocked();
+        }
+    }
 
-    public double LastPrice(string symbol) => _lastPrices.GetValueOrDefault(symbol);
+    public double Position(string symbol)
+    {
+        lock (_gate) return _positions.GetValueOrDefault(symbol);
+    }
+
+    public double LastPrice(string symbol)
+    {
+        lock (_gate) return _lastPrices.GetValueOrDefault(symbol);
+    }
 
     public double Multiplier(string symbol)
     {
@@ -105,6 +144,11 @@ public sealed class ShadowStrategyAccount
 
     public void Mark(string symbol, double price, long timeMs)
     {
+        lock (_gate) MarkLocked(symbol, price, timeMs);
+    }
+
+    private void MarkLocked(string symbol, double price, long timeMs)
+    {
         if (!double.IsFinite(price) || price <= 0) return;
         _lastPrices[symbol] = price;
         _lastEquityTime = Math.Max(_lastEquityTime, timeMs);
@@ -113,6 +157,11 @@ public sealed class ShadowStrategyAccount
     }
 
     public ShadowFill? Apply(StrategyIntent intent, long timeMs, out string? note)
+    {
+        lock (_gate) return ApplyLocked(intent, timeMs, out note);
+    }
+
+    private ShadowFill? ApplyLocked(StrategyIntent intent, long timeMs, out string? note)
     {
         note = null;
         if (!double.IsFinite(intent.Quantity))
@@ -142,6 +191,8 @@ public sealed class ShadowStrategyAccount
         }
 
         var commission = Math.Abs(delta) * CommissionPerLot;
+        var closesPosition = Math.Abs(position) > 1e-9
+                             && Math.Sign(delta) != Math.Sign(position);
         var realized = UpdatePosition(intent.Symbol, delta, price);
         Cash += realized - commission;
         RealizedPnl += realized;
@@ -154,7 +205,8 @@ public sealed class ShadowStrategyAccount
             price,
             realized,
             commission,
-            intent.Reason);
+            intent.Reason,
+            closesPosition);
         _fills.Add(fill);
         UpdateDrawdown();
         AppendEquity(timeMs);
@@ -210,9 +262,9 @@ public sealed class ShadowStrategyAccount
     private void AppendEquity(long timeMs)
     {
         _equity.Add(new EquityPoint(timeMs, Equity, RealizedPnl, Commission));
-        if (_equity.Count > 10_000)
+        if (_equity.Count > 100_000)
         {
-            _equity.RemoveRange(0, _equity.Count - 10_000);
+            _equity.RemoveRange(0, _equity.Count - 100_000);
         }
     }
 }
@@ -220,6 +272,7 @@ public sealed class ShadowStrategyAccount
 /// <summary>客户端侧一次策略运行：影子账户 + 意图/日志 + 已处理 bar 游标。</summary>
 public sealed class StrategySession
 {
+    private readonly object _gate = new();
     private readonly List<string> _logs = [];
     private readonly List<ShadowIntentRecord> _intents = [];
     private readonly Dictionary<string, long> _lastBarMs = new(StringComparer.Ordinal);
@@ -258,22 +311,69 @@ public sealed class StrategySession
     public string? LastError { get; set; }
     public StrategyExecutionSettings Execution { get; }
     public IStrategyOrderSink? OrderSink { get; }
-    public IReadOnlyList<string> Logs => _logs;
-    public IReadOnlyList<ShadowIntentRecord> Intents => _intents;
-    public IReadOnlyList<StrategyExecutionRecord> ExecutionRecords => _executionRecords;
-    public IReadOnlyDictionary<string, long> LastBarMs => _lastBarMs;
+    /// <summary>true 表示历史回测；到达数据末尾会自动停止并生成汇总。</summary>
+    public bool IsBacktest { get; set; }
+    public long? BacktestStartMs { get; set; }
+    public long? BacktestEndMs { get; set; }
+    public double BacktestProgress { get; set; }
+    public BacktestSummary? BacktestSummary { get; set; }
+    public IReadOnlyList<string> Logs
+    {
+        get
+        {
+            lock (_gate) return _logs.ToArray();
+        }
+    }
+
+    public IReadOnlyList<ShadowIntentRecord> Intents
+    {
+        get
+        {
+            lock (_gate) return _intents.ToArray();
+        }
+    }
+
+    public IReadOnlyList<StrategyExecutionRecord> ExecutionRecords
+    {
+        get
+        {
+            lock (_gate) return _executionRecords.ToArray();
+        }
+    }
+
+    public IReadOnlyDictionary<string, long> LastBarMs
+    {
+        get
+        {
+            lock (_gate) return new Dictionary<string, long>(_lastBarMs, StringComparer.Ordinal);
+        }
+    }
 
     public bool IsRunning => Status == StrategySessionStatus.Running;
     public bool IsWarmedUp { get; set; }
 
-    public long ExecutionPosition(string symbol) =>
-        _executionPositions.GetValueOrDefault(symbol, (long)Math.Round(Account.Position(symbol)));
+    public long ExecutionPosition(string symbol)
+    {
+        lock (_gate)
+        {
+            return _executionPositions.GetValueOrDefault(
+                symbol,
+                (long)Math.Round(Account.Position(symbol)));
+        }
+    }
 
-    public void SetExecutionPosition(string symbol, long position) =>
-        _executionPositions[symbol] = position;
+    public void SetExecutionPosition(string symbol, long position)
+    {
+        lock (_gate) _executionPositions[symbol] = position;
+    }
 
-    public IReadOnlyList<StrategyPlotPoint> PlotSeries(string plotId) =>
-        _plotSeries.TryGetValue(plotId, out var points) ? points : [];
+    public IReadOnlyList<StrategyPlotPoint> PlotSeries(string plotId)
+    {
+        lock (_gate)
+        {
+            return _plotSeries.TryGetValue(plotId, out var points) ? points.ToArray() : [];
+        }
+    }
 
     public void MarkPrice(string symbol, double price, long timeMs) =>
         Account.Mark(symbol, price, timeMs);
@@ -281,81 +381,98 @@ public sealed class StrategySession
     public void ReplaceBars(string symbol, IEnumerable<StrategyBar> bars)
     {
         var values = bars.OrderBy(bar => bar.TimeMs).TakeLast(800).ToList();
-        _bars[symbol] = values;
+        lock (_gate) _bars[symbol] = values;
     }
 
     public void AddBar(string symbol, StrategyBar bar)
     {
-        if (!_bars.TryGetValue(symbol, out var bars))
+        lock (_gate)
         {
-            bars = [];
-            _bars[symbol] = bars;
+            if (!_bars.TryGetValue(symbol, out var bars))
+            {
+                bars = [];
+                _bars[symbol] = bars;
+            }
+            if (bars.Count > 0 && bars[^1].TimeMs >= bar.TimeMs) return;
+            bars.Add(bar);
+            if (bars.Count > 800) bars.RemoveRange(0, bars.Count - 800);
         }
-        if (bars.Count > 0 && bars[^1].TimeMs >= bar.TimeMs) return;
-        bars.Add(bar);
-        if (bars.Count > 800) bars.RemoveRange(0, bars.Count - 800);
     }
 
-    public IReadOnlyList<StrategyBar> Bars(string symbol) =>
-        _bars.TryGetValue(symbol, out var bars) ? bars : [];
+    public IReadOnlyList<StrategyBar> Bars(string symbol)
+    {
+        lock (_gate) return _bars.TryGetValue(symbol, out var bars) ? bars.ToArray() : [];
+    }
 
     public bool ShouldAcceptBar(string symbol, long timeMs)
     {
-        if (_lastBarMs.TryGetValue(symbol, out var previous) && timeMs <= previous) return false;
-        _lastBarMs[symbol] = timeMs;
-        return true;
+        lock (_gate)
+        {
+            if (_lastBarMs.TryGetValue(symbol, out var previous) && timeMs <= previous) return false;
+            _lastBarMs[symbol] = timeMs;
+            return true;
+        }
     }
 
     public void Apply(StrategyDecision decision, long timeMs, string fallbackSymbol)
     {
-        ApplyPlotsAndLog(decision, timeMs);
-        ApplyShadowIntents(decision, timeMs, fallbackSymbol);
+        lock (_gate)
+        {
+            ApplyPlotsAndLog(decision, timeMs);
+            ApplyShadowIntents(decision, timeMs, fallbackSymbol);
+        }
     }
 
     public void ApplyPlotsAndLog(StrategyDecision decision, long timeMs)
     {
-        foreach (var sample in decision.Plots ?? [])
+        lock (_gate)
         {
-            if (string.IsNullOrWhiteSpace(sample.PlotId) || !double.IsFinite(sample.Value))
+            foreach (var sample in decision.Plots ?? [])
             {
-                continue;
+                if (string.IsNullOrWhiteSpace(sample.PlotId) || !double.IsFinite(sample.Value))
+                {
+                    continue;
+                }
+                if (!_plotSeries.TryGetValue(sample.PlotId, out var points))
+                {
+                    points = [];
+                    _plotSeries[sample.PlotId] = points;
+                }
+                points.Add(new StrategyPlotPoint(timeMs, sample.Value));
+                if (points.Count > 2_000) points.RemoveRange(0, points.Count - 2_000);
             }
-            if (!_plotSeries.TryGetValue(sample.PlotId, out var points))
+            if (!string.IsNullOrWhiteSpace(decision.Log))
             {
-                points = [];
-                _plotSeries[sample.PlotId] = points;
+                AddLog(timeMs, decision.Log!);
             }
-            points.Add(new StrategyPlotPoint(timeMs, sample.Value));
-            if (points.Count > 2_000) points.RemoveRange(0, points.Count - 2_000);
-        }
-        if (!string.IsNullOrWhiteSpace(decision.Log))
-        {
-            AddLog(timeMs, decision.Log!);
         }
     }
 
     public void ApplyShadowIntents(StrategyDecision decision, long timeMs, string fallbackSymbol)
     {
-        foreach (var intent in decision.Intents)
+        lock (_gate)
         {
-            var symbol = string.IsNullOrWhiteSpace(intent.Symbol) ? fallbackSymbol : intent.Symbol;
-            var normalized = intent with { Symbol = symbol };
-            Account.Apply(normalized, timeMs, out var note);
-            var executed = note is null && (intent.Kind is StrategyIntentKind.TargetPosition
-                or StrategyIntentKind.Open or StrategyIntentKind.Close);
-            AddIntentRecord(new ShadowIntentRecord(
-                timeMs,
-                intent.Kind,
-                symbol,
-                intent.Quantity,
-                intent.Reason,
-                executed,
-                note));
-            AddLog(
-                timeMs,
-                $"{intent.Kind} {symbol} qty={intent.Quantity:F2}"
-                + (note is null ? "" : $"，{note}")
-                + (string.IsNullOrWhiteSpace(intent.Reason) ? "" : $"（{intent.Reason}）"));
+            foreach (var intent in decision.Intents)
+            {
+                var symbol = string.IsNullOrWhiteSpace(intent.Symbol) ? fallbackSymbol : intent.Symbol;
+                var normalized = intent with { Symbol = symbol };
+                Account.Apply(normalized, timeMs, out var note);
+                var executed = note is null && (intent.Kind is StrategyIntentKind.TargetPosition
+                    or StrategyIntentKind.Open or StrategyIntentKind.Close);
+                AddIntentRecord(new ShadowIntentRecord(
+                    timeMs,
+                    intent.Kind,
+                    symbol,
+                    intent.Quantity,
+                    intent.Reason,
+                    executed,
+                    note));
+                AddLog(
+                    timeMs,
+                    $"{intent.Kind} {symbol} qty={intent.Quantity:F2}"
+                    + (note is null ? "" : $"，{note}")
+                    + (string.IsNullOrWhiteSpace(intent.Reason) ? "" : $"（{intent.Reason}）"));
+            }
         }
     }
 
@@ -365,18 +482,21 @@ public sealed class StrategySession
         string fallbackSymbol,
         string reason)
     {
-        foreach (var intent in decision.Intents)
+        lock (_gate)
         {
-            var symbol = string.IsNullOrWhiteSpace(intent.Symbol) ? fallbackSymbol : intent.Symbol;
-            AddIntentRecord(new ShadowIntentRecord(
-                timeMs,
-                intent.Kind,
-                symbol,
-                intent.Quantity,
-                intent.Reason,
-                false,
-                reason));
-            AddLog(timeMs, $"{intent.Kind} {symbol} qty={intent.Quantity:F2}，{reason}");
+            foreach (var intent in decision.Intents)
+            {
+                var symbol = string.IsNullOrWhiteSpace(intent.Symbol) ? fallbackSymbol : intent.Symbol;
+                AddIntentRecord(new ShadowIntentRecord(
+                    timeMs,
+                    intent.Kind,
+                    symbol,
+                    intent.Quantity,
+                    intent.Reason,
+                    false,
+                    reason));
+                AddLog(timeMs, $"{intent.Kind} {symbol} qty={intent.Quantity:F2}，{reason}");
+            }
         }
     }
 
@@ -386,43 +506,46 @@ public sealed class StrategySession
         long timeMs,
         string fallbackSymbol)
     {
-        _executionRecords.AddRange(records);
-        if (_executionRecords.Count > 5_000)
+        lock (_gate)
         {
-            _executionRecords.RemoveRange(0, _executionRecords.Count - 5_000);
-        }
-        for (var index = 0; index < decision.Intents.Count; index++)
-        {
-            var intent = decision.Intents[index];
-            var symbol = string.IsNullOrWhiteSpace(intent.Symbol) ? fallbackSymbol : intent.Symbol;
-            var related = records
-                .Where(record => string.Equals(record.Symbol, symbol, StringComparison.Ordinal)
-                                 && record.TimeMs == timeMs)
-                .ToArray();
-            var note = related.Length == 0
-                ? "无实际委托"
-                : string.Join(", ", related.Select(record =>
-                    $"{record.Side} {record.Offset} {record.Quantity} {record.Status}"
-                    + (string.IsNullOrWhiteSpace(record.OrderId) ? "" : $" #{record.OrderId}")
-                    + (string.IsNullOrWhiteSpace(record.Error) ? "" : $" ({record.Error})")));
-            AddIntentRecord(new ShadowIntentRecord(
-                timeMs,
-                intent.Kind,
-                symbol,
-                intent.Quantity,
-                intent.Reason,
-                related.Any(record => record.Status is "Submitted" or "Pending"),
-                note));
-            AddLog(
-                timeMs,
-                $"{intent.Kind} {symbol} qty={intent.Quantity:F2}，{note}");
-        }
-        foreach (var record in records)
-        {
-            _executionPositions[record.Symbol] = ExecutionPosition(record.Symbol)
-                + (record.Status is "Submitted" or "Pending"
-                    ? (record.IsBuy ? record.Quantity : -record.Quantity)
-                    : 0);
+            _executionRecords.AddRange(records);
+            if (_executionRecords.Count > 5_000)
+            {
+                _executionRecords.RemoveRange(0, _executionRecords.Count - 5_000);
+            }
+            for (var index = 0; index < decision.Intents.Count; index++)
+            {
+                var intent = decision.Intents[index];
+                var symbol = string.IsNullOrWhiteSpace(intent.Symbol) ? fallbackSymbol : intent.Symbol;
+                var related = records
+                    .Where(record => string.Equals(record.Symbol, symbol, StringComparison.Ordinal)
+                                     && record.TimeMs == timeMs)
+                    .ToArray();
+                var note = related.Length == 0
+                    ? "无实际委托"
+                    : string.Join(", ", related.Select(record =>
+                        $"{record.Side} {record.Offset} {record.Quantity} {record.Status}"
+                        + (string.IsNullOrWhiteSpace(record.OrderId) ? "" : $" #{record.OrderId}")
+                        + (string.IsNullOrWhiteSpace(record.Error) ? "" : $" ({record.Error})")));
+                AddIntentRecord(new ShadowIntentRecord(
+                    timeMs,
+                    intent.Kind,
+                    symbol,
+                    intent.Quantity,
+                    intent.Reason,
+                    related.Any(record => record.Status is "Submitted" or "Pending"),
+                    note));
+                AddLog(
+                    timeMs,
+                    $"{intent.Kind} {symbol} qty={intent.Quantity:F2}，{note}");
+            }
+            foreach (var record in records)
+            {
+                _executionPositions[record.Symbol] = ExecutionPosition(record.Symbol)
+                    + (record.Status is "Submitted" or "Pending"
+                        ? (record.IsBuy ? record.Quantity : -record.Quantity)
+                        : 0);
+            }
         }
     }
 
@@ -437,9 +560,14 @@ public sealed class StrategySession
 
     public void AddLog(long timeMs, string message)
     {
+        lock (_gate) AddLogLocked(timeMs, message);
+    }
+
+    private void AddLogLocked(long timeMs, string message)
+    {
         var clock = DateTimeOffset.FromUnixTimeMilliseconds(timeMs)
             .ToOffset(TimeSpan.FromHours(8))
-            .ToString("HH:mm:ss");
+            .ToString("yyyy-MM-dd HH:mm:ss");
         _logs.Add($"{clock} {message}");
         if (_logs.Count > 2_000)
         {

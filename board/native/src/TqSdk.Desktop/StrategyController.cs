@@ -11,6 +11,8 @@ namespace TqSdk.Desktop;
 internal sealed class StrategyController : IAsyncDisposable
 {
     private readonly Func<string, long, CancellationToken, Task<IReadOnlyList<StrategyBar>>> _loadBars;
+    private readonly Func<string, long, long?, long?, CancellationToken, Task<IReadOnlyList<StrategyBar>>>
+        _loadBarsRange;
     private readonly Func<string, double> _multiplier;
     private readonly Func<StrategyExecutionSettings, IStrategyOrderSink?>? _sinkFactory;
     private readonly Func<string, (double PriceTick, int PriceDecimals)> _instrumentSpec;
@@ -31,9 +33,13 @@ internal sealed class StrategyController : IAsyncDisposable
         Func<string, double> multiplier,
         Func<StrategyExecutionSettings, IStrategyOrderSink?>? sinkFactory = null,
         StrategyExecutionJournal? executionJournal = null,
-        Func<string, (double PriceTick, int PriceDecimals)>? instrumentSpec = null)
+        Func<string, (double PriceTick, int PriceDecimals)>? instrumentSpec = null,
+        Func<string, long, long?, long?, CancellationToken, Task<IReadOnlyList<StrategyBar>>>?
+            loadBarsRange = null)
     {
         _loadBars = loadBars;
+        _loadBarsRange = loadBarsRange
+                         ?? ((symbol, duration, _, _, token) => _loadBars(symbol, duration, token));
         _multiplier = multiplier;
         _sinkFactory = sinkFactory;
         _instrumentSpec = instrumentSpec ?? (_ => (0.01, 2));
@@ -133,6 +139,176 @@ internal sealed class StrategyController : IAsyncDisposable
         _ = Task.Run(() => WarmUpAsync(session, CancellationToken.None));
         EnsurePolling();
         return true;
+    }
+
+    /// <summary>
+    /// 历史回测：始终使用本地影子账户，按时间顺序吃完所选区间的 bar，
+    /// 到区间末尾/最新数据后自动停止并写入 <see cref="BacktestSummary"/>。
+    /// </summary>
+    public async Task<bool> StartBacktestAsync(
+        StrategyDescriptor descriptor,
+        IReadOnlyDictionary<string, double> parameters,
+        long periodNs,
+        string? symbol,
+        long? startMs,
+        long? endMs,
+        double initialCapital = 10_000_000,
+        CancellationToken cancellationToken = default)
+    {
+        if (Find(descriptor.Id) is { IsRunning: true })
+        {
+            throw new InvalidOperationException($"策略 {descriptor.Id} 已在运行");
+        }
+        var client = await EnsureHostAsync(cancellationToken).ConfigureAwait(false);
+        await _eventGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await client.StartAsync(descriptor, parameters, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _eventGate.Release();
+        }
+        var execution = new StrategyExecutionSettings { Mode = StrategyExecutionMode.Shadow };
+        var session = new StrategySession(
+            descriptor,
+            parameters,
+            periodNs,
+            new ShadowStrategyAccount(
+                initialEquity: Math.Max(1, initialCapital),
+                multiplier: _multiplier),
+            string.IsNullOrWhiteSpace(symbol) ? null : [symbol.Trim()],
+            execution)
+        {
+            Status = StrategySessionStatus.Running,
+            StartedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            IsBacktest = true,
+            BacktestStartMs = startMs,
+            BacktestEndMs = endMs,
+        };
+        var rangeText = (startMs, endMs) switch
+        {
+            (null, null) => "最近可用数据",
+            ({ } start, null) => $"{TimeText(start)} → 最新",
+            (null, { } end) => $"最早 → {TimeText(end)}",
+            ({ } start, { } end) => $"{TimeText(start)} → {TimeText(end)}",
+        };
+        session.AddLog(session.StartedAtMs, $"回测已启动（影子模拟）：{rangeText}");
+        lock (_sessionGate)
+        {
+            _sessions[descriptor.Id] = session;
+        }
+        Updated?.Invoke();
+        _ = Task.Run(
+            () => RunBacktestAsync(session, symbol, startMs, endMs, CancellationToken.None),
+            CancellationToken.None);
+        return true;
+    }
+
+    private async Task RunBacktestAsync(
+        StrategySession session,
+        string? symbol,
+        long? startMs,
+        long? endMs,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var target = string.IsNullOrWhiteSpace(symbol)
+                ? session.Symbols.FirstOrDefault() ?? ""
+                : symbol.Trim();
+            if (string.IsNullOrWhiteSpace(target))
+            {
+                throw new InvalidOperationException("回测合约不能为空");
+            }
+            var bars = await _loadBarsRange(target, session.PeriodNs, startMs, endMs, cancellationToken)
+                .ConfigureAwait(false);
+            if (bars.Count == 0)
+            {
+                throw new InvalidOperationException("所选时间区间没有 K 线");
+            }
+            session.ReplaceBars(target, bars);
+            var effectiveStart = startMs ?? bars[0].TimeMs;
+            var effectiveEnd = endMs ?? bars[^1].TimeMs;
+            for (var index = 0; index < bars.Count; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!session.IsRunning) return;
+                var bar = bars[index];
+                if (bar.TimeMs > effectiveEnd) break;
+                await FeedBarAsync(session, target, bar, cancellationToken).ConfigureAwait(false);
+                session.BacktestProgress = (double)(index + 1) / bars.Count;
+                if (index % 25 == 0 || index == bars.Count - 1) Updated?.Invoke();
+            }
+            if (!session.IsRunning) return;
+            session.BacktestSummary = BacktestMetrics.Compute(
+                session.Account,
+                bars.Count,
+                effectiveStart,
+                effectiveEnd,
+                session.PeriodNs);
+            session.BacktestProgress = 1;
+            session.Status = StrategySessionStatus.Stopped;
+            var summary = session.BacktestSummary;
+            session.AddLog(
+                effectiveEnd,
+                $"回测完成：{summary.Bars:N0} 根，总收益 {summary.TotalReturn:P2}，"
+                + $"最大回撤 {summary.MaxDrawdown:P2}，胜率 {summary.WinRate:P2}，"
+                + $"盈亏比 {summary.ProfitFactor:F2}");
+        }
+        catch (OperationCanceledException)
+        {
+            if (session.IsRunning) session.Status = StrategySessionStatus.Stopped;
+        }
+        catch (Exception exception)
+        {
+            session.Fail("回测失败: " + exception.Message);
+        }
+        finally
+        {
+            Updated?.Invoke();
+        }
+    }
+
+    private static string TimeText(long timeMs) =>
+        DateTimeOffset.FromUnixTimeMilliseconds(timeMs)
+            .ToOffset(TimeSpan.FromHours(8))
+            .ToString("yyyy-MM-dd HH:mm");
+
+    /// <summary>插件导入/卸载后重载 StrategyHost（运行中的会话存在时只刷新描述符）。</summary>
+    public async Task ReloadHostAsync(CancellationToken cancellationToken = default)
+    {
+        if (Sessions.Any(session => session.IsRunning))
+        {
+            await RefreshAsync(cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        await _hostGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_host is not null)
+            {
+                try
+                {
+                    if (_host.Client is not null)
+                    {
+                        await _host.Client.ShutdownAsync().ConfigureAwait(false);
+                    }
+                }
+                catch
+                {
+                    // Host 可能已退出。
+                }
+                await _host.DisposeAsync().ConfigureAwait(false);
+            }
+            _host = null;
+            _client = null;
+        }
+        finally
+        {
+            _hostGate.Release();
+        }
+        await RefreshAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task StopAsync(string strategyId, CancellationToken cancellationToken = default)

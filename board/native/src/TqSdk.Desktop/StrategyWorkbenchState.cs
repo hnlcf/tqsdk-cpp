@@ -24,14 +24,17 @@ internal sealed class StrategyWorkbenchState
     private readonly Dictionary<string, string> _contracts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, StrategyExecutionSettings> _execution =
         new(StringComparer.Ordinal);
+    private readonly Dictionary<string, StrategyBacktestRange> _ranges =
+        new(StringComparer.Ordinal);
+    private readonly Dictionary<string, double> _backtestCapital = new(StringComparer.Ordinal);
     private readonly Func<string, IReadOnlyList<InstrumentSearchResult>>? _search;
-    private readonly Func<IReadOnlyList<string>>? _accounts;
+    private readonly Func<IReadOnlyList<StrategyTradingAccount>>? _accounts;
     private readonly Func<string?>? _defaultAccount;
 
     public StrategyWorkbenchState(
         StrategyController controller,
         Func<string, IReadOnlyList<InstrumentSearchResult>>? search = null,
-        Func<IReadOnlyList<string>>? accounts = null,
+        Func<IReadOnlyList<StrategyTradingAccount>>? accounts = null,
         Func<string?>? defaultAccount = null)
     {
         Controller = controller;
@@ -82,11 +85,11 @@ internal sealed class StrategyWorkbenchState
         Changed?.Invoke();
     }
 
-    public IReadOnlyList<string> Accounts =>
+    public IReadOnlyList<StrategyTradingAccount> Accounts =>
         _accounts?.Invoke() ?? [];
 
     public string DefaultAccountId =>
-        _defaultAccount?.Invoke() ?? Accounts.FirstOrDefault() ?? "";
+        _defaultAccount?.Invoke() ?? Accounts.FirstOrDefault()?.Id ?? "";
 
     public StrategyExecutionSettings ExecutionFor(StrategyDescriptor descriptor)
     {
@@ -103,6 +106,34 @@ internal sealed class StrategyWorkbenchState
         };
         _execution[descriptor.Id] = value;
         return value;
+    }
+
+    public double BacktestInitialCapitalFor(StrategyDescriptor descriptor) =>
+        _backtestCapital.TryGetValue(descriptor.Id, out var value) && value > 0
+            ? value
+            : 10_000_000;
+
+    public void SetBacktestInitialCapital(string strategyId, double value)
+    {
+        if (double.IsFinite(value) && value > 0)
+        {
+            _backtestCapital[strategyId] = Math.Clamp(value, 1_000, 10_000_000_000);
+        }
+    }
+
+    public StrategyBacktestRange BacktestRangeFor(StrategyDescriptor descriptor)
+    {
+        if (_ranges.TryGetValue(descriptor.Id, out var range)) return range;
+        return new StrategyBacktestRange(null, null);
+    }
+
+    public void SetBacktestRange(string strategyId, long? startMs, long? endMs)
+    {
+        if (startMs is not null && endMs is not null && startMs > endMs)
+        {
+            (startMs, endMs) = (endMs, startMs);
+        }
+        _ranges[strategyId] = new StrategyBacktestRange(startMs, endMs);
     }
 
     public void SetExecution(string strategyId, StrategyExecutionSettings settings)
@@ -197,4 +228,11 @@ internal sealed class StrategyWorkbenchState
         }
         values[parameterId] = value;
     }
+}
+
+internal sealed record StrategyBacktestRange(long? StartMs, long? EndMs);
+
+internal sealed record StrategyTradingAccount(string Id, string Label, string Type)
+{
+    public override string ToString() => $"{Label}（{Type}）";
 }

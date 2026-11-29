@@ -1299,6 +1299,10 @@ public partial class MainWindow : Window
             {
                 await RunPluginManagerSelftestAsync();
             }
+            if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_STRATEGY_BACKTEST") == "1")
+            {
+                await RunStrategyBacktestSelftestAsync();
+            }
             if (!string.IsNullOrWhiteSpace(
                     Environment.GetEnvironmentVariable("TQSDK_SELFTEST_GLOBAL_SEARCH")))
             {
@@ -1326,6 +1330,7 @@ public partial class MainWindow : Window
                 await _strategyState.Controller.DisposeAsync();
             }
             await StopStreamAsync();
+            _accountReconnectTimer?.Stop();
             if (_accountWorkspace is not null)
             {
                 await _accountWorkspace.DisposeAsync();

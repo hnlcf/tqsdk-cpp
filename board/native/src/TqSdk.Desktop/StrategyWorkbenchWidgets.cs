@@ -1,11 +1,13 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using TqSdk.Chart.Core;
 using TqSdk.Strategy.Contracts;
 using TqSdk.Strategy.Trading;
+using TqSdk.Table;
 using TqSdk.Ui;
 
 namespace TqSdk.Desktop;
@@ -16,16 +18,28 @@ internal sealed class StrategyListWidget : UserControl
     private readonly ListBox _list = new();
     private readonly StackPanel _details = new() { Spacing = 5 };
     private readonly TextBlock _status = new() { Text = "策略未加载", Foreground = AppTheme.Muted };
+    private readonly TextBlock _sessionStatus = new()
+    {
+        Foreground = AppTheme.Muted,
+        FontSize = UiTokens.Fonts.Caption,
+        TextWrapping = TextWrapping.Wrap,
+    };
     private bool _refreshing;
     private string? _detailsDescriptorId;
     private string _detailsAccounts = "";
+    private string _descriptorSignature = "";
     private Button? _startButton;
     private Button? _stopButton;
+    private Button? _backtestButton;
+    private bool _backtestMode = true;
 
     public StrategyListWidget(StrategyWorkbenchState state)
     {
         _state = state;
-        var root = new DockPanel { LastChildFill = true };
+        var root = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,*,4,320"),
+        };
         var header = new DockPanel
         {
             Margin = new Thickness(0, 0, 0, 5),
@@ -33,12 +47,14 @@ internal sealed class StrategyListWidget : UserControl
         };
         var refresh = Button("刷新");
         refresh.Click += async (_, _) => await RefreshAsync();
-        var manager = Button("插件管理");
-        manager.Click += async (_, _) =>
+        var import = Button("导入策略…");
+        import.Click += async (_, _) =>
         {
             if (TopLevel.GetTopLevel(this) is Window window)
             {
                 await PluginManagerWindow.ShowAsync(window);
+                await _state.Controller.ReloadHostAsync();
+                _state.Notify();
             }
         };
         var actions = new StackPanel
@@ -47,30 +63,46 @@ internal sealed class StrategyListWidget : UserControl
             Spacing = 4,
         };
         actions.Children.Add(refresh);
-        actions.Children.Add(manager);
+        actions.Children.Add(import);
         DockPanel.SetDock(actions, Dock.Right);
         header.Children.Add(actions);
         header.Children.Add(_status);
-        DockPanel.SetDock(header, Dock.Top);
+        Grid.SetRow(header, 0);
         root.Children.Add(header);
-        var detailsHost = new Border
-        {
-            [DockPanel.DockProperty] = Dock.Bottom,
-            Height = 260,
-            Margin = new Thickness(0, 6, 0, 0),
-            Background = AppTheme.Panel,
-            Padding = new Thickness(8),
-        };
-        detailsHost.Child = new ScrollViewer
-        {
-            Content = _details,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-        };
-        root.Children.Add(detailsHost);
+
         _list.Background = AppTheme.Panel;
         _list.BorderBrush = AppTheme.Border;
+        _list.BorderThickness = new Thickness(1);
         _list.SelectionChanged += (_, _) => OnSelectionChanged();
+        Grid.SetRow(_list, 1);
         root.Children.Add(_list);
+
+        var splitter = new GridSplitter
+        {
+            ResizeDirection = GridResizeDirection.Rows,
+            ResizeBehavior = GridResizeBehavior.PreviousAndNext,
+            Background = AppTheme.Border,
+            Height = 5,
+            Margin = new Thickness(0, 4),
+            Cursor = new Cursor(StandardCursorType.SizeNorthSouth),
+        };
+        Grid.SetRow(splitter, 2);
+        root.Children.Add(splitter);
+
+        var detailsHost = new Border
+        {
+            MinHeight = 180,
+            Margin = new Thickness(0, 2, 0, 0),
+            Background = AppTheme.Panel,
+            Padding = new Thickness(8),
+            Child = new ScrollViewer
+            {
+                Content = _details,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            },
+        };
+        Grid.SetRow(detailsHost, 3);
+        root.Children.Add(detailsHost);
         Content = root;
         Loaded += async (_, _) =>
         {
@@ -81,52 +113,63 @@ internal sealed class StrategyListWidget : UserControl
         Unloaded += (_, _) => _state.Changed -= OnStateChanged;
     }
 
-    private void OnStateChanged()
-    {
-        if (!_refreshing) Rebuild();
-    }
+    private void OnStateChanged() => Rebuild();
 
     private void Rebuild()
     {
+        if (_refreshing) return;
         _refreshing = true;
         try
         {
             var descriptors = _state.Controller.Descriptors;
-            var selectedId = _state.SelectedDescriptorId;
-            _list.Items.Clear();
-            foreach (var descriptor in descriptors)
+            var signature = string.Join(
+                '|',
+                descriptors.Select(item => $"{item.Id}:{item.Version}:{item.Name}"));
+            if (!string.Equals(signature, _descriptorSignature, StringComparison.Ordinal))
             {
-                _list.Items.Add(new ListBoxItem
+                _descriptorSignature = signature;
+                _list.Items.Clear();
+                foreach (var descriptor in descriptors)
                 {
-                    Content = new StackPanel
+                    _list.Items.Add(new ListBoxItem
                     {
-                        Children =
+                        Content = new StackPanel
                         {
-                            new TextBlock
+                            Children =
                             {
-                                Text = $"{descriptor.Name}  {descriptor.Version}",
-                                Foreground = AppTheme.Text,
-                            },
-                            new TextBlock
-                            {
-                                Text = descriptor.Id,
-                                Foreground = AppTheme.Muted,
-                                FontSize = UiTokens.Fonts.Micro,
+                                new TextBlock
+                                {
+                                    Text = $"{descriptor.Name}  {descriptor.Version}",
+                                    Foreground = AppTheme.Text,
+                                },
+                                new TextBlock
+                                {
+                                    Text = descriptor.Id,
+                                    Foreground = AppTheme.Muted,
+                                    FontSize = UiTokens.Fonts.Micro,
+                                },
                             },
                         },
-                    },
-                    Tag = descriptor,
-                });
+                        Tag = descriptor,
+                    });
+                }
             }
+
+            var selectedId = _state.SelectedDescriptorId;
             var selectedIndex = descriptors
                 .Select((descriptor, index) => (descriptor, index))
                 .FirstOrDefault(item => item.descriptor.Id == selectedId)
                 .index;
             if (descriptors.Count > 0)
             {
-                _list.SelectedIndex = Math.Clamp(selectedIndex, 0, descriptors.Count - 1);
-                _state.SelectDescriptor(descriptors[_list.SelectedIndex].Id);
+                var target = Math.Clamp(selectedIndex, 0, descriptors.Count - 1);
+                if (_list.SelectedIndex != target) _list.SelectedIndex = target;
+                if (string.IsNullOrWhiteSpace(_state.SelectedDescriptorId))
+                {
+                    _state.SelectDescriptor(descriptors[target].Id);
+                }
             }
+
             var current = _state.SelectedDescriptor;
             var accountSignature = string.Join('|', _state.Accounts);
             if (current?.Id != _detailsDescriptorId || accountSignature != _detailsAccounts)
@@ -170,11 +213,9 @@ internal sealed class StrategyListWidget : UserControl
             FilterMode = AutoCompleteFilterMode.Contains,
             MinimumPrefixLength = 0,
         };
-        contractBox.LostFocus += (_, _) =>
-        {
-            _state.SetContract(descriptor.Id, contractBox.Text);
-        };
+        contractBox.LostFocus += (_, _) => _state.SetContract(descriptor.Id, contractBox.Text);
         _details.Children.Add(contractBox);
+
         var parameters = _state.ParametersFor(descriptor);
         foreach (var parameter in descriptor.Parameters)
         {
@@ -194,10 +235,7 @@ internal sealed class StrategyListWidget : UserControl
                     _state.SetParameter(descriptor.Id, parameter.Id, parsed);
                 }
             };
-            var row = new Grid
-            {
-                ColumnDefinitions = new ColumnDefinitions("Auto,*"),
-            };
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
             var label = new TextBlock
             {
                 Text = parameter.Label,
@@ -212,6 +250,7 @@ internal sealed class StrategyListWidget : UserControl
             row.Children.Add(box);
             _details.Children.Add(row);
         }
+
         var period = new ComboBox
         {
             ItemsSource = StrategyWorkbenchState.Periods.Select(item => item.Label).ToArray(),
@@ -232,37 +271,91 @@ internal sealed class StrategyListWidget : UserControl
             FontSize = UiTokens.Fonts.Caption,
         });
         _details.Children.Add(period);
+
+        var range = _state.BacktestRangeFor(descriptor);
+        var startPicker = new DateTimePickerField(TimeSpan.Zero)
+        {
+            Value = range.StartMs,
+        };
+        var endPicker = new DateTimePickerField(new TimeSpan(23, 59, 59))
+        {
+            Value = range.EndMs,
+        };
+        void SaveRange() => _state.SetBacktestRange(
+            descriptor.Id,
+            startPicker.Value,
+            endPicker.Value);
+        startPicker.Changed += SaveRange;
+        endPicker.Changed += SaveRange;
+        _details.Children.Add(new TextBlock
+        {
+            Text = "回测开始（日历点选；留空=尽早，最多 5 万根）",
+            Foreground = AppTheme.Muted,
+            FontSize = UiTokens.Fonts.Caption,
+        });
+        _details.Children.Add(startPicker);
+        _details.Children.Add(new TextBlock
+        {
+            Text = "回测结束（日历点选；留空=最新数据，回测结束自动生成汇总）",
+            Foreground = AppTheme.Muted,
+            FontSize = UiTokens.Fonts.Caption,
+        });
+        _details.Children.Add(endPicker);
+        var capital = new TextBox
+        {
+            Text = _state.BacktestInitialCapitalFor(descriptor).ToString("G"),
+            Background = AppTheme.Input,
+            Foreground = AppTheme.Text,
+            BorderBrush = AppTheme.Border,
+        };
+        ToolTip.SetTip(capital, "回测模拟账户初始资金，默认一千万");
+        capital.LostFocus += (_, _) =>
+        {
+            if (double.TryParse(capital.Text, out var parsed))
+            {
+                _state.SetBacktestInitialCapital(descriptor.Id, parsed);
+            }
+        };
+        _details.Children.Add(new TextBlock
+        {
+            Text = "回测初始资金（仅本地模拟账户，默认 10,000,000）",
+            Foreground = AppTheme.Muted,
+            FontSize = UiTokens.Fonts.Caption,
+        });
+        _details.Children.Add(capital);
+
         var execution = _state.ExecutionFor(descriptor);
         _details.Children.Add(new TextBlock
         {
-            Text = "执行模式（非影子模式会经 node 真正报单）",
+            Text = "运行模式",
             Foreground = AppTheme.Muted,
             FontSize = UiTokens.Fonts.Caption,
         });
         var mode = new ComboBox
         {
-            ItemsSource = new[] { "影子模拟（不下单）", "模拟账户", "实盘账户" },
-            SelectedIndex = (int)execution.Mode,
+            ItemsSource = new[] { "回测（本地模拟账户）", "实盘（CTP / TQ TD）" },
+            SelectedIndex = execution.Mode == StrategyExecutionMode.Shadow ? 0 : 1,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Background = AppTheme.Input,
             Foreground = AppTheme.Text,
         };
         _details.Children.Add(mode);
         var accounts = _state.Accounts;
+        var selectedAccount = accounts.FirstOrDefault(
+                                 item => string.Equals(item.Id, execution.AccountId, StringComparison.Ordinal))
+                             ?? accounts.FirstOrDefault();
         var account = new ComboBox
         {
             ItemsSource = accounts,
-            SelectedItem = accounts.Contains(execution.AccountId ?? "")
-                ? execution.AccountId
-                : _state.DefaultAccountId,
+            SelectedItem = selectedAccount,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Background = AppTheme.Input,
             Foreground = AppTheme.Text,
-            IsEnabled = execution.Mode != StrategyExecutionMode.Shadow,
+            IsEnabled = mode.SelectedIndex == 1,
         };
         _details.Children.Add(new TextBlock
         {
-            Text = "执行账户（必须已连接 node）",
+            Text = "实盘账户（CTP 直连 / TQ TD，需已连接 node；启动需 TQSDK_ALLOW_STRATEGY_LIVE=1）",
             Foreground = AppTheme.Muted,
             FontSize = UiTokens.Fonts.Caption,
         });
@@ -309,8 +402,10 @@ internal sealed class StrategyListWidget : UserControl
                 descriptor.Id,
                 execution with
                 {
-                    Mode = (StrategyExecutionMode)Math.Clamp(mode.SelectedIndex, 0, 2),
-                    AccountId = account.SelectedItem as string
+                    Mode = mode.SelectedIndex == 0
+                        ? StrategyExecutionMode.Shadow
+                        : StrategyExecutionMode.Live,
+                    AccountId = (account.SelectedItem as StrategyTradingAccount)?.Id
                                 ?? _state.DefaultAccountId,
                     MaxPosition = parsedMax,
                     AllowShort = allowShort.IsChecked == true,
@@ -318,13 +413,15 @@ internal sealed class StrategyListWidget : UserControl
         }
         mode.SelectionChanged += (_, _) =>
         {
-            account.IsEnabled = mode.SelectedIndex != 0;
+            account.IsEnabled = mode.SelectedIndex == 1;
+            _backtestMode = mode.SelectedIndex == 0;
             SaveExecution();
             UpdateStartLabel();
         };
         account.SelectionChanged += (_, _) => SaveExecution();
         maxPosition.LostFocus += (_, _) => SaveExecution();
         allowShort.IsCheckedChanged += (_, _) => SaveExecution();
+
         var buttons = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -338,31 +435,34 @@ internal sealed class StrategyListWidget : UserControl
             await _state.Controller.StopAsync(descriptor.Id);
             _state.Notify();
         };
+        var backtest = Button("回测");
+        backtest.Click += async (_, _) =>
+        {
+            SaveRange();
+            var selectedRange = _state.BacktestRangeFor(descriptor);
+            await RunBacktestAsync(
+                descriptor,
+                selectedRange.StartMs,
+                selectedRange.EndMs,
+                _state.BacktestInitialCapitalFor(descriptor));
+        };
         _startButton = start;
         _stopButton = stop;
+        _backtestButton = backtest;
         void UpdateStartLabel()
         {
-            if (start is null) return;
-            start.Content = (StrategyExecutionMode)Math.Clamp(mode.SelectedIndex, 0, 2) switch
-            {
-                StrategyExecutionMode.Shadow => "启动（影子模拟）",
-                StrategyExecutionMode.Sim => "启动（模拟账户）",
-                _ => "启动（实盘）",
-            };
+            _backtestMode = mode.SelectedIndex == 0;
+            if (start is not null) start.Content = "启动实盘";
+            if (start is not null) start.IsEnabled = !_backtestMode;
+            if (_backtestButton is not null) _backtestButton.IsEnabled = _backtestMode;
         }
         UpdateStartLabel();
         buttons.Children.Add(start);
         buttons.Children.Add(stop);
+        buttons.Children.Add(backtest);
         _details.Children.Add(buttons);
-        var session = _state.Controller.Find(descriptor.Id);
-        _details.Children.Add(new TextBlock
-        {
-            Text = session is null
-                ? "未运行"
-                : $"{session.Status}  持仓/权益 {session.Account.Equity:N2}",
-            Foreground = AppTheme.Muted,
-            FontSize = UiTokens.Fonts.Caption,
-        });
+        _details.Children.Add(_sessionStatus);
+        UpdateStatus();
     }
 
     private async Task StartAsync(StrategyDescriptor descriptor)
@@ -382,7 +482,8 @@ internal sealed class StrategyListWidget : UserControl
                 var confirmed = await ConfirmWindow.ShowAsync(
                     owner,
                     "启动实盘策略",
-                    $"策略 {descriptor.Name} 将通过账户 {settings.AccountId} 真实报单。"
+                    $"策略 {descriptor.Name} 将通过账户 {settings.AccountId}"
+                    + "（CTP 直连 / TQ TD）真实报单。"
                     + "确认已了解策略逻辑和风险。",
                     "启动实盘");
                 if (!confirmed) return;
@@ -394,11 +495,36 @@ internal sealed class StrategyListWidget : UserControl
                 _state.SelectedPeriodNs,
                 _state.ContractFor(descriptor),
                 settings);
-            _state.Notify();
+            _state.SelectSession(descriptor.Id);
         }
         catch (Exception exception)
         {
             _status.Text = "启动失败: " + exception.Message;
+            _status.Foreground = AppTheme.Up;
+        }
+    }
+
+    private async Task RunBacktestAsync(
+        StrategyDescriptor descriptor,
+        long? startMs,
+        long? endMs,
+        double initialCapital)
+    {
+        try
+        {
+            await _state.Controller.StartBacktestAsync(
+                descriptor,
+                _state.ParametersFor(descriptor),
+                _state.SelectedPeriodNs,
+                _state.ContractFor(descriptor),
+                startMs,
+                endMs,
+                initialCapital);
+            _state.SelectSession(descriptor.Id);
+        }
+        catch (Exception exception)
+        {
+            _status.Text = "回测启动失败: " + exception.Message;
             _status.Foreground = AppTheme.Up;
         }
     }
@@ -431,9 +557,16 @@ internal sealed class StrategyListWidget : UserControl
         var running = _state.Controller.Sessions.Count(session => session.IsRunning);
         _status.Text = $"策略 {_state.Controller.Descriptors.Count} 个，运行中 {running} 个";
         _status.Foreground = AppTheme.Muted;
-        var selectedRunning = _state.SelectedSession?.IsRunning == true;
-        if (_startButton is not null) _startButton.IsEnabled = !selectedRunning;
+        var selected = _state.SelectedSession;
+        var selectedRunning = selected?.IsRunning == true;
+        if (_startButton is not null) _startButton.IsEnabled = !_backtestMode && !selectedRunning;
         if (_stopButton is not null) _stopButton.IsEnabled = selectedRunning;
+        if (_backtestButton is not null) _backtestButton.IsEnabled = _backtestMode && !selectedRunning;
+        _sessionStatus.Text = selected is null
+            ? "未运行"
+            : selected.IsBacktest
+                ? $"回测中/已完成 {selected.BacktestProgress:P0} · 权益 {selected.Account.Equity:N2}"
+                : $"{selected.Status} · 持仓/权益 {selected.Account.Equity:N2}";
     }
 
     private static Button Button(string text) => new()
@@ -451,30 +584,140 @@ internal sealed class StrategyMonitorWidget : UserControl
 {
     private readonly StrategyWorkbenchState _state;
     private readonly TextBlock _header = new() { Foreground = AppTheme.Text, FontWeight = AppTheme.UiFontWeight };
-    private readonly TextBlock _stats = new() { Foreground = AppTheme.Muted };
+    private readonly TextBlock _stats = new() { Foreground = AppTheme.Muted, TextWrapping = TextWrapping.Wrap };
     private readonly ListBox _logs = new();
     private readonly ListBox _intents = new();
-    private readonly ListBox _fills = new();
-    private readonly ListBox _executions = new();
+    private readonly TradingTableView<StrategyFillRow> _fillsTable;
+    private readonly TradingTableView<StrategyExecutionRow> _executionsTable;
+    private readonly TradingTableView<BacktestMetricRow> _summaryTable;
     private readonly EquityCurveControl _equity = new();
-    private string? _lastSessionId;
+    private readonly TabControl _tabs = new() { Padding = new Thickness(0) };
+    private string? _summaryAutoSelectedFor;
+    private readonly ComboBox _equityMode = new()
+    {
+        ItemsSource = new[] { "绝对权益", "收益率 %" },
+        SelectedIndex = 0,
+        Width = 110,
+        HorizontalAlignment = HorizontalAlignment.Left,
+        Background = AppTheme.Input,
+        Foreground = AppTheme.Text,
+    };
 
     public StrategyMonitorWidget(StrategyWorkbenchState state)
     {
         _state = state;
+        _fillsTable = new TradingTableView<StrategyFillRow>(
+            "strategy-fills",
+            new TableColumn<StrategyFillRow>[]
+            {
+                new() { Key = "time", Header = "时间", Width = 145, Value = row => row.TimeText },
+                new() { Key = "symbol", Header = "合约", Width = 110, Value = row => row.Symbol },
+                new()
+                {
+                    Key = "side", Header = "方向", Width = 48, Value = row => row.Side,
+                    Foreground = row => row.IsBuy ? AppTheme.Up : AppTheme.Down,
+                },
+                new() { Key = "offset", Header = "开平", Width = 52, Value = row => row.Offset },
+                new()
+                {
+                    Key = "qty", Header = "手数", Width = 58,
+                    Alignment = HorizontalAlignment.Right, Value = row => row.Quantity, Format = "N2",
+                },
+                new()
+                {
+                    Key = "price", Header = "价格", Width = 92,
+                    Alignment = HorizontalAlignment.Right, Value = row => row.Price, Format = "N2",
+                },
+                new()
+                {
+                    Key = "pnl", Header = "平仓盈亏", Width = 100,
+                    Alignment = HorizontalAlignment.Right, Value = row => row.RealizedPnl, Format = "N2",
+                    Foreground = row => row.RealizedPnl > 0 ? AppTheme.Up
+                        : row.RealizedPnl < 0 ? AppTheme.Down : AppTheme.Muted,
+                },
+                new()
+                {
+                    Key = "commission", Header = "手续费", Width = 86,
+                    Alignment = HorizontalAlignment.Right, Value = row => row.Commission, Format = "N2",
+                },
+                new() { Key = "reason", Header = "备注", Width = 180, Value = row => row.Reason },
+            },
+            rowKey: row => row.Key,
+            theme: AppTheme.TableTheme);
+        _fillsTable.SetEmptyText("暂无成交");
+
+        _executionsTable = new TradingTableView<StrategyExecutionRow>(
+            "strategy-executions",
+            new TableColumn<StrategyExecutionRow>[]
+            {
+                new() { Key = "time", Header = "时间", Width = 145, Value = row => row.TimeText },
+                new() { Key = "status", Header = "状态", Width = 90, Value = row => row.Status },
+                new() { Key = "side", Header = "方向", Width = 46, Value = row => row.Side },
+                new() { Key = "offset", Header = "开平", Width = 52, Value = row => row.Offset },
+                new() { Key = "symbol", Header = "合约", Width = 105, Value = row => row.Symbol },
+                new()
+                {
+                    Key = "qty", Header = "手数", Width = 56,
+                    Alignment = HorizontalAlignment.Right, Value = row => row.Quantity, Format = "N0",
+                },
+                new()
+                {
+                    Key = "price", Header = "限价", Width = 90,
+                    Alignment = HorizontalAlignment.Right, Value = row => row.LimitPrice, Format = "N3",
+                },
+                new() { Key = "order", Header = "订单号", Width = 120, Value = row => row.OrderId },
+                new() { Key = "error", Header = "错误", Width = 180, Value = row => row.Error },
+            },
+            rowKey: row => row.Key,
+            theme: AppTheme.TableTheme);
+        _executionsTable.SetEmptyText("暂无委托");
+
+        _summaryTable = new TradingTableView<BacktestMetricRow>(
+            "strategy-backtest-summary",
+            new TableColumn<BacktestMetricRow>[]
+            {
+                new() { Key = "metric", Header = "汇总指标", Width = 180, Value = row => row.Metric },
+                new() { Key = "value", Header = "数值", Width = 320, Value = row => row.Value },
+            },
+            rowKey: row => row.Metric,
+            theme: AppTheme.TableTheme);
+        _summaryTable.SetEmptyText("回测完成后显示收益、夏普、胜率、盈亏比、回撤等汇总");
+
         var root = new DockPanel { LastChildFill = true, Margin = new Thickness(6) };
         var top = new StackPanel { Spacing = 2, Margin = new Thickness(0, 0, 0, 4) };
         top.Children.Add(_header);
         top.Children.Add(_stats);
         DockPanel.SetDock(top, Dock.Top);
         root.Children.Add(top);
-        var tabs = new TabControl { Padding = new Thickness(0) };
-        tabs.Items.Add(new TabItem { Header = "日志", Content = _logs });
-        tabs.Items.Add(new TabItem { Header = "意图", Content = _intents });
-        tabs.Items.Add(new TabItem { Header = "成交", Content = _fills });
-        tabs.Items.Add(new TabItem { Header = "委托", Content = _executions });
-        tabs.Items.Add(new TabItem { Header = "权益", Content = _equity });
-        root.Children.Add(tabs);
+
+        _tabs.Items.Add(new TabItem { Header = "日志", Content = _logs });
+        _tabs.Items.Add(new TabItem { Header = "意图", Content = _intents });
+        _tabs.Items.Add(new TabItem { Header = "成交", Content = _fillsTable });
+        _tabs.Items.Add(new TabItem { Header = "委托", Content = _executionsTable });
+        var equityPanel = new DockPanel { LastChildFill = true };
+        var equityToolbar = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Margin = new Thickness(4, 4, 4, 2),
+        };
+        equityToolbar.Children.Add(new TextBlock
+        {
+            Text = "纵轴",
+            Foreground = AppTheme.Muted,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        equityToolbar.Children.Add(_equityMode);
+        DockPanel.SetDock(equityToolbar, Dock.Top);
+        equityPanel.Children.Add(equityToolbar);
+        equityPanel.Children.Add(_equity);
+        _tabs.Items.Add(new TabItem { Header = "权益", Content = equityPanel });
+        _tabs.Items.Add(new TabItem { Header = "回测汇总", Content = _summaryTable });
+        root.Children.Add(_tabs);
+        _equityMode.SelectionChanged += (_, _) =>
+        {
+            _equity.ShowPercentage = _equityMode.SelectedIndex == 1;
+        };
         Content = root;
         Loaded += (_, _) =>
         {
@@ -497,47 +740,74 @@ internal sealed class StrategyMonitorWidget : UserControl
             _stats.Text = "影子模拟：意图只在本机记账，不向 node 下单";
             _logs.Items.Clear();
             _intents.Items.Clear();
-            _fills.Items.Clear();
-            _executions.Items.Clear();
+            _fillsTable.SetRows([]);
+            _executionsTable.SetRows([]);
+            _summaryTable.SetRows([]);
             _equity.SetPoints([], 0);
             return;
         }
         _header.Text = $"{session.Descriptor.Name} · {Label(session)}";
         var account = session.Account;
-        _stats.Text = session.Execution.Mode == StrategyExecutionMode.Shadow
-            ? $"权益 {account.Equity:N2}  已实现 {account.RealizedPnl:N2}  "
-              + $"手续费 {account.Commission:N2}  回撤 {account.MaxDrawdown:P1}  "
-              + $"成交 {account.Fills.Count}"
-            : $"{session.Execution.Mode} account={session.Execution.AccountId}  "
-              + $"净持仓 {session.ExecutionPosition(session.Symbols.FirstOrDefault() ?? "")}  "
-              + $"委托 {session.ExecutionRecords.Count}  影权益 {account.Equity:N2}";
-        SyncList(_logs, session.Logs.Select(line => line).ToArray());
+        _stats.Text = session.IsBacktest
+            ? $"回测进度 {session.BacktestProgress:P0} · 权益 {account.Equity:N2}  "
+              + $"成交 {account.Fills.Count}  "
+              + (session.BacktestSummary is { } summary
+                  ? $"收益 {summary.TotalReturn:P2} · 回撤 {summary.MaxDrawdown:P2} · 夏普 {summary.Sharpe:F2}"
+                  : "运行中…")
+            : session.Execution.Mode == StrategyExecutionMode.Shadow
+                ? $"权益 {account.Equity:N2}  已实现 {account.RealizedPnl:N2}  "
+                  + $"手续费 {account.Commission:N2}  回撤 {account.MaxDrawdown:P1}  "
+                  + $"成交 {account.Fills.Count}"
+                : $"{session.Execution.Mode} account={session.Execution.AccountId}  "
+                  + $"净持仓 {session.ExecutionPosition(session.Symbols.FirstOrDefault() ?? "")}  "
+                  + $"委托 {session.ExecutionRecords.Count}  影权益 {account.Equity:N2}";
+        SyncList(_logs, session.Logs.ToArray());
         SyncList(
             _intents,
             session.Intents.Select(record =>
                 $"{StrategyTimeText(record.TimeMs)} {record.Kind,-14} {record.Symbol,-14} "
                 + $"{record.Quantity,8:F2} {(record.Executed ? "成交" : record.Note ?? "跳过")}")
                 .ToArray());
-        SyncList(
-            _fills,
-            account.Fills.Select(fill =>
-                $"{StrategyTimeText(fill.TimeMs)} {(fill.IsBuy ? "买" : "卖"),-2} "
-                + $"{fill.Symbol,-14} {fill.Quantity,8:F2} @ {fill.Price,10:F2} "
-                + $"盈亏 {fill.RealizedPnl,10:F2} 手续费 {fill.Commission:F2}")
-                .ToArray());
-        SyncList(
-            _executions,
-            session.ExecutionRecords.Select(record =>
-                $"{StrategyTimeText(record.TimeMs)} {record.Status,-10} "
-                + $"{record.Side,-4} {record.Offset,-5} {record.Symbol,-14} "
-                + $"{record.Quantity,4} @ {record.LimitPrice,10:F3} "
-                + $"#{record.OrderId ?? "-"} {record.Error}")
+        _fillsTable.SetRows(account.Fills
+            .Select((fill, index) => new StrategyFillRow(
+                $"{fill.TimeMs}-{index}",
+                StrategyTimeText(fill.TimeMs),
+                fill.Symbol,
+                fill.IsBuy ? "买" : "卖",
+                fill.IsBuy,
+                fill.Quantity,
+                fill.Price,
+                fill.RealizedPnl,
+                fill.Commission,
+                fill.IsClose ? "平仓" : "开仓",
+                fill.Reason ?? ""))
+            .ToArray());
+        _executionsTable.SetRows(session.ExecutionRecords
+            .Select((record, index) => new StrategyExecutionRow(
+                $"{record.TimeMs}-{index}",
+                StrategyTimeText(record.TimeMs),
+                record.Status,
+                record.Side,
+                record.Offset,
+                record.Symbol,
+                record.Quantity,
+                record.LimitPrice,
+                record.OrderId ?? "",
+                record.Error ?? ""))
+            .ToArray());
+        var backtestSummary = session.BacktestSummary;
+        if (backtestSummary is not null
+            && !string.Equals(_summaryAutoSelectedFor, session.Descriptor.Id, StringComparison.Ordinal))
+        {
+            _summaryAutoSelectedFor = session.Descriptor.Id;
+            _tabs.SelectedIndex = 5;
+        }
+        _summaryTable.SetRows(backtestSummary is null
+            ? []
+            : backtestSummary.Metrics()
+                .Select(item => new BacktestMetricRow(item.Label, item.Value))
                 .ToArray());
         _equity.SetPoints(account.EquityCurve, account.InitialEquity);
-        if (_lastSessionId != session.Descriptor.Id)
-        {
-            _lastSessionId = session.Descriptor.Id;
-        }
     }
 
     private static void SyncList(ListBox list, IReadOnlyList<string> values)
@@ -562,6 +832,8 @@ internal sealed class StrategyMonitorWidget : UserControl
 
     private static string Label(StrategySession session) => session.Status switch
     {
+        _ when session.IsBacktest && session.Status == StrategySessionStatus.Running => "回测中",
+        _ when session.IsBacktest && session.BacktestSummary is not null => "回测完成",
         StrategySessionStatus.Running when session.Execution.Mode == StrategyExecutionMode.Shadow =>
             "运行中（影子模拟）",
         StrategySessionStatus.Running => $"运行中（{session.Execution.Mode}）",
@@ -573,18 +845,47 @@ internal sealed class StrategyMonitorWidget : UserControl
     private static string StrategyTimeText(long timeMs) =>
         DateTimeOffset.FromUnixTimeMilliseconds(timeMs)
             .ToOffset(TimeSpan.FromHours(8))
-            .ToString("HH:mm:ss");
+            .ToString("yyyy-MM-dd HH:mm:ss");
 }
+
+internal sealed record StrategyFillRow(
+    string Key,
+    string TimeText,
+    string Symbol,
+    string Side,
+    bool IsBuy,
+    double Quantity,
+    double Price,
+    double RealizedPnl,
+    double Commission,
+    string Offset,
+    string Reason);
+
+internal sealed record StrategyExecutionRow(
+    string Key,
+    string TimeText,
+    string Status,
+    string Side,
+    string Offset,
+    string Symbol,
+    double Quantity,
+    double LimitPrice,
+    string OrderId,
+    string Error);
+
+internal sealed record BacktestMetricRow(string Metric, string Value);
 
 internal sealed class EquityCurveControl : Control
 {
     private IReadOnlyList<EquityPoint> _points = [];
     private double _initial;
 
+    public bool ShowPercentage { get; set; }
+
     public void SetPoints(IReadOnlyList<EquityPoint> points, double initialEquity)
     {
         _points = points;
-        _initial = initialEquity;
+        _initial = Math.Max(1e-9, initialEquity);
         InvalidateVisual();
     }
 
@@ -595,49 +896,79 @@ internal sealed class EquityCurveControl : Control
         if (_points.Count < 2)
         {
             context.DrawText(
-                new FormattedText(
-                    "暂无权益数据",
-                    System.Globalization.CultureInfo.CurrentCulture,
-                    FlowDirection.LeftToRight,
-                    new Typeface(AppTheme.UiFontFamily),
-                    UiTokens.Fonts.Caption,
-                    AppTheme.Muted),
+                Text("暂无权益数据", UiTokens.Fonts.Caption, AppTheme.Muted),
                 new Point(8, 8));
             return;
         }
-        var min = _points.Min(point => point.Equity);
-        var max = _points.Max(point => point.Equity);
+        const double left = 62;
+        const double right = 12;
+        const double top = 24;
+        const double bottom = 24;
+        var width = Math.Max(1, bounds.Width - left - right);
+        var height = Math.Max(1, bounds.Height - top - bottom);
+        var values = _points
+            .Select(point => ShowPercentage ? (point.Equity / _initial - 1) * 100 : point.Equity)
+            .ToArray();
+        var baseValue = ShowPercentage ? 0 : _initial;
+        var min = Math.Min(values.Min(), baseValue);
+        var max = Math.Max(values.Max(), baseValue);
         if (Math.Abs(max - min) < 1e-9)
         {
-            max += 1;
-            min -= 1;
+            max += ShowPercentage ? 1 : 1;
+            min -= ShowPercentage ? 1 : 1;
         }
-        var width = Math.Max(1, bounds.Width - 16);
-        var height = Math.Max(1, bounds.Height - 20);
-        var pen = new Pen(AppTheme.Accent, 1.4);
-        var baselinePen = new Pen(AppTheme.Border, 1);
-        var baselineY = bounds.Height - 10 - (float)((_initial - min) / (max - min) * height);
-        context.DrawLine(
-            baselinePen,
-            new Point(8, baselineY),
-            new Point(bounds.Width - 8, baselineY));
-        Point? previous = null;
-        for (var index = 0; index < _points.Count; index++)
+        var padding = (max - min) * 0.08;
+        min -= padding;
+        max += padding;
+        var gridPen = new Pen(AppTheme.Border, 1);
+        for (var step = 0; step <= 4; step++)
         {
-            var x = 8 + width * index / (_points.Count - 1);
-            var y = bounds.Height - 10 - (_points[index].Equity - min) / (max - min) * height;
+            var y = top + height * step / 4;
+            context.DrawLine(gridPen, new Point(left, y), new Point(left + width, y));
+            var value = max - (max - min) * step / 4;
+            var label = ShowPercentage ? $"{value:F1}%" : value.ToString("N0");
+            context.DrawText(
+                Text(label, UiTokens.Fonts.Caption, AppTheme.Muted),
+                new Point(4, y - 8));
+        }
+        for (var step = 0; step <= 3; step++)
+        {
+            var x = left + width * step / 3;
+            context.DrawLine(gridPen, new Point(x, top), new Point(x, top + height));
+            var index = (int)Math.Round((_points.Count - 1) * step / 3.0);
+            var label = DateTimeOffset.FromUnixTimeMilliseconds(_points[index].TimeMs)
+                .ToOffset(TimeSpan.FromHours(8))
+                .ToString("MM-dd HH:mm");
+            var text = Text(label, UiTokens.Fonts.Caption, AppTheme.Muted);
+            context.DrawText(text, new Point(x - text.Width / 2, top + height + 4));
+        }
+        var baselineY = top + height * (max - baseValue) / (max - min);
+        context.DrawLine(
+            new Pen(AppTheme.Border, 1.2),
+            new Point(left, baselineY),
+            new Point(left + width, baselineY));
+        var pen = new Pen(AppTheme.Accent, 1.4);
+        Point? previous = null;
+        for (var index = 0; index < values.Length; index++)
+        {
+            var x = left + width * index / Math.Max(1, values.Length - 1);
+            var y = top + height * (max - values[index]) / (max - min);
             var point = new Point(x, y);
             if (previous is { } last) context.DrawLine(pen, last, point);
             previous = point;
         }
-        context.DrawText(
-            new FormattedText(
-                $"权益 {_points[^1].Equity:N2}",
-                System.Globalization.CultureInfo.CurrentCulture,
-                FlowDirection.LeftToRight,
-                new Typeface(AppTheme.UiFontFamily),
-                UiTokens.Fonts.Caption,
-                AppTheme.Text),
-            new Point(10, 4));
+        var title = ShowPercentage
+            ? $"权益收益率 {values[^1]:F2}%"
+            : $"权益 {values[^1]:N2}";
+        context.DrawText(Text(title, UiTokens.Fonts.Caption, AppTheme.Text), new Point(left, 4));
     }
+
+    private static FormattedText Text(string value, double size, IBrush brush) =>
+        new(
+            value,
+            System.Globalization.CultureInfo.CurrentCulture,
+            FlowDirection.LeftToRight,
+            new Typeface(AppTheme.UiFontFamily),
+            size,
+            brush);
 }

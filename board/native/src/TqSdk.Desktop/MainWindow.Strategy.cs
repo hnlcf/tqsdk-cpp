@@ -1,4 +1,6 @@
+using Avalonia.Interactivity;
 using Avalonia.Threading;
+using TqSdk.Accounts;
 using TqSdk.Contracts;
 using TqSdk.MarketData;
 using TqSdk.Host.Contracts;
@@ -30,13 +32,71 @@ public partial class MainWindow
                 ? null
                 : new NodeStrategyOrderSink(_trading, _catalog),
             new StrategyExecutionJournal(journalPath),
-            LookupStrategyPriceSpec);
+            LookupStrategyPriceSpec,
+            LoadStrategyBarsRangeAsync);
         _strategyState = new StrategyWorkbenchState(
             controller,
             query => SearchSymbols(query, 40),
-            () => _accounts?.Accounts.Select(item => item.AccountId).ToArray() ?? [],
+            () =>
+            {
+                var vault = _accountWorkspace?.LoadAccounts()
+                    .Where(account => account.Enabled)
+                    .Select(account => new StrategyTradingAccount(
+                        account.Id,
+                        string.IsNullOrWhiteSpace(account.Label) ? account.Id : account.Label,
+                        account.Type == AccountType.Ctp ? "CTP 直连" : "TQ TD"))
+                    .ToArray() ?? [];
+                if (vault.Length > 0) return vault;
+                return _accounts?.Accounts
+                    .Select(item => new StrategyTradingAccount(
+                        item.AccountId,
+                        string.IsNullOrWhiteSpace(item.Label) ? item.AccountId : item.Label,
+                        "节点账户"))
+                    .ToArray() ?? [];
+            },
             () => _account ?? _accounts?.Default);
         return _strategyState;
+    }
+
+    private async void OnPluginManagerClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await PluginManagerWindow.ShowAsync(this);
+            await StrategyState.Controller.ReloadHostAsync();
+            StrategyState.Notify();
+        }
+        catch (Exception exception)
+        {
+            StatusText.Text = "插件管理失败: " + exception.Message;
+            AppLog.Warn("Plugins", "plugin manager failed", exception);
+        }
+    }
+
+    private async void OnStrategyPageClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await InitializeWorkspaceTabsAsync();
+            if (_workspaceTabs.Values.FirstOrDefault(
+                    tab => string.Equals(tab.Tag as string, "strategy-workbench", StringComparison.Ordinal))
+                is { } strategyTab)
+            {
+                MainTabs.SelectedItem = strategyTab;
+                return;
+            }
+            await _workspaceStore.LoadAsync();
+            var page = await _workspaceStore.EnsurePageAsync(
+                "strategy-workbench",
+                "策略",
+                InitialLayouts.StrategyPage().ToJson());
+            AddWorkspaceTab(page, select: true);
+        }
+        catch (Exception exception)
+        {
+            StatusText.Text = "打开策略页面失败: " + exception.Message;
+            AppLog.Warn("Strategy", "open strategy page failed", exception);
+        }
     }
 
     private async Task<IReadOnlyList<StrategyBar>> LoadStrategyBarsAsync(
@@ -60,6 +120,152 @@ public partial class MainWindow
                 bar.Volume))
             .ToArray();
     }
+
+    /// <summary>
+    /// 回测专用 K 线加载：从 end 向 start 逐页回溯，最多加载
+    /// TQSDK_BACKTEST_MAX_BARS（默认 50,000）根，避免一次拉整段分钟线拖垮 UI。
+    /// start/end 为 null 时分别表示最早可用/最新数据。
+    /// </summary>
+    private async Task<IReadOnlyList<StrategyBar>> LoadStrategyBarsRangeAsync(
+        string symbol,
+        long durationNs,
+        long? startMs,
+        long? endMs,
+        CancellationToken cancellationToken)
+    {
+        if (_marketData is null) return [];
+        var maxBars = int.TryParse(
+            Environment.GetEnvironmentVariable("TQSDK_BACKTEST_MAX_BARS"),
+            out var parsedMax)
+            ? Math.Clamp(parsedMax, 100, 200_000)
+            : 50_000;
+        const int pageSize = 2_000;
+        var byTime = new Dictionary<long, StrategyBar>();
+        long? before = endMs is > 0 ? endMs + 1 : null;
+        while (byTime.Count < maxBars)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var result = await _marketData.GetKlineAsync(
+                symbol,
+                durationNs,
+                pageSize,
+                before: before,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (result.Bars.Count == 0) break;
+            long earliest = long.MaxValue;
+            foreach (var bar in result.Bars)
+            {
+                var timeMs = TqTime.ToMilliseconds(bar.DateTime);
+                earliest = Math.Min(earliest, timeMs);
+                if (startMs is > 0 && timeMs < startMs.Value) continue;
+                if (endMs is > 0 && timeMs > endMs.Value) continue;
+                byTime[timeMs] = new StrategyBar(
+                    timeMs,
+                    bar.Open,
+                    bar.High,
+                    bar.Low,
+                    bar.Close,
+                    bar.Volume);
+            }
+            if (startMs is > 0 && earliest <= startMs.Value) break;
+            if (result.Bars.Count < pageSize) break;
+            if (before is not null && earliest >= before.Value) break;
+            before = earliest;
+        }
+        var values = byTime.Values.OrderBy(bar => bar.TimeMs).ToList();
+        if (values.Count > maxBars)
+        {
+            AppLog.Info(
+                "Strategy",
+                $"backtest bars truncated to {maxBars} (requested {values.Count})");
+            values = values.TakeLast(maxBars).ToList();
+        }
+        return values;
+    }
+
+    internal async Task RunStrategyBacktestSelftestAsync()
+    {
+        try
+        {
+            var controller = StrategyState.Controller;
+            var descriptors = await controller.RefreshAsync();
+            var descriptor = descriptors.FirstOrDefault(item => item.Id == "builtin.sma-cross")
+                             ?? descriptors.FirstOrDefault()
+                             ?? throw new InvalidOperationException("no strategy descriptors");
+            var symbol = Environment.GetEnvironmentVariable("TQSDK_SELFTEST_STRATEGY_SYMBOL");
+            if (string.IsNullOrWhiteSpace(symbol)) symbol = descriptor.Symbols.FirstOrDefault() ?? "SHFE.rb2701";
+            StrategyState.SetContract(descriptor.Id, symbol);
+            StrategyState.SelectedPeriodNs = 60_000_000_000;
+            long? ReadTime(string name)
+            {
+                var text = Environment.GetEnvironmentVariable(name);
+                return DateTimeOffset.TryParse(text, out var parsed)
+                    ? parsed.ToUnixTimeMilliseconds()
+                    : null;
+            }
+            var start = ReadTime("TQSDK_SELFTEST_BACKTEST_START");
+            var end = ReadTime("TQSDK_SELFTEST_BACKTEST_END");
+            await controller.StartBacktestAsync(
+                descriptor,
+                new Dictionary<string, double> { ["fast"] = 2, ["slow"] = 3 },
+                60_000_000_000,
+                symbol,
+                start,
+                end,
+                StrategyState.BacktestInitialCapitalFor(descriptor));
+            var deadline = DateTime.UtcNow.AddSeconds(120);
+            StrategySession? session = null;
+            while (DateTime.UtcNow < deadline)
+            {
+                session = controller.Find(descriptor.Id);
+                if (session?.BacktestSummary is not null
+                    || session?.Status is StrategySessionStatus.Stopped or StrategySessionStatus.Faulted)
+                {
+                    break;
+                }
+                await Task.Delay(200);
+            }
+            session ??= controller.Find(descriptor.Id);
+            var summary = session?.BacktestSummary;
+            var minimumBars = start is not null || end is not null ? 10 : 600;
+            WriteSelftest("strategy-backtest", new
+            {
+                ok = session is not null
+                     && summary is not null
+                     && session.Status == StrategySessionStatus.Stopped
+                     && summary.Bars >= minimumBars
+                     && double.IsFinite(summary.TotalReturn),
+                symbol,
+                bars = summary?.Bars,
+                fills = session?.Account.Fills.Count ?? 0,
+                initialEquity = summary?.InitialEquity,
+                finalEquity = summary?.FinalEquity,
+                start = summary is null ? null : StrategyDateTime(summary.StartTimeMs),
+                end = summary is null ? null : StrategyDateTime(summary.EndTimeMs),
+                totalReturn = summary?.TotalReturn,
+                annualized = summary?.AnnualizedReturn,
+                maxDrawdown = summary?.MaxDrawdown,
+                sharpe = summary?.Sharpe,
+                winRate = summary?.WinRate,
+                profitFactor = summary?.ProfitFactor,
+                status = session?.Status.ToString(),
+                error = session?.LastError,
+            });
+        }
+        catch (Exception exception)
+        {
+            WriteSelftest("strategy-backtest", new { ok = false, error = exception.ToString() });
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_EXIT") == "1")
+        {
+            Dispatcher.UIThread.Post(Close);
+        }
+    }
+
+    private static string StrategyDateTime(long timeMs) =>
+        DateTimeOffset.FromUnixTimeMilliseconds(timeMs)
+            .ToOffset(TimeSpan.FromHours(8))
+            .ToString("yyyy-MM-dd HH:mm");
 
     internal async Task RunStrategySelftestAsync()
     {

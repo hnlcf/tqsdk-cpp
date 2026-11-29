@@ -65,6 +65,8 @@ internal sealed class AccountWorkspace : IAsyncDisposable
 
     public AccountRecord? FindAccount(string id) => _vault.Find(id);
 
+    public bool IsRunning(string id) => _gateways.IsRunning(AccountVault.NormalizeId(id));
+
     public AccountSecret GetSecret(string id) => _vault.GetSecret(id);
 
     public bool HasAuthorizationCode(string id) => _vault.HasAuthorizationCode(id);
@@ -212,6 +214,30 @@ internal sealed class AccountWorkspace : IAsyncDisposable
             await Task.Delay(500, cancellationToken).ConfigureAwait(false);
         }
         throw new TimeoutException("账户已接入 node，但 20 秒内未进入 ready 状态");
+    }
+
+    /// <summary>日盘/夜盘开盘前重连所有启用账户；08:30/20:30 常驻调度调用。</summary>
+    public async Task ReconnectEnabledAsync(CancellationToken cancellationToken = default)
+    {
+        foreach (var account in _vault.Load().Where(account => account.Enabled))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                if (_gateways.IsRunning(account.Id))
+                {
+                    await StopAsync(account.Id, unregisterFromNode: true, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                await StartAsync(account.Id, cancellationToken).ConfigureAwait(false);
+                AppLog.Info("Accounts", $"scheduled reconnect {account.Id}");
+            }
+            catch (Exception exception)
+            {
+                SetStatus(account.Id, "Failed", "定时重连失败: " + exception.Message);
+                AppLog.Warn("Accounts", $"scheduled reconnect {account.Id} failed", exception);
+            }
+        }
     }
 
     public async Task AutoStartEnabledAsync(CancellationToken cancellationToken = default)

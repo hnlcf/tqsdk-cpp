@@ -16,9 +16,9 @@ HOST_OUT="$OUT/host"
 COMPILER_PROJECT="$ROOT/board/native/src/TqSdk.Indicator.Compiler/TqSdk.Indicator.Compiler.csproj"
 COMPILER_OUT="$HOST_OUT/compiler"
 STRATEGY_PROJECT="$ROOT/board/native/src/TqSdk.StrategyHost/TqSdk.StrategyHost.csproj"
-STRATEGY_OUT="$HOST_OUT/strategy"
+STRATEGY_OUT="$HOST_OUT"
 
-mkdir -p "$OUT" "$HOST_OUT" "$COMPILER_OUT" "$STRATEGY_OUT"
+mkdir -p "$OUT" "$HOST_OUT" "$COMPILER_OUT"
 dotnet publish "$PROJECT" \
     -c Release \
     -r "$RID" \

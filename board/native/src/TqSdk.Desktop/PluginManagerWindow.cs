@@ -2,7 +2,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using TqSdk.Host.Contracts;
+using TqSdk.IndicatorHost.Client;
 using TqSdk.Ui;
 
 namespace TqSdk.Desktop;
@@ -47,8 +49,11 @@ internal sealed class PluginManagerWindow : Window
             _service.ReloadPolicy();
             Reload();
         };
+        var import = Button("导入当前页 DLL…");
+        import.Click += async (_, _) => await ImportCurrentAsync();
         toolbar.Children.Add(reload);
         toolbar.Children.Add(reloadPolicy);
+        toolbar.Children.Add(import);
         header.Children.Add(toolbar);
         DockPanel.SetDock(header, Dock.Top);
         root.Children.Add(header);
@@ -91,6 +96,43 @@ internal sealed class PluginManagerWindow : Window
             + $"requireSignature={policy.RequireSignature} trusted={policy.TrustedPlugins.Count}";
         BuildTab(0, PluginKind.Indicator);
         BuildTab(1, PluginKind.Strategy);
+    }
+
+    private async Task ImportCurrentAsync()
+    {
+        var kind = _tabs.SelectedIndex == 1 ? PluginKind.Strategy : PluginKind.Indicator;
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = kind == PluginKind.Strategy ? "导入策略 DLL" : "导入指标 DLL",
+            AllowMultiple = false,
+            FileTypeFilter =
+            [
+                new FilePickerFileType(kind == PluginKind.Strategy ? "策略插件 DLL" : "指标插件 DLL")
+                {
+                    Patterns = ["*.dll"],
+                },
+            ],
+        });
+        var path = files.Select(file => file.TryGetLocalPath())
+            .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try
+        {
+            var result = kind == PluginKind.Strategy
+                ? await IndicatorCompilerProcess.InstallStrategyDllAsync(path, _service.DirectoryFor(kind))
+                : await IndicatorCompilerProcess.InstallDllAsync(
+                    path,
+                    new IndicatorCompilerOptions { PluginDirectory = _service.DirectoryFor(kind) });
+            _status.Text = result.Success
+                ? $"已导入{(kind == PluginKind.Strategy ? "策略" : "指标")}："
+                  + (result.PluginId ?? Path.GetFileName(path))
+                : "导入失败：" + (result.Error ?? result.Diagnostics.FirstOrDefault()?.Message ?? "未知错误");
+        }
+        catch (Exception exception)
+        {
+            _status.Text = "导入失败：" + exception.Message;
+        }
+        Reload();
     }
 
     private void BuildTab(int index, PluginKind kind)
@@ -214,7 +256,9 @@ internal sealed class PluginManagerWindow : Window
         remove.Click += (_, _) =>
         {
             _service.Remove(entry);
-            _status.Text = $"已移除 {entry.FileName}";
+            _status.Text = File.Exists(entry.DllPath)
+                ? $"无法删除 {entry.FileName}（可能仍被 host 占用）；关闭策略/指标页后重试"
+                : $"已移除 {entry.FileName}";
             Reload();
         };
         actions.Children.Add(remove);

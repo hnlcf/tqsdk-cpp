@@ -305,13 +305,20 @@ C# 指标模板解决方案：[`samples/indicators-csharp/`](samples/indicators-
 C# 策略模板解决方案：[`samples/strategies-csharp/`](samples/strategies-csharp/README.md)
 （`TqSdk.Strategy.CSharp.Template.slnx`，构建后把 DLL 放入用户策略目录）。
 
-策略工作台：独立“策略”页面，支持回测合约选择（普通合约/主连 KQ.m@/指数
-KQ.i@）、启停、参数、周期、策略声明的指标线、Shadow/Sim/Live 执行模式、
-逐策略账户绑定、日志/意图/成交/权益曲线和 K 线 B/S 买卖点；Sim/Live 经
-`IStrategyOrderSink` 路由到 node `/order`，journal 幂等键防重启重发，
-`Pending` 不自动重提，撤单后轮询确认无活动委托。Live 需显式
-`TQSDK_ALLOW_STRATEGY_LIVE=1`。插件管理窗口统一处理指标与策略的清单、
-哈希 allowlist、签名状态和卸载。
+策略工作台：独立“策略”页面，支持普通合约/主连 KQ.m@/指数 KQ.i@；配置面板
+高度可拖动。用户侧只有两个模式：
+
+- **回测**：本地模拟账户，初始资金可改（默认 10,000,000），日历 + 24 小时
+  时间滚轮选择起止时间；到区间末尾/最新数据自动停止，生成收益、年化、
+  最大回撤、夏普、胜率、盈亏比等汇总并自动切到“回测汇总”tab；
+- **实盘**：从 vault 选择已启用的 CTP 直连或 TQ TD 账户，经 node `/order`
+  真实报单；启动需确认，运行后手动停止；仍受
+  `TQSDK_ALLOW_STRATEGY_LIVE=1` 保护。
+
+成交/委托已改为完整表格（datetime、合约、方向、开平、手数、价格、
+平仓盈亏、手续费），权益图有坐标轴并支持绝对权益/百分比切换。账户启用后，
+每天 08:30/20:30 自动重连，覆盖日盘/夜盘结算后的恢复。插件管理窗口统一
+处理指标与策略的导入、清单、哈希 allowlist、签名状态和卸载。
 
 F# 策略模板解决方案：[`samples/strategies-fsharp/`](samples/strategies-fsharp/README.md)
 （`TqSdk.Strategy.FSharp.Template.slnx`；StrategyHost 已随包提供 `FSharp.Core.dll`）。

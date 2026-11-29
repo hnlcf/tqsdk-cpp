@@ -8,8 +8,8 @@ $root = Split-Path -Parent $PSScriptRoot
 $outDir = Join-Path $root $Out
 $hostDir = Join-Path $outDir "host"
 $compilerDir = Join-Path $hostDir "compiler"
-$strategyDir = Join-Path $hostDir "strategy"
-New-Item -ItemType Directory -Force -Path $outDir, $hostDir, $compilerDir, $strategyDir | Out-Null
+$strategyDir = $hostDir
+New-Item -ItemType Directory -Force -Path $outDir, $hostDir, $compilerDir | Out-Null
 
 $common = @("-c", "Release", "-r", $Rid, "--self-contained", "true")
 $quiet = @("-p:DebugType=None", "-p:PublishSingleFile=false")
