@@ -325,6 +325,8 @@ C# 策略模板解决方案：[`samples/strategies-csharp/`](samples/strategies-
 会在回测结束后依次切到日志/意图/成交/委托/权益/回测汇总，统计真实生成的
 `ListBoxItem`/`TableViewRow` 数量并写入 `monitorTabs`（格式 `页签 实际/数据`），
 用于捕获 NativeAOT 下隐藏页签只渲染一行的回归；任一行未生成时 `ok=false`。
+追加 `TQSDK_SELFTEST_BACKTEST_REPEAT=1` 会在同一次启动中连续回测两次，
+校验第二次完成后仍自动切到“回测汇总”（`autoSelectedSummary=true`）。
 成交/委托已改为完整表格（datetime、合约、方向、开平、手数、价格、
 平仓盈亏、手续费），权益图有坐标轴并支持绝对权益/百分比切换。账户启用后，
 每天 08:30/20:30 自动重连，覆盖日盘/夜盘结算后的恢复。插件管理窗口统一

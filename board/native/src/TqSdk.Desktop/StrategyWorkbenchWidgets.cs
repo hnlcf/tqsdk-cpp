@@ -637,6 +637,7 @@ internal sealed class StrategyMonitorWidget : UserControl
     private int _lastExecutionCount;
     private int _lastSummaryCount;
     internal bool LastTabRowsOk { get; private set; } = true;
+    internal int SelectedTabIndex => _tabs.SelectedIndex;
     private readonly ComboBox _equityMode = new()
     {
         ItemsSource = new[] { "绝对权益", "收益率 %" },

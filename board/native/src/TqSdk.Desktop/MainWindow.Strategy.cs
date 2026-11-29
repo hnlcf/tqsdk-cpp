@@ -230,15 +230,53 @@ public partial class MainWindow
                 }
                 await Task.Delay(200);
             }
-            session ??= controller.Find(descriptor.Id);
-            var summary = session?.BacktestSummary;
-            var minimumBars = start is not null || end is not null ? 10 : 600;
+            var firstSummary = session?.BacktestSummary;
+            var repeat = Flag("TQSDK_SELFTEST_BACKTEST_REPEAT");
             var monitor = this.GetVisualDescendants()
                               .OfType<StrategyMonitorWidget>()
                               .FirstOrDefault(widget => widget.IsEffectivelyVisible)
                           ?? this.GetVisualDescendants()
                               .OfType<StrategyMonitorWidget>()
                               .FirstOrDefault();
+            BacktestSummary? repeatedSummary = null;
+            if (repeat)
+            {
+                await controller.StartBacktestAsync(
+                    descriptor,
+                    new Dictionary<string, double> { ["fast"] = 2, ["slow"] = 3 },
+                    periodNs,
+                    symbol,
+                    start,
+                    end,
+                    StrategyState.BacktestInitialCapitalFor(descriptor),
+                    replayMs);
+                StrategyState.SelectSession(descriptor.Id);
+                var repeatDeadline = DateTime.UtcNow.AddSeconds(300);
+                while (DateTime.UtcNow < repeatDeadline)
+                {
+                    var candidate = controller.Find(descriptor.Id);
+                    if (candidate?.BacktestSummary is { } candidateSummary
+                        && !ReferenceEquals(candidateSummary, firstSummary)
+                        && candidate.Status == StrategySessionStatus.Stopped)
+                    {
+                        session = candidate;
+                        repeatedSummary = candidateSummary;
+                        break;
+                    }
+                    await Task.Delay(200);
+                }
+                var selectDeadline = DateTime.UtcNow.AddSeconds(5);
+                while (monitor is not null
+                       && monitor.SelectedTabIndex != 5
+                       && DateTime.UtcNow < selectDeadline)
+                {
+                    await Task.Delay(100);
+                }
+            }
+            session ??= controller.Find(descriptor.Id);
+            var summary = repeatedSummary ?? session?.BacktestSummary;
+            var autoSelectedSummary = !repeat || monitor is { SelectedTabIndex: 5 };
+            var minimumBars = start is not null || end is not null ? 10 : 600;
             var monitorTabs = monitor is null
                 ? ""
                 : await monitor.CaptureTabLayoutAsync();
@@ -250,7 +288,9 @@ public partial class MainWindow
                      && session.Status == StrategySessionStatus.Stopped
                      && summary.Bars >= minimumBars
                      && double.IsFinite(summary.TotalReturn)
-                     && monitorRowsOk,
+                     && monitorRowsOk
+                     && (!repeat || repeatedSummary is not null)
+                     && autoSelectedSummary,
                 symbol,
                 bars = summary?.Bars,
                 fills = session?.Account.Fills.Count ?? 0,
@@ -267,6 +307,9 @@ public partial class MainWindow
                 status = session?.Status.ToString(),
                 replayMs,
                 samples,
+                repeat,
+                repeated = repeatedSummary is not null,
+                autoSelectedSummary,
                 monitorFound = monitor is not null,
                 monitorTabs,
                 error = session?.LastError,
