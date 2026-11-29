@@ -9,14 +9,15 @@ License:        Proprietary
 URL:            https://github.com/
 BuildArch:      @ARCH@
 AutoReqProv:    no
-Requires:       glibc, libstdc++, tqsdk-libs = %{version}-%{release}
+Requires:       glibc, libstdc++
 Requires(pre):  shadow-utils
 
 %description
 TQSDK C++ data/trading gateway, node API and SolidJS web terminal.
-This package contains the gateway and node binaries, systemd units,
-configuration templates, web assets under /opt/tqsdk-board and docs under /opt/tqsdk-cpp/share/doc. Shared libraries are in
-tqsdk-libs; C++ headers/CMake exports are in tqsdk-devel.
+This package contains the gateway and node binaries, runtime shared libraries
+under /opt/tqsdk-cpp/lib, systemd units, configuration templates, web assets
+under /opt/tqsdk-board and docs under /opt/tqsdk-cpp/share/doc. C++ headers/CMake
+exports are in tqsdk-devel.
 
 %pre
 if ! getent group tqsdk >/dev/null 2>&1; then
@@ -57,6 +58,7 @@ echo "tqsdk: binaries=/opt/tqsdk-cpp/bin web=/opt/tqsdk-board/web"
 /opt/tqsdk-cpp/bin/tqsdk-node
 /opt/tqsdk-cpp/bin/tqsdk-archived
 /opt/tqsdk-cpp/bin/tqsdk-archive-cli
+/opt/tqsdk-cpp/lib
 /opt/tqsdk-cpp/share/doc
 /opt/tqsdk-cpp/share/examples
 /opt/tqsdk-cpp/share/tqsdk

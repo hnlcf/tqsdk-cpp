@@ -18,6 +18,12 @@
   `showGreeks=false` 状态自动迁移为隐藏 Vega/Theta/Gamma/Delta。
 - 账户汇总：按险种/账户组过滤，净敞口标题与合计随分组变化；账户组
   来自本地 vault，未配置时回退“默认”。
+- 策略工作台：用户侧只保留“回测 / 实盘”两个模式；回测使用本地模拟账户，
+  初始资金可改（默认 10,000,000），日历 + 24 小时时间滚轮选择起止，到最新
+  数据/区间末尾自动停止并生成收益、年化、回撤、夏普、胜率、盈亏比等汇总；
+  实盘从 vault 选择 CTP 直连/TQ TD 账户，启动后手动停止，账户每日
+  08:30/20:30 自动重连。成交/委托改为完整表格，权益图有坐标轴和
+  绝对值/百分比切换。
 - 全局搜索：除合约目录外新增命令词（账户管理、资金汇总、结算单、
   银期转账、期权、交易页），中英文关键词可直达页面/窗口；合约项仍
   进入交易页图表与下单板。
@@ -76,14 +82,20 @@
 
 ### 5. 测试、CI 与发布
 
-- Native 常规门禁（Release，排除 Performance）：**278/278**。
+- Native 常规门禁（Release，排除 Performance）：**288/288**。
   （最终数字以本节末尾复跑结果为准。）
 - C++ CTest：449 项注册，**447 执行通过，2 项真实 TQ 网络用例按环境跳过**。
-- NativeAOT 完整 bundle 发布成功（Desktop 约 65MB，含 indicator/strategy host）。
+- NativeAOT 完整 bundle 发布成功（Desktop 约 65MB）；StrategyHost 已从
+  `host/strategy/` 移到 `host/TqSdk.StrategyHost`，与 IndicatorHost 同层，
+  resolver 仍兼容旧嵌套布局；无 `TQSDK_STRATEGY_HOST` 的 AOT 回测自检通过。
 - 包：`tqsdk-native_0.5.0.rc.1_amd64.deb`、`tqsdk-native-0.5.0-0.rc.1.x86_64.rpm`、
   `tqsdk-native-0.5.0-rc.1-linux-x86_64.tar.gz`；本机 Fedora 无 `dpkg-deb`，
   DEB 只由 CI release 构建。已修 release workflow 的 `tqsdk-native-*` 通配符
   （deb 文件名是 `tqsdk-native_...` 下划线，旧 glob 会静默漏传）。
+- 后端 `tqsdk` DEB/RPM 改为自包含，直接包含 `/opt/tqsdk-cpp/lib` 下的
+  `libtqsdk_*`/`libthost*`，单包即可运行 gw/node；`tqsdk-libs` 只保留 TGZ，
+  避免 libs DEB/RPM 与主包文件冲突。CMake 项目版本同步到 0.5.0，
+  共享库 soname 不再停留在 0.4.2。
 - 新增 CTP SPI 回调测试（fake SPI）：Trader/Market SPI 的结构体拷贝、
   executor 调度、断线原因、`alive=false` 后丢弃回调。
 - 策略/指标插件 fuzz、TIP 协议、账户 vault、结算归档 PDF、期权列状态、

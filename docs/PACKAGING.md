@@ -16,8 +16,8 @@
 
 | 包 | 内容 |
 |---|---|
-| `tqsdk` | gw/node 二进制、systemd、配置模板、`/opt/tqsdk-board/web`、`/opt/tqsdk-board/docs` |
-| `tqsdk-libs` | `/opt/tqsdk-cpp/lib` 共享库 + CTP runtime |
+| `tqsdk` | gw/node 二进制、`/opt/tqsdk-cpp/lib` 共享库 + CTP runtime、systemd、配置模板、`/opt/tqsdk-board/web`、`/opt/tqsdk-board/docs` |
+| `tqsdk-libs` | 仅 TGZ：共享库 + CTP runtime，供只取 lib 的开发/嵌入场景；DEB/RPM 已并入 `tqsdk` |
 | `tqsdk-dev` / `tqsdk-devel` | `/opt/tqsdk-cpp/include`、`/opt/tqsdk-cpp/lib/cmake` |
 
 ```text
@@ -111,27 +111,25 @@ export VCPKG_ROOT=/path/to/vcpkg
 4. `cmake --install --prefix /opt/tqsdk-cpp`；
 5. 复制前端到 `/opt/tqsdk-board/web`；
 6. 复制 systemd、配置、代理示例和文档；
-7. 拆分 runtime/app/libs/dev；
+7. 拆分 runtime/libs/dev（runtime 自包含，deb/rpm 直接使用）；
 8. 生成 DEB/RPM/TGZ，必要时生成容器镜像和 Python wheel。
 
 输出：
 
 ```text
 dist/
-  tqsdk_0.4.1_amd64.deb
-  tqsdk-libs_0.4.1_amd64.deb
-  tqsdk-dev_0.4.1_amd64.deb
-  tqsdk-0.4.1-1.x86_64.rpm
-  tqsdk-libs-0.4.1-1.x86_64.rpm
-  tqsdk-devel-0.4.1-1.x86_64.rpm
-  tqsdk-0.4.1-linux-x86_64.tar.gz
-  tqsdk-libs-0.4.1-linux-x86_64.tar.gz
-  tqsdk-dev-0.4.1-linux-x86_64.tar.gz
-  tqsdk-image-0.4.1-x86_64.tar.gz     # 可选
-  tqsdk_py-0.4.1-py3-none-any.whl     # 可选
-  tqsdk-0.4.1.files.txt
+  tqsdk_0.5.0_amd64.deb
+  tqsdk-dev_0.5.0_amd64.deb
+  tqsdk-0.5.0-1.x86_64.rpm
+  tqsdk-devel-0.5.0-1.x86_64.rpm
+  tqsdk-0.5.0-linux-x86_64.tar.gz
+  tqsdk-libs-0.5.0-linux-x86_64.tar.gz
+  tqsdk-dev-0.5.0-linux-x86_64.tar.gz
+  tqsdk-image-0.5.0-x86_64.tar.gz     # 可选
+  tqsdk_py-0.5.0rc1-py3-none-any.whl  # 可选
+  tqsdk-0.5.0.files.txt
   SHA256SUMS
-  stage/tqsdk-0.4.1/
+  stage/tqsdk-0.5.0/
 ```
 
 ## 4. 构建桌面包
@@ -210,17 +208,15 @@ TQSDK_SKIP_TAURI_BUILD=1 ./scripts/package_desktop.sh --build-dir build-ui --for
 Debian/Ubuntu：
 
 ```bash
-sudo dpkg -i dist/tqsdk-libs_0.4.1_amd64.deb \
-             dist/tqsdk_0.4.1_amd64.deb
-sudo dpkg -i dist/tqsdk-dev_0.4.1_amd64.deb   # 可选
+sudo dpkg -i dist/tqsdk_0.5.0_amd64.deb
+sudo dpkg -i dist/tqsdk-dev_0.5.0_amd64.deb   # 可选
 ```
 
 Fedora/RHEL：
 
 ```bash
-sudo rpm -Uvh dist/tqsdk-libs-0.4.1-1.x86_64.rpm \
-             dist/tqsdk-0.4.1-1.x86_64.rpm
-sudo rpm -Uvh dist/tqsdk-devel-0.4.1-1.x86_64.rpm  # 可选
+sudo rpm -Uvh dist/tqsdk-0.5.0-1.x86_64.rpm
+sudo rpm -Uvh dist/tqsdk-devel-0.5.0-1.x86_64.rpm  # 可选
 ```
 
 桌面：
@@ -251,16 +247,16 @@ curl -s http://127.0.0.1:18081/readyz
 ```bash
 # 查看 DEB 控制信息（无需安装 dpkg-deb）
 cd /tmp && rm -rf deb-inspect && mkdir deb-inspect && cd deb-inspect
-ar x /path/to/tqsdk_0.4.1_amd64.deb
+ar x /path/to/tqsdk_0.5.0_amd64.deb
 tar -xOzf control.tar.gz ./control
 tar -tzf data.tar.gz | grep /opt/tqsdk
 
 # RPM
-rpm -qpR dist/tqsdk-0.4.1-1.x86_64.rpm
-rpm -qpl dist/tqsdk-0.4.1-1.x86_64.rpm | head
+rpm -qpR dist/tqsdk-0.5.0-1.x86_64.rpm
+rpm -qpl dist/tqsdk-0.5.0-1.x86_64.rpm | head
 
 # 安装树 RPATH（应包含 $ORIGIN/../lib）
-readelf -d dist/stage/tqsdk-0.4.1/opt/tqsdk-cpp/bin/tqsdk-node | grep RUNPATH
+readelf -d dist/stage/tqsdk-0.5.0/opt/tqsdk-cpp/bin/tqsdk-node | grep RUNPATH
 
 # systemd/Caddy 静态检查
 ./scripts/verify_deploy.sh
@@ -268,9 +264,9 @@ readelf -d dist/stage/tqsdk-0.4.1/opt/tqsdk-cpp/bin/tqsdk-node | grep RUNPATH
 
 本仓库已实际验证：
 
-- `tqsdk_0.4.1_amd64.deb` 安装树包含 `/opt/tqsdk-cpp/bin`、`/opt/tqsdk-board/web`；
-- `tqsdk-0.4.1-1.x86_64.rpm`、`tqsdk-devel`、`tqsdk-libs` 的 `rpm -qlp`
-  路径正确；
+- `tqsdk_0.5.0_amd64.deb` 安装树包含 `/opt/tqsdk-cpp/bin`、`/opt/tqsdk-cpp/lib`、`/opt/tqsdk-board/web`；
+- `tqsdk-0.5.0-1.x86_64.rpm` 的 `rpm -qlp` 同时包含二进制和 `/opt/tqsdk-cpp/lib`；
+- `tqsdk-dev` / `tqsdk-devel` 只含 headers/CMake，依赖自包含的 `tqsdk`；
 - `tqsdk-board_0.4.2_amd64.deb` 和
   `tqsdk-board-0.4.2-1.x86_64.rpm` 安装到 `/opt/tqsdk-board`；
 - `tqsdk-board-0.4.2-x86_64.AppImage` 的 AppDir 内含
@@ -281,13 +277,13 @@ readelf -d dist/stage/tqsdk-0.4.1/opt/tqsdk-cpp/bin/tqsdk-node | grep RUNPATH
 
 ```bash
 (cd dist && sha256sum -c SHA256SUMS)
-gh release create v0.4.1 \
-  dist/tqsdk_0.4.1_amd64.deb dist/tqsdk-libs_0.4.1_amd64.deb dist/tqsdk-dev_0.4.1_amd64.deb \
-  dist/tqsdk-0.4.1-1.x86_64.rpm dist/tqsdk-libs-0.4.1-1.x86_64.rpm dist/tqsdk-devel-0.4.1-1.x86_64.rpm \
-  dist/tqsdk-0.4.1-linux-x86_64.tar.gz \
-  dist/tqsdk-libs-0.4.1-linux-x86_64.tar.gz \
-  dist/tqsdk-dev-0.4.1-linux-x86_64.tar.gz \
-  dist/SHA256SUMS --title "TQSDK 0.4.1" --notes "release"
+gh release create v0.5.0 \
+  dist/tqsdk_0.5.0_amd64.deb dist/tqsdk-dev_0.5.0_amd64.deb \
+  dist/tqsdk-0.5.0-1.x86_64.rpm dist/tqsdk-devel-0.5.0-1.x86_64.rpm \
+  dist/tqsdk-0.5.0-linux-x86_64.tar.gz \
+  dist/tqsdk-libs-0.5.0-linux-x86_64.tar.gz \
+  dist/tqsdk-dev-0.5.0-linux-x86_64.tar.gz \
+  dist/SHA256SUMS --title "TQSDK 0.5.0" --notes "release"
 ```
 
 正式 apt/yum 仓库还需要：
@@ -325,8 +321,8 @@ gh release create v0.4.1 \
 9. 用 `softprops/action-gh-release` 上传到该 tag 的 Release。
 
 ```bash
-git tag -a v0.4.1 -m "TQSDK 0.4.1"
-git push origin v0.4.1
+git tag -a v0.5.0 -m "TQSDK 0.5.0"
+git push origin v0.5.0
 ```
 
 预发布 tag（如 `v0.4.2-rc1`）同样可以打包：deb/rpm 不允许上游版本号带 `-`，

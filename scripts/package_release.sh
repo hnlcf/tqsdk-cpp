@@ -125,7 +125,8 @@ mkdir -p "$STAGE"
 DESTDIR="$STAGE" cmake --install "$BUILD" --prefix /opt/tqsdk-cpp
 
 # The full staging tree is used by the container image. Package-specific
-# runtime/app/libs/dev trees are split below.
+# Runtime/lib/dev trees: deb/rpm use the self-contained runtime tree;
+# libs is also exported as a TGZ for embedding/development.
 
 # Static web terminal. The board tree is deliberately separate from the C++
 # runtime: /opt/tqsdk-cpp and /opt/tqsdk-board can be mounted or upgraded alone.
@@ -176,15 +177,17 @@ mv "$STAGE/.package-files" "$OUT/tqsdk-$VERSION.files.txt"
 
 # Split the install tree into installable components.
 RUNTIME_STAGE="$OUT/stage/tqsdk-runtime-$VERSION"
-APP_STAGE="$OUT/stage/tqsdk-app-$VERSION"
 LIBS_STAGE="$OUT/stage/tqsdk-libs-$VERSION"
 DEV_STAGE="$OUT/stage/tqsdk-dev-$VERSION"
-rm -rf "$RUNTIME_STAGE" "$APP_STAGE" "$LIBS_STAGE" "$DEV_STAGE"
+rm -rf "$RUNTIME_STAGE" "$LIBS_STAGE" "$DEV_STAGE"
 cp -a "$STAGE" "$RUNTIME_STAGE"
 rm -rf "$RUNTIME_STAGE/opt/tqsdk-cpp/include" "$RUNTIME_STAGE/opt/tqsdk-cpp/lib/cmake"
-cp -a "$RUNTIME_STAGE" "$APP_STAGE"
-find "$APP_STAGE/opt/tqsdk-cpp/lib" -maxdepth 1 \( -name 'libtqsdk*' -o -name 'libthost*' \) -delete 2>/dev/null || true
-
+# Main deb/rpm are self-contained; never silently ship binaries without libs.
+if ! find "$RUNTIME_STAGE/opt/tqsdk-cpp/lib" -maxdepth 1 \
+        \( -name 'libtqsdk_*.so*' -o -name 'libthost*.so*' \) -print -quit | grep -q .; then
+    echo "runtime stage is missing TQSDK/CTP shared libraries" >&2
+    exit 1
+fi
 mkdir -p "$LIBS_STAGE/opt/tqsdk-cpp/lib"
 if [[ -d "$STAGE/opt/tqsdk-cpp/lib" ]]; then
     find "$STAGE/opt/tqsdk-cpp/lib" -maxdepth 1 \( -name 'libtqsdk*' -o -name 'libthost*' \) -exec cp -a -t "$LIBS_STAGE/opt/tqsdk-cpp/lib" {} +
@@ -215,38 +218,31 @@ for format in "${REQUESTED[@]}"; do
         echo "built $DEV_TGZ"
         ;;
     deb)
+        # Runtime package is self-contained: /opt/tqsdk-cpp/lib is included so
+        # a single .deb installs a runnable gw/node. tqsdk-libs remains a TGZ
+        # convenience for developers who only want shared libraries.
         python3 "$ROOT/scripts/package_deb.py" \
-            --stage "$APP_STAGE" \
+            --stage "$RUNTIME_STAGE" \
             --output "$OUT/tqsdk_${DEB_FILE_VERSION}_${DEB_ARCH}.deb" \
             --name tqsdk \
             --version "$DEB_VERSION" \
             --architecture "$DEB_ARCH" \
-            --depends "tqsdk-libs (= ${DEB_VERSION}-1), libc6, libstdc++6, libgcc-s1, passwd" \
+            --depends "libc6, libstdc++6, libgcc-s1, passwd" \
             --postinst "$ROOT/deploy/package/postinst.sh"
-        python3 "$ROOT/scripts/package_deb.py" \
-            --stage "$LIBS_STAGE" \
-            --output "$OUT/tqsdk-libs_${DEB_FILE_VERSION}_${DEB_ARCH}.deb" \
-            --name tqsdk-libs \
-            --version "$DEB_VERSION" \
-            --architecture "$DEB_ARCH" \
-            --depends "libc6, libstdc++6, libgcc-s1" \
-            --description "TQSDK shared runtime libraries" \
-            --description-body " Shared core/backtest libraries, optional CTP gateway library and CTP runtime." \
-            --allow-no-node
         python3 "$ROOT/scripts/package_deb.py" \
             --stage "$DEV_STAGE" \
             --output "$OUT/tqsdk-dev_${DEB_FILE_VERSION}_${DEB_ARCH}.deb" \
             --name tqsdk-dev \
             --version "$DEB_VERSION" \
             --architecture "$DEB_ARCH" \
-            --depends "tqsdk-libs (= ${DEB_VERSION}-1)" \
+            --depends "tqsdk (= ${DEB_VERSION}-1)" \
             --description "TQSDK C++ development headers and CMake exports" \
             --description-body " Headers, CTP SDK headers and CMake package exports." \
             --allow-no-node
         ;;
     rpm)
-        "$ROOT/scripts/package_rpm.sh" "$APP_STAGE" "$OUT" "$VERSION_BASE" "$RPM_ARCH" tqsdk.spec.in "$RPM_RELEASE"
-        "$ROOT/scripts/package_rpm.sh" "$LIBS_STAGE" "$OUT" "$VERSION_BASE" "$RPM_ARCH" tqsdk-libs.spec.in "$RPM_RELEASE"
+        # Self-contained runtime RPM, matching the .deb layout.
+        "$ROOT/scripts/package_rpm.sh" "$RUNTIME_STAGE" "$OUT" "$VERSION_BASE" "$RPM_ARCH" tqsdk.spec.in "$RPM_RELEASE"
         "$ROOT/scripts/package_rpm.sh" "$DEV_STAGE" "$OUT" "$VERSION_BASE" "$RPM_ARCH" tqsdk-devel.spec.in "$RPM_RELEASE"
         ;;
     container)

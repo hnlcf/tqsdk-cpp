@@ -9,7 +9,7 @@ License:        Proprietary
 URL:            https://github.com/
 BuildArch:      @ARCH@
 AutoReqProv:    no
-Requires:       tqsdk-libs = %{version}-%{release}
+Requires:       tqsdk = %{version}-%{release}
 
 %description
 C++ headers, generated version header and CMake package exports for TQSDK.
