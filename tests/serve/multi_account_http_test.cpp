@@ -926,3 +926,45 @@ TEST(MultiAccountHttp, CorsAllowsTauriOriginAndPreflight) {
     manager.close();
     io.run_for(std::chrono::milliseconds(100));
 }
+
+TEST(MultiAccountHttp, TransferLimitsAllowsLoopbackWhenBoundToAllInterfaces) {
+    asio::io_context           io;
+    auto                       a = make_account(io, 1'000'000);
+    tqsdk::MultiAccountManager manager;
+    ASSERT_TRUE(manager.add_account("A", a.api));
+
+    tqsdk::serve::HttpServer server(
+        a.api.get(), io.get_executor(), {}, io.get_executor(), nullptr, &manager);
+    // 复现 run_live.sh / 生产节点的 bind = 0.0.0.0：请求仍来自 127.0.0.1，
+    // 必须按对端地址放行，而不是因为监听地址不是 loopback 就一律 403。
+    ASSERT_TRUE(server.listen("0.0.0.0", 0));
+
+    unsigned status = 0;
+    json     body;
+    asio::co_spawn(
+        io,
+        [&]() -> asio::awaitable<void> {
+            auto result = co_await request_json(
+                io.get_executor(), server.port(), http::verb::get, "/transfer/limits?account=A");
+            status = result.first;
+            body   = std::move(result.second);
+            co_return;
+        },
+        [&](std::exception_ptr ep) {
+            if (ep) {
+                std::rethrow_exception(ep);
+            }
+            io.stop();
+        });
+    io.run();
+
+    EXPECT_EQ(status, 200u);
+    EXPECT_TRUE(body.contains("max_amount"));
+    EXPECT_TRUE(body.contains("daily_limit"));
+    EXPECT_TRUE(body.contains("daily_used"));
+
+    io.restart();
+    server.stop();
+    manager.close();
+    io.run_for(std::chrono::milliseconds(100));
+}

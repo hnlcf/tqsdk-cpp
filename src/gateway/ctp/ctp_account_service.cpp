@@ -101,6 +101,10 @@ CtpTdGateway::request_service(std::string               service,
     service_methods_[request_id] = method;
     if (method == "settlement.query") {
         service_accum_[request_id] = nlohmann::json{{"content", ""}};
+    } else if (method == "settlement.confirm_status") {
+        // CTP 在“未确认”时可能只回一个 pSettlementInfoConfirm=nullptr 的
+        // bIsLast=true；必须返回合法对象，不能让 node 序列化出 null。
+        service_accum_[request_id] = nlohmann::json::object();
     } else if (method == "transfer.banks") {
         service_accum_[request_id] = nlohmann::json{{"banks", nlohmann::json::array()}};
     } else if (method == "transfer.registration") {

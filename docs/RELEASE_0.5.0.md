@@ -70,6 +70,11 @@
   `_accountAutoStarting` 防重入。
 - CTP 账户查询/结算/转账失败在非 CTP 网关上明确 fail-closed（502），
   不伪造成功。
+- 修复 CTP 账户服务回调缺失：结算单查询/确认状态、银行/签约账户/流水、
+  银行余额与转账结果回调统一在 `install_callbacks()` 安装；此前 CTP 已回应
+  但网关丢弃，node 端只能等到 25s 超时。
+- node 账户/结算/转账 API 改为按**请求对端**判断 loopback：`bind=0.0.0.0`
+  时本机原生客户端可正常调用，非 loopback 无 token 仍返回 403。
 
 ### 4. 性能与可靠性
 
@@ -93,7 +98,8 @@
   `日志 688/688、意图 666/666、成交 666/666、汇总 19/19`；1 分钟区间
   `6555 bars/2577 fills` 时 `日志 2000/2000、意图 2577/2577、成交 2577/2577`；
   连续两次回测、中途停止、周末空区间、50k 触顶提示均通过自检。
-- C++ CTest：449 项注册，**447 执行通过，2 项真实 TQ 网络用例按环境跳过**。
+- C++ clean Release CTest：**452 项，450 通过，2 项真实 TQ 网络用例按环境跳过**；
+  Python ctypes 21 项通过。
 - NativeAOT 完整 bundle 发布成功（Desktop 约 66MB）；StrategyHost 已从
   `host/strategy/` 移到 `host/TqSdk.StrategyHost`，与 IndicatorHost 同层，
   resolver 仍兼容旧嵌套布局；无 `TQSDK_STRATEGY_HOST` 的 AOT 回测自检通过。
@@ -110,6 +116,8 @@
 - 后端 `tqsdk-0.5.0-linux-x86_64.tar.gz` 与 `tqsdk-0.5.0-1.x86_64.rpm`
   已在本机构建；分别解包后 `tqsdk-gw --version` / `tqsdk-node --version`
   均返回 `tqsdk-cpp 0.5.0`。
+- 发行包统一从 clean `build-package`（Release、无 sanitizer）构建；确认
+  `libtqsdk_base.so.0.5.0` 不依赖 ASAN 运行库。
 - 新增 CTP SPI 回调测试（fake SPI）：Trader/Market SPI 的结构体拷贝、
   executor 调度、断线原因、`alive=false` 后丢弃回调。
 - 策略/指标插件 fuzz、TIP 协议、账户 vault、结算归档 PDF、期权列状态、

@@ -118,12 +118,12 @@ inline void from_json(const nlohmann::json& j, FlattenRequest& r) {
 
 /// 动态账户创建（POST /accounts）。只接受本机 loopback 的 gateway IPC 端点。
 struct DynamicIpcRequest {
-    std::string transport = "tcp";
-    std::string tcp_host  = "127.0.0.1";
-    uint16_t    tcp_port  = 0;
-    std::string socket;
-    std::string encoding              = "msgpack";
-    std::uint32_t handshake_timeout_ms = 5000;
+    std::string   transport = "tcp";
+    std::string   tcp_host  = "127.0.0.1";
+    uint16_t      tcp_port  = 0;
+    std::string   socket;
+    std::string   encoding              = "msgpack";
+    std::uint32_t handshake_timeout_ms  = 5000;
     std::uint32_t heartbeat_interval_ms = 5000;
     std::uint32_t heartbeat_timeout_ms  = 15000;
 };
@@ -139,9 +139,9 @@ inline void from_json(const json& j, DynamicIpcRequest& r) {
 }
 
 struct DynamicAccountRequest {
-    std::string        id;
-    std::string        label;
-    DynamicIpcRequest  ipc;
+    std::string       id;
+    std::string       label;
+    DynamicIpcRequest ipc;
 };
 inline void from_json(const json& j, DynamicAccountRequest& r) {
     r.id    = j.value("id", std::string{});
@@ -180,14 +180,14 @@ struct BankBalanceRequest {
     std::string currency_id = "CNY";
 };
 inline void from_json(const json& j, BankBalanceRequest& q) {
-    q.bank_id          = j.value("bank_id", std::string{});
-    q.bank_branch_id   = j.value("bank_branch_id", std::string{});
-    q.bank_account     = j.value("bank_account", std::string{});
-    q.bank_password    = j.value("bank_password", std::string{});
-    q.id_card_type     = j.value("id_card_type", std::string{"1"});
-    q.id_card_no       = j.value("id_card_no", std::string{});
-    q.customer_name    = j.value("customer_name", std::string{});
-    q.currency_id      = j.value("currency_id", std::string{"CNY"});
+    q.bank_id        = j.value("bank_id", std::string{});
+    q.bank_branch_id = j.value("bank_branch_id", std::string{});
+    q.bank_account   = j.value("bank_account", std::string{});
+    q.bank_password  = j.value("bank_password", std::string{});
+    q.id_card_type   = j.value("id_card_type", std::string{"1"});
+    q.id_card_no     = j.value("id_card_no", std::string{});
+    q.customer_name  = j.value("customer_name", std::string{});
+    q.currency_id    = j.value("currency_id", std::string{"CNY"});
 }
 
 /// 银期转账提交。payment/bank password 只在请求体；idempotency_key 由客户端生成。
@@ -391,7 +391,8 @@ private:
     asio::awaitable<void> session(tcp::socket sock);
 
     /// 处理单个已解析请求，返回响应。内部委托给 router_ 做路由分发。
-    asio::awaitable<http::response<http::string_body>> handle(http::request<http::string_body> req);
+    asio::awaitable<http::response<http::string_body>> handle(http::request<http::string_body> req,
+                                                              std::string peer);
 
     bool authorized(const http::request<http::string_body>& req) const;
 
@@ -426,8 +427,8 @@ private:
     void apply_cors(const http::request<http::string_body>& req,
                     http::response<http::string_body>&      res) const;
     std::shared_ptr<audit::Log> audit_;
-    ContinuousTable*            continuous_ = nullptr;
-    asio::io_context*           io_context_ = nullptr;
+    ContinuousTable*            continuous_   = nullptr;
+    asio::io_context*           io_context_   = nullptr;
     std::string                 bind_address_ = "127.0.0.1";
 
     std::unordered_map<std::string, TaskRegistry> task_registries_;

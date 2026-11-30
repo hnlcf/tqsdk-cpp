@@ -57,6 +57,31 @@ protected:
         cfg.settlement_end_minute   = 24 * 60;
         gw_->calendar_              = tqsdk::TradingCalendar(cfg);
     }
+    std::shared_ptr<tqsdk::ctp::TdCallbacks> installed_callbacks() {
+        gw_->install_callbacks();
+        std::lock_guard<std::mutex> lock(gw_->state_->cb_mu);
+        return gw_->state_->callbacks;
+    }
+    void expect_settlement_confirm_status_null_row_completes() {
+        auto cb = installed_callbacks();
+        ASSERT_TRUE(cb != nullptr);
+        ASSERT_TRUE(static_cast<bool>(cb->qry_settlement_confirm));
+
+        auto waiter                   = std::make_shared<tqsdk::CtpTdGateway::ServiceWaiter>();
+        waiter->timer                 = std::make_shared<boost::asio::steady_timer>(gw_->ex_);
+        const int req_id              = 77;
+        gw_->service_waiters_[req_id] = waiter;
+        gw_->service_methods_[req_id] = "settlement.confirm_status";
+        gw_->service_accum_[req_id]   = nlohmann::json::object();
+
+        // CTP “尚未确认”时只回 bIsLast=true 且 row=nullptr。
+        cb->qry_settlement_confirm(nullptr, nullptr, req_id, true);
+
+        EXPECT_TRUE(waiter->done);
+        EXPECT_TRUE(waiter->ok);
+        EXPECT_TRUE(waiter->result.is_object());
+        EXPECT_TRUE(waiter->error.empty());
+    }
 
     asio::io_context                     io_;
     std::unique_ptr<tqsdk::CtpTdGateway> gw_;
@@ -136,6 +161,23 @@ TEST_F(CtpFaultInjectionTest, FrontDisconnectInvalidatesSnapshotAndMarksReconnec
     EXPECT_FALSE(logged_in());
     // 不在这里断言 Reconnecting：该测试可能在周末/闭市运行，日历阶段应为 Closed。
     EXPECT_NE(gw_->session_phase(), tqsdk::TradingCalendar::Phase::Unknown);
+}
+
+TEST_F(CtpFaultInjectionTest, InstallsSettlementAndTransferCallbacks) {
+    auto cb = installed_callbacks();
+    ASSERT_TRUE(cb != nullptr);
+    EXPECT_TRUE(static_cast<bool>(cb->qry_settlement));
+    EXPECT_TRUE(static_cast<bool>(cb->qry_settlement_confirm));
+    EXPECT_TRUE(static_cast<bool>(cb->qry_transfer_bank));
+    EXPECT_TRUE(static_cast<bool>(cb->qry_transfer_serial));
+    EXPECT_TRUE(static_cast<bool>(cb->qry_account_register));
+    EXPECT_TRUE(static_cast<bool>(cb->rtn_bank_balance));
+    EXPECT_TRUE(static_cast<bool>(cb->transfer_result));
+    EXPECT_TRUE(static_cast<bool>(cb->transfer_error));
+}
+
+TEST_F(CtpFaultInjectionTest, SettlementConfirmStatusNullRowCompletesWithObject) {
+    expect_settlement_confirm_status_null_row_completes();
 }
 
 TEST(CtpSpiCallbacks, TraderSpiCopiesFieldsAndDispatchesOnExecutor) {

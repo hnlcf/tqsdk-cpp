@@ -466,7 +466,7 @@ asio::awaitable<void> HttpServer::session(tcp::socket sock) {
         const std::string                 request_origin = std::string(req[http::field::origin]);
         http::response<http::string_body> res;
         try {
-            res = co_await handle(std::move(req));
+            res = co_await handle(std::move(req), remote);
         } catch (const std::exception& e) {
             res = make_json_response(
                 http::status::internal_server_error, json{{"error", e.what()}}, 11);
@@ -505,7 +505,7 @@ HttpServer::make_json_response(http::status code, const nlohmann::json& body, un
 }
 
 asio::awaitable<http::response<http::string_body>>
-HttpServer::handle(http::request<http::string_body> req) {
+HttpServer::handle(http::request<http::string_body> req, std::string peer) {
     const unsigned version = req.version();
     if (!authorized(req)) {
         auto res = make_json_response(
@@ -515,7 +515,7 @@ HttpServer::handle(http::request<http::string_body> req) {
     }
     // 路由分发：Router 命中路由，按 handler 形参类型自动提取路径参数 / body，
     // 并把 handler 返回值（json / Response）与 HttpError 转成统一 Response。
-    Response                          r   = co_await router_.dispatch(req);
+    Response                          r   = co_await router_.dispatch(req, std::move(peer));
     http::response<http::string_body> res = make_json_response(r.status, r.body, version);
     for (const auto& [k, v] : r.headers) {
         res.set(k, v);

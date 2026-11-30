@@ -1,7 +1,8 @@
 # 客户端多账户、结算单与银期转账（E/F）
 
-> 状态：客户端/网关/node 代码已实现；真实 CTP 结算/银期转账待柜台网络与权限验收。
-> 决策日期 2026-11-29；实现更新 2026-11-29。
+> 状态：客户端/网关/node 代码已实现；已修复 CTP 结算/银期查询回调缺失与
+> `bind=0.0.0.0` 下本机账户 API 被误拒；真实 CTP 结算/银期转账仍待柜台网络与权限验收。
+> 决策日期 2026-11-29；实现更新 2026-11-30。
 > 多账户默认逐账户展示，提供“逐账户 / 净敞口”两种视图切换。
 
 ## 1. 目标
@@ -53,7 +54,9 @@
   `MultiAccountManager::add_account`；重复 id 返回 409；主账户不可删除；
 - `DELETE /accounts/{id}`：停止该账户 TqApi、清理任务/WS hub，主账户拒绝；
 - `GET /accounts` 扩展现有响应，返回账户标签、连接状态、是否主账户；
-- 所有动态账户 API 仅允许 loopback/带 node token，写审计日志；
+- 所有动态账户/结算/转账 API 按**请求对端**判断：对端是 loopback 或已启用
+  node token 才放行；`[serve].bind=0.0.0.0` 时本机客户端仍可访问，非 loopback
+  无 token 返回 403；写审计日志；
 - node 重启后由客户端 vault 自动重建 gateway + 重新 POST，不把密码写 node 配置。
 
 ## 4. 客户端 UI（E2/E3）
@@ -113,7 +116,7 @@ node REST：`GET /transfer/banks`、`GET /transfer/registration`、
   - 结算单可按交易日查询/确认/归档；
   - 银期转账在模拟环境完成查询、转入、转出、流水核对（需银行/期货公司开通权限）。
 
-## 8. 实现对照与验收状态（2026-11-29）
+## 8. 实现对照与验收状态（2026-11-30）
 
 ### 已实现
 
@@ -141,8 +144,23 @@ node REST：`GET /transfer/banks`、`GET /transfer/registration`、
 | C++ multi-account label/primary | 3 个 gtest 通过 |
 | TqSdk client 请求体/URL 密码隔离 | 测试通过 |
 
+### 2026-11-30 修复
+
+- `CtpTdGateway::install_callbacks()` 补齐结算单查询/确认状态、银行/签约账户/
+  流水查询、银行余额及转账结果回调；此前只安装行情查询回调，CTP 已回应但
+  网关丢弃，node 端只能等到 25s 超时。
+- `settlement.confirm_status` 在 CTP 返回 `row=nullptr, bIsLast=true` 时返回
+  合法空对象，避免客户端反序列化到 `null`。
+- node 账户/结算/转账 API 改为按请求对端判断 loopback，修复 `bind=0.0.0.0`
+  时本机客户端被 403 拒绝；非 loopback 无 token 仍 403。
+- 新增 `InstallsSettlementAndTransferCallbacks`、
+  `SettlementConfirmStatusNullRowCompletesWithObject`、
+  `TransferLimitsAllowsLoopbackWhenBoundToAllInterfaces` 回归测试；
+  clean Release CTest 452/452 通过。
+
 ### 环境未完成
 
 - 2026-11-29 当前环境对 SimNow 全部前置端口（30001/30002/30003/40001 等）
   TCP 连接均被拒绝，无法完成真实 CTP 登录、结算单、银行/转账验收；
-  代码与 fail-closed 路径已验证，但不得记为真实柜台 PASS。
+  2026-11-30 网关已可登录 SimNow，但结算/银期查询需重启到新网关后复验，
+  仍不得记为真实柜台 PASS。

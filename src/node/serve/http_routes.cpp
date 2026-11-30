@@ -87,13 +87,13 @@ bool HttpServer::RouteHandlers::validate_dynamic_ipc(const DynamicIpcRequest& ip
 }
 
 asio::awaitable<ServeResult<json>>
-HttpServer::RouteHandlers::create_account(DynamicAccountRequest request) {
+HttpServer::RouteHandlers::create_account(DynamicAccountRequest request, PeerAddress peer) {
     if (accounts_ == nullptr) {
         co_return make_serve_error(http::status::service_unavailable,
                                    json{{"error", "multi-account manager not enabled"}},
                                    ServeErrorCode::service_unavailable);
     }
-    if (!account_api_allowed()) {
+    if (!account_api_allowed(peer.value)) {
         co_return make_serve_error(http::status::forbidden,
                                    json{{"error", "account API requires node auth or loopback"}},
                                    ServeErrorCode::service_unavailable);
@@ -172,14 +172,14 @@ HttpServer::RouteHandlers::create_account(DynamicAccountRequest request) {
         {"account_id", request.id}, {"label", request.label}, {"primary", false}, {"ready", false}};
 }
 
-asio::awaitable<ServeResult<json>>
-HttpServer::RouteHandlers::delete_account(std::string account_id) {
+asio::awaitable<ServeResult<json>> HttpServer::RouteHandlers::delete_account(std::string account_id,
+                                                                             PeerAddress peer) {
     if (accounts_ == nullptr) {
         co_return make_serve_error(http::status::service_unavailable,
                                    json{{"error", "multi-account manager not enabled"}},
                                    ServeErrorCode::service_unavailable);
     }
-    if (!account_api_allowed()) {
+    if (!account_api_allowed(peer.value)) {
         co_return make_serve_error(http::status::forbidden,
                                    json{{"error", "account API requires node auth or loopback"}},
                                    ServeErrorCode::service_unavailable);
@@ -226,51 +226,68 @@ void HttpServer::setup_routes() {
         {http::verb::get, "/readyz", make_entry([handlers]() { return handlers->readyz(); })},
         {http::verb::get, "/metrics", make_entry([handlers]() { return handlers->metrics(); })},
         {http::verb::get, "/portfolio", make_entry([handlers]() { return handlers->portfolio(); })},
-        {http::verb::get, "/settlement", make_entry([handlers](Query<SettlementQuery> query) {
-             return handlers->settlement(std::move(query));
+        {http::verb::get,
+         "/settlement",
+         make_entry([handlers](Query<SettlementQuery> query, PeerAddress peer) {
+             return handlers->settlement(std::move(query), std::move(peer));
          })},
         {http::verb::get,
          "/settlement/confirm-status",
-         make_entry([handlers](Query<SettlementQuery> query) {
-             return handlers->settlement_confirm_status(std::move(query));
+         make_entry([handlers](Query<SettlementQuery> query, PeerAddress peer) {
+             return handlers->settlement_confirm_status(std::move(query), std::move(peer));
          })},
         {http::verb::post,
          "/settlement/confirm",
-         make_entry([handlers](Query<AccountQuery> query, SettlementConfirmRequest request) {
-             return handlers->settlement_confirm(std::move(query), std::move(request));
+         make_entry([handlers](Query<AccountQuery>      query,
+                               SettlementConfirmRequest request,
+                               PeerAddress              peer) {
+             return handlers->settlement_confirm(
+                 std::move(query), std::move(request), std::move(peer));
          })},
-        {http::verb::get, "/transfer/limits", make_entry([handlers](Query<AccountQuery> query) {
-             return handlers->transfer_limits(std::move(query));
+        {http::verb::get,
+         "/transfer/limits",
+         make_entry([handlers](Query<AccountQuery> query, PeerAddress peer) {
+             return handlers->transfer_limits(std::move(query), std::move(peer));
          })},
-        {http::verb::get, "/transfer/banks", make_entry([handlers](Query<AccountQuery> query) {
-             return handlers->transfer_banks(std::move(query));
+        {http::verb::get,
+         "/transfer/banks",
+         make_entry([handlers](Query<AccountQuery> query, PeerAddress peer) {
+             return handlers->transfer_banks(std::move(query), std::move(peer));
          })},
         {http::verb::get,
          "/transfer/registration",
-         make_entry([handlers](Query<TransferSerialQuery> query) {
-             return handlers->transfer_registration(std::move(query));
+         make_entry([handlers](Query<TransferSerialQuery> query, PeerAddress peer) {
+             return handlers->transfer_registration(std::move(query), std::move(peer));
          })},
         {http::verb::post,
          "/transfer/balance",
-         make_entry([handlers](Query<AccountQuery> query, BankBalanceRequest request) {
-             return handlers->transfer_balance(std::move(query), std::move(request));
-         })},
+         make_entry(
+             [handlers](Query<AccountQuery> query, BankBalanceRequest request, PeerAddress peer) {
+                 return handlers->transfer_balance(
+                     std::move(query), std::move(request), std::move(peer));
+             })},
         {http::verb::post,
          "/transfer",
-         make_entry([handlers](Query<AccountQuery> query, TransferRequest request) {
-             return handlers->transfer_submit(std::move(query), std::move(request));
-         })},
+         make_entry(
+             [handlers](Query<AccountQuery> query, TransferRequest request, PeerAddress peer) {
+                 return handlers->transfer_submit(
+                     std::move(query), std::move(request), std::move(peer));
+             })},
         {http::verb::get,
          "/transfer/serial",
-         make_entry([handlers](Query<TransferSerialQuery> query) {
-             return handlers->transfer_serial(std::move(query));
+         make_entry([handlers](Query<TransferSerialQuery> query, PeerAddress peer) {
+             return handlers->transfer_serial(std::move(query), std::move(peer));
          })},
         {http::verb::get, "/accounts", make_entry([handlers]() { return handlers->accounts(); })},
-        {http::verb::post, "/accounts", make_entry([handlers](DynamicAccountRequest request) {
-             return handlers->create_account(std::move(request));
+        {http::verb::post,
+         "/accounts",
+         make_entry([handlers](DynamicAccountRequest request, PeerAddress peer) {
+             return handlers->create_account(std::move(request), std::move(peer));
          })},
-        {http::verb::delete_, "/accounts/{id}", make_entry([handlers](std::string account_id) {
-             return handlers->delete_account(std::move(account_id));
+        {http::verb::delete_,
+         "/accounts/{id}",
+         make_entry([handlers](std::string account_id, PeerAddress peer) {
+             return handlers->delete_account(std::move(account_id), std::move(peer));
          })},
         {http::verb::get, "/holiday/status", make_entry([handlers]() {
              return handlers->holiday_status();

@@ -92,6 +92,49 @@ void CtpTdGateway::install_callbacks() {
                                 const CThostFtdcRspInfoField*    info,
                                 int                              req,
                                 bool last) { handle_qry_instrument(inst, info, req, last); };
+    // 账户服务（结算单/银期）使用独立 request_id，必须显式安装回调；
+    // 否则 CTP 已回应但网关丢弃，node 端只能等到 25s 超时。
+    cb->qry_settlement         = [this](const CThostFtdcSettlementInfoField* row,
+                                        const CThostFtdcRspInfoField*        info,
+                                        int                                  req,
+                                        bool last) { handle_qry_settlement(row, info, req, last); };
+    cb->qry_settlement_confirm = [this](const CThostFtdcSettlementInfoConfirmField* row,
+                                        const CThostFtdcRspInfoField*               info,
+                                        int                                         req,
+                                        bool                                        last) {
+        handle_qry_settlement_confirm(row, info, req, last);
+    };
+    cb->qry_transfer_bank   = [this](const CThostFtdcTransferBankField* row,
+                                     const CThostFtdcRspInfoField*      info,
+                                     int                                req,
+                                     bool last) { handle_qry_transfer_bank(row, info, req, last); };
+    cb->qry_transfer_serial = [this](const CThostFtdcTransferSerialField* row,
+                                     const CThostFtdcRspInfoField*        info,
+                                     int                                  req,
+                                     bool                                 last) {
+        handle_qry_transfer_serial(row, info, req, last);
+    };
+    cb->qry_account_register = [this](const CThostFtdcAccountregisterField* row,
+                                      const CThostFtdcRspInfoField*         info,
+                                      int                                   req,
+                                      bool                                  last) {
+        handle_qry_account_register(row, info, req, last);
+    };
+    cb->rtn_bank_balance = [this](const CThostFtdcNotifyQueryAccountField* row) {
+        handle_rtn_bank_balance(row);
+    };
+    cb->transfer_result = [this](const CThostFtdcReqTransferField* row,
+                                 const CThostFtdcRspInfoField*     info,
+                                 int                               req,
+                                 bool                              last,
+                                 bool                              bank_to_future) {
+        handle_transfer_result(row, info, req, last, bank_to_future);
+    };
+    cb->transfer_error = [this](const CThostFtdcReqTransferField* row,
+                                const CThostFtdcRspInfoField*     info,
+                                bool                              bank_to_future) {
+        handle_transfer_error(row, info, bank_to_future);
+    };
     {
         std::lock_guard<std::mutex> lock(state_->cb_mu);
         state_->callbacks = std::move(cb);

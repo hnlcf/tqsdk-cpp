@@ -77,6 +77,11 @@ struct Query {
     T value{};
 };
 
+/// 请求对端地址提取器：形参写 PeerAddress 即可拿到 "ip:port"（由 HTTP 会话层填充）。
+struct PeerAddress {
+    std::string value;
+};
+
 // ----------------------------------------------------------------------------
 // 内部实现
 // ----------------------------------------------------------------------------
@@ -194,6 +199,7 @@ inline std::vector<std::string> split_path(std::string_view target) {
 // 单次请求的处理上下文：携带请求、已捕获的路径参数、游标、惰性解析的 body。
 struct RouteContext {
     const http::request<http::string_body>* req = nullptr;
+    std::string                             peer;        // "ip:port"，由 HTTP 会话层填充
     std::vector<std::string>                path_params; // 已按模式捕获
     std::size_t                             cursor = 0;  // 下一个待消费的路径参数
     std::optional<json>                     parsed_body; // 惰性解析缓存
@@ -266,6 +272,8 @@ ServeResult<Arg> extract_arg(RouteContext& ctx) noexcept {
                 bad_request(ServeErrorCode::invalid_query, fmt::format("bad query: {}", e.what())));
         }
         return out;
+    } else if constexpr (std::is_same_v<std::remove_cvref_t<Arg>, PeerAddress>) {
+        return PeerAddress{ctx.peer};
     } else if constexpr (std::is_same_v<std::remove_cvref_t<Arg>, std::string>) {
         if (ctx.cursor >= ctx.path_params.size()) {
             return std::unexpected(
@@ -449,7 +457,8 @@ public:
     }
 
     /// 派发请求：命中路由 -> 调 handler；未命中 -> 404；handler 抛错 -> 对应状态码。
-    asio::awaitable<Response> dispatch(const http::request<http::string_body>& req) {
+    asio::awaitable<Response> dispatch(const http::request<http::string_body>& req,
+                                       std::string                             peer = {}) {
         const auto segs = detail::split_path(req.target());
         for (auto& r : routes_) {
             if (r.method != req.method()) {
@@ -474,6 +483,7 @@ public:
 
             detail::RouteContext ctx;
             ctx.req         = &req;
+            ctx.peer        = peer;
             ctx.path_params = std::move(captured);
             try {
                 co_return co_await r.entry(ctx);

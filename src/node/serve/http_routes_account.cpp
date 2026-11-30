@@ -12,6 +12,27 @@ bool loopback_address(std::string_view address) {
            address == "[::1]";
 }
 
+/// 对端字符串由 peer_string() 生成，格式为 "ip:port"（IPv6 为 "::1:port"）。
+bool loopback_peer(std::string_view peer) {
+    if (peer.empty()) {
+        return false;
+    }
+    std::string host(peer);
+    if (host.front() == '[') {
+        const auto end = host.find(']');
+        if (end == std::string::npos) {
+            return false;
+        }
+        host = host.substr(1, end - 1);
+    } else {
+        const auto colon = host.rfind(':');
+        if (colon != std::string::npos) {
+            host.resize(colon);
+        }
+    }
+    return loopback_address(host) || host.starts_with("127.") || host.starts_with("::ffff:127.");
+}
+
 double env_limit(const char* name) {
     const char* value = std::getenv(name);
     if (value == nullptr || *value == '\0') {
@@ -39,8 +60,8 @@ std::string utc_day() {
 
 } // namespace
 
-bool HttpServer::RouteHandlers::account_api_allowed() const noexcept {
-    return owner.auth_.enabled || loopback_address(owner.bind_address_);
+bool HttpServer::RouteHandlers::account_api_allowed(std::string_view peer) const noexcept {
+    return owner.auth_.enabled || loopback_address(owner.bind_address_) || loopback_peer(peer);
 }
 
 asio::awaitable<ServeResult<json>>
@@ -61,22 +82,32 @@ HttpServer::RouteHandlers::ctp_service(std::string account, std::string method, 
 }
 
 asio::awaitable<ServeResult<json>>
-HttpServer::RouteHandlers::settlement(Query<SettlementQuery> query) {
+HttpServer::RouteHandlers::settlement(Query<SettlementQuery> query, PeerAddress peer) {
+    if (!account_api_allowed(peer.value)) {
+        co_return make_serve_error(http::status::forbidden,
+                                   json{{"error", "settlement API requires node auth or loopback"}},
+                                   ServeErrorCode::service_unavailable);
+    }
     co_return co_await ctp_service(
         query.value.account, "settlement.query", json{{"trading_day", query.value.trading_day}});
 }
 
 asio::awaitable<ServeResult<json>>
-HttpServer::RouteHandlers::settlement_confirm_status(Query<SettlementQuery> query) {
+HttpServer::RouteHandlers::settlement_confirm_status(Query<SettlementQuery> query,
+                                                     PeerAddress            peer) {
+    if (!account_api_allowed(peer.value)) {
+        co_return make_serve_error(http::status::forbidden,
+                                   json{{"error", "settlement API requires node auth or loopback"}},
+                                   ServeErrorCode::service_unavailable);
+    }
     co_return co_await ctp_service(query.value.account,
                                    "settlement.confirm_status",
                                    json{{"trading_day", query.value.trading_day}});
 }
 
-asio::awaitable<ServeResult<json>>
-HttpServer::RouteHandlers::settlement_confirm(Query<AccountQuery>      query,
-                                              SettlementConfirmRequest request) {
-    if (!account_api_allowed()) {
+asio::awaitable<ServeResult<json>> HttpServer::RouteHandlers::settlement_confirm(
+    Query<AccountQuery> query, SettlementConfirmRequest request, PeerAddress peer) {
+    if (!account_api_allowed(peer.value)) {
         if (owner.audit_) {
             owner.audit_->record_detail(
                 "settlement.confirm",
@@ -107,8 +138,8 @@ HttpServer::RouteHandlers::settlement_confirm(Query<AccountQuery>      query,
 }
 
 asio::awaitable<ServeResult<json>>
-HttpServer::RouteHandlers::transfer_limits(Query<AccountQuery> query) {
-    if (!account_api_allowed()) {
+HttpServer::RouteHandlers::transfer_limits(Query<AccountQuery> query, PeerAddress peer) {
+    if (!account_api_allowed(peer.value)) {
         co_return make_serve_error(http::status::forbidden,
                                    json{{"error", "transfer API requires node auth or loopback"}},
                                    ServeErrorCode::service_unavailable);
@@ -126,19 +157,30 @@ HttpServer::RouteHandlers::transfer_limits(Query<AccountQuery> query) {
 }
 
 asio::awaitable<ServeResult<json>>
-HttpServer::RouteHandlers::transfer_banks(Query<AccountQuery> query) {
+HttpServer::RouteHandlers::transfer_banks(Query<AccountQuery> query, PeerAddress peer) {
+    if (!account_api_allowed(peer.value)) {
+        co_return make_serve_error(http::status::forbidden,
+                                   json{{"error", "transfer API requires node auth or loopback"}},
+                                   ServeErrorCode::service_unavailable);
+    }
     co_return co_await ctp_service(query.value.account, "transfer.banks", json::object());
 }
 
 asio::awaitable<ServeResult<json>>
-HttpServer::RouteHandlers::transfer_registration(Query<TransferSerialQuery> query) {
+HttpServer::RouteHandlers::transfer_registration(Query<TransferSerialQuery> query,
+                                                 PeerAddress                peer) {
+    if (!account_api_allowed(peer.value)) {
+        co_return make_serve_error(http::status::forbidden,
+                                   json{{"error", "transfer API requires node auth or loopback"}},
+                                   ServeErrorCode::service_unavailable);
+    }
     co_return co_await ctp_service(
         query.value.account, "transfer.registration", json{{"bank_id", query.value.bank_id}});
 }
 
-asio::awaitable<ServeResult<json>>
-HttpServer::RouteHandlers::transfer_balance(Query<AccountQuery> query, BankBalanceRequest request) {
-    if (!account_api_allowed()) {
+asio::awaitable<ServeResult<json>> HttpServer::RouteHandlers::transfer_balance(
+    Query<AccountQuery> query, BankBalanceRequest request, PeerAddress peer) {
+    if (!account_api_allowed(peer.value)) {
         co_return make_serve_error(http::status::forbidden,
                                    json{{"error", "transfer API requires node auth or loopback"}},
                                    ServeErrorCode::service_unavailable);
@@ -155,8 +197,8 @@ HttpServer::RouteHandlers::transfer_balance(Query<AccountQuery> query, BankBalan
                                         {"currency_id", request.currency_id}});
 }
 
-asio::awaitable<ServeResult<json>>
-HttpServer::RouteHandlers::transfer_submit(Query<AccountQuery> query, TransferRequest request) {
+asio::awaitable<ServeResult<json>> HttpServer::RouteHandlers::transfer_submit(
+    Query<AccountQuery> query, TransferRequest request, PeerAddress peer) {
     auto audit_transfer =
         [&](int status, std::string_view error = {}, std::string_view order_id = {}) {
             if (!owner.audit_) {
@@ -172,7 +214,7 @@ HttpServer::RouteHandlers::transfer_submit(Query<AccountQuery> query, TransferRe
             owner.audit_->record_detail(
                 "transfer.submit", "POST", "/transfer", status, {}, detail.dump());
         };
-    if (!account_api_allowed()) {
+    if (!account_api_allowed(peer.value)) {
         audit_transfer(403, "requires node auth or loopback");
         co_return make_serve_error(http::status::forbidden,
                                    json{{"error", "transfer API requires node auth or loopback"}},
@@ -264,7 +306,12 @@ HttpServer::RouteHandlers::transfer_submit(Query<AccountQuery> query, TransferRe
 }
 
 asio::awaitable<ServeResult<json>>
-HttpServer::RouteHandlers::transfer_serial(Query<TransferSerialQuery> query) {
+HttpServer::RouteHandlers::transfer_serial(Query<TransferSerialQuery> query, PeerAddress peer) {
+    if (!account_api_allowed(peer.value)) {
+        co_return make_serve_error(http::status::forbidden,
+                                   json{{"error", "transfer API requires node auth or loopback"}},
+                                   ServeErrorCode::service_unavailable);
+    }
     co_return co_await ctp_service(
         query.value.account, "transfer.serial", json{{"bank_id", query.value.bank_id}});
 }
