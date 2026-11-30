@@ -131,6 +131,27 @@ public partial class MainWindow
         }
     }
 
+    private async void OnRuntimeStatusClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        await OpenRuntimeStatusAsync();
+
+    private async Task OpenRuntimeStatusAsync()
+    {
+        if (_rest is null || _trading is null)
+        {
+            StatusText.Text = "运行状态不可用：node 未连接";
+            return;
+        }
+        try
+        {
+            await RuntimeStatusWindow.ShowAsync(this, _rest, _trading);
+        }
+        catch (Exception exception)
+        {
+            StatusText.Text = "运行状态失败: " + exception.Message;
+            AppLog.Warn("Ops", "runtime status failed", exception);
+        }
+    }
+
     private async void OnSettlementClick(object? sender, RoutedEventArgs e) =>
         await OpenSettlementAsync();
 

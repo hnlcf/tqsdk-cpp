@@ -168,6 +168,7 @@
                                 <MenuItem Header="成交" Tag="trades" Click="OnAddMainComponentClick" />
                                 <Separator />
                                 <MenuItem Header="算法任务" Click="OnAlgoOrdersClick" />
+                                <MenuItem Header="运行状态" Click="OnRuntimeStatusClick" />
                             </MenuFlyout>
                         </Button.Flyout>
                     </Button>

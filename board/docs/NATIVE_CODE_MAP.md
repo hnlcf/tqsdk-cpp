@@ -155,6 +155,7 @@ WorkspaceOrderTicketWidget / MainWindow 按钮
 | `AccountWorkspace.cs` | `StartAsync` / `TestAsync` / `GetPortfolioAsync` | 保险箱 → gateway → node 动态账户注册、自动恢复、失败隔离 |
 | `AccountManagerWindow.cs` / `AccountSummaryWindow.cs` | `SaveFormAsync` / `RefreshAsync` | 账户增删改启停、分组/标签、汇总权益、逐账户/净敞口 |
 | `SettlementWindow.cs` / `TransferWindow.cs` | `QueryAsync` / `SubmitTransferAsync` | CTP 结算单归档/导出、银行/签约/余额/转账/流水、幂等与二次确认 |
+| `RuntimeStatusWindow.cs` | `RefreshAsync` | Web Ops 对齐：readyz、网关进程指标、Tick/K 线缓存、账户截面、组合持仓，3 秒刷新 |
 | `ScreenPlacementMath.cs` | `Clamp` | 多显示器工作区最大交集选择与高 DPI 像素尺寸换算 |
 | `TqSdk.StrategyHost/Program.cs` | 独立策略进程：list/start/event/stop，只返回意图 |
 | `TqSdk.StrategyHost.Client/StrategyHostClient.cs` | 策略 host IPC 客户端 |

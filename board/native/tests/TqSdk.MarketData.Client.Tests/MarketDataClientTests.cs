@@ -279,6 +279,45 @@ public sealed class RestClientTests
         Assert.Equal(0.2, surface.Expiries[0].Rows[0].ImpliedVolatility);
     }
 
+    [Fact]
+    public async Task ReadsRuntimeStatusEndpoints()
+    {
+        var paths = new List<string>();
+        var handler = new StubHandler(request =>
+        {
+            var path = request.RequestUri?.AbsolutePath ?? "";
+            paths.Add(path);
+            return path switch
+            {
+                "/readyz" => JsonResponse(
+                    """{"ready":true,"md":{"connected":true},"td":{"phase":"open","expected_disconnect":false}}"""),
+                "/metrics" => JsonResponse("""{"gateway":{"process":{"pid":42,"uptime_ms":1000}}}"""),
+                "/tick-cache/status" => JsonResponse(
+                    """{"enabled":false,"ready":false,"accepted":0,"written":0,"pending":0,"dropped":0}"""),
+                "/kline-cache/status" => JsonResponse(
+                    """{"enabled":true,"ready":true,"accepted":10,"written":9,"pending":1}"""),
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+            };
+        });
+        using var http = new HttpClient(handler);
+        using var client = new TqSdkRestClient(
+            new TqSdkConnectionOptions { BaseUri = new Uri("http://localhost:18081") },
+            http);
+
+        var ready = await client.GetReadyzAsync();
+        var metrics = await client.GetMetricsAsync();
+        var tick = await client.GetTickCacheStatusAsync();
+        var kline = await client.GetKlineCacheStatusAsync();
+
+        Assert.True(ready.GetProperty("ready").GetBoolean());
+        Assert.Equal(42, metrics.GetProperty("gateway").GetProperty("process").GetProperty("pid").GetInt32());
+        Assert.False(tick.GetProperty("enabled").GetBoolean());
+        Assert.True(kline.GetProperty("ready").GetBoolean());
+        Assert.Equal(
+            ["/readyz", "/metrics", "/tick-cache/status", "/kline-cache/status"],
+            paths);
+    }
+
     private static HttpResponseMessage JsonResponse(string json) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(json, Encoding.UTF8, "application/json"),

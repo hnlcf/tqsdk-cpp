@@ -1275,6 +1275,10 @@ public partial class MainWindow : Window
                     MainTabs.SelectedItem = strategyTab;
                 }
             }
+            if (Environment.GetEnvironmentVariable("TQSDK_OPEN_RUNTIME_STATUS") == "1")
+            {
+                _ = OpenRuntimeStatusAsync();
+            }
             if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_TAB_DRAG") == "1")
             {
                 await RunTabDragSelftestAsync();

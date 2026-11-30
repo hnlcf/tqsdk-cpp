@@ -177,6 +177,44 @@ public sealed class TqSdkRestClient : IMarketDataApi, IDisposable
             cancellationToken);
     }
 
+    public Task<JsonElement> GetReadyzAsync(CancellationToken cancellationToken = default) =>
+        GetJsonElementAsync("readyz", cancellationToken);
+
+    public Task<JsonElement> GetMetricsAsync(CancellationToken cancellationToken = default) =>
+        GetJsonElementAsync("metrics", cancellationToken);
+
+    public Task<JsonElement> GetTickCacheStatusAsync(CancellationToken cancellationToken = default) =>
+        GetJsonElementAsync("tick-cache/status", cancellationToken);
+
+    public Task<JsonElement> GetKlineCacheStatusAsync(CancellationToken cancellationToken = default) =>
+        GetJsonElementAsync("kline-cache/status", cancellationToken);
+
+    private async Task<JsonElement> GetJsonElementAsync(
+        string relative,
+        CancellationToken cancellationToken)
+    {
+        using var response = await _http.GetAsync(BuildUri(relative), cancellationToken)
+            .ConfigureAwait(false);
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            using var errorDocument = await JsonDocument.ParseAsync(
+                    stream,
+                    cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+            var message = errorDocument.RootElement.TryGetProperty("error", out var error)
+                ? error.GetString()
+                : response.ReasonPhrase;
+            throw new TqSdkHttpException(response.StatusCode, message ?? "request failed");
+        }
+        using var document = await JsonDocument.ParseAsync(
+                stream,
+                cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        return document.RootElement.Clone();
+    }
+
     private async Task<T> GetJsonAsync<T>(
         string relative,
         JsonTypeInfo<T> typeInfo,
