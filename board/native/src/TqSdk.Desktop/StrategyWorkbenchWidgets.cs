@@ -886,6 +886,9 @@ internal sealed class StrategyMonitorWidget : UserControl
         }
         var result = new List<string>();
         LastTabRowsOk = true;
+        // 防止采集期间排队中的 Refresh 又把页签自动切到“回测汇总”，
+        // 导致第一个页签读到错误内容（2577 行成交时尤其明显）。
+        _summaryAutoSelectedFor = _state.SelectedSession?.BacktestSummary;
         for (var index = 0; index < _tabs.Items.Count; index++)
         {
             _tabs.SelectedIndex = index;

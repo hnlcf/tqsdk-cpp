@@ -128,7 +128,7 @@ public partial class MainWindow
     /// TQSDK_BACKTEST_MAX_BARS（默认 50,000）根，避免一次拉整段分钟线拖垮 UI。
     /// start/end 为 null 时分别表示最早可用/最新数据。
     /// </summary>
-    private async Task<IReadOnlyList<StrategyBar>> LoadStrategyBarsRangeAsync(
+    private async Task<StrategyBacktestHistoryResult> LoadStrategyBarsRangeAsync(
         string symbol,
         long durationNs,
         long? startMs,
@@ -136,13 +136,13 @@ public partial class MainWindow
         CancellationToken cancellationToken)
     {
         var marketData = _marketData;
-        if (marketData is null) return [];
+        if (marketData is null) return new StrategyBacktestHistoryResult([], false);
         var maxBars = int.TryParse(
             Environment.GetEnvironmentVariable("TQSDK_BACKTEST_MAX_BARS"),
             out var parsedMax)
             ? Math.Clamp(parsedMax, 100, 200_000)
             : 50_000;
-        return await StrategyBacktestHistory.LoadAsync(
+        return await StrategyBacktestHistory.LoadWithResultAsync(
             symbol,
             durationNs,
             startMs,
@@ -318,6 +318,193 @@ public partial class MainWindow
         catch (Exception exception)
         {
             WriteSelftest("strategy-backtest", new { ok = false, error = exception.ToString() });
+        }
+        if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_EXIT") == "1")
+        {
+            Dispatcher.UIThread.Post(Close);
+        }
+    }
+
+    /// <summary>
+    /// 回测边界 selftest：mode=stop 验证中途停止后不再喂 bar；
+    /// mode=empty 验证无 K 线区间进入 Faulted 且日志包含原因。
+    /// </summary>
+    internal async Task RunStrategyBacktestEdgeSelftestAsync(string mode)
+    {
+        try
+        {
+            var controller = StrategyState.Controller;
+            var descriptors = await controller.RefreshAsync();
+            var descriptor = descriptors.FirstOrDefault(item => item.Id == "builtin.sma-cross")
+                             ?? descriptors.FirstOrDefault()
+                             ?? throw new InvalidOperationException("no strategy descriptors");
+            var symbol = Environment.GetEnvironmentVariable("TQSDK_SELFTEST_STRATEGY_SYMBOL");
+            if (string.IsNullOrWhiteSpace(symbol)) symbol = descriptor.Symbols.FirstOrDefault() ?? "SHFE.rb2701";
+            StrategyState.SetContract(descriptor.Id, symbol);
+            var periodNs = long.TryParse(
+                Environment.GetEnvironmentVariable("TQSDK_SELFTEST_BACKTEST_PERIOD_NS"),
+                out var parsedPeriod)
+                ? Math.Clamp(parsedPeriod, 1_000_000_000, 30L * 24 * 3600 * 1_000_000_000)
+                : 86_400_000_000_000;
+            StrategyState.SelectedPeriodNs = periodNs;
+            long? ReadTime(string name)
+            {
+                var text = Environment.GetEnvironmentVariable(name);
+                return DateTimeOffset.TryParse(text, out var parsed)
+                    ? parsed.ToUnixTimeMilliseconds()
+                    : null;
+            }
+            var start = ReadTime("TQSDK_SELFTEST_BACKTEST_START");
+            var end = ReadTime("TQSDK_SELFTEST_BACKTEST_END");
+            var replayMs = int.TryParse(
+                Environment.GetEnvironmentVariable("TQSDK_SELFTEST_BACKTEST_REPLAY_MS"),
+                out var parsedReplay)
+                ? Math.Clamp(parsedReplay, 0, 2_000)
+                : (mode == "stop" ? 20 : 0);
+            var stopAfterMs = int.TryParse(
+                Environment.GetEnvironmentVariable("TQSDK_SELFTEST_BACKTEST_STOP_AFTER_MS"),
+                out var parsedStop)
+                ? Math.Clamp(parsedStop, 0, 10_000)
+                : 300;
+            if (mode == "empty")
+            {
+                // 周末没有日线；若节点返回更早的交易日，start/end 过滤后仍为空，
+                // 能稳定覆盖“区间无 K 线”而不是历史服务超时。
+                var emptyStart = new DateTimeOffset(
+                    2026, 11, 21, 0, 0, 0, TimeSpan.FromHours(8)).ToUnixTimeMilliseconds();
+                start = emptyStart;
+                end = emptyStart + 2 * 86_400_000L - 1;
+            }
+            if (mode == "limit")
+            {
+                Environment.SetEnvironmentVariable("TQSDK_BACKTEST_MAX_BARS", "100");
+            }
+            await controller.StartBacktestAsync(
+                descriptor,
+                new Dictionary<string, double> { ["fast"] = 2, ["slow"] = 3 },
+                periodNs,
+                symbol,
+                start,
+                end,
+                StrategyState.BacktestInitialCapitalFor(descriptor),
+                replayMs);
+            StrategyState.SelectSession(descriptor.Id);
+            var deadline = DateTime.UtcNow.AddSeconds(60);
+            StrategySession? session = null;
+            var barsAtStop = 0;
+            var progressAtStop = 0.0;
+            var barsStable = false;
+            var stopLogged = false;
+            var limitLogged = false;
+            var ok = false;
+            if (mode == "stop")
+            {
+                while (DateTime.UtcNow < deadline)
+                {
+                    session = controller.Find(descriptor.Id);
+                    if (session is { IsRunning: true } && session.BacktestProgress > 0) break;
+                    if (session?.Status is StrategySessionStatus.Faulted or StrategySessionStatus.Stopped)
+                    {
+                        break;
+                    }
+                    await Task.Delay(20);
+                }
+                if (stopAfterMs > 0) await Task.Delay(stopAfterMs);
+                session = controller.Find(descriptor.Id);
+                if (session is not null)
+                {
+                    await controller.StopAsync(descriptor.Id);
+                    barsAtStop = session.Bars(symbol).Count;
+                    progressAtStop = session.BacktestProgress;
+                    var settleDeadline = DateTime.UtcNow.AddSeconds(5);
+                    while (session.IsRunning && DateTime.UtcNow < settleDeadline)
+                    {
+                        await Task.Delay(20);
+                    }
+                    await Task.Delay(500);
+                    barsStable = session.Bars(symbol).Count == barsAtStop;
+                    stopLogged = session.Logs.Any(
+                        line => line.Contains("策略已停止", StringComparison.Ordinal));
+                }
+                session = controller.Find(descriptor.Id);
+                ok = session is not null
+                     && session.Status == StrategySessionStatus.Stopped
+                     && session.BacktestSummary is null
+                     && barsAtStop > 0
+                     && progressAtStop is > 0 and < 1
+                     && barsStable
+                     && stopLogged;
+            }
+            else if (mode == "empty")
+            {
+                while (DateTime.UtcNow < deadline)
+                {
+                    session = controller.Find(descriptor.Id);
+                    if (session?.Status is StrategySessionStatus.Faulted or StrategySessionStatus.Stopped)
+                    {
+                        break;
+                    }
+                    await Task.Delay(50);
+                }
+                session = controller.Find(descriptor.Id);
+                var error = session?.LastError ?? "";
+                ok = session is not null
+                     && session.Status == StrategySessionStatus.Faulted
+                     && session.BacktestSummary is null
+                     && error.Contains("没有 K 线", StringComparison.Ordinal)
+                     && session.Logs.Any(line => line.Contains("FAULT", StringComparison.Ordinal));
+            }
+            else if (mode == "limit")
+            {
+                while (DateTime.UtcNow < deadline)
+                {
+                    session = controller.Find(descriptor.Id);
+                    if (session?.BacktestSummary is not null
+                        || session?.Status is StrategySessionStatus.Stopped or StrategySessionStatus.Faulted)
+                    {
+                        break;
+                    }
+                    await Task.Delay(50);
+                }
+                session = controller.Find(descriptor.Id);
+                limitLogged = session?.Logs.Any(
+                    line => line.Contains("根上限", StringComparison.Ordinal)) ?? false;
+                ok = session is not null
+                     && session.Status == StrategySessionStatus.Stopped
+                     && session.BacktestSummary is { Bars: 100 }
+                     && limitLogged;
+            }
+            else
+            {
+                throw new InvalidOperationException($"unknown backtest edge mode: {mode}");
+            }
+            WriteSelftest("strategy-backtest-edge", new
+            {
+                ok,
+                mode,
+                symbol,
+                status = session?.Status.ToString(),
+                barsAtStop,
+                progressAtStop,
+                barsStable,
+                stopLogged,
+                limitLogged,
+                hasSummary = session?.BacktestSummary is not null,
+                bars = session?.BacktestSummary?.Bars,
+                lastError = session?.LastError,
+                logs = session is null
+                    ? Array.Empty<string>()
+                    : session.Logs.TakeLast(8).ToArray(),
+            });
+        }
+        catch (Exception exception)
+        {
+            WriteSelftest("strategy-backtest-edge", new
+            {
+                ok = false,
+                mode,
+                error = exception.ToString(),
+            });
         }
         if (Environment.GetEnvironmentVariable("TQSDK_SELFTEST_EXIT") == "1")
         {

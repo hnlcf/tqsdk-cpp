@@ -469,6 +469,7 @@ rg '\[Trading\]|\[Chart\]|\[MarketStream\]' \
 自检环境变量：`TQSDK_SELFTEST_STRATEGY=1`（host→预热→影子成交→输出 JSON）、
 `TQSDK_SELFTEST_STRATEGY_BACKTEST=1`（按区间回测，结束后面板逐页签统计
 真实 `TableViewRow`/`ListBoxItem` 数量并写入 `monitorTabs`，捕获 AOT 隐藏页签回归；
-配合 `TQSDK_SELFTEST_BACKTEST_REPEAT=1` 连跑两次并校验第二次汇总自动切换）、
+配合 `TQSDK_SELFTEST_BACKTEST_REPEAT=1` 连跑两次并校验第二次汇总自动切换；
+`TQSDK_SELFTEST_BACKTEST_EDGE=stop|empty|limit` 覆盖中途停止、空区间和触顶提示）、
 `TQSDK_SELFTEST_PLUGIN_MANAGER=1`（扫描目录/信任状态）、
 `TQSDK_OPEN_STRATEGY_PAGE=1`（启动即切到策略页）。

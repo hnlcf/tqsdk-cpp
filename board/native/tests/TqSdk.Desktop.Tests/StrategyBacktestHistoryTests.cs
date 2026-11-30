@@ -132,7 +132,7 @@ public sealed class StrategyBacktestHistoryTests
             .ToArray();
         var pages = 0;
 
-        var bars = await StrategyBacktestHistory.LoadAsync(
+        var result = await StrategyBacktestHistory.LoadWithResultAsync(
             "SHFE.rb2701",
             60_000_000_000,
             null,
@@ -150,10 +150,48 @@ public sealed class StrategyBacktestHistoryTests
             },
             CancellationToken.None);
 
+        var bars = result.Bars;
+        Assert.True(result.HitLimit);
         Assert.Equal(50_000, bars.Count);
         Assert.Equal(baseMs + 200 * 60_000L, bars[0].TimeMs);
         Assert.Equal(baseMs + (total - 1) * 60_000L, bars[^1].TimeMs);
         Assert.Equal(249, pages);
         Assert.True(bars.Zip(bars.Skip(1)).All(pair => pair.First.TimeMs < pair.Second.TimeMs));
+    }
+
+    [Fact]
+    public async Task ShortHistoryDoesNotReportLimit()
+    {
+        var baseMs = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)
+            .ToUnixTimeMilliseconds();
+        var result = await StrategyBacktestHistory.LoadWithResultAsync(
+            "SHFE.rb2701",
+            60_000_000_000,
+            null,
+            null,
+            100,
+            (_, _, _, beforeNs, _) =>
+            {
+                if (beforeNs is not null)
+                {
+                    return Task.FromResult<IReadOnlyList<KlineBarDto>>([]);
+                }
+                var page = Enumerable.Range(0, 3)
+                    .Select(index => new KlineBarDto
+                    {
+                        DateTime = TqTime.ToNanoseconds(baseMs + index * 60_000L),
+                        Open = 100,
+                        High = 101,
+                        Low = 99,
+                        Close = 100,
+                        Volume = 1,
+                    })
+                    .ToArray();
+                return Task.FromResult<IReadOnlyList<KlineBarDto>>(page);
+            },
+            CancellationToken.None);
+
+        Assert.False(result.HitLimit);
+        Assert.Equal(3, result.Bars.Count);
     }
 }

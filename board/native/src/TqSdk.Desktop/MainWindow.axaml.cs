@@ -1303,6 +1303,12 @@ public partial class MainWindow : Window
             {
                 await RunStrategyBacktestSelftestAsync();
             }
+            var backtestEdgeMode = Environment.GetEnvironmentVariable("TQSDK_SELFTEST_BACKTEST_EDGE");
+            if (!string.IsNullOrWhiteSpace(backtestEdgeMode))
+            {
+                await RunStrategyBacktestEdgeSelftestAsync(
+                    backtestEdgeMode.Trim().ToLowerInvariant());
+            }
             if (!string.IsNullOrWhiteSpace(
                     Environment.GetEnvironmentVariable("TQSDK_SELFTEST_GLOBAL_SEARCH")))
             {

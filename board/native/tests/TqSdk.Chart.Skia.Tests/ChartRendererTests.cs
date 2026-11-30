@@ -82,6 +82,7 @@ public sealed class ChartRendererTests(ITestOutputHelper output)
 
 
     [Theory]
+    [Trait("Category", "Performance")]
     [InlineData(1.0)]
     [InlineData(1.25)]
     [InlineData(1.5)]

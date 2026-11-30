@@ -327,6 +327,9 @@ C# 策略模板解决方案：[`samples/strategies-csharp/`](samples/strategies-
 用于捕获 NativeAOT 下隐藏页签只渲染一行的回归；任一行未生成时 `ok=false`。
 追加 `TQSDK_SELFTEST_BACKTEST_REPEAT=1` 会在同一次启动中连续回测两次，
 校验第二次完成后仍自动切到“回测汇总”（`autoSelectedSummary=true`）。
+`TQSDK_SELFTEST_BACKTEST_EDGE=stop|empty|limit` 分别覆盖中途停止后不再喂 bar、
+周末空区间进入 `Faulted`、以及达到 `TQSDK_BACKTEST_MAX_BARS` 上限时在日志中
+提示“已保留最近区间”。
 成交/委托已改为完整表格（datetime、合约、方向、开平、手数、价格、
 平仓盈亏、手续费），权益图有坐标轴并支持绝对权益/百分比切换。账户启用后，
 每天 08:30/20:30 自动重连，覆盖日盘/夜盘结算后的恢复。插件管理窗口统一

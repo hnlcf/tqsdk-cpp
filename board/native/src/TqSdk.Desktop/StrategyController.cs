@@ -11,8 +11,8 @@ namespace TqSdk.Desktop;
 internal sealed class StrategyController : IAsyncDisposable
 {
     private readonly Func<string, long, CancellationToken, Task<IReadOnlyList<StrategyBar>>> _loadBars;
-    private readonly Func<string, long, long?, long?, CancellationToken, Task<IReadOnlyList<StrategyBar>>>
-        _loadBarsRange;
+    private readonly Func<string, long, long?, long?, CancellationToken,
+        Task<StrategyBacktestHistoryResult>> _loadBarsRange;
     private readonly Func<string, double> _multiplier;
     private readonly Func<StrategyExecutionSettings, IStrategyOrderSink?>? _sinkFactory;
     private readonly Func<string, (double PriceTick, int PriceDecimals)> _instrumentSpec;
@@ -34,12 +34,16 @@ internal sealed class StrategyController : IAsyncDisposable
         Func<StrategyExecutionSettings, IStrategyOrderSink?>? sinkFactory = null,
         StrategyExecutionJournal? executionJournal = null,
         Func<string, (double PriceTick, int PriceDecimals)>? instrumentSpec = null,
-        Func<string, long, long?, long?, CancellationToken, Task<IReadOnlyList<StrategyBar>>>?
+        Func<string, long, long?, long?, CancellationToken,
+            Task<StrategyBacktestHistoryResult>>?
             loadBarsRange = null)
     {
         _loadBars = loadBars;
         _loadBarsRange = loadBarsRange
-                         ?? ((symbol, duration, _, _, token) => _loadBars(symbol, duration, token));
+                         ?? (async (symbol, duration, _, _, token) =>
+                             new StrategyBacktestHistoryResult(
+                                 await _loadBars(symbol, duration, token).ConfigureAwait(false),
+                                 false));
         _multiplier = multiplier;
         _sinkFactory = sinkFactory;
         _instrumentSpec = instrumentSpec ?? (_ => (0.01, 2));
@@ -230,11 +234,20 @@ internal sealed class StrategyController : IAsyncDisposable
             {
                 throw new InvalidOperationException("回测合约不能为空");
             }
-            var bars = await _loadBarsRange(target, session.PeriodNs, startMs, endMs, cancellationToken)
+            var history = await _loadBarsRange(
+                    target, session.PeriodNs, startMs, endMs, cancellationToken)
                 .ConfigureAwait(false);
+            var bars = history.Bars;
             if (bars.Count == 0)
             {
                 throw new InvalidOperationException("所选时间区间没有 K 线");
+            }
+            if (history.HitLimit)
+            {
+                session.AddLog(
+                    DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    $"回测 K 线达到 {bars.Count:N0} 根上限，已保留最近区间；"
+                    + "可缩小时间范围或调整 TQSDK_BACKTEST_MAX_BARS");
             }
             // 不要把整段历史一次性塞进图表：从第一根开始喂，K 线随回放进度推进。
             var effectiveStart = startMs ?? bars[0].TimeMs;
