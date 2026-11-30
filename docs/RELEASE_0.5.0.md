@@ -107,6 +107,9 @@
   `libtqsdk_*`/`libthost*`，单包即可运行 gw/node；`tqsdk-libs` 只保留 TGZ，
   避免 libs DEB/RPM 与主包文件冲突。CMake 项目版本同步到 0.5.0，
   共享库 soname 不再停留在 0.4.2。
+- 后端 `tqsdk-0.5.0-linux-x86_64.tar.gz` 与 `tqsdk-0.5.0-1.x86_64.rpm`
+  已在本机构建；分别解包后 `tqsdk-gw --version` / `tqsdk-node --version`
+  均返回 `tqsdk-cpp 0.5.0`。
 - 新增 CTP SPI 回调测试（fake SPI）：Trader/Market SPI 的结构体拷贝、
   executor 调度、断线原因、`alive=false` 后丢弃回调。
 - 策略/指标插件 fuzz、TIP 协议、账户 vault、结算归档 PDF、期权列状态、
