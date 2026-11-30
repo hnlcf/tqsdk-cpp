@@ -1,8 +1,9 @@
-# TQSDK 0.5.0 候选 Release Notes（原生客户端 / 交易闭环）
+# TQSDK 0.5.0 Release Notes（原生客户端 / 交易闭环）
 
-> 状态：**候选**。源码、NativeAOT bundle、RPM/TGZ 包已在本机构建；
-> 未打 `v0.5.0` tag，也未上传 GitHub Release。真实 CTP/SimNow/TQ 柜台验收
-> 仍以可用前置和交易时段为准，本文不把未执行的验收写成 PASS。
+> 状态：**正式发布**。源码、NativeAOT bundle、RPM/TGZ 与 clean Release CTest
+> 已在本机验证；DEB/RPM/TGZ/桌面包等最终附件由 `v0.5.0` tag 的 GitHub Actions
+> release workflow 构建。真实 CTP/SimNow/TQ 柜台验收仍以可用前置和交易时段为准，
+> 本文不把未执行的验收写成 PASS。
 
 ## 主题
 
