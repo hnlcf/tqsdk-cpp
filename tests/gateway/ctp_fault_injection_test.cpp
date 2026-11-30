@@ -82,6 +82,37 @@ protected:
         EXPECT_TRUE(waiter->result.is_object());
         EXPECT_TRUE(waiter->error.empty());
     }
+    void expect_settlement_gbk_content_converted_across_chunks() {
+        auto cb = installed_callbacks();
+        ASSERT_TRUE(cb != nullptr);
+        ASSERT_TRUE(static_cast<bool>(cb->qry_settlement));
+
+        auto waiter                   = std::make_shared<tqsdk::CtpTdGateway::ServiceWaiter>();
+        waiter->timer                 = std::make_shared<boost::asio::steady_timer>(gw_->ex_);
+        const int req_id              = 88;
+        gw_->service_waiters_[req_id] = waiter;
+        gw_->service_methods_[req_id] = "settlement.query";
+        gw_->service_accum_[req_id]   = nlohmann::json{{"content", ""}};
+
+        // “结算单”的 GBK 编码：BD E1 CB E3 B5 A5。故意在第一分片只给
+        // “结”的首字节，验证先拼原始字节、最后整体转 UTF-8。
+        CThostFtdcSettlementInfoField row{};
+        row.Content[0] = static_cast<char>(0xBD);
+        row.Content[1] = '\0';
+        cb->qry_settlement(&row, nullptr, req_id, false);
+
+        row.Content[0] = static_cast<char>(0xE1);
+        row.Content[1] = static_cast<char>(0xCB);
+        row.Content[2] = static_cast<char>(0xE3);
+        row.Content[3] = static_cast<char>(0xB5);
+        row.Content[4] = static_cast<char>(0xA5);
+        row.Content[5] = '\0';
+        cb->qry_settlement(&row, nullptr, req_id, true);
+
+        ASSERT_TRUE(waiter->done);
+        EXPECT_TRUE(waiter->ok);
+        EXPECT_EQ(waiter->result.value("content", std::string{}), "结算单");
+    }
 
     asio::io_context                     io_;
     std::unique_ptr<tqsdk::CtpTdGateway> gw_;
@@ -178,6 +209,10 @@ TEST_F(CtpFaultInjectionTest, InstallsSettlementAndTransferCallbacks) {
 
 TEST_F(CtpFaultInjectionTest, SettlementConfirmStatusNullRowCompletesWithObject) {
     expect_settlement_confirm_status_null_row_completes();
+}
+
+TEST_F(CtpFaultInjectionTest, SettlementGbkContentConvertsToUtf8AcrossChunks) {
+    expect_settlement_gbk_content_converted_across_chunks();
 }
 
 TEST(CtpSpiCallbacks, TraderSpiCopiesFieldsAndDispatchesOnExecutor) {

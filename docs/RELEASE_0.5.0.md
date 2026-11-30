@@ -4,6 +4,9 @@
 > 已在本机验证；DEB/RPM/TGZ/桌面包等最终附件由 `v0.5.0` tag 的 GitHub Actions
 > release workflow 构建。真实 CTP/SimNow/TQ 柜台验收仍以可用前置和交易时段为准，
 > 本文不把未执行的验收写成 PASS。
+>
+> 注意：v0.5.0 查看 CTP 结算单时，若正文为 GB18030，可能出现
+> `invalid UTF-8 byte`；该问题已在 v0.5.1 修复，请优先使用 0.5.1。
 
 ## 主题
 

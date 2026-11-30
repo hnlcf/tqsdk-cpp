@@ -23,6 +23,10 @@ char json_char(const nlohmann::json& value, char fallback) {
     return text.empty() ? fallback : text.front();
 }
 
+std::string ctp_error(const CThostFtdcRspInfoField* info) {
+    return info == nullptr ? std::string{} : ctp::cstr(info->ErrorMsg);
+}
+
 std::string current_trade_date() {
     std::time_t now = std::time(nullptr);
     std::tm     tm{};
@@ -304,15 +308,21 @@ void CtpTdGateway::handle_qry_settlement(const CThostFtdcSettlementInfoField* ro
         result["broker_id"]     = row->BrokerID;
         result["account_id"]    = row->AccountID;
         result["currency"]      = row->CurrencyID;
-        result["content"]       = result.value("content", std::string{}) + row->Content;
+        // CTP 结算单正文按多条回调分片返回，且通常为 GB18030。先按原始字节
+        // 拼接，最后整体转 UTF-8，避免多字节字符恰好被分片截断。
+        const auto* end     = std::find(row->Content, row->Content + sizeof(row->Content), '\0');
+        std::string content = result.value("content", std::string{});
+        content.append(row->Content, static_cast<std::size_t>(end - row->Content));
+        result["content"] = std::move(content);
     }
     if (!is_last) {
         return;
     }
     if (info != nullptr && info->ErrorID != 0) {
-        complete_service(request_id, false, nlohmann::json::object(), info->ErrorMsg);
+        complete_service(request_id, false, nlohmann::json::object(), ctp_error(info));
         return;
     }
+    result["content"] = ctp::to_utf8(result.value("content", std::string{}));
     complete_service(request_id, true, result, {});
 }
 
@@ -336,7 +346,7 @@ void CtpTdGateway::handle_qry_settlement_confirm(const CThostFtdcSettlementInfoC
         return;
     }
     if (info != nullptr && info->ErrorID != 0) {
-        complete_service(request_id, false, nlohmann::json::object(), info->ErrorMsg);
+        complete_service(request_id, false, nlohmann::json::object(), ctp_error(info));
         return;
     }
     complete_service(request_id, true, service_accum_[request_id], {});
@@ -356,14 +366,14 @@ void CtpTdGateway::handle_qry_transfer_bank(const CThostFtdcTransferBankField* r
     if (row != nullptr) {
         result["banks"].push_back(nlohmann::json{{"bank_id", row->BankID},
                                                  {"bank_branch_id", row->BankBrchID},
-                                                 {"bank_name", row->BankName},
+                                                 {"bank_name", ctp::cstr(row->BankName)},
                                                  {"active", row->IsActive == '1'}});
     }
     if (!is_last) {
         return;
     }
     if (info != nullptr && info->ErrorID != 0) {
-        complete_service(request_id, false, nlohmann::json::object(), info->ErrorMsg);
+        complete_service(request_id, false, nlohmann::json::object(), ctp_error(info));
         return;
     }
     complete_service(request_id, true, result, {});
@@ -393,13 +403,13 @@ void CtpTdGateway::handle_qry_transfer_serial(const CThostFtdcTransferSerialFiel
                                                         {"currency", row->CurrencyID},
                                                         {"amount", row->TradeAmount},
                                                         {"error_id", row->ErrorID},
-                                                        {"error_msg", row->ErrorMsg}});
+                                                        {"error_msg", ctp::cstr(row->ErrorMsg)}});
     }
     if (!is_last) {
         return;
     }
     if (info != nullptr && info->ErrorID != 0) {
-        complete_service(request_id, false, nlohmann::json::object(), info->ErrorMsg);
+        complete_service(request_id, false, nlohmann::json::object(), ctp_error(info));
         return;
     }
     complete_service(request_id, true, result, {});
@@ -425,7 +435,7 @@ void CtpTdGateway::handle_qry_account_register(const CThostFtdcAccountregisterFi
                                                     {"broker_branch_id", row->BrokerBranchID},
                                                     {"account_id", row->AccountID},
                                                     {"currency", row->CurrencyID},
-                                                    {"customer_name", row->CustomerName},
+                                                    {"customer_name", ctp::cstr(row->CustomerName)},
                                                     {"id_card_type", row->IdCardType},
                                                     {"id_card_no", row->IdentifiedCardNo},
                                                     {"bank_account_type", row->BankAccType},
@@ -435,7 +445,7 @@ void CtpTdGateway::handle_qry_account_register(const CThostFtdcAccountregisterFi
         return;
     }
     if (info != nullptr && info->ErrorID != 0) {
-        complete_service(request_id, false, nlohmann::json::object(), info->ErrorMsg);
+        complete_service(request_id, false, nlohmann::json::object(), ctp_error(info));
         return;
     }
     complete_service(request_id, true, result, {});
@@ -458,7 +468,7 @@ void CtpTdGateway::handle_rtn_bank_balance(const CThostFtdcNotifyQueryAccountFie
         return;
     }
     if (row->ErrorID != 0) {
-        complete_service(request_id, false, nlohmann::json::object(), std::string(row->ErrorMsg));
+        complete_service(request_id, false, nlohmann::json::object(), ctp::cstr(row->ErrorMsg));
         return;
     }
     complete_service(request_id,
@@ -480,7 +490,7 @@ void CtpTdGateway::handle_transfer_result(const CThostFtdcReqTransferField* row,
         return;
     }
     if (info != nullptr && info->ErrorID != 0) {
-        complete_service(request_id, false, nlohmann::json::object(), info->ErrorMsg);
+        complete_service(request_id, false, nlohmann::json::object(), ctp_error(info));
         return;
     }
     nlohmann::json result = nlohmann::json{
@@ -516,7 +526,7 @@ void CtpTdGateway::handle_transfer_error(const CThostFtdcReqTransferField* row,
         }
     }
     if (service_waiters_.contains(request_id)) {
-        complete_service(request_id, false, nlohmann::json::object(), info->ErrorMsg);
+        complete_service(request_id, false, nlohmann::json::object(), ctp_error(info));
     }
 }
 

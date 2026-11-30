@@ -84,26 +84,24 @@ inline std::string gb18030_to_utf8(const char* p, std::size_t n) {
 
 } // namespace detail
 
+/// 将任意 CTP 文本（ASCII / UTF-8 / GB18030）统一转换为合法 UTF-8。
+/// 结算单正文会分多条回调返回，调用方须先拼接原始字节，再整体转换，避免
+/// 多字节字符恰好被分片截断。
+inline std::string to_utf8(std::string_view text) {
+    if (text.empty()) {
+        return {};
+    }
+    if (detail::is_valid_utf8(text)) {
+        return std::string{text};
+    }
+    return detail::gb18030_to_utf8(text.data(), text.size());
+}
+
 inline std::string cstr(const char* p) {
     if (p == nullptr) {
         return {};
     }
-    const std::size_t n     = std::strlen(p);
-    bool              ascii = true;
-    for (std::size_t i = 0; i < n; ++i) {
-        if (static_cast<unsigned char>(p[i]) >= 0x80) {
-            ascii = false;
-            break;
-        }
-    }
-    if (ascii) {
-        return std::string{p, n};
-    }
-    const std::string_view view{p, n};
-    if (detail::is_valid_utf8(view)) {
-        return std::string{view};
-    }
-    return detail::gb18030_to_utf8(p, n);
+    return to_utf8(std::string_view{p, std::strlen(p)});
 }
 
 /// CTP 的 InstrumentID 通常不带交易所前缀；node 侧统一使用 "SHFE.rb2601"。

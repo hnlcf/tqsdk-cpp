@@ -151,12 +151,16 @@ node REST：`GET /transfer/banks`、`GET /transfer/registration`、
   网关丢弃，node 端只能等到 25s 超时。
 - `settlement.confirm_status` 在 CTP 返回 `row=nullptr, bIsLast=true` 时返回
   合法空对象，避免客户端反序列化到 `null`。
+- 结算单正文按原始字节拼接后整体 GB18030→UTF-8；银行名称、客户名称、
+  转账流水/错误回调文本也统一走 `ctp::cstr`，修复
+  `invalid UTF-8 byte at index ...: 0xE7`。
 - node 账户/结算/转账 API 改为按请求对端判断 loopback，修复 `bind=0.0.0.0`
   时本机客户端被 403 拒绝；非 loopback 无 token 仍 403。
 - 新增 `InstallsSettlementAndTransferCallbacks`、
   `SettlementConfirmStatusNullRowCompletesWithObject`、
+  `SettlementGbkContentConvertsToUtf8AcrossChunks`、
   `TransferLimitsAllowsLoopbackWhenBoundToAllInterfaces` 回归测试；
-  clean Release CTest 452/452 通过。
+  clean Release CTest 453/453 通过。
 
 ### 环境未完成
 
