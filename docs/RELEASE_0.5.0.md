@@ -26,6 +26,10 @@
   权益运行中持续刷新；策略页配置（合约、参数、周期、模式/账户、区间、
   初始资金、回放速度）落盘 `strategy-workbench.json` 并在重启后恢复。
   成交/委托改为完整表格，权益图有坐标轴和绝对值/百分比切换。
+  回测结束后图表保留完整区间（默认最多 50,000 根），可向左拖动回看起始日；
+  运行中仅复制最近 600 根控制刷新开销，成交/委托标记改为二分定位。
+- 「组件 → 运行状态」对齐 Web Ops：readyz、网关进程指标、Tick/K 线缓存、
+  账户截面和跨账户组合持仓，每 3 秒刷新。
 - 全局搜索：除合约目录外新增命令词（账户管理、资金汇总、结算单、
   银期转账、期权、交易页），中英文关键词可直达页面/窗口；合约项仍
   进入交易页图表与下单板。
@@ -84,16 +88,21 @@
 
 ### 5. 测试、CI 与发布
 
-- Native 常规门禁（Release，排除 Performance）：**293/293**。
-  （最终数字以本节末尾复跑结果为准。）
+- Native 常规门禁（Release，排除 Performance）：**305/305**。
+- AOT 策略回归：2019–2026 日线回测 `bars=1917/fills=666`，监控页签
+  `日志 688/688、意图 666/666、成交 666/666、汇总 19/19`；1 分钟区间
+  `6555 bars/2577 fills` 时 `日志 2000/2000、意图 2577/2577、成交 2577/2577`；
+  连续两次回测、中途停止、周末空区间、50k 触顶提示均通过自检。
 - C++ CTest：449 项注册，**447 执行通过，2 项真实 TQ 网络用例按环境跳过**。
-- NativeAOT 完整 bundle 发布成功（Desktop 约 65MB）；StrategyHost 已从
+- NativeAOT 完整 bundle 发布成功（Desktop 约 66MB）；StrategyHost 已从
   `host/strategy/` 移到 `host/TqSdk.StrategyHost`，与 IndicatorHost 同层，
   resolver 仍兼容旧嵌套布局；无 `TQSDK_STRATEGY_HOST` 的 AOT 回测自检通过。
-- 包：`tqsdk-native_0.5.0.rc.1_amd64.deb`、`tqsdk-native-0.5.0-0.rc.1.x86_64.rpm`、
-  `tqsdk-native-0.5.0-rc.1-linux-x86_64.tar.gz`；本机 Fedora 无 `dpkg-deb`，
+- 包（本地构建）：`tqsdk-native-0.5.0-1.x86_64.rpm`、
+  `tqsdk-native-0.5.0-linux-x86_64.tar.gz`；本机 Fedora 无 `dpkg-deb`，
   DEB 只由 CI release 构建。已修 release workflow 的 `tqsdk-native-*` 通配符
   （deb 文件名是 `tqsdk-native_...` 下划线，旧 glob 会静默漏传）。
+- 干净解包验证：tar 与 rpm 分别解包到临时目录后运行 AOT 回测 selftest，
+  均为 `ok=true, bars=218, fills=86`，StrategyHost 从包内 `host/` 正确解析。
 - 后端 `tqsdk` DEB/RPM 改为自包含，直接包含 `/opt/tqsdk-cpp/lib` 下的
   `libtqsdk_*`/`libthost*`，单包即可运行 gw/node；`tqsdk-libs` 只保留 TGZ，
   避免 libs DEB/RPM 与主包文件冲突。CMake 项目版本同步到 0.5.0，
@@ -128,6 +137,9 @@ cd /home/hnlcf/dev/tqsdk_cpp
   TQ TD 报单仍待交易时段与可用账户。
 - 2 小时 ReplaySoak 仍使用合成 JSON 输入；本机 WS 抖动/重连测试已通过，
   但未做公网链路 1,000 quotes/s 长稳。
+- 原生端节点地址仍通过 `TQSDK_NODE_URL` 或启动脚本配置，尚未提供 Web 同款
+  运行时切换 UI；切换节点需重启客户端。
+- 策略回测当前按单个合约生成权益，多合约组合权益尚未实现。
 - 当前开发机只有一块物理显示器；多显示器 clamp 为坐标模型验证，
   不代表真实双屏热插拔/截图基线。
 - DEB 包未在本机 Fedora 构建；CI release 已纳入 tar/deb/rpm 三格式，
