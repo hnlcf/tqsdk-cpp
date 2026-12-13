@@ -14,7 +14,7 @@ use tqsdk_ipc::{
 
 use crate::config::{LoadedGatewayConfig, MdRuntimeConfig, TdRuntimeConfig};
 use crate::hub::{HubEvent, HubHandle};
-use crate::md::run_mock;
+use crate::md::{MdHandle, run_mock};
 use crate::td::TdHandle;
 
 #[derive(Debug, Default)]
@@ -27,6 +27,7 @@ struct SessionContext<'a> {
     config: &'a LoadedGatewayConfig,
     hub: &'a HubHandle,
     td: &'a Option<TdHandle>,
+    md: &'a Option<MdHandle>,
     md_present: bool,
     subscriptions: &'a mut SessionSubscriptions,
     command_cache: &'a mut BTreeMap<String, CommandAckBody>,
@@ -48,18 +49,17 @@ pub async fn run(config: LoadedGatewayConfig) -> Result<(), String> {
         }
     };
     let md_present = !matches!(config.md, MdRuntimeConfig::None);
-    match &config.md {
-        MdRuntimeConfig::None => {}
+    let md = match &config.md {
+        MdRuntimeConfig::None => None,
         MdRuntimeConfig::Mock(mock) => {
             let mock = mock.clone();
             let hub = hub.clone();
             let td = td.clone();
             tokio::spawn(async move { run_mock(mock, hub, td).await });
+            None
         }
-        MdRuntimeConfig::Tq(_) => {
-            return Err("md.kind=tq is not implemented in the Rust gateway yet".to_string());
-        }
-    }
+        MdRuntimeConfig::Tq(tq) => Some(MdHandle::spawn_tq(tq.clone(), hub.clone())),
+    };
 
     match config.ipc.transport.clone() {
         tqsdk_ipc::Transport::Tcp { host, port } => {
@@ -76,9 +76,11 @@ pub async fn run(config: LoadedGatewayConfig) -> Result<(), String> {
                 let config = config.clone();
                 let hub = hub.clone();
                 let td = td.clone();
+                let md = md.clone();
                 tokio::spawn(async move {
                     tracing::info!(%peer, "node connected");
-                    if let Err(error) = serve_session(stream, config, hub, td, md_present).await {
+                    if let Err(error) = serve_session(stream, config, hub, td, md, md_present).await
+                    {
                         tracing::warn!(%error, "gateway session ended");
                     }
                 });
@@ -97,8 +99,10 @@ pub async fn run(config: LoadedGatewayConfig) -> Result<(), String> {
                 let config = config.clone();
                 let hub = hub.clone();
                 let td = td.clone();
+                let md = md.clone();
                 tokio::spawn(async move {
-                    if let Err(error) = serve_session(stream, config, hub, td, md_present).await {
+                    if let Err(error) = serve_session(stream, config, hub, td, md, md_present).await
+                    {
                         tracing::warn!(%error, "gateway session ended");
                     }
                 });
@@ -112,6 +116,7 @@ async fn serve_session<S: GatewayStream + 'static>(
     config: Arc<LoadedGatewayConfig>,
     hub: HubHandle,
     td: Option<TdHandle>,
+    md: Option<MdHandle>,
     md_present: bool,
 ) -> Result<(), String> {
     let hello = HelloBody {
@@ -184,6 +189,7 @@ async fn serve_session<S: GatewayStream + 'static>(
                     config: &config,
                     hub: &hub,
                     td: &td,
+                    md: &md,
                     md_present,
                     subscriptions: &mut subscriptions,
                     command_cache: &mut command_cache,
@@ -233,6 +239,7 @@ async fn handle_frame<S: GatewayStream>(
         config,
         hub,
         td,
+        md,
         md_present,
         subscriptions,
         command_cache,
@@ -281,6 +288,35 @@ async fn handle_frame<S: GatewayStream>(
                             );
                         }
                     }
+                }
+            }
+            if ack.ok
+                && let Some(md) = md
+            {
+                if body.release {
+                    md.release(
+                        body.symbols.clone(),
+                        body.klines
+                            .iter()
+                            .map(|kline| (kline.symbol.clone(), kline.duration_ns))
+                            .collect(),
+                    )
+                    .await;
+                } else {
+                    md.add(
+                        body.symbols.clone(),
+                        body.klines
+                            .iter()
+                            .map(|kline| {
+                                (
+                                    kline.symbol.clone(),
+                                    kline.duration_ns,
+                                    kline.view_width.max(200),
+                                )
+                            })
+                            .collect(),
+                    )
+                    .await;
                 }
             }
             send_body(stream, config.ipc.encoding, FrameType::SubscribeAck, &ack).await?;

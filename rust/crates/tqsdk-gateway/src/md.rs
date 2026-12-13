@@ -1,10 +1,13 @@
+use std::collections::BTreeMap;
 use std::time::Duration;
 
-use serde_json::json;
+use serde_json::{Map, Value, json};
+use tokio::sync::mpsc;
 
-use crate::config::MockMdFile;
+use crate::config::{MockMdFile, TqMdFile};
 use crate::hub::HubHandle;
 use crate::td::TdHandle;
+use crate::tq_ws::TqWs;
 
 pub async fn run_mock(config: MockMdFile, hub: HubHandle, td: Option<TdHandle>) {
     let period = Duration::from_millis(config.interval_ms.max(20));
@@ -30,4 +33,348 @@ pub async fn run_mock(config: MockMdFile, hub: HubHandle, td: Option<TdHandle>) 
         }))
         .await;
     }
+}
+
+#[derive(Clone)]
+pub struct MdHandle {
+    tx: mpsc::Sender<MdCommand>,
+}
+
+enum MdCommand {
+    Add {
+        symbols: Vec<String>,
+        klines: Vec<(String, i64, i32)>,
+    },
+    Release {
+        symbols: Vec<String>,
+        klines: Vec<(String, i64)>,
+    },
+}
+
+impl MdHandle {
+    pub fn spawn_tq(config: TqMdFile, hub: HubHandle) -> Self {
+        let (tx, rx) = mpsc::channel(256);
+        tokio::spawn(run_tq(config, hub, rx));
+        Self { tx }
+    }
+
+    pub async fn add(&self, symbols: Vec<String>, klines: Vec<(String, i64, i32)>) {
+        let _ = self.tx.send(MdCommand::Add { symbols, klines }).await;
+    }
+
+    pub async fn release(&self, symbols: Vec<String>, klines: Vec<(String, i64)>) {
+        let _ = self.tx.send(MdCommand::Release { symbols, klines }).await;
+    }
+}
+
+struct TqSubscriptions {
+    symbols: BTreeMap<String, usize>,
+    klines: BTreeMap<(String, i64), (String, i32, usize)>,
+}
+
+impl TqSubscriptions {
+    fn new() -> Self {
+        Self {
+            symbols: BTreeMap::new(),
+            klines: BTreeMap::new(),
+        }
+    }
+
+    fn add(
+        &mut self,
+        symbols: &[String],
+        klines: &[(String, i64, i32)],
+    ) -> (bool, Vec<(String, i64)>) {
+        let mut new_symbol = false;
+        for symbol in symbols {
+            if symbol.is_empty() {
+                continue;
+            }
+            let count = self.symbols.entry(symbol.clone()).or_insert(0);
+            if *count == 0 {
+                new_symbol = true;
+            }
+            *count += 1;
+        }
+        let mut new_klines = Vec::new();
+        for (symbol, duration, width) in klines {
+            if symbol.is_empty() || *duration <= 0 {
+                continue;
+            }
+            let key = (symbol.clone(), *duration);
+            if !self.klines.contains_key(&key) {
+                new_klines.push(key.clone());
+            }
+            let chart_id = self
+                .klines
+                .get(&key)
+                .map(|(chart_id, _, _)| chart_id.clone())
+                .unwrap_or_else(|| chart_id(symbol, *duration));
+            let entry = self
+                .klines
+                .entry(key)
+                .or_insert_with(|| (chart_id, (*width).max(200), 0));
+            entry.2 += 1;
+            if !self.symbols.contains_key(symbol) {
+                self.symbols.insert(symbol.clone(), 1);
+                new_symbol = true;
+            }
+        }
+        (new_symbol, new_klines)
+    }
+
+    fn release(&mut self, symbols: &[String], klines: &[(String, i64)]) {
+        for symbol in symbols {
+            if let Some(count) = self.symbols.get_mut(symbol) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    self.symbols.remove(symbol);
+                }
+            }
+        }
+        for key in klines {
+            if let Some(entry) = self.klines.get_mut(key) {
+                entry.2 = entry.2.saturating_sub(1);
+                if entry.2 == 0 {
+                    self.klines.remove(key);
+                    self.symbols.remove(&key.0);
+                }
+            }
+        }
+    }
+
+    fn symbol_list(&self) -> String {
+        self.symbols.keys().cloned().collect::<Vec<_>>().join(",")
+    }
+}
+
+async fn run_tq(config: TqMdFile, hub: HubHandle, mut commands: mpsc::Receiver<MdCommand>) {
+    let port = config.port.parse::<u16>().unwrap_or(443);
+    let mut subscriptions = TqSubscriptions::new();
+    loop {
+        let mut ws = match TqWs::connect(&config.host, port, &config.path, None).await {
+            Ok(ws) => {
+                tracing::info!(host = %config.host, port, "TQ MD connected");
+                ws
+            }
+            Err(error) => {
+                tracing::warn!(%error, "TQ MD connect failed");
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            }
+        };
+        if send_quote_subscription(&mut ws, &subscriptions)
+            .await
+            .is_err()
+        {
+            continue;
+        }
+        for ((symbol, duration), (_, width, _)) in &subscriptions.klines {
+            if send_chart(&mut ws, &subscriptions, symbol, *duration)
+                .await
+                .is_err()
+            {
+                break;
+            }
+            let _ = width;
+        }
+        let _ = ws.send_json(&json!({"aid": "peek_message"})).await;
+        let mut heartbeat = tokio::time::interval(Duration::from_secs(10));
+        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                message = ws.recv_json() => {
+                    match message {
+                        Ok(value) => {
+                            if value.get("aid").and_then(Value::as_str) == Some("rtn_data")
+                                && let Some(data) = value.get("data")
+                            {
+                                let merged = normalize_rtn_data(data, &subscriptions);
+                                if merged_has_data(&merged) {
+                                    hub.publish_market(merged).await;
+                                }
+                            }
+                            if ws.send_json(&json!({"aid": "peek_message"})).await.is_err() {
+                                break;
+                            }
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "TQ MD frame failed");
+                            break;
+                        }
+                    }
+                }
+                command = commands.recv() => {
+                    match command {
+                        Some(MdCommand::Add { symbols, klines }) => {
+                            let (new_symbol, new_klines) = subscriptions.add(&symbols, &klines);
+                            if new_symbol && send_quote_subscription(&mut ws, &subscriptions).await.is_err() {
+                                break;
+                            }
+                            for (symbol, duration) in new_klines {
+                                if send_chart(&mut ws, &subscriptions, &symbol, duration).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                        Some(MdCommand::Release { symbols, klines }) => {
+                            subscriptions.release(&symbols, &klines);
+                            let _ = send_quote_subscription(&mut ws, &subscriptions).await;
+                        }
+                        None => return,
+                    }
+                }
+                _ = heartbeat.tick() => {
+                    if ws.send_json(&json!({"aid": "heartbeat"})).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        tracing::warn!("TQ MD disconnected; reconnecting");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
+async fn send_quote_subscription(
+    ws: &mut TqWs,
+    subscriptions: &TqSubscriptions,
+) -> Result<(), String> {
+    let ins_list = subscriptions.symbol_list();
+    if ins_list.is_empty() {
+        return Ok(());
+    }
+    ws.send_json(&json!({"aid": "subscribe_quote", "ins_list": ins_list}))
+        .await
+}
+
+async fn send_chart(
+    ws: &mut TqWs,
+    subscriptions: &TqSubscriptions,
+    symbol: &str,
+    duration: i64,
+) -> Result<(), String> {
+    let Some((chart_id, width, _)) = subscriptions.klines.get(&(symbol.to_string(), duration))
+    else {
+        return Ok(());
+    };
+    ws.send_json(&json!({
+        "aid": "set_chart",
+        "chart_id": chart_id,
+        "ins_list": symbol,
+        "duration": duration,
+        "view_width": width,
+    }))
+    .await
+}
+
+fn chart_id(symbol: &str, duration: i64) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    symbol.hash(&mut hasher);
+    duration.hash(&mut hasher);
+    let value = hasher.finish();
+    format!("{value:016x}{:016x}", value ^ 0x9e37_79b9_7f4a_7c15)
+}
+
+fn normalize_rtn_data(data: &Value, subscriptions: &TqSubscriptions) -> Value {
+    let mut quotes = Map::new();
+    let mut klines = Map::new();
+    let Some(patches) = data.as_array() else {
+        return Value::Object(Map::new());
+    };
+    for patch in patches {
+        if let Some(patch_quotes) = patch.get("quotes").and_then(Value::as_object) {
+            for (symbol, fields) in patch_quotes {
+                if !subscriptions.symbols.contains_key(symbol) {
+                    continue;
+                }
+                let Some(fields) = fields.as_object() else {
+                    continue;
+                };
+                let target = quotes
+                    .entry(symbol.clone())
+                    .or_insert_with(|| Value::Object(Map::new()));
+                if let Value::Object(target) = target {
+                    for (key, value) in fields {
+                        if drop_level(key) {
+                            continue;
+                        }
+                        if key == "amount" {
+                            target.insert("turnover".to_string(), value.clone());
+                        } else {
+                            target.insert(key.clone(), value.clone());
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(patch_klines) = patch.get("klines").and_then(Value::as_object) {
+            for (symbol, durations) in patch_klines {
+                let Some(durations) = durations.as_object() else {
+                    continue;
+                };
+                for (duration, payload) in durations {
+                    let Ok(duration_ns) = duration.parse::<i64>() else {
+                        continue;
+                    };
+                    if !subscriptions
+                        .klines
+                        .contains_key(&(symbol.clone(), duration_ns))
+                    {
+                        continue;
+                    }
+                    let Some(rows) = payload.get("data").and_then(Value::as_object) else {
+                        continue;
+                    };
+                    if rows.is_empty() {
+                        continue;
+                    }
+                    let mut numeric: Vec<(i64, &Value)> = rows
+                        .iter()
+                        .filter_map(|(id, bar)| id.parse::<i64>().ok().map(|id| (id, bar)))
+                        .collect();
+                    numeric.sort_by_key(|(id, _)| *id);
+                    let bars: Vec<Value> =
+                        numeric.into_iter().map(|(_, bar)| bar.clone()).collect();
+                    let per_symbol = klines
+                        .entry(symbol.clone())
+                        .or_insert_with(|| Value::Object(Map::new()));
+                    if let Value::Object(per_symbol) = per_symbol {
+                        per_symbol.insert(duration.clone(), Value::Array(bars));
+                    }
+                }
+            }
+        }
+    }
+    let mut out = Map::new();
+    if !quotes.is_empty() {
+        out.insert("quotes".to_string(), Value::Object(quotes));
+    }
+    if !klines.is_empty() {
+        out.insert("klines".to_string(), Value::Object(klines));
+    }
+    Value::Object(out)
+}
+
+fn merged_has_data(value: &Value) -> bool {
+    value
+        .get("quotes")
+        .and_then(Value::as_object)
+        .is_some_and(|quotes| !quotes.is_empty())
+        || value
+            .get("klines")
+            .and_then(Value::as_object)
+            .is_some_and(|klines| !klines.is_empty())
+}
+
+fn drop_level(key: &str) -> bool {
+    for prefix in ["bid_price", "ask_price", "bid_volume", "ask_volume"] {
+        if let Some(level) = key.strip_prefix(prefix)
+            && level.parse::<u32>().is_ok_and(|level| level > 5)
+        {
+            return true;
+        }
+    }
+    false
 }
