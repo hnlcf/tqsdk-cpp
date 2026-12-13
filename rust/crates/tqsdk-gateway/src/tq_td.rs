@@ -166,18 +166,24 @@ async fn run_tq_td(config: TqTdFile, hub: HubHandle, mut commands: mpsc::Receive
         state.ready = false;
         loop {
             tokio::select! {
-                message = ws.recv_json() => {
+                message = ws.recv_message() => {
                     match message {
-                        Ok(value) => {
-                            if value.get("aid").and_then(Value::as_str) == Some("rtn_data")
-                                && let Some(data) = value.get("data").and_then(Value::as_array)
-                            {
-                                for slice in data {
-                                    if let Some(diff) = state.apply_slice(slice, &account_key) {
-                                        hub.publish_trade(diff).await;
+                        Ok(message) => {
+                            match message {
+                                crate::tq_protocol::TqMessage::RtnData { data } => {
+                                    for slice in &data {
+                                        if let Some(diff) = state.apply_slice(slice, &account_key) {
+                                            hub.publish_trade(diff).await;
+                                        }
+                                        state.complete(slice, &account_key);
                                     }
-                                    state.complete(slice, &account_key);
                                 }
+                                crate::tq_protocol::TqMessage::RspLogin { code, msg }
+                                    if code != 0 =>
+                                {
+                                    tracing::warn!(code, msg = %msg, "TQ TD login rejected");
+                                }
+                                _ => {}
                             }
                             let _ = ws.send_json(&json!({"aid": "peek_message"})).await;
                         }

@@ -220,17 +220,23 @@ async fn run_tq(config: TqMdFile, hub: HubHandle, mut commands: mpsc::Receiver<M
         }
         loop {
             tokio::select! {
-                message = ws.recv_json() => {
+                message = ws.recv_message() => {
                     match message {
-                        Ok(value) => {
+                        Ok(message) => {
                             peek_outstanding = false;
-                            if value.get("aid").and_then(Value::as_str) == Some("rtn_data")
-                                && let Some(data) = value.get("data")
-                            {
-                                let merged = normalize_rtn_data(data, &subscriptions);
-                                if merged_has_data(&merged) {
-                                    hub.publish_market(merged).await;
+                            match message {
+                                crate::tq_protocol::TqMessage::RtnData { data } => {
+                                    let merged = normalize_rtn_data(&Value::Array(data), &subscriptions);
+                                    if merged_has_data(&merged) {
+                                        hub.publish_market(merged).await;
+                                    }
                                 }
+                                crate::tq_protocol::TqMessage::RspLogin { code, msg }
+                                    if code != 0 =>
+                                {
+                                    tracing::warn!(code, msg = %msg, "TQ MD login rejected");
+                                }
+                                _ => {}
                             }
                             if !subscriptions.symbols.is_empty() && !peek_outstanding {
                                 if ws.send_json(&json!({"aid": "peek_message"})).await.is_err() {

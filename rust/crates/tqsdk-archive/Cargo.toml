@@ -6,9 +6,14 @@ license.workspace = true
 description = "Archive control plane and CLI"
 
 [dependencies]
+axum.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["process"] }
 toml.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 ureq = { version = "=2.12.1", default-features = false }

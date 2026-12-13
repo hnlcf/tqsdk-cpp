@@ -133,6 +133,11 @@ impl TqWs {
         self.send_frame(0x1, &payload, true).await
     }
 
+    pub async fn recv_message(&mut self) -> Result<crate::tq_protocol::TqMessage, String> {
+        let value = self.recv_json().await?;
+        serde_json::from_value(value).map_err(|error| format!("TQ message decode: {error}"))
+    }
+
     pub async fn recv_json(&mut self) -> Result<serde_json::Value, String> {
         loop {
             let (fin, rsv1, opcode, payload) = read_frame(&mut self.stream).await?;

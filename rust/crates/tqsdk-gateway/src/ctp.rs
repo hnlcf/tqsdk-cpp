@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
@@ -9,6 +10,63 @@ use tqsdk_ipc::{CancelOrderBody, CommandAckBody, InsertOrderBody};
 
 use crate::config::CtpTdFile;
 use crate::hub::HubHandle;
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum CtpEvent {
+    Md {
+        #[serde(default)]
+        kind: CtpEventKind,
+        #[serde(default)]
+        data: Value,
+    },
+    Td {
+        #[serde(default)]
+        kind: CtpEventKind,
+        #[serde(default)]
+        data: Value,
+    },
+    Ack {
+        #[serde(default)]
+        rid: String,
+        #[serde(default)]
+        success: bool,
+        #[serde(default)]
+        order_id: String,
+        #[serde(default)]
+        error_msg: String,
+    },
+    Snapshot {
+        #[serde(default)]
+        data: Value,
+        #[serde(default)]
+        ready: bool,
+    },
+    Service {
+        #[serde(default)]
+        rid: String,
+        #[serde(default)]
+        ok: bool,
+        #[serde(default)]
+        result: Value,
+        #[serde(default)]
+        error: String,
+    },
+    Error {
+        #[serde(default)]
+        error: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum CtpEventKind {
+    #[default]
+    Diff,
+    Snapshot,
+    Disconnected,
+    Error,
+}
 
 #[derive(Clone)]
 pub struct CtpShimHandle {
@@ -293,77 +351,55 @@ async fn handle_output(
     snapshots: &mut Vec<oneshot::Sender<(Value, bool)>>,
     services: &mut HashMap<String, oneshot::Sender<Result<Value, String>>>,
 ) {
-    match value.get("type").and_then(Value::as_str) {
-        Some("md") => {
-            if value.get("kind").and_then(Value::as_str) == Some("diff") {
-                hub.publish_market(value.get("data").cloned().unwrap_or_default())
-                    .await;
+    let event = match serde_json::from_value::<CtpEvent>(value) {
+        Ok(event) => event,
+        Err(error) => {
+            tracing::warn!(%error, "invalid CTP shim event");
+            return;
+        }
+    };
+    match event {
+        CtpEvent::Md { kind, data } => {
+            if matches!(kind, CtpEventKind::Diff) {
+                hub.publish_market(data).await;
             }
         }
-        Some("td") => {
-            if matches!(
-                value.get("kind").and_then(Value::as_str),
-                Some("diff") | Some("snapshot")
-            ) {
-                hub.publish_trade(value.get("data").cloned().unwrap_or_default())
-                    .await;
+        CtpEvent::Td { kind, data } => {
+            if matches!(kind, CtpEventKind::Diff | CtpEventKind::Snapshot) {
+                hub.publish_trade(data).await;
             }
         }
-        Some("ack") => {
-            if let Some(rid) = value.get("rid").and_then(Value::as_str)
-                && let Some(reply) = acks.remove(rid)
-            {
+        CtpEvent::Ack {
+            rid,
+            success,
+            order_id,
+            error_msg,
+        } => {
+            if let Some(reply) = acks.remove(&rid) {
                 let _ = reply.send(CommandAckBody {
-                    success: value
-                        .get("success")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false),
-                    order_id: value
-                        .get("order_id")
-                        .and_then(Value::as_str)
-                        .unwrap_or(rid)
-                        .to_string(),
-                    error_msg: value
-                        .get("error_msg")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
+                    success,
+                    order_id: if order_id.is_empty() { rid } else { order_id },
+                    error_msg,
                 });
             }
         }
-        Some("snapshot") => {
+        CtpEvent::Snapshot { data, ready } => {
             if let Some(reply) = snapshots.pop() {
-                let _ = reply.send((
-                    value.get("data").cloned().unwrap_or_default(),
-                    value.get("ready").and_then(Value::as_bool).unwrap_or(false),
-                ));
+                let _ = reply.send((data, ready));
             }
         }
-        Some("service") => {
-            if let Some(rid) = value.get("rid").and_then(Value::as_str)
-                && let Some(reply) = services.remove(rid)
-            {
-                let result = if value.get("ok").and_then(Value::as_bool).unwrap_or(false) {
-                    Ok(value.get("result").cloned().unwrap_or_default())
-                } else {
-                    Err(value
-                        .get("error")
-                        .and_then(Value::as_str)
-                        .unwrap_or("CTP service failed")
-                        .to_string())
-                };
-                let _ = reply.send(result);
+        CtpEvent::Service {
+            rid,
+            ok,
+            result,
+            error,
+        } => {
+            if let Some(reply) = services.remove(&rid) {
+                let _ = reply.send(if ok { Ok(result) } else { Err(error) });
             }
         }
-        Some("error") => {
-            tracing::warn!(
-                error = value
-                    .get("error")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or(""),
-                "CTP shim error"
-            );
+        CtpEvent::Error { error } => {
+            tracing::warn!(%error, "CTP shim error");
         }
-        _ => {}
     }
 }

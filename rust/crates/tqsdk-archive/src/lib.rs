@@ -3,6 +3,9 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use thiserror::Error;
 
+pub mod db;
+pub mod http;
+
 #[derive(Debug, Error)]
 pub enum Error {
     #[error("io: {0}")]
@@ -29,6 +32,16 @@ pub struct ArchiveSection {
     pub token: String,
     #[serde(default)]
     pub db: PathBuf,
+    #[serde(default)]
+    pub ticks_dir: PathBuf,
+    #[serde(default = "default_page_limit")]
+    pub page_limit: usize,
+    #[serde(default = "default_memory_limit")]
+    pub memory_limit: String,
+    #[serde(default = "default_temp_directory")]
+    pub temp_directory: PathBuf,
+    #[serde(default = "default_max_temp")]
+    pub max_temp_directory_size: String,
     #[serde(default)]
     pub control: ControlSection,
     #[serde(default)]
@@ -72,6 +85,18 @@ fn default_port() -> u16 {
 fn default_pid_file() -> PathBuf {
     PathBuf::from("run/archived.pid")
 }
+fn default_page_limit() -> usize {
+    1000
+}
+fn default_memory_limit() -> String {
+    "4GB".to_string()
+}
+fn default_temp_directory() -> PathBuf {
+    PathBuf::from("run/archived-tmp")
+}
+fn default_max_temp() -> String {
+    "20GB".to_string()
+}
 
 impl Default for ArchiveSection {
     fn default() -> Self {
@@ -80,6 +105,11 @@ impl Default for ArchiveSection {
             port: default_port(),
             token: String::new(),
             db: PathBuf::new(),
+            ticks_dir: PathBuf::new(),
+            page_limit: default_page_limit(),
+            memory_limit: default_memory_limit(),
+            temp_directory: default_temp_directory(),
+            max_temp_directory_size: default_max_temp(),
             control: ControlSection::default(),
             http: HttpSection::default(),
         }

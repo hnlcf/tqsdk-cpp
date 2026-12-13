@@ -4,6 +4,7 @@ mod hub;
 mod md;
 mod server;
 mod td;
+mod tq_protocol;
 mod tq_td;
 mod tq_ws;
 
