@@ -100,6 +100,7 @@ impl SimTdHandle {
 pub enum TdHandle {
     Sim(SimTdHandle),
     Tq(crate::tq_td::TqTdHandle),
+    Ctp(crate::ctp::CtpShimHandle),
 }
 
 impl TdHandle {
@@ -111,10 +112,15 @@ impl TdHandle {
         Self::Tq(crate::tq_td::TqTdHandle::spawn(config, hub))
     }
 
+    pub fn ctp(config: crate::config::CtpTdFile, hub: HubHandle) -> Self {
+        Self::Ctp(crate::ctp::CtpShimHandle::spawn_td(config, hub))
+    }
+
     pub async fn insert(&self, rid: String, insert: tqsdk_ipc::InsertOrderBody) -> CommandAckBody {
         match self {
             Self::Sim(handle) => handle.insert(rid, insert).await,
             Self::Tq(handle) => handle.insert(rid, insert).await,
+            Self::Ctp(handle) => handle.insert(rid, insert).await,
         }
     }
 
@@ -122,6 +128,7 @@ impl TdHandle {
         match self {
             Self::Sim(handle) => handle.cancel(cancel).await,
             Self::Tq(handle) => handle.cancel(cancel).await,
+            Self::Ctp(handle) => handle.cancel(cancel).await,
         }
     }
 
@@ -129,13 +136,27 @@ impl TdHandle {
         match self {
             Self::Sim(handle) => handle.snapshot().await,
             Self::Tq(handle) => handle.snapshot().await,
+            Self::Ctp(handle) => handle.snapshot().await,
         }
     }
 
     pub async fn set_price(&self, symbol: String, price: f64) {
         match self {
             Self::Sim(handle) => handle.set_price(symbol, price).await,
-            Self::Tq(_) => {}
+            Self::Tq(_) | Self::Ctp(_) => {}
+        }
+    }
+
+    pub async fn service(
+        &self,
+        rid: String,
+        service: String,
+        method: String,
+        params: Value,
+    ) -> Result<Value, String> {
+        match self {
+            Self::Ctp(handle) => handle.service(rid, service, method, params).await,
+            Self::Sim(_) | Self::Tq(_) => Err(format!("service '{service}' is not supported")),
         }
     }
 }

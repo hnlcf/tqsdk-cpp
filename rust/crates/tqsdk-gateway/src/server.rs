@@ -45,9 +45,7 @@ pub async fn run(config: LoadedGatewayConfig) -> Result<(), String> {
         TdRuntimeConfig::None => None,
         TdRuntimeConfig::Sim(sim) => Some(TdHandle::sim(sim.clone(), hub.clone())),
         TdRuntimeConfig::Tq(tq) => Some(TdHandle::tq(tq.clone(), hub.clone())),
-        TdRuntimeConfig::Ctp(_) => {
-            return Err("td.kind=ctp is not implemented in the Rust gateway yet".to_string());
-        }
+        TdRuntimeConfig::Ctp(ctp) => Some(TdHandle::ctp(ctp.clone(), hub.clone())),
     };
     let md_present = !matches!(config.md, MdRuntimeConfig::None);
     let md = match &config.md {
@@ -60,6 +58,7 @@ pub async fn run(config: LoadedGatewayConfig) -> Result<(), String> {
             None
         }
         MdRuntimeConfig::Tq(tq) => Some(MdHandle::spawn_tq(tq.clone(), hub.clone())),
+        MdRuntimeConfig::Ctp(ctp) => Some(MdHandle::ctp(ctp.clone(), hub.clone())),
     };
 
     match config.ipc.transport.clone() {
@@ -388,15 +387,33 @@ async fn handle_frame<S: GatewayStream>(
         }
         FrameType::ServiceRequest => {
             let request: ServiceRequest = decode_body(&frame).map_err(|error| error.to_string())?;
+            let (ok, result, error) = if request.service == "auth" {
+                (false, json!({}), "TqAuth is not configured".to_string())
+            } else if let Some(td) = td {
+                match td
+                    .service(
+                        request.rid.to_string(),
+                        request.service.clone(),
+                        request.method.clone(),
+                        request.params.clone(),
+                    )
+                    .await
+                {
+                    Ok(value) => (true, value, String::new()),
+                    Err(error) => (false, json!({}), error),
+                }
+            } else {
+                (
+                    false,
+                    json!({}),
+                    format!("unknown gateway service '{}'", request.service),
+                )
+            };
             let response = ServiceResponse {
                 rid: request.rid,
-                ok: false,
-                result: json!({}),
-                error: if request.service == "auth" {
-                    "TqAuth is not configured".to_string()
-                } else {
-                    format!("unknown gateway service '{}'", request.service)
-                },
+                ok,
+                result,
+                error,
             };
             send_body(
                 stream,

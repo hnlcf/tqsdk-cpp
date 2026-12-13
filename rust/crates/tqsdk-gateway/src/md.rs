@@ -36,8 +36,43 @@ pub async fn run_mock(config: MockMdFile, hub: HubHandle, td: Option<TdHandle>) 
 }
 
 #[derive(Clone)]
-pub struct MdHandle {
+pub(crate) struct TqMdHandle {
     tx: mpsc::Sender<MdCommand>,
+}
+
+#[derive(Clone)]
+pub(crate) enum MdHandle {
+    Tq(TqMdHandle),
+    Ctp(crate::ctp::CtpShimHandle),
+}
+
+impl MdHandle {
+    pub fn spawn_tq(config: TqMdFile, hub: HubHandle) -> Self {
+        Self::Tq(TqMdHandle::spawn(config, hub))
+    }
+
+    pub fn ctp(config: crate::config::CtpTdFile, hub: HubHandle) -> Self {
+        Self::Ctp(crate::ctp::CtpShimHandle::spawn_md(config, hub))
+    }
+
+    pub async fn add(&self, symbols: Vec<String>, klines: Vec<(String, i64, i32)>) {
+        match self {
+            Self::Tq(handle) => handle.add(symbols, klines).await,
+            Self::Ctp(handle) => {
+                handle.subscribe(symbols).await;
+                if !klines.is_empty() {
+                    tracing::debug!("CTP MD does not support kline subscriptions");
+                }
+            }
+        }
+    }
+
+    pub async fn release(&self, symbols: Vec<String>, klines: Vec<(String, i64)>) {
+        match self {
+            Self::Tq(handle) => handle.release(symbols, klines).await,
+            Self::Ctp(handle) => handle.release(symbols, klines).await,
+        }
+    }
 }
 
 enum MdCommand {
@@ -51,18 +86,18 @@ enum MdCommand {
     },
 }
 
-impl MdHandle {
-    pub fn spawn_tq(config: TqMdFile, hub: HubHandle) -> Self {
+impl TqMdHandle {
+    fn spawn(config: TqMdFile, hub: HubHandle) -> Self {
         let (tx, rx) = mpsc::channel(256);
         tokio::spawn(run_tq(config, hub, rx));
         Self { tx }
     }
 
-    pub async fn add(&self, symbols: Vec<String>, klines: Vec<(String, i64, i32)>) {
+    async fn add(&self, symbols: Vec<String>, klines: Vec<(String, i64, i32)>) {
         let _ = self.tx.send(MdCommand::Add { symbols, klines }).await;
     }
 
-    pub async fn release(&self, symbols: Vec<String>, klines: Vec<(String, i64)>) {
+    async fn release(&self, symbols: Vec<String>, klines: Vec<(String, i64)>) {
         let _ = self.tx.send(MdCommand::Release { symbols, klines }).await;
     }
 }

@@ -253,13 +253,34 @@ pub struct CtpTdFile {
     #[serde(default)]
     pub front: String,
     #[serde(default)]
+    pub md_front: String,
+    #[serde(default)]
+    pub td_front: String,
+    #[serde(default)]
     pub broker_id: String,
     #[serde(default)]
     pub user_id: String,
     #[serde(default)]
     pub password: String,
     #[serde(default)]
+    pub auth_code: String,
+    #[serde(default)]
+    pub app_id: String,
+    #[serde(default)]
     pub flow_path: String,
+    #[serde(default)]
+    pub shim_path: String,
+    #[serde(default = "default_order_interval_ms")]
+    pub order_interval_ms: u64,
+    #[serde(default = "default_front_timeout_ms")]
+    pub front_timeout_ms: u64,
+}
+
+fn default_order_interval_ms() -> u64 {
+    100
+}
+fn default_front_timeout_ms() -> u64 {
+    30_000
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -284,6 +305,7 @@ pub enum MdRuntimeConfig {
     None,
     Mock(MockMdFile),
     Tq(TqMdFile),
+    Ctp(CtpTdFile),
 }
 
 #[allow(dead_code)]
@@ -362,6 +384,7 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedGatewayConfig, ConfigError> 
         MdKind::None => MdRuntimeConfig::None,
         MdKind::Mock => MdRuntimeConfig::Mock(file.md.mock.unwrap_or_default()),
         MdKind::Tq => MdRuntimeConfig::Tq(file.md.tq.unwrap_or_default()),
+        MdKind::Ctp => MdRuntimeConfig::Ctp(file.td.ctp.clone().unwrap_or_default()),
         other => {
             return Err(ConfigError::Invalid(format!(
                 "md.kind={other:?} is not supported by Rust gateway yet"
@@ -506,6 +529,7 @@ impl LoadedGatewayConfig {
                 MdRuntimeConfig::None => "none",
                 MdRuntimeConfig::Mock(_) => "mock",
                 MdRuntimeConfig::Tq(_) => "tq",
+                MdRuntimeConfig::Ctp(_) => "ctp",
             },
             match self.td {
                 TdRuntimeConfig::None => "none",
