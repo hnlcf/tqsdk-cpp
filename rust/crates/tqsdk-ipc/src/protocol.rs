@@ -83,9 +83,17 @@ pub struct ResumeAckBody {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct HeartbeatBody {}
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GatewayEventKind {
+    Disconnected,
+    Error,
+    #[serde(other)]
+    Unknown,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GatewayEventBody {
-    pub kind: String,
+    pub kind: GatewayEventKind,
     #[serde(default)]
     pub text: String,
 }

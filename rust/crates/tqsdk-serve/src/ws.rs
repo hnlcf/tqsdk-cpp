@@ -7,12 +7,13 @@ use tokio::sync::broadcast;
 
 use crate::actor::{ActorHandle, NodeEvent, SnapshotRequest};
 use crate::http::now_ns;
+use crate::topic::WsTopic;
 
 #[derive(Debug, Default)]
 struct WsSubscriptions {
     symbols: BTreeSet<String>,
     klines: BTreeMap<(String, i64), i32>,
-    topics: BTreeSet<String>,
+    topics: BTreeSet<WsTopic>,
 }
 
 #[derive(Debug, Default)]
@@ -309,7 +310,7 @@ async fn handle_client_value(
                 );
                 actor.ws_add(symbols.clone(), klines.clone()).await.ok();
             }
-            let mut topics: Vec<String> = object
+            let mut topics: Vec<WsTopic> = object
                 .get("topics")
                 .and_then(Value::as_array)
                 .map(|items| {
@@ -317,7 +318,7 @@ async fn handle_client_value(
                         .iter()
                         .filter_map(Value::as_str)
                         .filter(|topic| !topic.is_empty())
-                        .map(ToString::to_string)
+                        .map(WsTopic::from)
                         .collect()
                 })
                 .unwrap_or_default();
@@ -341,7 +342,7 @@ async fn handle_client_value(
                 "type": "subscribed",
                 "symbols": symbols,
                 "klines": kline_echo,
-                "topics": topics,
+                "topics": topics.iter().map(WsTopic::as_str).collect::<Vec<_>>(),
             });
             if !send_value(socket, binary, &subscribed).await {
                 return false;
@@ -481,20 +482,20 @@ async fn send_event(
             }
         }
         NodeEvent::Trading(trading) => {
-            if subscriptions.topics.contains("account") {
+            if subscriptions.topics.contains(&WsTopic::Account) {
                 let current = trading.account_json();
                 if last.account.as_ref() != Some(&current) {
                     last.account = Some(current.clone());
                     diff.insert("account".to_string(), current);
                 }
             }
-            if subscriptions.topics.contains("orders") {
+            if subscriptions.topics.contains(&WsTopic::Orders) {
                 entity_diff(trading.orders_json(), &mut last.orders, "orders", &mut diff);
             }
-            if subscriptions.topics.contains("trades") {
+            if subscriptions.topics.contains(&WsTopic::Trades) {
                 entity_diff(trading.trades_json(), &mut last.trades, "trades", &mut diff);
             }
-            if subscriptions.topics.contains("positions") {
+            if subscriptions.topics.contains(&WsTopic::Positions) {
                 entity_diff(
                     trading.positions_json(false),
                     &mut last.positions,

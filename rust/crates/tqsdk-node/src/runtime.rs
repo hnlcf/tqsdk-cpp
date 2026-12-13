@@ -5,10 +5,10 @@ use serde_json::Value;
 use tokio::sync::{mpsc::UnboundedReceiver, oneshot};
 use tqsdk_domain::{MarketDataPatch, TradePatch};
 use tqsdk_ipc::{
-    CommandAckBody, ConnectOptions, Frame, FrameType, HeartbeatBody, HelloAckBody, HelloBody,
-    IpcConnection, IpcError, IpcOutbound, KlineSub, ResumeAckBody, ResumeBody, ServiceResponse,
-    StreamMeta, SubscribeBody, decode_body, protocol::PROTOCOL_VERSION, protocol::ROLE_GATEWAY,
-    protocol::ROLE_NODE,
+    CommandAckBody, ConnectOptions, Frame, FrameType, GatewayEventBody, GatewayEventKind,
+    HeartbeatBody, HelloAckBody, HelloBody, IpcConnection, IpcError, IpcOutbound, KlineSub,
+    ResumeAckBody, ResumeBody, ServiceResponse, StreamMeta, SubscribeBody, decode_body,
+    protocol::PROTOCOL_VERSION, protocol::ROLE_GATEWAY, protocol::ROLE_NODE,
 };
 use tqsdk_serve::{ActorHandle, StatusUpdate};
 
@@ -437,17 +437,15 @@ async fn handle_frame(
                 .ok();
         }
         FrameType::GatewayEvent => {
-            let value = frame
-                .decode_json()
-                .map_err(|error| format!("decode gateway event: {error}"))?;
-            let kind = value.get("kind").and_then(Value::as_str).unwrap_or("");
-            let text = value.get("text").and_then(Value::as_str).unwrap_or("");
-            if kind == "Disconnected" || kind == "Error" {
-                tracing::warn!(kind, text, "gateway event");
+            let event: GatewayEventBody =
+                decode_body(frame).map_err(|error| format!("decode gateway event: {error}"))?;
+            if matches!(
+                event.kind,
+                GatewayEventKind::Disconnected | GatewayEventKind::Error
+            ) {
+                tracing::warn!(kind = ?event.kind, text = %event.text, "gateway event");
                 actor
-                    .status(StatusUpdate::Disconnected {
-                        error: text.to_string(),
-                    })
+                    .status(StatusUpdate::Disconnected { error: event.text })
                     .await
                     .ok();
             }

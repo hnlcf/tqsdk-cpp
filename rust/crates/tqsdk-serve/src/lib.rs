@@ -2,6 +2,7 @@ pub mod actor;
 pub mod http;
 pub mod risk;
 pub mod tasks;
+pub mod topic;
 pub mod trading;
 pub mod ws;
 

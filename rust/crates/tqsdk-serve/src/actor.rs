@@ -11,6 +11,7 @@ use tqsdk_domain::{
 use tqsdk_ipc::{IpcHandle, KlineSub, SubscribeBody};
 
 use crate::risk::{RiskManager, RiskOrder, RiskRuleSpec};
+use crate::topic::WsTopic;
 
 #[derive(Debug, Clone)]
 pub struct ServeSettings {
@@ -164,7 +165,7 @@ pub enum ReadRequest {
 pub struct SnapshotRequest {
     pub symbols: Vec<String>,
     pub klines: Vec<(String, i64)>,
-    pub topics: Vec<String>,
+    pub topics: Vec<WsTopic>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -575,16 +576,16 @@ impl ActorState {
         if !klines.is_empty() {
             snapshot.insert("klines".to_string(), Value::Object(klines));
         }
-        if request.topics.iter().any(|topic| topic == "account") {
+        if request.topics.contains(&WsTopic::Account) {
             snapshot.insert("account".to_string(), self.market.trading.account_json());
         }
-        if request.topics.iter().any(|topic| topic == "orders") {
+        if request.topics.contains(&WsTopic::Orders) {
             snapshot.insert("orders".to_string(), self.market.trading.orders_json());
         }
-        if request.topics.iter().any(|topic| topic == "trades") {
+        if request.topics.contains(&WsTopic::Trades) {
             snapshot.insert("trades".to_string(), self.market.trading.trades_json());
         }
-        if request.topics.iter().any(|topic| topic == "positions") {
+        if request.topics.contains(&WsTopic::Positions) {
             snapshot.insert(
                 "positions".to_string(),
                 self.market.trading.positions_json(false),
