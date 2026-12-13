@@ -382,6 +382,7 @@ if(TQSDK_ENABLE_CTP)
     target_include_directories(tqsdk-ctp-shim PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_link_libraries(tqsdk-ctp-shim PRIVATE tqsdk_ctp)
     set_target_properties(tqsdk-ctp-shim PROPERTIES INSTALL_RPATH "$ORIGIN")
+    install(TARGETS tqsdk-ctp-shim RUNTIME DESTINATION bin)
 endif()
 
 # ---------- 可执行文件：tqsdk-gw / tqsdk-node / tqsdk-archived / tqsdk-archive-cli ----------
