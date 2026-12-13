@@ -1,0 +1,186 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use tqsdk_gateway::tq_protocol::TqMessage;
+use tqsdk_gateway::tq_ws::TqWs;
+
+use crate::db::ArchiveDb;
+use crate::{ArchiveFile, TqSection};
+
+#[derive(Clone, Default)]
+pub struct TickService {
+    running: Arc<AtomicBool>,
+}
+
+impl TickService {
+    pub fn running(&self) -> bool {
+        self.running.load(Ordering::Relaxed)
+    }
+
+    pub fn stop(&self) {
+        self.running.store(false, Ordering::Relaxed);
+    }
+
+    pub fn start(&self, config: ArchiveFile, db: ArchiveDb) -> Result<(), String> {
+        if self.running.swap(true, Ordering::Relaxed) {
+            return Ok(());
+        }
+        let symbols = config.archive.universe.symbols.clone();
+        if symbols.is_empty() {
+            self.running.store(false, Ordering::Relaxed);
+            return Err("archive.universe.symbols is empty; tick collection needs symbols".into());
+        }
+        let ticks_dir = config.archive.ticks_dir.clone();
+        let interval = Duration::from_millis(config.archive.tick.flush_interval_ms.max(100));
+        let batch_size = config.archive.tick.batch_size.max(1);
+        let tq = config.archive.tq.clone();
+        let running = self.running.clone();
+        tokio::spawn(async move {
+            collect_loop(running, symbols, tq, db, ticks_dir, interval, batch_size).await;
+        });
+        Ok(())
+    }
+}
+
+async fn collect_loop(
+    running: Arc<AtomicBool>,
+    symbols: Vec<String>,
+    tq: TqSection,
+    db: ArchiveDb,
+    ticks_dir: std::path::PathBuf,
+    flush_interval: Duration,
+    batch_size: usize,
+) {
+    let port = tq.port.parse::<u16>().unwrap_or(443);
+    let mut quotes: BTreeMap<String, Value> = BTreeMap::new();
+    let mut buffer: Vec<Value> = Vec::new();
+    let mut last_flush = Instant::now();
+    while running.load(Ordering::Relaxed) {
+        let mut ws = match TqWs::connect(&tq.host, port, &tq.path, None).await {
+            Ok(ws) => ws,
+            Err(error) => {
+                tracing::warn!(%error, "tick collector connect failed");
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            }
+        };
+        let _ = ws
+            .send_json(&json!({"aid": "subscribe_quote", "ins_list": symbols.join(",")}))
+            .await;
+        let _ = ws.send_json(&json!({"aid": "peek_message"})).await;
+        loop {
+            if !running.load(Ordering::Relaxed) {
+                break;
+            }
+            match ws.recv_message().await {
+                Ok(TqMessage::RtnData { data }) => {
+                    for patch in data {
+                        let Some(patch_quotes) = patch.get("quotes").and_then(Value::as_object)
+                        else {
+                            continue;
+                        };
+                        for (symbol, fields) in patch_quotes {
+                            let Some(fields) = fields.as_object() else {
+                                continue;
+                            };
+                            let quote = quotes.entry(symbol.clone()).or_insert_with(|| json!({}));
+                            if let Value::Object(quote) = quote {
+                                for (key, value) in fields {
+                                    if !drop_level(key) {
+                                        quote.insert(key.clone(), value.clone());
+                                    }
+                                }
+                                if quote.get("last_price").is_some() {
+                                    buffer.push(quote_to_tick(symbol, quote));
+                                }
+                            }
+                        }
+                    }
+                    let _ = ws.send_json(&json!({"aid": "peek_message"})).await;
+                }
+                Ok(_) => {
+                    let _ = ws.send_json(&json!({"aid": "peek_message"})).await;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "tick collector disconnected");
+                    break;
+                }
+            }
+            if buffer.len() >= batch_size || last_flush.elapsed() >= flush_interval {
+                let batch = std::mem::take(&mut buffer);
+                let db = db.clone();
+                let dir = ticks_dir.clone();
+                let _ =
+                    tokio::task::spawn_blocking(move || db.write_ticks_json(&dir, &batch)).await;
+                last_flush = Instant::now();
+            }
+        }
+    }
+}
+
+fn quote_to_tick(symbol: &str, quote: &serde_json::Map<String, Value>) -> Value {
+    let number = |key: &str| {
+        quote
+            .get(key)
+            .and_then(Value::as_f64)
+            .filter(|value| value.is_finite())
+            .map(|value| json!(value))
+            .unwrap_or(Value::Null)
+    };
+    let integer = |key: &str| quote.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let prices = |prefix: &str| {
+        (1..=5)
+            .map(|level| {
+                quote
+                    .get(&format!("{prefix}_price{level}"))
+                    .and_then(Value::as_f64)
+                    .filter(|value| value.is_finite())
+                    .map(|value| json!(value))
+                    .unwrap_or(Value::Null)
+            })
+            .collect::<Vec<_>>()
+    };
+    let volumes = |prefix: &str| {
+        (1..=5)
+            .map(|level| {
+                quote
+                    .get(&format!("{prefix}_volume{level}"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+            })
+            .collect::<Vec<_>>()
+    };
+    json!({
+        "instrument_id": symbol,
+        "datetime": quote.get("datetime").cloned().unwrap_or_else(|| json!("")),
+        "last_price": number("last_price"),
+        "highest": number("highest"),
+        "lowest": number("lowest"),
+        "open": number("open"),
+        "close": number("close"),
+        "pre_close": number("pre_close"),
+        "pre_settlement": number("pre_settlement"),
+        "average": number("average"),
+        "turnover": number("turnover"),
+        "open_interest": number("open_interest"),
+        "volume": integer("volume"),
+        "bid_price": prices("bid"),
+        "ask_price": prices("ask"),
+        "bid_volume": volumes("bid"),
+        "ask_volume": volumes("ask"),
+    })
+}
+
+fn drop_level(key: &str) -> bool {
+    for prefix in ["bid_price", "ask_price", "bid_volume", "ask_volume"] {
+        if let Some(level) = key.strip_prefix(prefix)
+            && level.parse::<u32>().is_ok_and(|level| level > 5)
+        {
+            return true;
+        }
+    }
+    false
+}

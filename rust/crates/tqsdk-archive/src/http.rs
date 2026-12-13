@@ -12,6 +12,7 @@ use tower_http::trace::TraceLayer;
 use crate::db::ArchiveDb;
 use crate::history::{self, HistoryOptions};
 use crate::jobs::JobStore;
+use crate::tick_service::TickService;
 use crate::{ArchiveFile, period_duration};
 
 #[derive(Clone)]
@@ -19,6 +20,7 @@ pub struct AppState {
     pub db: ArchiveDb,
     pub config: ArchiveFile,
     pub jobs: JobStore,
+    pub tick_service: TickService,
 }
 
 pub fn router(db: ArchiveDb, config: ArchiveFile) -> Router {
@@ -26,6 +28,7 @@ pub fn router(db: ArchiveDb, config: ArchiveFile) -> Router {
         db,
         config,
         jobs: JobStore::default(),
+        tick_service: TickService::default(),
     });
     Router::new()
         .route("/healthz", get(health))
@@ -226,9 +229,9 @@ async fn tick_status(
 ) -> Result<Json<Value>, ApiError> {
     authorize(&state, &headers)?;
     Ok(Json(json!({
-        "enabled": !state.config.archive.ticks_dir.as_os_str().is_empty(),
-        "running": false,
-        "message": "native archive tick service is not a background collector yet"
+        "enabled": state.config.archive.tick.enabled,
+        "running": state.tick_service.running(),
+        "symbols": state.config.archive.universe.symbols.len(),
     })))
 }
 
@@ -237,10 +240,11 @@ async fn tick_start(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     authorize(&state, &headers)?;
-    Err(ApiError::new(
-        StatusCode::NOT_IMPLEMENTED,
-        "native archive tick service is not implemented yet",
-    ))
+    state
+        .tick_service
+        .start(state.config.clone(), state.db.clone())
+        .map_err(ApiError::internal)?;
+    Ok(Json(json!({"ok": true, "running": true})))
 }
 
 async fn tick_stop(
@@ -248,6 +252,7 @@ async fn tick_stop(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     authorize(&state, &headers)?;
+    state.tick_service.stop();
     Ok(Json(json!({"ok": true, "running": false})))
 }
 
@@ -314,11 +319,6 @@ async fn jobs_submit(
                 host: tq.host,
                 port: tq.port.parse().unwrap_or(443),
                 path: tq.path,
-                helper: if tq.history_helper.is_empty() {
-                    std::env::var("TQSDK_ARCHIVE_HISTORY_HELPER").unwrap_or_default()
-                } else {
-                    tq.history_helper.clone()
-                },
             };
             match run_history_job(&db, &options, &kind, &params).await {
                 Ok(message) => jobs.update(&id, "done", &message),

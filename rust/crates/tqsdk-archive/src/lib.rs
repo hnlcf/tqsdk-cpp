@@ -7,6 +7,7 @@ pub mod db;
 pub mod history;
 pub mod http;
 pub mod jobs;
+pub mod tick_service;
 
 #[derive(Debug, Error)]
 pub enum Error {
@@ -50,6 +51,47 @@ pub struct ArchiveSection {
     pub http: HttpSection,
     #[serde(default)]
     pub tq: TqSection,
+    #[serde(default)]
+    pub universe: UniverseSection,
+    #[serde(default)]
+    pub tick: TickSection,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct UniverseSection {
+    #[serde(default)]
+    pub symbols: Vec<String>,
+    #[serde(default)]
+    pub all: bool,
+    #[serde(default)]
+    pub priority: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TickSection {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_batch_size")]
+    pub batch_size: usize,
+    #[serde(default = "default_flush_interval_ms")]
+    pub flush_interval_ms: u64,
+}
+
+fn default_batch_size() -> usize {
+    2000
+}
+fn default_flush_interval_ms() -> u64 {
+    5000
+}
+
+impl Default for TickSection {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            batch_size: default_batch_size(),
+            flush_interval_ms: default_flush_interval_ms(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -60,8 +102,6 @@ pub struct TqSection {
     pub port: String,
     #[serde(default = "default_tq_path")]
     pub path: String,
-    #[serde(default)]
-    pub history_helper: String,
 }
 
 fn default_tq_host() -> String {
@@ -80,7 +120,6 @@ impl Default for TqSection {
             host: default_tq_host(),
             port: default_tq_port(),
             path: default_tq_path(),
-            history_helper: String::new(),
         }
     }
 }
@@ -150,6 +189,8 @@ impl Default for ArchiveSection {
             control: ControlSection::default(),
             http: HttpSection::default(),
             tq: TqSection::default(),
+            universe: UniverseSection::default(),
+            tick: TickSection::default(),
         }
     }
 }

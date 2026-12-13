@@ -173,16 +173,13 @@ impl TqWs {
                     let Some((compressed, mut buffer)) = fragments.take() else {
                         return Err("TQ websocket continuation without fragment".to_string());
                     };
-                    if compressed {
-                        buffer.extend(self.decode_payload(true, &payload, fin)?);
-                    } else {
-                        buffer.extend_from_slice(&payload);
-                    }
+                    buffer.extend_from_slice(&payload);
                     if buffer.len() > MAX_MESSAGE {
                         return Err("TQ websocket message too large".to_string());
                     }
                     if fin {
-                        return serde_json::from_slice(&buffer)
+                        let bytes = self.decode_payload(compressed, &buffer, true)?;
+                        return serde_json::from_slice(&bytes)
                             .map_err(|error| format!("TQ json decode: {error}"));
                     }
                     fragments = Some((compressed, buffer));
@@ -199,7 +196,6 @@ impl TqWs {
         fin: bool,
     ) -> Result<Vec<u8>, String> {
         if compressed {
-            let payload = payload.strip_suffix(&[0, 0, 0xff, 0xff]).unwrap_or(payload);
             match self
                 .decoder
                 .decompress(payload, fin, DecompressedLimit::bytes(MAX_MESSAGE))
