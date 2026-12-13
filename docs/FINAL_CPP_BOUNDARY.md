@@ -7,7 +7,7 @@
 - `third_party/ctp/` CTP SDK headers/libs
 - `include/tqsdk/gateway/ctp/`
 - `src/gateway/ctp/`
-- `tools/ctp_shim/`（Rust gateway 与 CTP SDK 之间的最小 C++ ABI/JSON-lines shim）
+- `tools/ctp_shim/`（最终替换为 `libtqsdk_ctp_bridge.so` C ABI；当前 JSON-lines shim 仅为迁移期）
 - CTP only 的 CMake target
 - CTP 相关 C++ 测试：
   - `tests/gateway/ctp_mapping_test.cpp`
