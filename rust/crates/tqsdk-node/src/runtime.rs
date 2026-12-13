@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tokio::sync::{mpsc::UnboundedReceiver, oneshot};
+use tqsdk_domain::{MarketDataPatch, TradePatch};
 use tqsdk_ipc::{
     CommandAckBody, ConnectOptions, Frame, FrameType, HeartbeatBody, HelloAckBody, HelloBody,
     IpcConnection, IpcError, IpcOutbound, KlineSub, ResumeAckBody, ResumeBody, ServiceResponse,
@@ -386,7 +387,7 @@ async fn handle_frame(
                 return Ok(false);
             }
             actor
-                .apply_market(value["data"].clone())
+                .apply_market(MarketDataPatch::from_value(&value["data"]))
                 .await
                 .map_err(|_| "node actor unavailable".to_string())?;
             actor
@@ -403,7 +404,7 @@ async fn handle_frame(
                 return Ok(false);
             }
             actor
-                .apply_trade(value["data"].clone(), false)
+                .apply_trade(TradePatch::from_value(&value["data"]), false)
                 .await
                 .map_err(|_| "node actor unavailable".to_string())?;
             actor
@@ -424,7 +425,7 @@ async fn handle_frame(
             }
             let ready = value.get("ready").and_then(Value::as_bool).unwrap_or(true);
             actor
-                .apply_trade(value["data"].clone(), true)
+                .apply_trade(TradePatch::from_value(&value["data"]), true)
                 .await
                 .map_err(|_| "node actor unavailable".to_string())?;
             actor

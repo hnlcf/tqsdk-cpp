@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use thiserror::Error;
+use tqsdk_domain::TradePatch;
 use tqsdk_domain::{Entity, Quote, Scalar};
 use tqsdk_ipc::{
     AdvancedOrder, CancelOrderBody, CommandAckBody, CommandBody, Direction, InsertOrderBody,
@@ -710,10 +711,10 @@ fn local_order_patch(
     request: &InsertOrderRequest,
     failed: bool,
     error: &str,
-) -> Value {
+) -> TradePatch {
     let status = if failed { "FINISHED" } else { "ALIVE" };
     let last_msg = if failed { error } else { "" };
-    json!({
+    TradePatch::from_value(&json!({
         "trade": {
             "": {
                 "user": {
@@ -742,7 +743,7 @@ fn local_order_patch(
                 }
             }
         }
-    })
+    }))
 }
 
 fn make_order(

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tqsdk_gateway::tq_protocol::{TqMessage, TqRequest};
@@ -28,7 +28,7 @@ impl TickService {
         if self.running.swap(true, Ordering::Relaxed) {
             return Ok(());
         }
-        let symbols = config.archive.universe.symbols.clone();
+        let symbols = crate::resolve_universe(&config.archive)?;
         if symbols.is_empty() {
             self.running.store(false, Ordering::Relaxed);
             return Err("archive.universe.symbols is empty; tick collection needs symbols".into());
@@ -57,7 +57,6 @@ async fn collect_loop(
     let port = tq.port.parse::<u16>().unwrap_or(443);
     let mut quotes: BTreeMap<String, Value> = BTreeMap::new();
     let mut buffer: Vec<Value> = Vec::new();
-    let mut last_flush = Instant::now();
     while running.load(Ordering::Relaxed) {
         let mut ws = match TqWs::connect(&tq.host, port, &tq.path, None).await {
             Ok(ws) => ws,
@@ -73,51 +72,76 @@ async fn collect_loop(
             })
             .await;
         let _ = ws.send_request(&TqRequest::PeekMessage).await;
+        let mut flush_tick = tokio::time::interval(flush_interval);
+        flush_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             if !running.load(Ordering::Relaxed) {
                 break;
             }
-            match ws.recv_message().await {
-                Ok(TqMessage::RtnData { data }) => {
-                    for patch in data {
-                        let Some(patch_quotes) = patch.get("quotes").and_then(Value::as_object)
-                        else {
-                            continue;
-                        };
-                        for (symbol, fields) in patch_quotes {
-                            let Some(fields) = fields.as_object() else {
-                                continue;
-                            };
-                            let quote = quotes.entry(symbol.clone()).or_insert_with(|| json!({}));
-                            if let Value::Object(quote) = quote {
-                                for (key, value) in fields {
-                                    if !drop_level(key) {
-                                        quote.insert(key.clone(), value.clone());
+            tokio::select! {
+                message = ws.recv_message() => {
+                    match message {
+                        Ok(TqMessage::RtnData { data }) => {
+                            for patch in data {
+                                let Some(patch_quotes) = patch.get("quotes").and_then(Value::as_object)
+                                else {
+                                    continue;
+                                };
+                                for (symbol, fields) in patch_quotes {
+                                    let Some(fields) = fields.as_object() else {
+                                        continue;
+                                    };
+                                    let quote = quotes.entry(symbol.clone()).or_insert_with(|| json!({}));
+                                    if let Value::Object(quote) = quote {
+                                        for (key, value) in fields {
+                                            if !drop_level(key) {
+                                                quote.insert(key.clone(), value.clone());
+                                            }
+                                        }
+                                        if quote.get("last_price").is_some() {
+                                            tracing::debug!(symbol = %symbol, "tick quote");
+                                            buffer.push(quote_to_tick(symbol, quote));
+                                        }
                                     }
                                 }
-                                if quote.get("last_price").is_some() {
-                                    buffer.push(quote_to_tick(symbol, quote));
-                                }
                             }
+                            let _ = ws.send_request(&TqRequest::PeekMessage).await;
+                        }
+                        Ok(_) => {
+                            let _ = ws.send_request(&TqRequest::PeekMessage).await;
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "tick collector disconnected");
+                            break;
                         }
                     }
-                    let _ = ws.send_request(&TqRequest::PeekMessage).await;
                 }
-                Ok(_) => {
-                    let _ = ws.send_request(&TqRequest::PeekMessage).await;
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "tick collector disconnected");
-                    break;
+                _ = flush_tick.tick() => {
+                    if !buffer.is_empty() {
+                        let batch = std::mem::take(&mut buffer);
+                        let db = db.clone();
+                        let dir = ticks_dir.clone();
+                        match tokio::task::spawn_blocking(move || db.write_ticks_json(&dir, &batch)).await {
+                            Ok(Ok((accepted, files))) => {
+                                tracing::debug!(accepted, files, "tick batch flushed");
+                            }
+                            Ok(Err(error)) => tracing::warn!(%error, "tick batch write failed"),
+                            Err(error) => tracing::warn!(%error, "tick batch task failed"),
+                        }
+                    }
                 }
             }
-            if buffer.len() >= batch_size || last_flush.elapsed() >= flush_interval {
+            if buffer.len() >= batch_size {
                 let batch = std::mem::take(&mut buffer);
                 let db = db.clone();
                 let dir = ticks_dir.clone();
-                let _ =
-                    tokio::task::spawn_blocking(move || db.write_ticks_json(&dir, &batch)).await;
-                last_flush = Instant::now();
+                match tokio::task::spawn_blocking(move || db.write_ticks_json(&dir, &batch)).await {
+                    Ok(Ok((accepted, files))) => {
+                        tracing::debug!(accepted, files, "tick batch flushed");
+                    }
+                    Ok(Err(error)) => tracing::warn!(%error, "tick batch write failed"),
+                    Err(error) => tracing::warn!(%error, "tick batch task failed"),
+                }
             }
         }
     }

@@ -303,7 +303,31 @@ async fn jobs_submit(
         .filter(|kind| !kind.is_empty())
         .ok_or_else(|| ApiError::bad("kind is required"))?
         .to_string();
-    let params = body.get("params").cloned().unwrap_or_else(|| json!({}));
+    let mut params = body.get("params").cloned().unwrap_or_else(|| json!({}));
+    if matches!(kind.as_str(), "backfill" | "update")
+        && params
+            .get("symbol")
+            .and_then(Value::as_array)
+            .is_none_or(|symbols| symbols.is_empty())
+        && (params.get("all").and_then(Value::as_bool).unwrap_or(false)
+            || params
+                .get("priority")
+                .and_then(Value::as_bool)
+                .unwrap_or(false))
+    {
+        let mut symbols = crate::resolve_universe(&state.config.archive).map_err(ApiError::bad)?;
+        let limit = params
+            .get("max_symbols")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as usize;
+        if limit > 0 {
+            symbols.truncate(limit);
+        }
+        if symbols.is_empty() {
+            return Err(ApiError::bad("archive universe resolved no symbols"));
+        }
+        params["symbol"] = json!(symbols);
+    }
     let job = state.jobs.create(&kind, params.clone());
     let id = job["id"].as_str().unwrap_or_default().to_string();
     let jobs = state.jobs.clone();

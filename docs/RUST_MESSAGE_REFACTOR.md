@@ -192,3 +192,17 @@ pub enum NodeEvent { Disconnected, Error { message: String } }
 - Stage A 只改 adapter 内部分派，wire 不变，可直接回滚。
 - Stage B/C 通过 feature/commit 分阶段；保留 JSON 编码函数作为对照实现，golden 不通过则回滚该阶段。
 - 不改 schema、不改 IPC frame type、不改 REST/WS 字段名。
+
+## 8. 实施状态（持续更新）
+
+- [x] TQ 请求侧 `TqRequest`：subscribe_quote / peek_message / set_chart / req_login / confirm_settlement / insert_order / cancel_order
+- [x] TQ 响应侧 `TqMessage`：rtn_data / rsp_login / rtn_brokers / rsp_quotes / notify / unknown
+- [x] CTP shim `CtpEvent` / `CtpEventKind`
+- [x] `MarketDataPatch` / `QuotePatch` / `KlinePatch`
+- [x] `TradePatch` / `UserPatch` / `FieldPatch`
+- [x] gateway 适配器发布 typed patch
+- [x] node 在 IPC 边界一次转换，serve actor 内部接收 typed patch
+- [x] `TradingState::apply_trade_patch` / `MarketState::apply_market_patch`
+- [ ] WS topic 全量 enum 化
+- [ ] node GatewayEvent 全量 enum 化
+- [ ] 彻底删除 `HubEvent` 的 JSON 帧缓存（当前 replay 仍以 wire JSON 存储）

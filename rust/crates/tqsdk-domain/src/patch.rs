@@ -259,6 +259,22 @@ mod tests {
     }
 
     #[test]
+    fn trade_patch_roundtrips_accounts() {
+        let value = json!({"trade": {"": {"user": {"accounts": {"CNY": {
+            "currency": "CNY", "balance": 1000000.0
+        }}}}}});
+        let patch = TradePatch::from_value(&value);
+        assert_eq!(
+            patch.accounts[""].accounts["CNY"].fields["balance"],
+            Scalar::Float(1000000.0)
+        );
+        assert_eq!(
+            patch.to_value()["trade"][""]["user"]["accounts"]["CNY"]["currency"],
+            "CNY"
+        );
+    }
+
+    #[test]
     fn trade_patch_roundtrips_entities() {
         let value = json!({"trade": {"acc": {"user": {"orders": {"oid": {
             "status": "ALIVE", "volume_left": 1

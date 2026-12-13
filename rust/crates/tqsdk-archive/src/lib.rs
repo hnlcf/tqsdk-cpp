@@ -36,6 +36,8 @@ pub struct ArchiveSection {
     #[serde(default)]
     pub db: PathBuf,
     #[serde(default)]
+    pub symbols_file: PathBuf,
+    #[serde(default)]
     pub ticks_dir: PathBuf,
     #[serde(default = "default_page_limit")]
     pub page_limit: usize,
@@ -181,6 +183,7 @@ impl Default for ArchiveSection {
             port: default_port(),
             token: String::new(),
             db: PathBuf::new(),
+            symbols_file: PathBuf::new(),
             ticks_dir: PathBuf::new(),
             page_limit: default_page_limit(),
             memory_limit: default_memory_limit(),
@@ -440,6 +443,43 @@ fn group_key(target_duration_ns: i64, bar: &serde_json::Value) -> i64 {
     } else {
         datetime / target_duration_ns
     }
+}
+
+pub fn resolve_universe(config: &ArchiveSection) -> Result<Vec<String>, String> {
+    if !config.universe.symbols.is_empty() {
+        return Ok(config.universe.symbols.clone());
+    }
+    if !config.universe.all && !config.universe.priority {
+        return Ok(Vec::new());
+    }
+    let path = if config.symbols_file.as_os_str().is_empty() {
+        PathBuf::from("symbol.json")
+    } else {
+        config.symbols_file.clone()
+    };
+    let text = std::fs::read_to_string(&path)
+        .map_err(|error| format!("read symbols {}: {error}", path.display()))?;
+    let value: serde_json::Value =
+        serde_json::from_str(&text).map_err(|error| format!("parse symbols: {error}"))?;
+    let Some(object) = value.as_object() else {
+        return Err("symbol.json must be an object".to_string());
+    };
+    let mut symbols = Vec::new();
+    for (symbol, info) in object {
+        let class = info.get("class").and_then(serde_json::Value::as_str);
+        let include = match class {
+            Some("FUTURE") => config.universe.all,
+            Some("FUTURE_CONT") | Some("FUTURE_INDEX") => {
+                config.universe.all || config.universe.priority
+            }
+            _ => false,
+        };
+        if include && info.get("expired").and_then(serde_json::Value::as_bool) != Some(true) {
+            symbols.push(symbol.clone());
+        }
+    }
+    symbols.sort();
+    Ok(symbols)
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+use tqsdk_domain::{MarketDataPatch, TradePatch};
 use tqsdk_serve::{ActorHandle, ServeSettings, StatusUpdate, serve_listener};
 
 fn settings(port: u16) -> ServeSettings {
@@ -112,7 +113,7 @@ async fn http_post(addr: std::net::SocketAddr, path: &str, body: &str) -> (u16, 
 async fn mark_ready(actor: &ActorHandle) {
     actor
         .apply_trade(
-            json!({
+            TradePatch::from_value(&json!({
                 "trade": {
                     "": {
                         "user": {
@@ -123,7 +124,7 @@ async fn mark_ready(actor: &ActorHandle) {
                         }
                     }
                 }
-            }),
+            })),
             true,
         )
         .await
@@ -136,9 +137,9 @@ async fn mark_ready(actor: &ActorHandle) {
         .await
         .expect("status");
     actor
-        .apply_market(json!({
+        .apply_market(MarketDataPatch::from_value(&json!({
             "quotes": {"SHFE.rb2701": {"datetime": "2023-11-14 22:13:20.000000", "last_price": 3800.0, "volume": 42}}
-        }))
+        })))
         .await
         .expect("market");
     actor
@@ -289,9 +290,9 @@ async fn websocket_subscribe_snapshot_and_diff() {
     assert!(snapshot["data"]["quotes"]["SHFE.rb2701"]["last_price"].is_null());
 
     actor
-        .apply_market(json!({
+        .apply_market(MarketDataPatch::from_value(&json!({
             "quotes": {"SHFE.rb2701": {"datetime": "2023-11-14 22:13:20.000000", "last_price": 3800.0, "volume": 42}}
-        }))
+        })))
         .await
         .expect("market");
     actor

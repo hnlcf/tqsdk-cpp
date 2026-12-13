@@ -5,7 +5,9 @@ use std::time::Instant;
 use serde_json::{Map, Value, json};
 use thiserror::Error;
 use tokio::sync::{broadcast, mpsc, oneshot};
-use tqsdk_domain::{Entity, MarketDelta, MarketState, Quote, TradingState};
+use tqsdk_domain::{
+    Entity, MarketDataPatch, MarketDelta, MarketState, Quote, TradePatch, TradingState,
+};
 use tqsdk_ipc::{IpcHandle, KlineSub, SubscribeBody};
 
 use crate::risk::{RiskManager, RiskOrder, RiskRuleSpec};
@@ -227,9 +229,9 @@ enum Command {
     RiskClear {
         reply: oneshot::Sender<Result<usize, ActorError>>,
     },
-    ApplyMarket(Value),
+    ApplyMarket(MarketDataPatch),
     ApplyTrade {
-        data: Value,
+        data: TradePatch,
         reset: bool,
     },
     Status(StatusUpdate),
@@ -361,12 +363,12 @@ impl ActorHandle {
         rx.await.map_err(|_| ActorError::Unavailable)
     }
 
-    pub async fn apply_market(&self, data: Value) -> Result<(), ActorError> {
-        self.send(Command::ApplyMarket(data)).await
+    pub async fn apply_market(&self, patch: MarketDataPatch) -> Result<(), ActorError> {
+        self.send(Command::ApplyMarket(patch)).await
     }
 
-    pub async fn apply_trade(&self, data: Value, reset: bool) -> Result<(), ActorError> {
-        self.send(Command::ApplyTrade { data, reset }).await
+    pub async fn apply_trade(&self, patch: TradePatch, reset: bool) -> Result<(), ActorError> {
+        self.send(Command::ApplyTrade { data: patch, reset }).await
     }
 
     pub async fn status(&self, update: StatusUpdate) -> Result<(), ActorError> {
@@ -952,8 +954,8 @@ async fn run_actor(
                 let value = actor.read(&request, &status);
                 let _ = reply.send(Ok(value));
             }
-            Command::ApplyMarket(data) => {
-                let delta = actor.market.apply_market_data_delta(&data);
+            Command::ApplyMarket(patch) => {
+                let delta = actor.market.apply_market_patch(&patch);
                 if !delta.is_empty() {
                     tracing::debug!(
                         quotes = delta.quotes.len(),
@@ -964,7 +966,12 @@ async fn run_actor(
                 }
             }
             Command::ApplyTrade { data, reset } => {
-                if actor.market.apply_trade_data(&data, reset) {
+                if !actor
+                    .market
+                    .trading
+                    .apply_trade_patch(&data, reset)
+                    .is_empty()
+                {
                     tracing::debug!(reset, "trading snapshot changed");
                     let _ = actor.events.send(Arc::new(NodeEvent::Trading(Box::new(
                         actor.market.trading.clone(),

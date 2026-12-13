@@ -42,3 +42,11 @@ Rust 迁移不追求文件名一一对应，而是按“同一行为、同一 go
   - `cargo test --offline`
   - `cargo clippy --offline --all-targets -- -D warnings`
   - C++ 原测试仍保留，直到对应 Rust 测试通过双跑。
+
+## 新增迁移
+
+| C++ | Rust | 状态 |
+|---|---|---|
+| `tests/gateway/tq_protocol_test.cpp` 的请求字段契约 | `crates/tqsdk-gateway/src/tq_protocol.rs` `request_tests` | peek/subscribe/set_chart/insert_order wire 名称与枚举值已覆盖 |
+| `tests/data/diff_merge_test.cpp` account/position 部分 | `crates/tqsdk-domain/tests/diff_merge.rs` | 已补 account/position |
+| `tests/archive/archive_test.cpp` history/job 路径 | `crates/tqsdk-archive/tests/native_db.rs` + 真实 TQ backfill smoke | 已覆盖 import/query/backfill |
