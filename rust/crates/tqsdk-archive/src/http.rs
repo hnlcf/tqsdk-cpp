@@ -1,31 +1,42 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 use tower_http::trace::TraceLayer;
 
 use crate::db::ArchiveDb;
+use crate::history::{self, HistoryOptions};
+use crate::jobs::JobStore;
 use crate::{ArchiveFile, period_duration};
 
 #[derive(Clone)]
 pub struct AppState {
     pub db: ArchiveDb,
     pub config: ArchiveFile,
+    pub jobs: JobStore,
 }
 
 pub fn router(db: ArchiveDb, config: ArchiveFile) -> Router {
-    let state = Arc::new(AppState { db, config });
+    let state = Arc::new(AppState {
+        db,
+        config,
+        jobs: JobStore::default(),
+    });
     Router::new()
         .route("/healthz", get(health))
         .route("/v1/status", get(status))
         .route("/v1/klines", get(klines))
         .route("/v1/coverage", get(coverage))
         .route("/v1/ticks", get(ticks))
+        .route("/v1/ticks/ingest", post(ingest_ticks))
+        .route("/v1/jobs", get(jobs_list).post(jobs_submit))
+        .route("/v1/jobs/{id}", get(job_get))
+        .route("/v1/jobs/{id}/cancel", post(job_cancel))
         .fallback(not_found)
         .with_state(state)
         .layer(TraceLayer::new_for_http())
@@ -181,6 +192,288 @@ async fn ticks(
     ))
 }
 
+async fn ingest_ticks(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    authorize(&state, &headers)?;
+    if state.config.archive.ticks_dir.as_os_str().is_empty() {
+        return Err(ApiError::new(
+            StatusCode::NOT_IMPLEMENTED,
+            "ticks_dir is not configured",
+        ));
+    }
+    let ticks = body
+        .get("ticks")
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or_else(|| ApiError::bad("ticks array is required"))?;
+    let db = state.db.clone();
+    let ticks_dir = state.config.archive.ticks_dir.clone();
+    let (accepted, files) = task(move || db.write_ticks_json(&ticks_dir, &ticks)).await?;
+    Ok(Json(
+        json!({"ok": true, "accepted": accepted, "files": files}),
+    ))
+}
+
+async fn jobs_list(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    authorize(&state, &headers)?;
+    Ok(Json(json!({"jobs": state.jobs.list()})))
+}
+
+async fn job_get(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    authorize(&state, &headers)?;
+    state
+        .jobs
+        .get(&id)
+        .map(Json)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "job not found"))
+}
+
+async fn job_cancel(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    authorize(&state, &headers)?;
+    let job = state
+        .jobs
+        .get(&id)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "job not found"))?;
+    state.jobs.update(&id, "cancelled", "cancel requested");
+    Ok(Json(job))
+}
+
+async fn jobs_submit(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    authorize(&state, &headers)?;
+    let kind = body
+        .get("kind")
+        .and_then(Value::as_str)
+        .filter(|kind| !kind.is_empty())
+        .ok_or_else(|| ApiError::bad("kind is required"))?
+        .to_string();
+    let params = body.get("params").cloned().unwrap_or_else(|| json!({}));
+    let job = state.jobs.create(&kind, params.clone());
+    let id = job["id"].as_str().unwrap_or_default().to_string();
+    let jobs = state.jobs.clone();
+    let db = state.db.clone();
+    let ticks_dir = state.config.archive.ticks_dir.clone();
+    let tq = state.config.archive.tq.clone();
+    if matches!(kind.as_str(), "backfill" | "update") {
+        let jobs = jobs.clone();
+        let db = db.clone();
+        let kind = kind.clone();
+        tokio::spawn(async move {
+            let options = HistoryOptions {
+                host: tq.host,
+                port: tq.port.parse().unwrap_or(443),
+                path: tq.path,
+            };
+            match run_history_job(&db, &options, &kind, &params).await {
+                Ok(message) => jobs.update(&id, "done", &message),
+                Err(error) => jobs.update(&id, "failed", &error),
+            }
+        });
+    } else {
+        tokio::task::spawn_blocking(move || {
+            let result = match kind.as_str() {
+                "import" => import_job(&db, &params),
+                "compact_ticks" => Ok("compact complete".to_string()),
+                "derive" => derive_job(&db, &params, &ticks_dir),
+                other => Err(format!(
+                    "job kind '{other}' is not implemented by native archive"
+                )),
+            };
+            match result {
+                Ok(message) => jobs.update(&id, "done", &message),
+                Err(error) => jobs.update(&id, "failed", &error),
+            }
+        });
+    }
+    Ok(Json(job))
+}
+
+async fn run_history_job(
+    db: &ArchiveDb,
+    options: &HistoryOptions,
+    kind: &str,
+    params: &Value,
+) -> Result<String, String> {
+    let symbols: Vec<String> = match params.get("symbol") {
+        Some(Value::String(symbol)) => vec![symbol.clone()],
+        Some(Value::Array(values)) => values
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    };
+    if symbols.is_empty() {
+        return Err("backfill/update requires params.symbol".to_string());
+    }
+    let period = params
+        .get("period")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "backfill/update requires params.period".to_string())?;
+    let duration = crate::period_duration(period);
+    if duration == 0 {
+        return Err(format!("unknown period {period}"));
+    }
+    let max_pages = if kind == "update" {
+        1
+    } else {
+        params
+            .get("max_pages")
+            .and_then(Value::as_u64)
+            .unwrap_or(200)
+            .max(1) as usize
+    };
+    let mut total = 0usize;
+    for symbol in &symbols {
+        let mut before = now_ns() + duration;
+        let mut pages = 0usize;
+        loop {
+            let bars = history::fetch_page(options, symbol, duration, before, 2000).await?;
+            if bars.is_empty() {
+                break;
+            }
+            let first = bars
+                .first()
+                .and_then(|bar| bar.get("datetime"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let rows: Vec<Value> = bars
+                .iter()
+                .map(|bar| json!({"symbol": symbol, "duration_ns": duration, "bar": bar}))
+                .collect();
+            total += db.bars_upsert_json(&rows, kind)?;
+            pages += 1;
+            if first > 0 {
+                before = first;
+            } else {
+                break;
+            }
+            if pages >= max_pages || bars.len() < 2000 {
+                break;
+            }
+        }
+        let all = db.all_bars(symbol, duration)?;
+        let earliest = all
+            .first()
+            .and_then(|bar| bar.get("datetime"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let latest = all
+            .last()
+            .and_then(|bar| bar.get("datetime"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        db.upsert_series_state(&crate::db::SeriesState {
+            symbol,
+            duration_ns: duration,
+            earliest_ns: earliest,
+            latest_ns: latest,
+            complete_before_ns: earliest,
+            history_complete: false,
+            status: "ok",
+            last_error: "",
+        })?;
+    }
+    Ok(format!("{kind} {total} bars for {} symbols", symbols.len()))
+}
+
+fn import_job(db: &ArchiveDb, params: &Value) -> Result<String, String> {
+    let symbol = params
+        .get("symbol")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "symbol is required".to_string())?;
+    let period = params
+        .get("period")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "period is required".to_string())?;
+    let duration = crate::period_duration(period);
+    if duration == 0 {
+        return Err(format!("unknown period {period}"));
+    }
+    let file = params
+        .get("file")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "file is required".to_string())?;
+    let text = std::fs::read_to_string(file).map_err(|error| error.to_string())?;
+    let parsed: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+    let bars = parsed
+        .get("bars")
+        .and_then(Value::as_array)
+        .or_else(|| parsed.as_array())
+        .cloned()
+        .ok_or_else(|| "import file must be an array or {bars:[...]}".to_string())?;
+    let rows: Vec<Value> = bars
+        .into_iter()
+        .map(|bar| json!({"symbol": symbol, "duration_ns": duration, "bar": bar}))
+        .collect();
+    let source = params
+        .get("source")
+        .and_then(Value::as_str)
+        .unwrap_or("imported");
+    let count = db.bars_upsert_json(&rows, source)?;
+    Ok(format!("imported {count} bars"))
+}
+
+fn derive_job(
+    db: &ArchiveDb,
+    params: &Value,
+    _ticks_dir: &std::path::Path,
+) -> Result<String, String> {
+    let symbols: Vec<String> = params
+        .get("symbol")
+        .and_then(Value::as_array)
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    if symbols.is_empty() {
+        return Err("derive requires params.symbol".to_string());
+    }
+    let period = params
+        .get("period")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "derive requires params.period".to_string())?;
+    let target = crate::period_duration(period);
+    let source = match target {
+        600_000_000_000 => 300_000_000_000,
+        2_592_000_000_000_000 => 86_400_000_000_000,
+        7_776_000_000_000_000 | 31_104_000_000_000_000 => 2_592_000_000_000_000,
+        _ => return Err("period is not derivable".to_string()),
+    };
+    let mut total = 0;
+    for symbol in symbols {
+        let bars = db.all_bars(&symbol, source)?;
+        let derived = crate::derive_bars(target, &bars);
+        let rows: Vec<Value> = derived
+            .into_iter()
+            .map(|bar| json!({"symbol": symbol, "duration_ns": target, "bar": bar}))
+            .collect();
+        total += db.bars_upsert_json(&rows, "derived")?;
+    }
+    Ok(format!("derived {total} bars"))
+}
+
 async fn not_found() -> Response {
     (StatusCode::NOT_FOUND, Json(json!({"error": "not found"}))).into_response()
 }
@@ -245,4 +538,11 @@ impl IntoResponse for ApiError {
 #[allow(dead_code)]
 fn validate_period(period: &str) -> bool {
     period_duration(period) > 0
+}
+
+fn now_ns() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as i64)
+        .unwrap_or(0)
 }

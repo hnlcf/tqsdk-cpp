@@ -183,7 +183,12 @@ async fn run_tq_td(config: TqTdFile, hub: HubHandle, mut commands: mpsc::Receive
                                 {
                                     tracing::warn!(code, msg = %msg, "TQ TD login rejected");
                                 }
-                                _ => {}
+                                crate::tq_protocol::TqMessage::RspLogin { code, msg } => {
+                                    tracing::info!(code, msg = %msg, "TQ TD login successful");
+                                }
+                                _ => {
+                                    tracing::warn!(message = ?message, "TQ TD unexpected message");
+                                }
                             }
                             let _ = ws.send_json(&json!({"aid": "peek_message"})).await;
                         }

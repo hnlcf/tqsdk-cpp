@@ -139,6 +139,7 @@ impl TqWs {
     }
 
     pub async fn recv_json(&mut self) -> Result<serde_json::Value, String> {
+        let mut fragments: Option<(bool, Vec<u8>)> = None;
         loop {
             let (fin, rsv1, opcode, payload) = read_frame(&mut self.stream).await?;
             match opcode {
@@ -158,21 +159,63 @@ impl TqWs {
                 }
                 0xA => {}
                 0x1 | 0x2 => {
-                    if !fin {
-                        return Err("fragmented TQ websocket message is not supported".to_string());
+                    if fragments.is_some() {
+                        return Err("TQ websocket interleaved data frame".to_string());
                     }
-                    let bytes = if rsv1 {
-                        self.decoder
-                            .decompress(&payload, true, DecompressedLimit::bytes(MAX_MESSAGE))
-                            .map_err(|error| format!("pmd decode: {error}"))?
-                    } else {
-                        payload
+                    if fin {
+                        let bytes = self.decode_payload(rsv1, &payload, true)?;
+                        return serde_json::from_slice(&bytes)
+                            .map_err(|error| format!("TQ json decode: {error}"));
+                    }
+                    fragments = Some((rsv1, payload));
+                }
+                0x0 => {
+                    let Some((compressed, mut buffer)) = fragments.take() else {
+                        return Err("TQ websocket continuation without fragment".to_string());
                     };
-                    return serde_json::from_slice(&bytes)
-                        .map_err(|error| format!("TQ json decode: {error}"));
+                    if compressed {
+                        buffer.extend(self.decode_payload(true, &payload, fin)?);
+                    } else {
+                        buffer.extend_from_slice(&payload);
+                    }
+                    if buffer.len() > MAX_MESSAGE {
+                        return Err("TQ websocket message too large".to_string());
+                    }
+                    if fin {
+                        return serde_json::from_slice(&buffer)
+                            .map_err(|error| format!("TQ json decode: {error}"));
+                    }
+                    fragments = Some((compressed, buffer));
                 }
                 _ => {}
             }
+        }
+    }
+
+    fn decode_payload(
+        &mut self,
+        compressed: bool,
+        payload: &[u8],
+        fin: bool,
+    ) -> Result<Vec<u8>, String> {
+        if compressed {
+            match self
+                .decoder
+                .decompress(payload, fin, DecompressedLimit::bytes(MAX_MESSAGE))
+            {
+                Ok(bytes) => Ok(bytes),
+                Err(error) => {
+                    tracing::warn!(
+                        len = payload.len(),
+                        head = ?&payload[..payload.len().min(8)],
+                        %error,
+                        "TQ PMD decode failed; treating payload as plain"
+                    );
+                    Ok(payload.to_vec())
+                }
+            }
+        } else {
+            Ok(payload.to_vec())
         }
     }
 

@@ -4,7 +4,9 @@ use serde::Deserialize;
 use thiserror::Error;
 
 pub mod db;
+pub mod history;
 pub mod http;
+pub mod jobs;
 
 #[derive(Debug, Error)]
 pub enum Error {
@@ -46,6 +48,38 @@ pub struct ArchiveSection {
     pub control: ControlSection,
     #[serde(default)]
     pub http: HttpSection,
+    #[serde(default)]
+    pub tq: TqSection,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TqSection {
+    #[serde(default = "default_tq_host")]
+    pub host: String,
+    #[serde(default = "default_tq_port")]
+    pub port: String,
+    #[serde(default = "default_tq_path")]
+    pub path: String,
+}
+
+fn default_tq_host() -> String {
+    "free-openmd.shinnytech.com".to_string()
+}
+fn default_tq_port() -> String {
+    "443".to_string()
+}
+fn default_tq_path() -> String {
+    "/t/md/front/mobile".to_string()
+}
+
+impl Default for TqSection {
+    fn default() -> Self {
+        Self {
+            host: default_tq_host(),
+            port: default_tq_port(),
+            path: default_tq_path(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -112,6 +146,7 @@ impl Default for ArchiveSection {
             max_temp_directory_size: default_max_temp(),
             control: ControlSection::default(),
             http: HttpSection::default(),
+            tq: TqSection::default(),
         }
     }
 }
@@ -247,6 +282,120 @@ pub fn period_duration(period: &str) -> i64 {
         .iter()
         .find(|(id, _, _)| *id == period)
         .map_or(0, |(_, duration, _)| *duration)
+}
+
+/// Aggregate source bars into a derived archive period.
+pub fn derive_bars(
+    target_duration_ns: i64,
+    source: &[serde_json::Value],
+) -> Vec<serde_json::Value> {
+    if !matches!(
+        target_duration_ns,
+        600_000_000_000 | 2_592_000_000_000_000 | 7_776_000_000_000_000 | 31_104_000_000_000_000
+    ) {
+        return Vec::new();
+    }
+    let mut bars = source.to_vec();
+    bars.sort_by_key(|bar| {
+        bar.get("datetime")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0)
+    });
+    let mut out = Vec::new();
+    let mut index = 0;
+    while index < bars.len() {
+        let key = group_key(target_duration_ns, &bars[index]);
+        let start = index;
+        while index < bars.len() && group_key(target_duration_ns, &bars[index]) == key {
+            index += 1;
+        }
+        let group = &bars[start..index];
+        let mut bar = group[0].clone();
+        bar["datetime"] = group[0]["datetime"].clone();
+        let first_open = group[0]
+            .get("open")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        let mut high = group[0]
+            .get("high")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.0);
+        let mut low = group[0]
+            .get("low")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.0);
+        let mut volume = 0u64;
+        for item in group {
+            high = high.max(
+                item.get("high")
+                    .and_then(serde_json::Value::as_f64)
+                    .unwrap_or(high),
+            );
+            low = low.min(
+                item.get("low")
+                    .and_then(serde_json::Value::as_f64)
+                    .unwrap_or(low),
+            );
+            volume += item
+                .get("volume")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+        }
+        bar["open"] = first_open;
+        bar["high"] = serde_json::json!(high);
+        bar["low"] = serde_json::json!(low);
+        bar["close"] = group
+            .last()
+            .and_then(|item| item.get("close"))
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        bar["volume"] = serde_json::json!(volume);
+        bar["open_oi"] = group[0]
+            .get("open_oi")
+            .cloned()
+            .unwrap_or(serde_json::json!(0));
+        bar["close_oi"] = group
+            .last()
+            .and_then(|item| item.get("close_oi"))
+            .cloned()
+            .unwrap_or(serde_json::json!(0));
+        out.push(bar);
+    }
+    out
+}
+
+fn group_key(target_duration_ns: i64, bar: &serde_json::Value) -> i64 {
+    let datetime = bar
+        .get("datetime")
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0);
+    if target_duration_ns == 2_592_000_000_000_000
+        || target_duration_ns == 7_776_000_000_000_000
+        || target_duration_ns == 31_104_000_000_000_000
+    {
+        let seconds = (datetime + 8 * 60 * 60 * 1_000_000_000) / 1_000_000_000;
+        let days = seconds.div_euclid(86_400);
+        // Convert days since Unix epoch to a stable year-month key.
+        let z = days + 719_468;
+        let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let y = yoe + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = if month <= 2 { y + 1 } else { y };
+        let ym = year * 12 + month;
+        if target_duration_ns == 2_592_000_000_000_000 {
+            ym
+        } else if target_duration_ns == 7_776_000_000_000_000 {
+            ym / 3
+        } else {
+            ym / 12
+        }
+    } else {
+        datetime / target_duration_ns
+    }
 }
 
 #[cfg(test)]

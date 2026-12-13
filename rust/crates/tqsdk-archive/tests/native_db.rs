@@ -51,3 +51,40 @@ fn native_archive_query_roundtrip() {
 
     std::fs::remove_file(path).ok();
 }
+
+#[test]
+fn native_archive_tick_parquet_roundtrip() {
+    let (path, db) = temp_db();
+    let ticks_dir = std::env::temp_dir().join(format!(
+        "tqsdk-archive-ticks-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let (accepted, files) = db
+        .write_ticks_json(
+            &ticks_dir,
+            &[json!({
+                "instrument_id": "SHFE.rb2701",
+                "datetime": "2026-12-13 10:00:00.000000",
+                "last_price": 3800.0,
+                "volume": 42,
+                "bid_price": [3799.0, null, null, null, null],
+                "ask_price": [3801.0, null, null, null, null],
+                "bid_volume": [1, 0, 0, 0, 0],
+                "ask_volume": [2, 0, 0, 0, 0]
+            })],
+        )
+        .expect("write ticks");
+    assert_eq!((accepted, files), (1, 1));
+    let ticks = db
+        .read_ticks(&ticks_dir, "SHFE.rb2701", 10)
+        .expect("read ticks");
+    assert_eq!(ticks.len(), 1);
+    assert_eq!(ticks[0]["last_price"], 3800.0);
+    assert_eq!(ticks[0]["bid_price"][0], 3799.0);
+    std::fs::remove_dir_all(ticks_dir).ok();
+    std::fs::remove_file(path).ok();
+}

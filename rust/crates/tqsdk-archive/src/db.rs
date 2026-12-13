@@ -30,6 +30,17 @@ CREATE TABLE IF NOT EXISTS schema_meta (key VARCHAR NOT NULL PRIMARY KEY, value 
 INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('schema_version', '2');
 "#;
 
+pub struct SeriesState<'a> {
+    pub symbol: &'a str,
+    pub duration_ns: i64,
+    pub earliest_ns: i64,
+    pub latest_ns: i64,
+    pub complete_before_ns: i64,
+    pub history_complete: bool,
+    pub status: &'a str,
+    pub last_error: &'a str,
+}
+
 #[derive(Clone)]
 pub struct ArchiveDb {
     path: PathBuf,
@@ -155,6 +166,33 @@ impl ArchiveDb {
         Ok(self.query_json(&sql)?.into_iter().map(bar).collect())
     }
 
+    pub fn upsert_series_state(&self, state: &SeriesState<'_>) -> Result<(), String> {
+        let sql = format!(
+            "INSERT INTO series_state(symbol,duration_ns,earliest_ns,latest_ns,complete_before_ns,history_complete,last_probe_ns,status,last_error,last_run_ns) \
+             VALUES ({},{},{},{},{},{},0,{},{},{})",
+            quote(state.symbol),
+            state.duration_ns,
+            state.earliest_ns,
+            state.latest_ns,
+            state.complete_before_ns,
+            state.history_complete,
+            quote(state.status),
+            quote(state.last_error),
+            now_ns()
+        );
+        self.run(&sql).map(|_| ())
+    }
+
+    pub fn all_bars(&self, symbol: &str, duration_ns: i64) -> Result<Vec<Value>, String> {
+        let sql = format!(
+            "SELECT datetime_ns, open, high, low, close, volume, open_oi, close_oi \
+             FROM kline_bars WHERE symbol={} AND duration_ns={} ORDER BY datetime_ns ASC",
+            quote(symbol),
+            duration_ns
+        );
+        Ok(self.query_json(&sql)?.into_iter().map(bar).collect())
+    }
+
     pub fn coverage(&self, symbol: &str, duration_ns: i64) -> Result<Value, String> {
         let sql = format!(
             "SELECT symbol, duration_ns, earliest_ns, latest_ns, complete_before_ns, \
@@ -232,6 +270,85 @@ impl ArchiveDb {
         Ok(values.len())
     }
 
+    pub fn write_ticks_json(
+        &self,
+        ticks_dir: &Path,
+        ticks: &[Value],
+    ) -> Result<(usize, usize), String> {
+        use std::collections::BTreeMap;
+
+        let mut groups: BTreeMap<(String, String, String), Vec<&Value>> = BTreeMap::new();
+        for tick in ticks {
+            let symbol = tick
+                .get("instrument_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let datetime = tick
+                .get("datetime")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if symbol.is_empty() || datetime.is_empty() {
+                continue;
+            }
+            let exchange = if let Some((exchange, _)) = symbol.split_once('.') {
+                exchange
+            } else {
+                symbol
+                    .rsplit_once('@')
+                    .and_then(|(_, rest)| rest.split_once('.').map(|(exchange, _)| exchange))
+                    .unwrap_or("UNKNOWN")
+            };
+            let year = datetime.get(..4).unwrap_or("unknown");
+            let month = datetime.get(5..7).unwrap_or("unknown");
+            groups
+                .entry((exchange.to_string(), year.to_string(), month.to_string()))
+                .or_default()
+                .push(tick);
+        }
+        let mut files = 0usize;
+        let mut accepted = 0usize;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_micros())
+            .unwrap_or(0);
+        for (index, ((exchange, year, month), group)) in groups.iter().enumerate() {
+            let dir = ticks_dir
+                .join(format!("exchange={exchange}"))
+                .join(format!("year={year}"))
+                .join(format!("month={month}"));
+            std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+            let file = dir.join(format!("part-{stamp}-{index:06}.parquet"));
+            let mut values = Vec::with_capacity(group.len());
+            for tick in group {
+                values.push(tick_values(tick));
+            }
+            if values.is_empty() {
+                continue;
+            }
+            let sql = format!(
+                "CREATE OR REPLACE TEMP TABLE _tick_import (\
+                 datetime VARCHAR, symbol VARCHAR, last_price DOUBLE, highest DOUBLE, \
+                 lowest DOUBLE, open DOUBLE, close DOUBLE, pre_close DOUBLE, \
+                 pre_settlement DOUBLE, average DOUBLE, turnover DOUBLE, \
+                 open_interest DOUBLE, volume UBIGINT, \
+                 bid_price1 DOUBLE, bid_price2 DOUBLE, bid_price3 DOUBLE, bid_price4 DOUBLE, \
+                 bid_price5 DOUBLE, ask_price1 DOUBLE, ask_price2 DOUBLE, ask_price3 DOUBLE, \
+                 ask_price4 DOUBLE, ask_price5 DOUBLE, bid_volume1 UBIGINT, bid_volume2 UBIGINT, \
+                 bid_volume3 UBIGINT, bid_volume4 UBIGINT, bid_volume5 UBIGINT, \
+                 ask_volume1 UBIGINT, ask_volume2 UBIGINT, ask_volume3 UBIGINT, \
+                 ask_volume4 UBIGINT, ask_volume5 UBIGINT);\
+                 INSERT INTO _tick_import VALUES {};\
+                 COPY _tick_import TO {} (FORMAT PARQUET);",
+                values.join(","),
+                quote(&file.display().to_string())
+            );
+            self.run(&sql)?;
+            files += 1;
+            accepted += group.len();
+        }
+        Ok((accepted, files))
+    }
+
     pub fn read_ticks(
         &self,
         ticks_dir: &Path,
@@ -240,13 +357,13 @@ impl ArchiveDb {
     ) -> Result<Vec<Value>, String> {
         let pattern = format!("{}/**/*.parquet", ticks_dir.display());
         let sql = format!(
-            "SELECT datetime, instrument_id, last_price, highest, lowest, open, close, pre_close, \
+            "SELECT datetime, symbol, last_price, highest, lowest, open, close, pre_close, \
              pre_settlement, average, turnover, open_interest, volume, \
              bid_price1,bid_price2,bid_price3,bid_price4,bid_price5, \
              ask_price1,ask_price2,ask_price3,ask_price4,ask_price5, \
              bid_volume1,bid_volume2,bid_volume3,bid_volume4,bid_volume5, \
              ask_volume1,ask_volume2,ask_volume3,ask_volume4,ask_volume5 \
-             FROM read_parquet({}, union_by_name=true) WHERE instrument_id={} \
+             FROM read_parquet({}, union_by_name=true) WHERE symbol={} \
              ORDER BY datetime DESC LIMIT {}",
             quote(&pattern),
             quote(symbol),
@@ -296,7 +413,7 @@ fn tick(row: Value) -> Value {
             .unwrap_or(json!(0))
     };
     json!({
-        "instrument_id": row.get("instrument_id").cloned().unwrap_or_default(),
+        "instrument_id": row.get("symbol").cloned().unwrap_or_default(),
         "datetime": row.get("datetime").cloned().unwrap_or_default(),
         "last_price": row.get("last_price").cloned().unwrap_or(Value::Null),
         "highest": row.get("highest").cloned().unwrap_or(Value::Null),
@@ -322,6 +439,73 @@ fn unsigned(value: Option<&Value>) -> Value {
         Some(Value::String(text)) => json!(text.parse::<u64>().unwrap_or(0)),
         _ => json!(0),
     }
+}
+
+fn tick_values(tick: &Value) -> String {
+    let text = |key: &str| {
+        tick.get(key)
+            .and_then(Value::as_str)
+            .map(quote)
+            .unwrap_or_else(|| quote(""))
+    };
+    let number = |key: &str| {
+        tick.get(key)
+            .and_then(Value::as_f64)
+            .filter(|value| value.is_finite())
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "NULL".to_string())
+    };
+    let integer = |key: &str| {
+        tick.get(key)
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            .to_string()
+    };
+    let array_number = |key: &str, index: usize| {
+        tick.get(key)
+            .and_then(Value::as_array)
+            .and_then(|values| values.get(index))
+            .and_then(Value::as_f64)
+            .filter(|value| value.is_finite())
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "NULL".to_string())
+    };
+    let array_unsigned = |key: &str, index: usize| {
+        tick.get(key)
+            .and_then(Value::as_array)
+            .and_then(|values| values.get(index))
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            .to_string()
+    };
+    let mut fields = vec![
+        text("datetime"),
+        text("instrument_id"),
+        number("last_price"),
+        number("highest"),
+        number("lowest"),
+        number("open"),
+        number("close"),
+        number("pre_close"),
+        number("pre_settlement"),
+        number("average"),
+        number("turnover"),
+        number("open_interest"),
+        integer("volume"),
+    ];
+    for i in 0..5 {
+        fields.push(array_number("bid_price", i));
+    }
+    for i in 0..5 {
+        fields.push(array_number("ask_price", i));
+    }
+    for i in 0..5 {
+        fields.push(array_unsigned("bid_volume", i));
+    }
+    for i in 0..5 {
+        fields.push(array_unsigned("ask_volume", i));
+    }
+    format!("({})", fields.join(","))
 }
 
 fn quote(value: &str) -> String {
