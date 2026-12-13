@@ -1225,10 +1225,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tqsdk-cpp-compat"
-version = "0.5.1"
-
-[[package]]
 name = "tqsdk-domain"
 version = "0.1.0"
 dependencies = [
