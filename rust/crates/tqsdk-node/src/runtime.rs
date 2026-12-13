@@ -1,0 +1,431 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use tokio::sync::mpsc::UnboundedReceiver;
+use tqsdk_ipc::{
+    ConnectOptions, Frame, FrameType, HeartbeatBody, HelloAckBody, HelloBody, IpcConnection,
+    KlineSub, ResumeAckBody, ResumeBody, StreamMeta, SubscribeBody, decode_body,
+    protocol::PROTOCOL_VERSION, protocol::ROLE_GATEWAY, protocol::ROLE_NODE,
+};
+use tqsdk_serve::{ActorHandle, StatusUpdate};
+
+use crate::config::IpcRuntimeConfig;
+
+#[derive(Debug, Default)]
+struct DesiredSubscriptions {
+    symbols: BTreeSet<String>,
+    klines: BTreeMap<(String, i64), i32>,
+}
+
+impl DesiredSubscriptions {
+    fn apply(&mut self, body: SubscribeBody) {
+        if body.release {
+            for symbol in body.symbols {
+                self.symbols.remove(&symbol);
+            }
+            for kline in body.klines {
+                self.klines.remove(&(kline.symbol, kline.duration_ns));
+            }
+            return;
+        }
+        for symbol in body.symbols {
+            if !symbol.is_empty() {
+                self.symbols.insert(symbol);
+            }
+        }
+        for kline in body.klines {
+            if !kline.symbol.is_empty() && kline.duration_ns > 0 {
+                self.klines
+                    .insert((kline.symbol, kline.duration_ns), kline.view_width.max(200));
+            }
+        }
+    }
+
+    fn body(&self) -> SubscribeBody {
+        SubscribeBody {
+            symbols: self.symbols.iter().cloned().collect(),
+            klines: self
+                .klines
+                .iter()
+                .map(|((symbol, duration_ns), view_width)| KlineSub {
+                    symbol: symbol.clone(),
+                    duration_ns: *duration_ns,
+                    view_width: *view_width,
+                })
+                .collect(),
+            release: false,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+struct StreamTracker {
+    epoch: String,
+    next: u64,
+    initialized: bool,
+    gaps: u64,
+}
+
+impl StreamTracker {
+    fn observe(&mut self, meta: &StreamMeta) -> bool {
+        if meta.seq == 0 {
+            return true;
+        }
+        if !self.initialized || meta.epoch != self.epoch {
+            self.epoch = meta.epoch.clone();
+            self.next = meta.seq.saturating_add(1);
+            self.initialized = true;
+            return true;
+        }
+        if meta.seq < self.next {
+            return false;
+        }
+        if meta.seq > self.next {
+            self.gaps = self.gaps.saturating_add(1);
+            tracing::warn!(expected = self.next, received = meta.seq, "IPC stream gap");
+        }
+        self.next = meta.seq.saturating_add(1);
+        true
+    }
+
+    fn next_seq(&self) -> u64 {
+        if self.initialized { self.next } else { 0 }
+    }
+}
+
+pub async fn run_ipc(
+    config: IpcRuntimeConfig,
+    actor: ActorHandle,
+    mut subscriptions: UnboundedReceiver<SubscribeBody>,
+) {
+    let mut desired = DesiredSubscriptions::default();
+    let mut md_tracker = StreamTracker::default();
+    let mut td_tracker = StreamTracker::default();
+    let mut backoff = Duration::from_millis(200);
+
+    loop {
+        while let Ok(body) = subscriptions.try_recv() {
+            desired.apply(body);
+        }
+        match run_connection(
+            &config,
+            &actor,
+            &mut subscriptions,
+            &mut desired,
+            &mut md_tracker,
+            &mut td_tracker,
+        )
+        .await
+        {
+            Ok(()) => tracing::info!("IPC connection closed"),
+            Err(error) => tracing::warn!(%error, "IPC connection error"),
+        }
+        actor
+            .status(StatusUpdate::Disconnected {
+                error: "ipc disconnected".to_string(),
+            })
+            .await
+            .ok();
+        tokio::time::sleep(backoff).await;
+        backoff = (backoff * 2).min(Duration::from_secs(5));
+    }
+}
+
+async fn run_connection(
+    config: &IpcRuntimeConfig,
+    actor: &ActorHandle,
+    subscriptions: &mut UnboundedReceiver<SubscribeBody>,
+    desired: &mut DesiredSubscriptions,
+    md_tracker: &mut StreamTracker,
+    td_tracker: &mut StreamTracker,
+) -> Result<(), String> {
+    let options = ConnectOptions {
+        transport: config.transport.clone(),
+        encoding: config.encoding,
+    };
+    tracing::info!(transport = ?config.transport, encoding = ?config.encoding, "connecting IPC gateway");
+    let mut connection = IpcConnection::connect(&options)
+        .await
+        .map_err(|error| format!("connect failed: {error}"))?;
+    tracing::info!("IPC transport connected");
+    actor.status(StatusUpdate::Connecting).await.ok();
+    let hello = HelloBody {
+        version: PROTOCOL_VERSION,
+        role: ROLE_NODE.to_string(),
+        name: config.name.clone(),
+    };
+    connection
+        .send(FrameType::Hello, &hello)
+        .await
+        .map_err(|error| format!("send hello: {error}"))?;
+
+    let mut handshake = false;
+    let handshake_started = Instant::now();
+    let mut last_rx = Instant::now();
+    let heartbeat_period = config.heartbeat_interval.max(Duration::from_millis(1));
+    let mut heartbeat = tokio::time::interval_at(
+        tokio::time::Instant::now() + heartbeat_period,
+        heartbeat_period,
+    );
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+    loop {
+        tokio::select! {
+            frame = connection.recv() => {
+                let frame = frame.map_err(|error| format!("receive: {error}"))?;
+                last_rx = Instant::now();
+                if handle_frame(
+                    &mut connection,
+                    actor,
+                    &frame,
+                    &mut handshake,
+                    desired,
+                    md_tracker,
+                    td_tracker,
+                ).await? {
+                    return Ok(());
+                }
+            }
+            body = subscriptions.recv() => {
+                if let Some(body) = body {
+                    desired.apply(body.clone());
+                    if handshake {
+                        connection.send(FrameType::Subscribe, &body).await
+                            .map_err(|error| format!("send subscribe: {error}"))?;
+                    }
+                }
+            }
+            _ = heartbeat.tick() => {
+                if handshake {
+                    connection.send(FrameType::Heartbeat, &HeartbeatBody {}).await
+                        .map_err(|error| format!("send heartbeat: {error}"))?;
+                }
+                if !handshake && handshake_started.elapsed() > config.handshake_timeout {
+                    return Err("ipc handshake timeout".to_string());
+                }
+                if last_rx.elapsed() > config.heartbeat_timeout {
+                    return Err("ipc heartbeat timeout".to_string());
+                }
+            }
+        }
+    }
+}
+
+async fn send_resume(
+    connection: &mut IpcConnection,
+    md_tracker: &StreamTracker,
+    td_tracker: &StreamTracker,
+) -> Result<(), String> {
+    let epoch = if !md_tracker.epoch.is_empty() {
+        md_tracker.epoch.clone()
+    } else {
+        td_tracker.epoch.clone()
+    };
+    let body = ResumeBody {
+        epoch,
+        md_next_seq: md_tracker.next_seq(),
+        td_next_seq: td_tracker.next_seq().max(1),
+    };
+    connection
+        .send(FrameType::Resume, &body)
+        .await
+        .map_err(|error| format!("send resume: {error}"))
+}
+
+async fn handle_frame(
+    connection: &mut IpcConnection,
+    actor: &ActorHandle,
+    frame: &Frame,
+    handshake: &mut bool,
+    desired: &DesiredSubscriptions,
+    md_tracker: &mut StreamTracker,
+    td_tracker: &mut StreamTracker,
+) -> Result<bool, String> {
+    match frame.frame_type {
+        FrameType::Hello => {
+            let hello: HelloBody =
+                decode_body(frame).map_err(|error| format!("decode hello: {error}"))?;
+            let ok = hello.version == PROTOCOL_VERSION && hello.role == ROLE_GATEWAY;
+            connection
+                .send(
+                    FrameType::HelloAck,
+                    &HelloAckBody {
+                        ok,
+                        error: if ok {
+                            String::new()
+                        } else {
+                            "role/version mismatch".to_string()
+                        },
+                    },
+                )
+                .await
+                .map_err(|error| format!("send hello ack: {error}"))?;
+            if !ok {
+                return Err("gateway hello rejected".to_string());
+            }
+            if !*handshake {
+                *handshake = true;
+                tracing::info!(peer = %hello.name, "IPC hello accepted");
+                send_resume(connection, md_tracker, td_tracker).await?;
+            }
+        }
+        FrameType::HelloAck => {
+            let ack: HelloAckBody =
+                decode_body(frame).map_err(|error| format!("decode hello ack: {error}"))?;
+            if !ack.ok {
+                return Err(format!("gateway rejected hello: {}", ack.error));
+            }
+            if !*handshake {
+                *handshake = true;
+                tracing::info!("IPC hello acknowledged");
+                send_resume(connection, md_tracker, td_tracker).await?;
+            }
+        }
+        FrameType::ResumeAck => {
+            let ack: ResumeAckBody =
+                decode_body(frame).map_err(|error| format!("decode resume ack: {error}"))?;
+            if !ack.error.is_empty() && (md_tracker.initialized || td_tracker.initialized) {
+                tracing::warn!(
+                    epoch = %ack.epoch,
+                    error = %ack.error,
+                    "IPC resume rejected; gateway will resync"
+                );
+            } else {
+                tracing::debug!(
+                    epoch = %ack.epoch,
+                    md_from = ack.md_from_seq,
+                    td_from = ack.td_from_seq,
+                    td_snapshot = ack.td_snapshot_required,
+                    error = %ack.error,
+                    "IPC resume acknowledged"
+                );
+            }
+            actor
+                .status(StatusUpdate::ResumeAck {
+                    epoch: ack.epoch,
+                    md_from_seq: ack.md_from_seq,
+                    td_from_seq: ack.td_from_seq,
+                    td_snapshot_required: ack.td_snapshot_required,
+                    error: ack.error,
+                })
+                .await
+                .ok();
+            let body = desired.body();
+            if !body.symbols.is_empty() || !body.klines.is_empty() {
+                connection
+                    .send(FrameType::Subscribe, &body)
+                    .await
+                    .map_err(|error| format!("send resync subscribe: {error}"))?;
+            }
+        }
+        FrameType::Heartbeat => {
+            connection
+                .send(FrameType::HeartbeatAck, &HeartbeatBody {})
+                .await
+                .map_err(|error| format!("send heartbeat ack: {error}"))?;
+        }
+        FrameType::HeartbeatAck => {}
+        FrameType::MarketDataPush => {
+            let value = frame
+                .decode_json()
+                .map_err(|error| format!("decode market data push: {error}"))?;
+            let meta = stream_meta(&value);
+            if !md_tracker.observe(&meta) {
+                return Ok(false);
+            }
+            actor
+                .apply_market(value["data"].clone())
+                .await
+                .map_err(|_| "node actor unavailable".to_string())?;
+            actor
+                .status(StatusUpdate::MarketFrame { seq: meta.seq })
+                .await
+                .ok();
+        }
+        FrameType::TradePush => {
+            let value = frame
+                .decode_json()
+                .map_err(|error| format!("decode trade push: {error}"))?;
+            let meta = stream_meta(&value);
+            if !td_tracker.observe(&meta) {
+                return Ok(false);
+            }
+            actor
+                .apply_trade(value["data"].clone(), false)
+                .await
+                .map_err(|_| "node actor unavailable".to_string())?;
+            actor
+                .status(StatusUpdate::TradeFrame {
+                    seq: meta.seq,
+                    ready: true,
+                })
+                .await
+                .ok();
+        }
+        FrameType::TradeSnapshot => {
+            let value = frame
+                .decode_json()
+                .map_err(|error| format!("decode trade snapshot: {error}"))?;
+            let meta = stream_meta(&value);
+            if !td_tracker.observe(&meta) {
+                return Ok(false);
+            }
+            let ready = value.get("ready").and_then(Value::as_bool).unwrap_or(true);
+            actor
+                .apply_trade(value["data"].clone(), true)
+                .await
+                .map_err(|_| "node actor unavailable".to_string())?;
+            actor
+                .status(StatusUpdate::TradeFrame {
+                    seq: meta.seq,
+                    ready,
+                })
+                .await
+                .ok();
+        }
+        FrameType::GatewayEvent => {
+            let value = frame
+                .decode_json()
+                .map_err(|error| format!("decode gateway event: {error}"))?;
+            let kind = value.get("kind").and_then(Value::as_str).unwrap_or("");
+            let text = value.get("text").and_then(Value::as_str).unwrap_or("");
+            if kind == "Disconnected" || kind == "Error" {
+                tracing::warn!(kind, text, "gateway event");
+                actor
+                    .status(StatusUpdate::Disconnected {
+                        error: text.to_string(),
+                    })
+                    .await
+                    .ok();
+            }
+        }
+        FrameType::SubscribeAck => {
+            let value = frame
+                .decode_json()
+                .map_err(|error| format!("decode subscribe ack: {error}"))?;
+            if !value.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+                let error = value.get("error").and_then(Value::as_str).unwrap_or("");
+                tracing::warn!(%error, "IPC subscribe rejected");
+            }
+        }
+        FrameType::Goodbye => return Ok(true),
+        FrameType::ServiceResponse => {}
+        _ => {}
+    }
+    Ok(false)
+}
+
+fn stream_meta(value: &Value) -> StreamMeta {
+    let Some(meta) = value.get("meta").and_then(Value::as_object) else {
+        return StreamMeta::default();
+    };
+    StreamMeta {
+        epoch: meta
+            .get("epoch")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        seq: meta.get("seq").and_then(Value::as_u64).unwrap_or(0),
+    }
+}

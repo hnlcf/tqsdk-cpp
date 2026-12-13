@@ -1,0 +1,896 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+use serde_json::{Map, Value, json};
+use thiserror::Error;
+use tokio::sync::{broadcast, mpsc, oneshot};
+use tqsdk_domain::{MarketDelta, MarketState, TradingState};
+use tqsdk_ipc::{KlineSub, SubscribeBody};
+
+#[derive(Debug, Clone)]
+pub struct ServeSettings {
+    pub bind: String,
+    pub port: u16,
+    pub ws_path: String,
+    pub heartbeat_interval_ms: i64,
+    pub max_clients: usize,
+    pub max_queue: usize,
+    pub slow_consumer_close_after: usize,
+    pub max_queue_bytes: usize,
+    pub default_account: String,
+    pub primary_account: String,
+    pub node_name: String,
+    pub symbols: Vec<String>,
+    pub ws_binary: bool,
+}
+
+impl Default for ServeSettings {
+    fn default() -> Self {
+        Self {
+            bind: "127.0.0.1".to_string(),
+            port: 18082,
+            ws_path: "/stream".to_string(),
+            heartbeat_interval_ms: 30_000,
+            max_clients: 256,
+            max_queue: 1024,
+            slow_consumer_close_after: 2048,
+            max_queue_bytes: 16_777_216,
+            default_account: "default".to_string(),
+            primary_account: "default".to_string(),
+            node_name: "rust-node".to_string(),
+            symbols: Vec::new(),
+            ws_binary: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Status {
+    pub started: bool,
+    pub closed: bool,
+    pub md_present: bool,
+    pub md_ready: bool,
+    pub md_connected: bool,
+    pub td_present: bool,
+    pub td_ready: bool,
+    pub td_connected: bool,
+    pub phase: String,
+    pub expected_disconnect: bool,
+    pub gateway_error: String,
+    pub epoch: String,
+    pub md_seq: u64,
+    pub td_seq: u64,
+}
+
+impl Default for Status {
+    fn default() -> Self {
+        Self {
+            started: true,
+            closed: false,
+            md_present: true,
+            md_ready: false,
+            md_connected: false,
+            td_present: true,
+            td_ready: false,
+            td_connected: false,
+            phase: "unknown".to_string(),
+            expected_disconnect: false,
+            gateway_error: String::new(),
+            epoch: String::new(),
+            md_seq: 0,
+            td_seq: 0,
+        }
+    }
+}
+
+impl Status {
+    pub fn ready(&self) -> bool {
+        self.started && !self.closed && self.md_ready && self.td_ready
+    }
+
+    pub fn readiness_json(&self) -> Value {
+        json!({
+            "ready": self.ready(),
+            "started": self.started,
+            "closed": self.closed,
+            "md": {
+                "present": self.md_present,
+                "ready": self.md_ready,
+                "connected": self.md_connected,
+            },
+            "td": {
+                "present": self.td_present,
+                "ready": self.td_ready,
+                "connected": self.td_connected,
+                "phase": self.phase,
+                "expected_disconnect": self.expected_disconnect,
+            },
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum StatusUpdate {
+    Connecting,
+    MarketFrame {
+        seq: u64,
+    },
+    TradeFrame {
+        seq: u64,
+        ready: bool,
+    },
+    ResumeAck {
+        epoch: String,
+        md_from_seq: u64,
+        td_from_seq: u64,
+        td_snapshot_required: bool,
+        error: String,
+    },
+    Disconnected {
+        error: String,
+    },
+    Closed,
+}
+
+#[derive(Debug, Clone)]
+pub enum ReadRequest {
+    Status,
+    Metrics,
+    Quote(String),
+    Quotes(Vec<String>),
+    Ticks(String, usize),
+    Kline {
+        symbol: String,
+        duration_ns: i64,
+        width: usize,
+        limit: usize,
+    },
+    Accounts,
+    Account,
+    Orders,
+    Trades,
+    Positions,
+    TradingSnapshot,
+    Portfolio,
+}
+
+#[derive(Debug, Clone)]
+pub struct SnapshotRequest {
+    pub symbols: Vec<String>,
+    pub klines: Vec<(String, i64)>,
+    pub topics: Vec<String>,
+}
+
+#[derive(Debug)]
+pub enum NodeEvent {
+    Market(MarketDelta),
+    Trading(Box<TradingState>),
+}
+
+#[derive(Debug, Error)]
+pub enum ActorError {
+    #[error("node actor is unavailable")]
+    Unavailable,
+}
+
+type ReadReply = oneshot::Sender<Result<Value, ActorError>>;
+
+enum Command {
+    EnsureQuotes(Vec<String>),
+    EnsureTicks(String),
+    EnsureKline {
+        symbol: String,
+        duration_ns: i64,
+        view_width: i32,
+    },
+    WsAdd {
+        symbols: Vec<String>,
+        klines: Vec<(String, i64, i32)>,
+    },
+    WsRemove {
+        symbols: Vec<String>,
+        klines: Vec<(String, i64)>,
+    },
+    Snapshot {
+        request: SnapshotRequest,
+        reply: oneshot::Sender<Value>,
+    },
+    Read {
+        request: ReadRequest,
+        reply: ReadReply,
+    },
+    ApplyMarket(Value),
+    ApplyTrade {
+        data: Value,
+        reset: bool,
+    },
+    Status(StatusUpdate),
+    WsJoin {
+        reply: oneshot::Sender<bool>,
+    },
+    WsLeave,
+    WsDrop,
+    WsSlowClose,
+}
+
+#[derive(Clone)]
+pub struct ActorHandle {
+    tx: mpsc::Sender<Command>,
+    events: broadcast::Sender<Arc<NodeEvent>>,
+    settings: Arc<ServeSettings>,
+}
+
+impl ActorHandle {
+    pub fn spawn(settings: ServeSettings, upstream: mpsc::UnboundedSender<SubscribeBody>) -> Self {
+        let (tx, rx) = mpsc::channel(4096);
+        let (events, _) = broadcast::channel(512);
+        let settings = Arc::new(settings);
+        let handle = Self {
+            tx,
+            events: events.clone(),
+            settings: settings.clone(),
+        };
+        tokio::spawn(run_actor(rx, events, settings, upstream));
+        handle
+    }
+
+    pub fn settings(&self) -> Arc<ServeSettings> {
+        self.settings.clone()
+    }
+
+    pub fn subscribe_events(&self) -> broadcast::Receiver<Arc<NodeEvent>> {
+        self.events.subscribe()
+    }
+
+    async fn send(&self, command: Command) -> Result<(), ActorError> {
+        self.tx
+            .send(command)
+            .await
+            .map_err(|_| ActorError::Unavailable)
+    }
+
+    pub async fn ensure_quotes(&self, symbols: Vec<String>) -> Result<(), ActorError> {
+        self.send(Command::EnsureQuotes(symbols)).await
+    }
+
+    pub async fn ensure_ticks(&self, symbol: String) -> Result<(), ActorError> {
+        self.send(Command::EnsureTicks(symbol)).await
+    }
+
+    pub async fn ensure_kline(
+        &self,
+        symbol: String,
+        duration_ns: i64,
+        view_width: i32,
+    ) -> Result<(), ActorError> {
+        self.send(Command::EnsureKline {
+            symbol,
+            duration_ns,
+            view_width,
+        })
+        .await
+    }
+
+    pub async fn ws_add(
+        &self,
+        symbols: Vec<String>,
+        klines: Vec<(String, i64, i32)>,
+    ) -> Result<(), ActorError> {
+        self.send(Command::WsAdd { symbols, klines }).await
+    }
+
+    pub async fn ws_remove(
+        &self,
+        symbols: Vec<String>,
+        klines: Vec<(String, i64)>,
+    ) -> Result<(), ActorError> {
+        self.send(Command::WsRemove { symbols, klines }).await
+    }
+
+    pub async fn read(&self, request: ReadRequest) -> Result<Value, ActorError> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::Read { request, reply }).await?;
+        rx.await.map_err(|_| ActorError::Unavailable)?
+    }
+
+    pub async fn snapshot(&self, request: SnapshotRequest) -> Result<Value, ActorError> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::Snapshot { request, reply }).await?;
+        rx.await.map_err(|_| ActorError::Unavailable)
+    }
+
+    pub async fn apply_market(&self, data: Value) -> Result<(), ActorError> {
+        self.send(Command::ApplyMarket(data)).await
+    }
+
+    pub async fn apply_trade(&self, data: Value, reset: bool) -> Result<(), ActorError> {
+        self.send(Command::ApplyTrade { data, reset }).await
+    }
+
+    pub async fn status(&self, update: StatusUpdate) -> Result<(), ActorError> {
+        self.send(Command::Status(update)).await
+    }
+
+    pub async fn ws_join(&self) -> Result<bool, ActorError> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::WsJoin { reply }).await?;
+        rx.await.map_err(|_| ActorError::Unavailable)
+    }
+
+    pub async fn ws_leave(&self) -> Result<(), ActorError> {
+        self.send(Command::WsLeave).await
+    }
+
+    pub async fn ws_drop(&self) -> Result<(), ActorError> {
+        self.send(Command::WsDrop).await
+    }
+
+    pub async fn ws_slow_close(&self) -> Result<(), ActorError> {
+        self.send(Command::WsSlowClose).await
+    }
+}
+
+#[derive(Default)]
+struct SubscriptionBook {
+    symbols: BTreeMap<String, usize>,
+    klines: BTreeMap<(String, i64), usize>,
+}
+
+impl SubscriptionBook {
+    fn add_symbols(&mut self, symbols: &[String]) -> Vec<String> {
+        let mut fresh = Vec::new();
+        for symbol in symbols {
+            if symbol.is_empty() {
+                continue;
+            }
+            let count = self.symbols.entry(symbol.clone()).or_insert(0);
+            if *count == 0 {
+                fresh.push(symbol.clone());
+            }
+            *count += 1;
+        }
+        fresh
+    }
+
+    fn remove_symbols(&mut self, symbols: &[String]) -> Vec<String> {
+        let mut released = Vec::new();
+        for symbol in symbols {
+            let release = if let Some(count) = self.symbols.get_mut(symbol) {
+                *count = count.saturating_sub(1);
+                *count == 0
+            } else {
+                false
+            };
+            if release {
+                self.symbols.remove(symbol);
+                released.push(symbol.clone());
+            }
+        }
+        released
+    }
+
+    fn add_klines(&mut self, klines: &[(String, i64)]) -> Vec<(String, i64)> {
+        let mut fresh = Vec::new();
+        for key in klines {
+            if key.0.is_empty() || key.1 <= 0 {
+                continue;
+            }
+            let count = self.klines.entry(key.clone()).or_insert(0);
+            if *count == 0 {
+                fresh.push(key.clone());
+            }
+            *count += 1;
+        }
+        fresh
+    }
+
+    fn remove_klines(&mut self, klines: &[(String, i64)]) -> Vec<(String, i64)> {
+        let mut released = Vec::new();
+        for key in klines {
+            let release = if let Some(count) = self.klines.get_mut(key) {
+                *count = count.saturating_sub(1);
+                *count == 0
+            } else {
+                false
+            };
+            if release {
+                self.klines.remove(key);
+                released.push(key.clone());
+            }
+        }
+        released
+    }
+}
+
+struct ActorState {
+    market: MarketState,
+    status: Status,
+    subscriptions: SubscriptionBook,
+    upstream: mpsc::UnboundedSender<SubscribeBody>,
+    events: broadcast::Sender<Arc<NodeEvent>>,
+    settings: Arc<ServeSettings>,
+    started_at: Instant,
+    ws_clients: usize,
+    ws_dropped: u64,
+    ws_slow_closed: u64,
+    md_frames: u64,
+    td_frames: u64,
+    md_resume_requests: u64,
+    td_resume_requests: u64,
+}
+
+impl ActorState {
+    fn send_subscribe(&self, symbols: Vec<String>, klines: Vec<(String, i64)>, release: bool) {
+        if symbols.is_empty() && klines.is_empty() {
+            return;
+        }
+        let body = SubscribeBody {
+            symbols,
+            klines: klines
+                .into_iter()
+                .map(|(symbol, duration_ns)| KlineSub {
+                    symbol,
+                    duration_ns,
+                    view_width: 200,
+                })
+                .collect(),
+            release,
+        };
+        let _ = self.upstream.send(body);
+    }
+
+    fn ensure_quote(&mut self, symbol: &str) {
+        self.market.ensure_quote(symbol);
+        let fresh = self.subscriptions.add_symbols(&[symbol.to_string()]);
+        self.send_subscribe(fresh, Vec::new(), false);
+    }
+
+    fn ensure_quotes(&mut self, symbols: &[String]) {
+        for symbol in symbols {
+            self.market.ensure_quote(symbol);
+        }
+        let fresh = self.subscriptions.add_symbols(symbols);
+        self.send_subscribe(fresh, Vec::new(), false);
+    }
+
+    fn ensure_ticks(&mut self, symbol: &str) {
+        self.market.ensure_tick_series(symbol, 200);
+        self.ensure_quote(symbol);
+    }
+
+    fn ensure_kline(&mut self, symbol: &str, duration_ns: i64, view_width: i32) {
+        self.market.ensure_kline(symbol, duration_ns);
+        let fresh = self
+            .subscriptions
+            .add_klines(&[(symbol.to_string(), duration_ns)]);
+        self.send_subscribe(Vec::new(), fresh, false);
+        let _ = view_width;
+    }
+
+    fn ws_add(&mut self, symbols: &[String], klines: &[(String, i64)]) {
+        for symbol in symbols {
+            self.market.ensure_quote(symbol);
+        }
+        for (symbol, duration_ns) in klines {
+            self.market.ensure_kline(symbol, *duration_ns);
+        }
+        let fresh_symbols = self.subscriptions.add_symbols(symbols);
+        let fresh_klines = self.subscriptions.add_klines(klines);
+        self.send_subscribe(fresh_symbols, fresh_klines, false);
+    }
+
+    fn ws_remove(&mut self, symbols: &[String], klines: &[(String, i64)]) {
+        let released_symbols = self.subscriptions.remove_symbols(symbols);
+        let released_klines = self.subscriptions.remove_klines(klines);
+        self.send_subscribe(released_symbols, released_klines, true);
+    }
+
+    fn snapshot(&self, request: &SnapshotRequest) -> Value {
+        let mut snapshot = Map::new();
+        let mut quotes = Map::new();
+        for symbol in &request.symbols {
+            if let Some(quote) = self.market.quote_json(symbol) {
+                quotes.insert(symbol.clone(), quote);
+            }
+        }
+        if !quotes.is_empty() {
+            snapshot.insert("quotes".to_string(), Value::Object(quotes));
+        }
+        let mut klines = Map::new();
+        for (symbol, duration_ns) in &request.klines {
+            if let Some(stream) = self.market.klines.get(&(symbol.clone(), *duration_ns)) {
+                let per_symbol = klines
+                    .entry(symbol.clone())
+                    .or_insert_with(|| Value::Object(Map::new()));
+                if let Value::Object(map) = per_symbol {
+                    map.insert(duration_ns.to_string(), stream.snapshot_json());
+                }
+            }
+        }
+        if !klines.is_empty() {
+            snapshot.insert("klines".to_string(), Value::Object(klines));
+        }
+        if request.topics.iter().any(|topic| topic == "account") {
+            snapshot.insert("account".to_string(), self.market.trading.account_json());
+        }
+        if request.topics.iter().any(|topic| topic == "orders") {
+            snapshot.insert("orders".to_string(), self.market.trading.orders_json());
+        }
+        if request.topics.iter().any(|topic| topic == "trades") {
+            snapshot.insert("trades".to_string(), self.market.trading.trades_json());
+        }
+        if request.topics.iter().any(|topic| topic == "positions") {
+            snapshot.insert(
+                "positions".to_string(),
+                self.market.trading.positions_json(false),
+            );
+        }
+        Value::Object(snapshot)
+    }
+
+    fn read(&mut self, request: &ReadRequest, status: &Status) -> Value {
+        match request {
+            ReadRequest::Status => status.readiness_json(),
+            ReadRequest::Metrics => self.metrics_json(status),
+            ReadRequest::Quote(symbol) => {
+                self.ensure_quote(symbol);
+                self.market
+                    .quote_json(symbol)
+                    .unwrap_or_else(|| json!({"instrument_id": symbol}))
+            }
+            ReadRequest::Quotes(symbols) => {
+                self.ensure_quotes(symbols);
+                json!({"quotes": self.market.quotes_json(symbols)})
+            }
+            ReadRequest::Ticks(symbol, limit) => {
+                self.ensure_ticks(symbol);
+                json!({
+                    "instrument_id": symbol,
+                    "source": "memory",
+                    "ticks": self.market.tick_json(symbol, *limit),
+                })
+            }
+            ReadRequest::Kline {
+                symbol,
+                duration_ns,
+                width,
+                limit,
+            } => {
+                self.ensure_kline(symbol, *duration_ns, *width as i32);
+                self.market.kline_json(symbol, *duration_ns, *limit)
+            }
+            ReadRequest::Accounts => {
+                let account = self.market.trading.account_json();
+                json!({
+                    "default": self.settings.primary_account,
+                    "accounts": [{
+                        "account_id": self.settings.primary_account,
+                        "label": "",
+                        "primary": true,
+                        "ready": status.ready(),
+                        "account": account,
+                    }],
+                })
+            }
+            ReadRequest::Account => self.market.trading.account_json(),
+            ReadRequest::Orders => json!({"orders": self.market.trading.orders_json()}),
+            ReadRequest::Trades => json!({"trades": self.market.trading.trades_json()}),
+            ReadRequest::Positions => {
+                json!({"positions": self.market.trading.positions_json(true)})
+            }
+            ReadRequest::TradingSnapshot => self.market.trading.trading_snapshot(true),
+            ReadRequest::Portfolio => {
+                let account = self.market.trading.account_json();
+                let account_id = self.settings.primary_account.as_str();
+                let position_map = self.market.trading.positions_json(false);
+                let mut account_positions = Vec::new();
+                let mut all_positions = Vec::new();
+                if let Value::Object(positions) = &position_map {
+                    for position in positions.values() {
+                        account_positions.push(position_row(position, false, account_id));
+                        all_positions.push(position_row(position, true, account_id));
+                    }
+                }
+                let order_map = self.market.trading.orders_json();
+                let mut orders = Vec::new();
+                if let Value::Object(orders_map) = &order_map {
+                    for (id, order) in orders_map {
+                        orders.push(order_row(id, order));
+                    }
+                }
+                let trade_map = self.market.trading.trades_json();
+                let mut trades = Vec::new();
+                if let Value::Object(trades_map) = &trade_map {
+                    for (id, trade) in trades_map {
+                        trades.push(trade_row(id, trade));
+                    }
+                }
+                let mut accounts = Map::new();
+                accounts.insert(
+                    account_id.to_string(),
+                    json!({
+                        "account": account_summary(&account),
+                        "label": "",
+                        "primary": true,
+                        "ready": status.ready(),
+                        "positions": account_positions,
+                        "orders": orders,
+                        "trades": trades,
+                    }),
+                );
+                json!({
+                    "accounts": accounts,
+                    "positions": all_positions,
+                    "totals": {
+                        "balance": number_field(&account, "balance"),
+                        "available": number_field(&account, "available"),
+                        "margin": number_field(&account, "margin"),
+                        "float_profit": number_field(&account, "float_profit"),
+                        "close_profit": number_field(&account, "close_profit"),
+                        "commission": number_field(&account, "commission"),
+                    },
+                })
+            }
+        }
+    }
+
+    fn metrics_json(&self, status: &Status) -> Value {
+        let mut out = status.readiness_json();
+        let ipc = json!({
+            "md_frames": self.md_frames,
+            "td_frames": self.td_frames,
+            "md_duplicates": 0,
+            "td_duplicates": 0,
+            "md_gaps": 0,
+            "td_gaps": 0,
+            "md_epoch_changes": 0,
+            "td_epoch_changes": 0,
+            "md_resume_requests": self.md_resume_requests,
+            "td_resume_requests": self.td_resume_requests,
+        });
+        out["gateway"] = json!({
+            "md": {},
+            "td": {},
+            "process": {
+                "pid": std::process::id(),
+                "uptime_ms": self.started_at.elapsed().as_millis() as u64,
+                "auth.requests": 0,
+                "auth.errors": 0,
+            },
+        });
+        out["process"] = json!({});
+        out["ws"] = json!({
+            "account_hubs": 0,
+            "binary_default": self.settings.ws_binary,
+            "clients": self.ws_clients,
+            "coalesce_ms": 0,
+            "dropped_total": self.ws_dropped,
+            "max_clients": self.settings.max_clients,
+            "max_queue": self.settings.max_queue,
+            "max_queue_bytes": self.settings.max_queue_bytes,
+            "peak_queue_bytes": 0,
+            "peak_queue_messages": 0,
+            "queued_bytes": 0,
+            "queued_messages": 0,
+            "slow_consumer_close_after": self.settings.slow_consumer_close_after,
+            "slow_disconnects": self.ws_slow_closed,
+        });
+        out["md"]["metrics"] = json!({"ipc": ipc.clone(), "kind": "remote_md"});
+        out["td"]["metrics"] = json!({
+            "ack_timeout_ms": 10000,
+            "ipc": ipc,
+            "kind": "remote_td",
+        });
+        out["tick_fanout"] = json!({"kind": "tick_fanout", "sinks": 0});
+        out["kline_store"] = json!({"enabled": false});
+        out
+    }
+
+    fn apply_status(&mut self, update: StatusUpdate) {
+        match update {
+            StatusUpdate::Connecting => {
+                self.status.started = true;
+                self.status.closed = false;
+                self.status.md_present = true;
+                self.status.td_present = true;
+                self.status.md_connected = false;
+                self.status.td_connected = false;
+                self.status.gateway_error.clear();
+            }
+            StatusUpdate::MarketFrame { seq } => {
+                self.status.md_connected = true;
+                self.status.md_ready = true;
+                self.status.md_seq = seq;
+                self.md_frames = self.md_frames.saturating_add(1);
+            }
+            StatusUpdate::TradeFrame { seq, ready } => {
+                self.status.td_connected = true;
+                self.status.td_ready = ready;
+                self.status.td_seq = seq;
+                self.td_frames = self.td_frames.saturating_add(1);
+            }
+            StatusUpdate::ResumeAck {
+                epoch,
+                md_from_seq,
+                td_from_seq,
+                td_snapshot_required,
+                error,
+            } => {
+                self.status.epoch = epoch;
+                self.status.md_seq = md_from_seq;
+                self.status.td_seq = td_from_seq;
+                self.md_resume_requests = self.md_resume_requests.saturating_add(1);
+                self.td_resume_requests = self.td_resume_requests.saturating_add(1);
+                if td_snapshot_required {
+                    self.status.td_ready = false;
+                }
+                if !error.is_empty() {
+                    self.status.gateway_error = error;
+                }
+            }
+            StatusUpdate::Disconnected { error } => {
+                self.status.md_connected = false;
+                self.status.md_ready = false;
+                self.status.td_connected = false;
+                self.status.td_ready = false;
+                self.status.gateway_error = error;
+            }
+            StatusUpdate::Closed => self.status.closed = true,
+        }
+    }
+}
+
+fn account_summary(account: &Value) -> Value {
+    json!({
+        "account_id": "",
+        "balance": account.get("balance").cloned().unwrap_or(Value::Null),
+        "available": account.get("available").cloned().unwrap_or(Value::Null),
+        "margin": account.get("margin").cloned().unwrap_or(Value::Null),
+        "float_profit": account.get("float_profit").cloned().unwrap_or(Value::Null),
+        "close_profit": account.get("close_profit").cloned().unwrap_or(Value::Null),
+        "commission": account.get("commission").cloned().unwrap_or(Value::Null),
+        "risk_ratio": account.get("risk_ratio").cloned().unwrap_or(Value::Null),
+    })
+}
+
+fn number_field(entity: &Value, key: &str) -> f64 {
+    entity.get(key).and_then(Value::as_f64).unwrap_or(0.0)
+}
+
+fn field(entity: &Value, key: &str) -> Value {
+    entity.get(key).cloned().unwrap_or(Value::Null)
+}
+
+fn position_row(position: &Value, with_account: bool, account_id: &str) -> Value {
+    let mut row = json!({
+        "instrument_id": field(position, "instrument_id"),
+        "volume_long": field(position, "volume_long"),
+        "volume_short": field(position, "volume_short"),
+        "open_price_long": field(position, "open_price_long"),
+        "open_price_short": field(position, "open_price_short"),
+        "float_profit": field(position, "float_profit"),
+        "last_price": field(position, "last_price"),
+    });
+    if with_account {
+        row["account_id"] = json!(account_id);
+    }
+    row
+}
+
+fn order_row(id: &str, order: &Value) -> Value {
+    json!({
+        "order_id": if order.get("order_id").is_some() { field(order, "order_id") } else { json!(id) },
+        "instrument_id": field(order, "instrument_id"),
+        "direction": field(order, "direction"),
+        "offset": field(order, "offset"),
+        "volume_orign": field(order, "volume_orign"),
+        "volume_left": field(order, "volume_left"),
+        "status": field(order, "status"),
+        "is_dead": field(order, "is_dead"),
+        "is_error": field(order, "is_error"),
+        "last_msg": field(order, "last_msg"),
+    })
+}
+
+fn trade_row(id: &str, trade: &Value) -> Value {
+    json!({
+        "trade_id": if trade.get("trade_id").is_some() { field(trade, "trade_id") } else { json!(id) },
+        "order_id": field(trade, "order_id"),
+        "instrument_id": field(trade, "instrument_id"),
+        "direction": field(trade, "direction"),
+        "offset": field(trade, "offset"),
+        "price": field(trade, "price"),
+        "volume": field(trade, "volume"),
+    })
+}
+
+async fn run_actor(
+    mut rx: mpsc::Receiver<Command>,
+    events: broadcast::Sender<Arc<NodeEvent>>,
+    settings: Arc<ServeSettings>,
+    upstream: mpsc::UnboundedSender<SubscribeBody>,
+) {
+    let mut actor = ActorState {
+        market: MarketState::new(),
+        status: Status::default(),
+        subscriptions: SubscriptionBook::default(),
+        upstream,
+        events: events.clone(),
+        settings,
+        started_at: Instant::now(),
+        ws_clients: 0,
+        ws_dropped: 0,
+        ws_slow_closed: 0,
+        md_frames: 0,
+        td_frames: 0,
+        md_resume_requests: 0,
+        td_resume_requests: 0,
+    };
+    let preload = actor.settings.symbols.clone();
+    actor.ensure_quotes(&preload);
+    tracing::info!(symbols = preload.len(), "node actor started");
+    while let Some(command) = rx.recv().await {
+        match command {
+            Command::EnsureQuotes(symbols) => actor.ensure_quotes(&symbols),
+            Command::EnsureTicks(symbol) => actor.ensure_ticks(&symbol),
+            Command::EnsureKline {
+                symbol,
+                duration_ns,
+                view_width,
+            } => actor.ensure_kline(&symbol, duration_ns, view_width),
+            Command::WsAdd { symbols, klines } => {
+                let klines: Vec<(String, i64)> = klines
+                    .into_iter()
+                    .map(|(symbol, duration_ns, _)| (symbol, duration_ns))
+                    .collect();
+                actor.ws_add(&symbols, &klines);
+            }
+            Command::WsRemove { symbols, klines } => actor.ws_remove(&symbols, &klines),
+            Command::Snapshot { request, reply } => {
+                let _ = reply.send(actor.snapshot(&request));
+            }
+            Command::Read { request, reply } => {
+                let status = actor.status.clone();
+                let value = actor.read(&request, &status);
+                let _ = reply.send(Ok(value));
+            }
+            Command::ApplyMarket(data) => {
+                let delta = actor.market.apply_market_data_delta(&data);
+                if !delta.is_empty() {
+                    tracing::debug!(
+                        quotes = delta.quotes.len(),
+                        klines = delta.klines.len(),
+                        "market delta"
+                    );
+                    let _ = actor.events.send(Arc::new(NodeEvent::Market(delta)));
+                }
+            }
+            Command::ApplyTrade { data, reset } => {
+                if actor.market.apply_trade_data(&data, reset) {
+                    tracing::debug!(reset, "trading snapshot changed");
+                    let _ = actor.events.send(Arc::new(NodeEvent::Trading(Box::new(
+                        actor.market.trading.clone(),
+                    ))));
+                }
+            }
+            Command::Status(update) => actor.apply_status(update),
+            Command::WsJoin { reply } => {
+                let accepted = actor.ws_clients < actor.settings.max_clients.max(1);
+                if accepted {
+                    actor.ws_clients += 1;
+                }
+                let _ = reply.send(accepted);
+            }
+            Command::WsLeave => {
+                actor.ws_clients = actor.ws_clients.saturating_sub(1);
+            }
+            Command::WsDrop => {
+                actor.ws_dropped = actor.ws_dropped.saturating_add(1);
+            }
+            Command::WsSlowClose => {
+                actor.ws_slow_closed = actor.ws_slow_closed.saturating_add(1);
+            }
+        }
+    }
+}

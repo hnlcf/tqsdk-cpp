@@ -3,6 +3,10 @@ resolver = "2"
 members = [
     "crates/tqsdk-contract",
     "crates/tqsdk-contract-diff",
+    "crates/tqsdk-ipc",
+    "crates/tqsdk-domain",
+    "crates/tqsdk-serve",
+    "crates/tqsdk-node",
 ]
 
 [workspace.package]
@@ -11,5 +15,17 @@ license = "MIT"
 version = "0.1.0"
 
 [workspace.dependencies]
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.154"
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_derive = "=1.0.228"
+serde_json = "=1.0.157"
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "signal"] }
+axum = { version = "=0.8.9", features = ["ws"] }
+futures-util = { version = "=0.3.34", features = ["sink"] }
+tokio-tungstenite = "=0.29.0"
+thiserror = "=2.0.21"
+toml = "=0.9.12"
+pin-project-lite = "=0.2.19"
+clap = { version = "=4.6.10", features = ["derive"] }
+tracing = "=0.1.44"
+tracing-subscriber = { version = "=0.3.23", features = ["env-filter", "fmt"] }
+tower-http = { version = "=0.7.1", features = ["trace"] }

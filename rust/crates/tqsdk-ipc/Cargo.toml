@@ -1,0 +1,15 @@
+[package]
+name = "tqsdk-ipc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Phase 1 IPC frame codec and read-only client for TQSDK"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+pin-project-lite.workspace = true
+serde_derive.workspace = true

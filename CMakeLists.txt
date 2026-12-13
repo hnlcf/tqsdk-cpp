@@ -444,6 +444,15 @@ if(TQSDK_BUILD_CONTRACT_TOOLS)
         ${CMAKE_CURRENT_BINARY_DIR}/generated)
     target_link_libraries(tqsdk-contract-capture PRIVATE tqsdk_core)
     set_target_properties(tqsdk-contract-capture PROPERTIES BUILD_RPATH "$ORIGIN")
+
+    # Phase 1 parity fixture: Mock MD + Sim TD behind the real GatewayHost/
+    # GatewayIpcServer stack. Test-only; not installed and not used by gw/node.
+    add_executable(tqsdk-phase1-fixture-gw tools/phase1_fixture_gw/main.cpp)
+    target_include_directories(tqsdk-phase1-fixture-gw PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_BINARY_DIR}/generated)
+    target_link_libraries(tqsdk-phase1-fixture-gw PRIVATE tqsdk_core)
+    set_target_properties(tqsdk-phase1-fixture-gw PROPERTIES BUILD_RPATH "$ORIGIN")
 endif()
 
 # ---------- 测试 ----------

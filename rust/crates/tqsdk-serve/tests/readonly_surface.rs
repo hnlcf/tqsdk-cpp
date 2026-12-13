@@ -1,0 +1,253 @@
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+use tqsdk_serve::{ActorHandle, ServeSettings, StatusUpdate, serve_listener};
+
+fn settings(port: u16) -> ServeSettings {
+    ServeSettings {
+        bind: "127.0.0.1".to_string(),
+        port,
+        ws_path: "/stream".to_string(),
+        heartbeat_interval_ms: 30_000,
+        max_clients: 8,
+        max_queue: 64,
+        slow_consumer_close_after: 16,
+        max_queue_bytes: 16_777_216,
+        default_account: "default".to_string(),
+        primary_account: "default".to_string(),
+        node_name: "test".to_string(),
+        symbols: Vec::new(),
+        ws_binary: false,
+    }
+}
+
+async fn spawn() -> (ActorHandle, std::net::SocketAddr) {
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let actor = ActorHandle::spawn(settings(0), tx);
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(serve_listener(actor.clone(), listener));
+    (actor, addr)
+}
+
+async fn http_get(addr: std::net::SocketAddr, path: &str) -> (u16, Value) {
+    let mut stream = TcpStream::connect(addr).await.expect("connect");
+    let request = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.expect("write");
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).await.expect("read");
+    let text = String::from_utf8_lossy(&response);
+    let (head, body) = text.split_once("\r\n\r\n").expect("http response");
+    let status = head
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|value| value.parse::<u16>().ok())
+        .expect("status");
+    let body = serde_json::from_str(body).expect("json body");
+    (status, body)
+}
+
+async fn http_post(addr: std::net::SocketAddr, path: &str, body: &str) -> (u16, Value) {
+    let mut stream = TcpStream::connect(addr).await.expect("connect");
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).await.expect("write");
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).await.expect("read");
+    let text = String::from_utf8_lossy(&response);
+    let (head, body) = text.split_once("\r\n\r\n").expect("http response");
+    let status = head
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|value| value.parse::<u16>().ok())
+        .expect("status");
+    (status, serde_json::from_str(body).expect("json body"))
+}
+
+async fn mark_ready(actor: &ActorHandle) {
+    actor
+        .apply_trade(
+            json!({
+                "trade": {
+                    "": {
+                        "user": {
+                            "accounts": {"CNY": {"currency": "CNY", "balance": 1000000.0, "available": 1000000.0}},
+                            "orders": {},
+                            "trades": {},
+                            "positions": {}
+                        }
+                    }
+                }
+            }),
+            true,
+        )
+        .await
+        .expect("trade");
+    actor
+        .status(StatusUpdate::TradeFrame {
+            seq: 1,
+            ready: true,
+        })
+        .await
+        .expect("status");
+    actor
+        .apply_market(json!({
+            "quotes": {"SHFE.rb2701": {"datetime": "2023-11-14 22:13:20.000000", "last_price": 3800.0, "volume": 42}}
+        }))
+        .await
+        .expect("market");
+    actor
+        .status(StatusUpdate::MarketFrame { seq: 1 })
+        .await
+        .expect("status");
+}
+
+#[tokio::test]
+async fn rest_readiness_quote_and_trading_snapshot() {
+    let (actor, addr) = spawn().await;
+    let (status, body) = http_get(addr, "/healthz").await;
+    assert_eq!(status, 200);
+    assert_eq!(body["package"], "tqsdk-cpp");
+    assert_eq!(body["version"], "0.5.1");
+
+    let (status, body) = http_get(addr, "/readyz").await;
+    assert_eq!(status, 503);
+    assert_eq!(body["ready"], false);
+
+    mark_ready(&actor).await;
+    let (status, body) = http_get(addr, "/readyz").await;
+    assert_eq!(status, 200);
+    assert_eq!(body["ready"], true);
+    assert_eq!(body["md"]["ready"], true);
+    assert_eq!(body["td"]["ready"], true);
+
+    let (status, body) = http_get(addr, "/quote/SHFE.rb2701").await;
+    assert_eq!(status, 200);
+    assert_eq!(body["instrument_id"], "SHFE.rb2701");
+    assert_eq!(body["last_price"], 3800.0);
+    assert_eq!(body["volume"], 42);
+
+    let (status, body) = http_get(addr, "/trading-snapshot").await;
+    assert_eq!(status, 200);
+    assert_eq!(body["account"]["balance"], 1000000.0);
+    assert!(body["orders"].as_object().expect("orders").is_empty());
+
+    let (status, body) = http_post(addr, "/order", "{}").await;
+    assert_eq!(status, 501);
+    assert_eq!(body["error"], "phase 1 node is read-only");
+
+    let (status, body) = http_get(addr, "/account?account=missing").await;
+    assert_eq!(status, 404);
+    assert_eq!(body["account"], "missing");
+    assert_eq!(body["error"], "account not found");
+
+    let (status, body) = http_get(addr, "/stream").await;
+    assert_eq!(status, 426);
+    assert_eq!(body["error"], "websocket upgrade required");
+}
+
+async fn next_ws_json(ws: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Value {
+    loop {
+        let message = tokio::time::timeout(std::time::Duration::from_secs(3), ws.next())
+            .await
+            .expect("ws timeout")
+            .expect("ws closed")
+            .expect("ws error");
+        match message {
+            Message::Text(text) => return serde_json::from_str(text.as_str()).expect("json"),
+            Message::Binary(bytes) => return tqsdk_ipc::msgpack::decode(&bytes).expect("msgpack"),
+            Message::Ping(_) | Message::Pong(_) => continue,
+            Message::Close(_) => panic!("unexpected close"),
+            Message::Frame(_) => continue,
+        }
+    }
+}
+
+#[tokio::test]
+async fn websocket_subscribe_snapshot_and_diff() {
+    let (actor, addr) = spawn().await;
+    let url = format!("ws://127.0.0.1:{}/stream", addr.port());
+    let (mut ws, _) = connect_async(url).await.expect("ws connect");
+
+    let welcome = next_ws_json(&mut ws).await;
+    assert_eq!(welcome["type"], "welcome");
+    assert_eq!(welcome["encoding"], "json");
+
+    ws.send(Message::Text(
+        json!({"op": "subscribe", "symbols": ["SHFE.rb2701"], "topics": []})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .expect("subscribe");
+    let subscribed = next_ws_json(&mut ws).await;
+    assert_eq!(subscribed["type"], "subscribed");
+    let snapshot = next_ws_json(&mut ws).await;
+    assert_eq!(snapshot["type"], "snapshot");
+    assert!(snapshot["data"]["quotes"]["SHFE.rb2701"]["last_price"].is_null());
+
+    actor
+        .apply_market(json!({
+            "quotes": {"SHFE.rb2701": {"datetime": "2023-11-14 22:13:20.000000", "last_price": 3800.0, "volume": 42}}
+        }))
+        .await
+        .expect("market");
+    actor
+        .status(StatusUpdate::MarketFrame { seq: 1 })
+        .await
+        .expect("status");
+
+    let diff = next_ws_json(&mut ws).await;
+    assert_eq!(diff["type"], "diff");
+    assert_eq!(diff["seq"], 1);
+    let quote = &diff["data"]["quotes"]["SHFE.rb2701"];
+    assert_eq!(quote["last_price"], 3800.0);
+    assert_eq!(quote["volume"], 42);
+    assert!(quote.get("open").is_none());
+
+    ws.send(Message::Text(json!({"op": "ping"}).to_string().into()))
+        .await
+        .expect("ping");
+    let pong = next_ws_json(&mut ws).await;
+    assert_eq!(pong["type"], "pong");
+    let _ = ws.close(None).await;
+}
+
+#[tokio::test]
+async fn websocket_msgpack_negotiation() {
+    let (_actor, addr) = spawn().await;
+    let url = format!("ws://127.0.0.1:{}/stream?encoding=msgpack", addr.port());
+    let (mut ws, _) = connect_async(url).await.expect("ws connect");
+    match ws.next().await.expect("welcome").expect("welcome ok") {
+        Message::Binary(bytes) => {
+            let welcome = tqsdk_ipc::msgpack::decode(&bytes).expect("welcome msgpack");
+            assert_eq!(welcome["type"], "welcome");
+            assert_eq!(welcome["encoding"], "msgpack");
+        }
+        other => panic!("expected binary welcome, got {other:?}"),
+    }
+    ws.send(Message::Text(
+        json!({"op": "subscribe", "symbols": ["SHFE.rb2701"]})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .expect("subscribe");
+    for expected in ["subscribed", "snapshot"] {
+        match ws.next().await.expect("message").expect("message ok") {
+            Message::Binary(bytes) => {
+                let value = tqsdk_ipc::msgpack::decode(&bytes).expect("msgpack");
+                assert_eq!(value["type"], expected);
+            }
+            other => panic!("expected binary {expected}, got {other:?}"),
+        }
+    }
+    let _ = ws.close(None).await;
+}
