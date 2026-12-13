@@ -21,6 +21,7 @@ fn settings(port: u16) -> ServeSettings {
         node_name: "test".to_string(),
         symbols: Vec::new(),
         ws_binary: false,
+        auth_token: None,
     }
 }
 

@@ -2,10 +2,12 @@ use std::collections::HashMap;
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use axum::extract::Request;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::ws::{WebSocketUpgrade, rejection::WebSocketUpgradeRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::{Method, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
@@ -30,6 +32,35 @@ pub struct AppState {
 }
 
 type ApiResponse = (StatusCode, Json<Value>);
+
+async fn require_auth(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let Some(expected) = state.actor.settings().auth_token.clone() else {
+        return next.run(request).await;
+    };
+    if request.uri().path() == "/healthz" {
+        return next.run(request).await;
+    }
+    let supplied = request
+        .headers()
+        .get("x-tqsdk-token")
+        .and_then(|value| value.to_str().ok())
+        .or_else(|| {
+            request
+                .headers()
+                .get("authorization")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.strip_prefix("Bearer "))
+        });
+    if supplied.is_some_and(|token| token == expected) {
+        next.run(request).await
+    } else {
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "unauthorized"})),
+        )
+            .into_response()
+    }
+}
 
 pub async fn serve(actor: ActorHandle) -> io::Result<()> {
     let settings = actor.settings();
@@ -123,7 +154,9 @@ fn app(actor: ActorHandle) -> Router {
         // The default route stays available for compatibility with the C++ node.
         router.route(Box::leak(ws_path.clone().into_boxed_str()), get(stream))
     };
-    router.with_state(state)
+    router
+        .layer(middleware::from_fn_with_state(state.clone(), require_auth))
+        .with_state(state)
 }
 
 async fn healthz() -> ApiResponse {

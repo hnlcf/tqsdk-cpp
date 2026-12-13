@@ -28,6 +28,7 @@ pub struct ServeSettings {
     pub node_name: String,
     pub symbols: Vec<String>,
     pub ws_binary: bool,
+    pub auth_token: Option<String>,
 }
 
 impl Default for ServeSettings {
@@ -46,6 +47,7 @@ impl Default for ServeSettings {
             node_name: "rust-node".to_string(),
             symbols: Vec::new(),
             ws_binary: false,
+            auth_token: None,
         }
     }
 }

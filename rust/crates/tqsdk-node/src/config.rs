@@ -101,6 +101,8 @@ struct ServeFile {
 struct AuthFile {
     #[serde(default)]
     enabled: bool,
+    #[serde(default)]
+    token: String,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -150,11 +152,15 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
         .try_into()
         .map_err(|error| ConfigError::Invalid(format!("invalid node config: {error}")))?;
 
-    if file.serve.auth.as_ref().is_some_and(|auth| auth.enabled) {
-        return Err(ConfigError::Invalid(
-            "serve.auth is not implemented in phase 1; bind the node to loopback".to_string(),
-        ));
-    }
+    let auth_token = match file.serve.auth.as_ref() {
+        Some(auth) if auth.enabled && auth.token.trim().is_empty() => {
+            return Err(ConfigError::Invalid(
+                "serve.auth.enabled requires a non-empty serve.auth.token".to_string(),
+            ));
+        }
+        Some(auth) if auth.enabled => Some(auth.token.clone()),
+        _ => None,
+    };
     if file.accounts.is_empty() {
         return Err(ConfigError::Invalid(
             "at least one [[accounts]] entry is required".to_string(),
@@ -224,6 +230,7 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
             .clone()
             .unwrap_or_else(|| "rust-node".to_string()),
         symbols: file.serve.symbols.clone(),
+        auth_token,
         ..ServeSettings::default()
     };
     if let Some(bind) = file.serve.bind {
