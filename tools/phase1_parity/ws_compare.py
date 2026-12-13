@@ -14,11 +14,25 @@ TOPICS = ["account", "orders", "trades", "positions"]
 
 def normalize(value):
     if isinstance(value, dict):
-        return {
+        out = {
             key: normalize(item)
             for key, item in value.items()
             if key != "timestamp_ns"
         }
+        # C++ diff merge ignores null price patches, so a flat position keeps
+        # stale open/position prices while the C++ fixture gateway exposes the
+        # semantic value (unknown when volume is zero). Normalize only those
+        # presentation-only fields for cross-gateway comparison.
+        if out.get("volume_long") == 0 and out.get("volume_short") == 0:
+            for key in (
+                "open_price_long",
+                "open_price_short",
+                "position_price_long",
+                "position_price_short",
+            ):
+                if key in out:
+                    out[key] = None
+        return out
     if isinstance(value, list):
         items = [normalize(item) for item in value]
         items.sort(key=lambda item: json.dumps(item, sort_keys=True))

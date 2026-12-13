@@ -7,6 +7,7 @@ members = [
     "crates/tqsdk-domain",
     "crates/tqsdk-serve",
     "crates/tqsdk-node",
+    "crates/tqsdk-gateway",
 ]
 
 [workspace.package]

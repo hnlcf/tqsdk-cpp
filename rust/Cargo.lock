@@ -951,6 +951,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tqsdk-gateway"
+version = "0.5.1"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "toml",
+ "tqsdk-domain",
+ "tqsdk-ipc",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "tqsdk-ipc"
 version = "0.1.0"
 dependencies = [

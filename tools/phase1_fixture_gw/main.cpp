@@ -25,6 +25,7 @@ struct Args {
     std::string symbol      = "SHFE.rb2701";
     double      price       = 3800.0;
     int         interval_ms = 200;
+    bool        no_order    = false;
 };
 
 Args parse_args(int argc, char** argv) {
@@ -46,6 +47,8 @@ Args parse_args(int argc, char** argv) {
             args.price = std::stod(next("--price"));
         } else if (arg == "--interval-ms") {
             args.interval_ms = std::stoi(next("--interval-ms"));
+        } else if (arg == "--no-order") {
+            args.no_order = true;
         } else if (arg == "--help" || arg == "-h") {
             std::cout << "tqsdk-phase1-fixture-gw --port 14321 --symbol SHFE.rb2701 "
                          "--price 3800 --interval-ms 200\n";
@@ -189,7 +192,7 @@ int main(int argc, char** argv) {
     auto order_timer = std::make_shared<asio::steady_timer>(ex);
     order_timer->expires_after(std::chrono::milliseconds(800));
     order_timer->async_wait([td, args, ex](boost::system::error_code ec) {
-        if (ec) {
+        if (ec || args.no_order) {
             return;
         }
         InsertOrderReq request;
