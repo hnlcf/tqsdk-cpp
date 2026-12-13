@@ -2,7 +2,6 @@
 resolver = "2"
 members = [
     "rust/crates/tqsdk-contract",
-    "rust/crates/tqsdk-contract-diff",
     "rust/crates/tqsdk-ipc",
     "rust/crates/tqsdk-domain",
     "rust/crates/tqsdk-serve",

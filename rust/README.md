@@ -12,8 +12,7 @@ Runtime crates:
 
 Contract tooling:
 
-- `tqsdk-contract`
-- `tqsdk-contract-diff`
+- `tqsdk-contract` (contract fixtures only)
 
 ## CTP link requirement
 

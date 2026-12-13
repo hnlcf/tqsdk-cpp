@@ -26,7 +26,7 @@ rust/
   crates/tqsdk-node/        node runtime
   crates/tqsdk-serve/       REST + WebSocket actor
   crates/tqsdk-archive/     native archive daemon / DuckDB / history / ticks
-  crates/tqsdk-contract*/   frozen contract inventory and diff checks
+  crates/tqsdk-contract/    frozen contract inventory checks
 
 contracts/                  Rust contract fixtures
 config/                     deployment config (local overrides stay uncommitted)

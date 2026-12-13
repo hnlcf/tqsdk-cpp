@@ -1303,14 +1303,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tqsdk-contract-diff"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "tqsdk-contract",
-]
-
-[[package]]
 name = "tqsdk-domain"
 version = "0.1.0"
 dependencies = [

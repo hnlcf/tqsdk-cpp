@@ -58,7 +58,7 @@
     },
     "opaque_json_boundary": {
       "rust_core": "typed structs and enums; serde_json::Value is not a core domain type",
-      "contract_tests": "serde_json::Value is allowed in tqsdk-contract and tqsdk-contract-diff because those crates compare intentionally open wire payloads"
+      "contract_tests": "serde_json::Value is allowed in tqsdk-contract because it compares intentionally open wire payloads"
     }
   },
   "surfaces": [
@@ -157,15 +157,15 @@
   "golden_corpus": {
     "root": "contracts/golden",
     "manifest": "contracts/golden/manifest.json",
-    "producer": "tools/contract_capture",
-    "consumer": "rust/crates/tqsdk-contract-diff",
+    "producer": "manual frozen fixtures",
+    "consumer": "rust/crates/tqsdk-contract and runtime fixture tests",
     "regeneration_rule": "Regenerate only after an approved inventory change; review the byte-level diff before committing."
   },
   "change_process": [
     "1. Update the affected inventory JSON and explain the compatibility decision.",
     "2. Update or add the golden case and its compare mode.",
-    "3. Regenerate the corpus with tqsdk-contract-capture --out contracts/golden.",
-    "4. Run python3 tools/contract_inventory/check_contracts.py and ctest -R 'Contract'.",
-    "5. Run cargo test --offline in rust/ and a baseline-vs-candidate diff in Phase 1+."
+    "3. Update the frozen JSONL corpus directly and review the byte-level diff.",
+    "4. Run cargo test -p tqsdk-contract and the runtime fixture tests.",
+    "5. Run cargo test --workspace --offline from the repository root."
   ]
 }

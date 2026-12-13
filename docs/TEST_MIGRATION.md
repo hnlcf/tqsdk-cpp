@@ -18,7 +18,7 @@ For the runtime that remains, behavior coverage now lives in:
 | serve REST/WS/risk | `rust/crates/tqsdk-serve/tests/*` |
 | multi-account routing | `rust/crates/tqsdk-serve/tests/multi_account.rs` |
 | node config/TLS | `rust/crates/tqsdk-node/src/config.rs` tests |
-| contract golden/inventory | `rust/crates/tqsdk-contract*/tests/*` |
+| contract golden/inventory | `rust/crates/tqsdk-contract/tests/*` |
 
 The active suite covers the retained runtime surface: config, IPC framing and
 TLS, domain patches/stores, TQ/Sim/CTP gateway boundaries, serve REST/WS,

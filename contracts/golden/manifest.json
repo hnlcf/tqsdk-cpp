@@ -46,7 +46,7 @@
     }
   ],
   "corpus": "tqsdk-backend-v0.5.1",
-  "generated_by": "tools/contract_capture",
-  "phase": "phase-0",
+  "generated_by": "manual frozen fixtures",
+  "phase": "frozen",
   "schema_version": 1
 }
