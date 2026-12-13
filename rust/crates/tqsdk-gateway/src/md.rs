@@ -7,7 +7,9 @@ use tokio::sync::mpsc;
 use crate::config::{MockMdFile, TqMdFile};
 use crate::hub::HubHandle;
 use crate::td::TdHandle;
+use crate::tq_protocol::TqRequest;
 use crate::tq_ws::TqWs;
+use tqsdk_domain::MarketDataPatch;
 
 pub async fn run_mock(config: MockMdFile, hub: HubHandle, td: Option<TdHandle>) {
     let period = Duration::from_millis(config.interval_ms.max(20));
@@ -215,7 +217,7 @@ async fn run_tq(config: TqMdFile, hub: HubHandle, mut commands: mpsc::Receiver<M
         }
         let mut peek_outstanding = false;
         if !subscriptions.symbols.is_empty() {
-            let _ = ws.send_json(&json!({"aid": "peek_message"})).await;
+            let _ = ws.send_request(&TqRequest::PeekMessage).await;
             peek_outstanding = true;
         }
         loop {
@@ -228,7 +230,8 @@ async fn run_tq(config: TqMdFile, hub: HubHandle, mut commands: mpsc::Receiver<M
                                 crate::tq_protocol::TqMessage::RtnData { data } => {
                                     let merged = normalize_rtn_data(&Value::Array(data), &subscriptions);
                                     if merged_has_data(&merged) {
-                                        hub.publish_market(merged).await;
+                                        hub.publish_market_patch(&MarketDataPatch::from_value(&merged))
+                                            .await;
                                     }
                                 }
                                 crate::tq_protocol::TqMessage::RspLogin { code, msg }
@@ -239,7 +242,7 @@ async fn run_tq(config: TqMdFile, hub: HubHandle, mut commands: mpsc::Receiver<M
                                 _ => {}
                             }
                             if !subscriptions.symbols.is_empty() && !peek_outstanding {
-                                if ws.send_json(&json!({"aid": "peek_message"})).await.is_err() {
+                                if ws.send_request(&TqRequest::PeekMessage).await.is_err() {
                                     break;
                                 }
                                 peek_outstanding = true;
@@ -265,7 +268,7 @@ async fn run_tq(config: TqMdFile, hub: HubHandle, mut commands: mpsc::Receiver<M
                             }
                             if !subscriptions.symbols.is_empty()
                                 && !peek_outstanding
-                                && ws.send_json(&json!({"aid": "peek_message"})).await.is_ok()
+                                && ws.send_request(&TqRequest::PeekMessage).await.is_ok()
                             {
                                 peek_outstanding = true;
                             }
@@ -292,7 +295,7 @@ async fn send_quote_subscription(
     if ins_list.is_empty() {
         return Ok(());
     }
-    ws.send_json(&json!({"aid": "subscribe_quote", "ins_list": ins_list}))
+    ws.send_request(&TqRequest::SubscribeQuote { ins_list })
         .await
 }
 
@@ -306,13 +309,14 @@ async fn send_chart(
     else {
         return Ok(());
     };
-    ws.send_json(&json!({
-        "aid": "set_chart",
-        "chart_id": chart_id,
-        "ins_list": symbol,
-        "duration": duration,
-        "view_width": width,
-    }))
+    ws.send_request(&TqRequest::SetChart {
+        chart_id: chart_id.clone(),
+        ins_list: symbol.to_string(),
+        duration,
+        view_width: i64::from(*width),
+        focus_datetime: None,
+        focus_position: None,
+    })
     .await
 }
 

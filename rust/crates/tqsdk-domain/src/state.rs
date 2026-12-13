@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 
 use crate::kline::KlineStream;
+use crate::patch::MarketDataPatch;
 use crate::quote::Quote;
 use crate::tick::TickSeries;
 use crate::trading::TradingState;
@@ -100,6 +101,11 @@ impl MarketState {
 
     pub fn apply_market_data(&mut self, data: &Value) -> bool {
         !self.apply_market_data_delta(data).is_empty()
+    }
+
+    /// Typed counterpart of `apply_market_data_delta`.
+    pub fn apply_market_patch(&mut self, patch: &MarketDataPatch) -> MarketDelta {
+        self.apply_market_data_delta(&patch.to_value())
     }
 
     pub fn apply_trade_data(&mut self, data: &Value, reset: bool) -> bool {

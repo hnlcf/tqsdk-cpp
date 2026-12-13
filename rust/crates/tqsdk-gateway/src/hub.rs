@@ -4,6 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, oneshot};
+use tqsdk_domain::{MarketDataPatch, TradePatch};
 use tqsdk_ipc::ResumeAckBody;
 
 const REPLAY_FRAMES: usize = 4096;
@@ -70,8 +71,16 @@ impl HubHandle {
         let _ = self.tx.send(HubCommand::PublishMarket(data)).await;
     }
 
+    pub async fn publish_market_patch(&self, patch: &MarketDataPatch) {
+        self.publish_market(patch.to_value()).await;
+    }
+
     pub async fn publish_trade(&self, data: Value) {
         let _ = self.tx.send(HubCommand::PublishTrade(data)).await;
+    }
+
+    pub async fn publish_trade_patch(&self, patch: &TradePatch) {
+        self.publish_trade(patch.to_value()).await;
     }
 
     pub async fn resume(&self, epoch: String, md_next_seq: u64, td_next_seq: u64) -> ResumePlan {

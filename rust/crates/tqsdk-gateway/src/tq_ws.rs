@@ -122,6 +122,14 @@ impl TqWs {
         Self::connect(&host, port, &format!("/{path}"), authorization).await
     }
 
+    pub async fn send_request(
+        &mut self,
+        request: &crate::tq_protocol::TqRequest,
+    ) -> Result<(), String> {
+        let value = request.to_value().map_err(|error| error.to_string())?;
+        self.send_json(&value).await
+    }
+
     pub async fn send_json(&mut self, value: &serde_json::Value) -> Result<(), String> {
         let text = serde_json::to_string(value).map_err(|error| error.to_string())?;
         let prepared = self

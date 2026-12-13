@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use tqsdk_gateway::tq_protocol::TqMessage;
+use tqsdk_gateway::tq_protocol::{TqMessage, TqRequest};
 use tqsdk_gateway::tq_ws::TqWs;
 
 #[derive(Debug, Clone)]
@@ -31,17 +31,16 @@ pub async fn fetch_page(
     }
     let mut ws = TqWs::connect(&options.host, options.port, &options.path, None).await?;
     let chart_id = format!("{:032x}", now_ns() as u128);
-    ws.send_json(&json!({
-        "aid": "set_chart",
-        "chart_id": chart_id,
-        "ins_list": symbol,
-        "duration": duration_ns,
-        "view_width": limit.clamp(200, 2000),
-        "focus_datetime": before_ns,
-        "focus_position": limit.clamp(200, 2000),
-    }))
+    ws.send_request(&TqRequest::SetChart {
+        chart_id,
+        ins_list: symbol.to_string(),
+        duration: duration_ns,
+        view_width: limit.clamp(200, 2000) as i64,
+        focus_datetime: Some(before_ns),
+        focus_position: Some(limit.clamp(200, 2000) as i64),
+    })
     .await?;
-    ws.send_json(&json!({"aid": "peek_message"})).await?;
+    ws.send_request(&TqRequest::PeekMessage).await?;
 
     let mut bars = std::collections::BTreeMap::<i64, Value>::new();
     let mut more_data = true;
@@ -84,7 +83,7 @@ pub async fn fetch_page(
         if !more_data && !bars.is_empty() {
             break;
         }
-        ws.send_json(&json!({"aid": "peek_message"})).await?;
+        ws.send_request(&TqRequest::PeekMessage).await?;
     }
     Ok(bars.into_values().collect())
 }

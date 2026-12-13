@@ -1,10 +1,11 @@
 use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, oneshot};
-use tqsdk_domain::TradingState;
+use tqsdk_domain::{TradePatch, TradingState};
 use tqsdk_ipc::{CancelOrderBody, CommandAckBody, Direction, InsertOrderBody, Offset};
 
 use crate::config::TqTdFile;
 use crate::hub::HubHandle;
+use crate::tq_protocol::TqRequest;
 use crate::tq_ws::TqWs;
 
 #[derive(Clone)]
@@ -173,7 +174,7 @@ async fn run_tq_td(config: TqTdFile, hub: HubHandle, mut commands: mpsc::Receive
                                 crate::tq_protocol::TqMessage::RtnData { data } => {
                                     for slice in &data {
                                         if let Some(diff) = state.apply_slice(slice, &account_key) {
-                                            hub.publish_trade(diff).await;
+                                            hub.publish_trade_patch(&TradePatch::from_value(&diff)).await;
                                         }
                                         state.complete(slice, &account_key);
                                     }
@@ -190,7 +191,7 @@ async fn run_tq_td(config: TqTdFile, hub: HubHandle, mut commands: mpsc::Receive
                                     tracing::warn!(message = ?message, "TQ TD unexpected message");
                                 }
                             }
-                            let _ = ws.send_json(&json!({"aid": "peek_message"})).await;
+                            let _ = ws.send_request(&TqRequest::PeekMessage).await;
                         }
                         Err(error) => {
                             tracing::warn!(%error, "TQ TD frame failed");
@@ -233,22 +234,17 @@ async fn run_tq_td(config: TqTdFile, hub: HubHandle, mut commands: mpsc::Receive
 }
 
 async fn send_login(ws: &mut TqWs, config: &TqTdFile) -> Result<(), String> {
-    let mut login = json!({
-        "aid": "req_login",
-        "bid": config.broker_name,
-        "user_name": config.account_id,
-        "password": config.password,
-        "client_app_id": "tqsdk-gw-rs",
-    });
-    if !config.broker_id.is_empty() {
-        login["broker_id"] = json!(config.broker_id);
-    }
-    if !config.front_url.is_empty() {
-        login["front"] = json!(config.front_url);
-    }
-    ws.send_json(&login).await?;
-    ws.send_json(&json!({"aid": "confirm_settlement"})).await?;
-    ws.send_json(&json!({"aid": "peek_message"})).await
+    ws.send_request(&TqRequest::ReqLogin {
+        bid: config.broker_name.clone(),
+        user_name: config.account_id.clone(),
+        password: config.password.clone(),
+        client_app_id: "tqsdk-gw-rs".to_string(),
+        broker_id: (!config.broker_id.is_empty()).then(|| config.broker_id.clone()),
+        front: (!config.front_url.is_empty()).then(|| config.front_url.clone()),
+    })
+    .await?;
+    ws.send_request(&TqRequest::ConfirmSettlement).await?;
+    ws.send_request(&TqRequest::PeekMessage).await
 }
 
 async fn send_insert(
@@ -258,26 +254,24 @@ async fn send_insert(
     insert: &InsertOrderBody,
 ) -> Result<(), String> {
     let (exchange, instrument) = split_instrument(&insert.instrument_id, &insert.exchange_id);
-    let mut order = json!({
-        "aid": "insert_order",
-        "user_id": config.account_id,
-        "order_id": rid,
-        "exchange_id": exchange,
-        "instrument_id": instrument,
-        "direction": insert.direction,
-        "offset": insert.offset,
-        "volume": insert.volume,
-        "price_type": insert.price_type,
-        "time_condition": insert.time_cond,
-        "volume_condition": insert.volume_cond,
-    });
-    if insert.price_type == tqsdk_ipc::PriceType::LIMIT {
-        order["limit_price"] = json!(insert.limit_price);
-    }
-    if !insert.offset_leg2.is_empty() {
-        order["offset_leg2"] = json!(insert.offset_leg2);
-    }
-    ws.send_json(&order).await
+    ws.send_request(&TqRequest::InsertOrder {
+        user_id: config.account_id.clone(),
+        order_id: rid.to_string(),
+        exchange_id: exchange,
+        instrument_id: instrument,
+        direction: insert.direction,
+        offset: insert.offset,
+        volume: insert.volume,
+        price_type: insert.price_type,
+        limit_price: (insert.price_type == tqsdk_ipc::PriceType::LIMIT)
+            .then_some(insert.limit_price)
+            .flatten()
+            .filter(|price| price.is_finite() && *price > 0.0),
+        time_condition: insert.time_cond,
+        volume_condition: insert.volume_cond,
+        offset_leg2: (!insert.offset_leg2.is_empty()).then(|| insert.offset_leg2.clone()),
+    })
+    .await
 }
 
 async fn send_cancel(
@@ -285,11 +279,10 @@ async fn send_cancel(
     config: &TqTdFile,
     cancel: &CancelOrderBody,
 ) -> Result<(), String> {
-    ws.send_json(&json!({
-        "aid": "cancel_order",
-        "user_id": config.account_id,
-        "order_id": cancel.order_id,
-    }))
+    ws.send_request(&TqRequest::CancelOrder {
+        user_id: config.account_id.clone(),
+        order_id: cancel.order_id.clone(),
+    })
     .await
 }
 

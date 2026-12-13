@@ -1,4 +1,5 @@
 pub mod kline;
+pub mod patch;
 pub mod quote;
 pub mod scalar;
 pub mod state;
@@ -6,6 +7,7 @@ pub mod tick;
 pub mod trading;
 
 pub use kline::{KlineBar, KlineStream};
+pub use patch::{FieldPatch, KlinePatch, MarketDataPatch, QuotePatch, TradePatch, UserPatch};
 pub use quote::{QUOTE_FIELDS, Quote};
 pub use scalar::{Entity, Scalar};
 pub use state::{MarketDelta, MarketState};

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 
+use crate::patch::TradePatch;
 use crate::scalar::{Entity, Scalar, null, string, uint};
 
 pub const ACCOUNT_FIELDS: &[&str] = &[
@@ -267,6 +268,11 @@ impl TradingState {
             }
         }
         changed
+    }
+
+    /// Typed counterpart of `apply_diff`.
+    pub fn apply_trade_patch(&mut self, patch: &TradePatch, reset: bool) -> BTreeSet<String> {
+        self.apply_diff(&patch.to_value(), reset)
     }
 
     fn merge_entities(

@@ -10,6 +10,7 @@ use tqsdk_ipc::{CancelOrderBody, CommandAckBody, InsertOrderBody};
 
 use crate::config::CtpTdFile;
 use crate::hub::HubHandle;
+use tqsdk_domain::{MarketDataPatch, TradePatch};
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -361,12 +362,14 @@ async fn handle_output(
     match event {
         CtpEvent::Md { kind, data } => {
             if matches!(kind, CtpEventKind::Diff) {
-                hub.publish_market(data).await;
+                hub.publish_market_patch(&MarketDataPatch::from_value(&data))
+                    .await;
             }
         }
         CtpEvent::Td { kind, data } => {
             if matches!(kind, CtpEventKind::Diff | CtpEventKind::Snapshot) {
-                hub.publish_trade(data).await;
+                hub.publish_trade_patch(&TradePatch::from_value(&data))
+                    .await;
             }
         }
         CtpEvent::Ack {

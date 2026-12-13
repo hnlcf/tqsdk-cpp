@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use tqsdk_gateway::tq_protocol::TqMessage;
+use tqsdk_gateway::tq_protocol::{TqMessage, TqRequest};
 use tqsdk_gateway::tq_ws::TqWs;
 
 use crate::db::ArchiveDb;
@@ -68,9 +68,11 @@ async fn collect_loop(
             }
         };
         let _ = ws
-            .send_json(&json!({"aid": "subscribe_quote", "ins_list": symbols.join(",")}))
+            .send_request(&TqRequest::SubscribeQuote {
+                ins_list: symbols.join(","),
+            })
             .await;
-        let _ = ws.send_json(&json!({"aid": "peek_message"})).await;
+        let _ = ws.send_request(&TqRequest::PeekMessage).await;
         loop {
             if !running.load(Ordering::Relaxed) {
                 break;
@@ -99,10 +101,10 @@ async fn collect_loop(
                             }
                         }
                     }
-                    let _ = ws.send_json(&json!({"aid": "peek_message"})).await;
+                    let _ = ws.send_request(&TqRequest::PeekMessage).await;
                 }
                 Ok(_) => {
-                    let _ = ws.send_json(&json!({"aid": "peek_message"})).await;
+                    let _ = ws.send_request(&TqRequest::PeekMessage).await;
                 }
                 Err(error) => {
                     tracing::warn!(%error, "tick collector disconnected");
