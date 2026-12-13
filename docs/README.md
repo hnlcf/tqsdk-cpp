@@ -25,6 +25,8 @@
 | [FLOWS.md](FLOWS.md) | 行情/交易/订阅/重连信息流 |
 | [STATE_MACHINES.md](STATE_MACHINES.md) | 进程、连接、订单、交易日状态机 |
 | [PROTOCOLS.md](PROTOCOLS.md) | IPC 帧、REST、WebSocket 协议 |
+| [CONTRACTS.md](CONTRACTS.md) | Phase 0 契约清册：REST/WS/IPC/config/DB/serialization |
+| [RUST_MIGRATION_PHASE0.md](RUST_MIGRATION_PHASE0.md) | Rust 迁移 Phase 0：冻结、golden corpus、差分骨架 |
 | [IPC_TLS.md](IPC_TLS.md) | TCP TLS/mTLS、证书和跨机 IPC 安全 |
 | [ERROR_HANDLING.md](ERROR_HANDLING.md) | `std::expected`、错误边界、异常隔离和日志 |
 | [TQ_PROTOCOL.md](TQ_PROTOCOL.md) | TQ OTG aid、消息结构、TqTdGateway |

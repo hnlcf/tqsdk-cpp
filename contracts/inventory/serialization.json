@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "surface": "serialization",
+  "frozen_at": "2026-12-13",
+  "numeric": {
+    "domain_double": "f64 / C++ double",
+    "unknown_double": "quiet NaN (kUnknownDouble)",
+    "unknown_int": "INT64_MIN (kUnknownInt)",
+    "json_encode_non_finite": "null",
+    "json_decode_null": "kUnknownDouble for optional price fields",
+    "json_decode_missing": "declared default; optional price fields -> kUnknownDouble",
+    "msgpack": "same DOM rules as JSON; non-finite domain values are normalized before encoding",
+    "phase_1_rule": "do not change f64 or NaN semantics"
+  },
+  "timestamps": {
+    "wire_type": "u64 nanoseconds since Unix epoch",
+    "cpp_type": "TimeStamp = uint64_t",
+    "kline_datetime": "i64 nanoseconds since Unix epoch",
+    "tick_datetime": "string, e.g. \"2016-12-30 13:21:32.500000\"",
+    "json_number_precision": "integers up to 2^53 are exact in JSON; C++ uses i64/u64 directly and Rust must not route them through f64"
+  },
+  "identifiers": {
+    "instrument_id": "string, e.g. SHFE.rb2701",
+    "exchange_id": "string",
+    "order_id": "string",
+    "trade_id": "string",
+    "account_id": "string",
+    "entity_maps": "objects keyed by string id, not arrays"
+  },
+  "field_bitmaps": {
+    "changed_fields": "uint64_t bitmask; only set bits are serialized in diffs",
+    "quote_fields": [
+      "datetime",
+      "volume_multiple",
+      "price_tick",
+      "price_decs",
+      "max_market_order_volume",
+      "min_market_order_volume",
+      "max_limit_order_volume",
+      "min_limit_order_volume",
+      "margin",
+      "commission",
+      "last_price",
+      "pre_settlement",
+      "pre_close",
+      "pre_open_interest",
+      "open",
+      "highest",
+      "lowest",
+      "volume",
+      "turnover",
+      "open_interest",
+      "close",
+      "average",
+      "settlement",
+      "upper_limit",
+      "lower_limit",
+      "bid_price1",
+      "ask_price1",
+      "bid_price2",
+      "ask_price2",
+      "bid_price3",
+      "ask_price3",
+      "bid_price4",
+      "ask_price4",
+      "bid_price5",
+      "ask_price5",
+      "bid_volume1",
+      "ask_volume1",
+      "bid_volume2",
+      "ask_volume2",
+      "bid_volume3",
+      "ask_volume3",
+      "bid_volume4",
+      "ask_volume4",
+      "bid_volume5",
+      "ask_volume5"
+    ]
+  },
+  "enums": {
+    "serialization": "magic_enum name string",
+    "values": {
+      "Currency": ["CNY", "USD", "HKD"],
+      "OrderStatus": ["ALIVE", "FINISHED"],
+      "OrderType": ["TRADE", "SWAP", "EXECUTE", "QUOTE"],
+      "Direction": ["BUY", "SELL"],
+      "Offset": ["OPEN", "CLOSE", "CLOSETODAY", "CLOSEYESTERDAY"],
+      "TradeType": ["STOPLOSS", "TAKEPROFIT"],
+      "PriceType": ["ANY", "LIMIT", "BEST", "FIVELEVEL"],
+      "AdvancedOrder": ["NONE", "FAK", "FOK"],
+      "VolumeCondition": ["ANY", "MIN", "ALL"],
+      "TimeCondition": ["IOC", "GFS", "GFD", "GTD", "GTC", "GFA", "FOK"],
+      "ForceClose": ["NOT", "LACK_DEPOSIT", "CLIENT_POSITION_LIMIT", "MEMBER_POSITION_LIMIT", "POSITION_MULTIPLE", "VIOLATION", "OTHER", "PERSONAL_DELIV", "HEDGE_POSITION_LIMIT"],
+      "IpcRole": ["Gateway", "Node"],
+      "StreamKind": ["Md", "Td"],
+      "MdPushKind": ["Diff", "Kline"],
+      "TradePushKind": ["Diff"],
+      "GatewayEventKind": ["Connected", "Disconnected", "Error"],
+      "CommandOp": ["InsertOrder", "CancelOrder"]
+    }
+  },
+  "json_conventions": {
+    "object_key_order": "not part of the contract",
+    "empty_object": "{} is distinct from null",
+    "empty_array": "[] is used for lists with no items",
+    "unknown_entity": "placeholder objects exist for subscribed quotes/klines; NaN fields serialize as null",
+    "enum_unknown": "do not emit arbitrary strings; unknown enums are a contract violation"
+  },
+  "http": {
+    "charset": "UTF-8",
+    "error_shape": "{\"error\":\"...\"}",
+    "command_shape": "{\"success\":bool,\"order_id\":\"...\",\"error\":\"...\"}",
+    "content_type": "application/json; charset=utf-8"
+  },
+  "websocket": {
+    "text": "UTF-8 JSON object",
+    "binary": "MessagePack object with the same schema",
+    "welcome_encoding": "json|msgpack"
+  }
+}

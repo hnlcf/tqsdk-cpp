@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "surface": "rest.archive",
+  "frozen_at": "2026-12-13",
+  "base_url_default": "http://127.0.0.1:18093",
+  "content_type": "application/json; charset=utf-8",
+  "auth": {
+    "enabled_when": "archive.http.token is non-empty",
+    "accepted_headers": ["Authorization: Bearer <token>", "<token> (raw)"],
+    "unauthorized": "401 {\"error\":\"unauthorized\"}"
+  },
+  "listeners": {
+    "query": "archive.http.bind:port",
+    "ingest": "archive.http.ingest_bind:ingest_port; only /v1/ticks/ingest, /healthz, /v1/status are allowed by prefix",
+    "tick_socket": "archive.http.tick_socket UDS JSON ingest; line-delimited Tick objects, not HTTP"
+  },
+  "routes": [
+    {
+      "id": "REST-ARCHIVE-001", "method": "GET", "path": "/healthz", "listener": "query+ingest",
+      "response": {"status": ["200"], "top_level": ["ok", "service"]},
+      "side_effects": "none"
+    },
+    {
+      "id": "REST-ARCHIVE-002", "method": "GET", "path": "/v1/status", "listener": "query+ingest",
+      "response": {"status": ["200"], "top_level": ["ok", "path", "detailed", "memory_limit", "temp_directory", "max_temp_directory_size", "schema_version", "kline_rows", "kline_series"], "note": "kline_rows/kline_series are null for the fast status path"},
+      "side_effects": "none"
+    },
+    {
+      "id": "REST-ARCHIVE-003", "method": "GET", "path": "/v1/klines", "listener": "query",
+      "request": {"kind": "query", "query": ["symbol", "duration_ns", "limit", "before_ns", "start_ns", "end_ns"]},
+      "response": {"status": ["200", "400", "500"], "top_level": ["symbol", "duration_ns", "bars", "has_more", "source", "limit", "next_before?"], "source": "archive"},
+      "side_effects": "none"
+    },
+    {
+      "id": "REST-ARCHIVE-004", "method": "GET", "path": "/v1/coverage", "listener": "query",
+      "request": {"kind": "query", "query": ["symbol", "duration_ns"]},
+      "response": {"status": ["200", "400", "500"], "top_level": ["symbol", "duration_ns", "earliest_ns", "latest_ns", "complete_before_ns", "history_complete", "last_probe_ns", "status", "last_error", "last_run_ns"]},
+      "side_effects": "none"
+    },
+    {
+      "id": "REST-ARCHIVE-005", "method": "GET", "path": "/v1/ticks", "listener": "query",
+      "request": {"kind": "query", "query": ["symbol", "limit"]},
+      "response": {"status": ["200", "400", "500", "501"], "top_level": ["symbol", "ticks", "limit"]},
+      "side_effects": "none"
+    },
+    {
+      "id": "REST-ARCHIVE-006", "method": "POST", "path": "/v1/ticks/ingest", "listener": "ingest",
+      "request": {"kind": "body", "body": "{\"ticks\":[Tick,...]}"},
+      "response": {"status": ["200", "400", "404", "500", "501", "503"], "top_level": ["ok", "accepted", "duplicate", "invalid", "duplicated"], "alt_top_level": ["ok", "accepted", "files"]},
+      "side_effects": "writes Parquet tick shards; idempotency via writer LRU and duplicate counters"
+    },
+    {
+      "id": "REST-ARCHIVE-007", "method": "GET", "path": "/v1/services", "listener": "query",
+      "response": {"status": ["200"], "top_level": ["ok", "tick", "services"]},
+      "side_effects": "none"
+    },
+    {
+      "id": "REST-ARCHIVE-008", "method": "GET", "path": "/v1/services/tick", "listener": "query",
+      "response": {"status": ["200"], "top_level": ["ok", "tick"]},
+      "side_effects": "none"
+    },
+    {
+      "id": "REST-ARCHIVE-009", "method": "GET", "path": "/v1/services/{name}", "listener": "query",
+      "response": {"status": ["200", "404"], "top_level": ["ok", "service", "status"], "error_top_level": ["ok", "error"]},
+      "side_effects": "none"
+    },
+    {
+      "id": "REST-ARCHIVE-010", "method": "POST", "path": "/v1/services/tick/start", "listener": "query",
+      "response": {"status": ["202"], "top_level": ["ok", "tick"]},
+      "side_effects": "requests the archive TQ MD tick service to start"
+    },
+    {
+      "id": "REST-ARCHIVE-011", "method": "POST", "path": "/v1/services/tick/stop", "listener": "query",
+      "response": {"status": ["202"], "top_level": ["ok", "tick"]},
+      "side_effects": "requests the archive TQ MD tick service to stop"
+    },
+    {
+      "id": "REST-ARCHIVE-012", "method": "GET", "path": "/v1/jobs", "listener": "query",
+      "response": {"status": ["200"], "top_level": ["ok", "jobs"]},
+      "side_effects": "none"
+    },
+    {
+      "id": "REST-ARCHIVE-013", "method": "POST", "path": "/v1/jobs", "listener": "query",
+      "request": {"kind": "body", "body_fields": ["kind", "params", "priority"], "kind_enum": ["update", "backfill", "derive", "import", "compact_ticks"]},
+      "response": {"status": ["202", "400"], "top_level": ["ok", "id"]},
+      "side_effects": "enqueues a persistent job in the archive jobs SQLite journal"
+    },
+    {
+      "id": "REST-ARCHIVE-014", "method": "GET", "path": "/v1/jobs/{id}", "listener": "query",
+      "response": {"status": ["200", "404"], "top_level": ["ok", "job"]},
+      "side_effects": "none"
+    },
+    {
+      "id": "REST-ARCHIVE-015", "method": "POST", "path": "/v1/jobs/{id}/cancel", "listener": "query",
+      "response": {"status": ["200", "404"], "top_level": ["ok"]},
+      "side_effects": "marks the job cancelled"
+    },
+    {
+      "id": "REST-ARCHIVE-016", "method": "POST", "path": "/v1/shutdown", "listener": "query",
+      "response": {"status": ["404"], "top_level": ["ok", "error"], "note": "path is admitted to the control handler but no shutdown branch exists in v0.5.1; frozen as 404 until a deliberate contract change"},
+      "side_effects": "none in v0.5.1"
+    },
+    {
+      "id": "REST-ARCHIVE-017", "method": "ANY", "path": "/<unknown>", "listener": "query+ingest",
+      "response": {"status": ["404"], "top_level": ["error"]},
+      "side_effects": "none"
+    }
+  ]
+}

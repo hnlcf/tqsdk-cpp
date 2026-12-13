@@ -1,0 +1,252 @@
+{
+  "schema_version": 1,
+  "surface": "db",
+  "frozen_at": "2026-12-13",
+  "policy": {
+    "migrations": "CREATE ... IF NOT EXISTS plus additive ALTER TABLE; existing column names/types are frozen",
+    "sqlite_pragmas": {
+      "journal_mode": "WAL",
+      "synchronous": "NORMAL",
+      "busy_timeout_ms": 5000
+    },
+    "duckdb": {
+      "single_writer": "tqsdk-archived",
+      "schema_version": "2",
+      "reader_connection": "separate reader; writes stay serialized",
+      "pragmas": ["threads=1", "memory_limit", "temp_directory", "max_temp_directory_size"]
+    },
+    "ownership": {
+      "node_kline": "KlineStore (node, async writer thread)",
+      "node_tick": "TickStore (node, async writer thread)",
+      "archive_jobs": "archive JobStore (archive process)",
+      "archive_duckdb": "archive ArchiveDb (tqsdk-archived only)",
+      "client_local_cache": "native client local cache (not node/archive authority)"
+    }
+  },
+  "databases": [
+    {
+      "id": "DB-NODE-KLINE",
+      "engine": "sqlite",
+      "owner": "node KlineStore",
+      "schema_file": "sql/sqlite/node/kline/schema.sql",
+      "default_file": "market_cache.sqlite3",
+      "tables": [
+        {
+          "name": "kline_bars",
+          "without_rowid": true,
+          "columns": [
+            {"name": "symbol", "type": "TEXT", "nullable": false},
+            {"name": "duration_ns", "type": "INTEGER", "nullable": false},
+            {"name": "datetime_ns", "type": "INTEGER", "nullable": false},
+            {"name": "open", "type": "REAL", "nullable": false},
+            {"name": "high", "type": "REAL", "nullable": false},
+            {"name": "low", "type": "REAL", "nullable": false},
+            {"name": "close", "type": "REAL", "nullable": false},
+            {"name": "volume", "type": "INTEGER", "nullable": false, "default": 0},
+            {"name": "open_oi", "type": "INTEGER", "nullable": false, "default": 0},
+            {"name": "close_oi", "type": "INTEGER", "nullable": false, "default": 0}
+          ],
+          "primary_key": ["symbol", "duration_ns", "datetime_ns"]
+        },
+        {
+          "name": "kline_series",
+          "without_rowid": true,
+          "columns": [
+            {"name": "symbol", "type": "TEXT", "nullable": false},
+            {"name": "duration_ns", "type": "INTEGER", "nullable": false},
+            {"name": "last_bar_ns", "type": "INTEGER", "nullable": false, "default": 0},
+            {"name": "last_write_ns", "type": "INTEGER", "nullable": false, "default": 0},
+            {"name": "bar_count", "type": "INTEGER", "nullable": false, "default": 0}
+          ],
+          "primary_key": ["symbol", "duration_ns"]
+        }
+      ],
+      "queries": ["select_recent", "select_before", "upsert_bars", "prune_bars", "select_series_meta", "upsert_series_meta"]
+    },
+    {
+      "id": "DB-NODE-TICK",
+      "engine": "sqlite",
+      "owner": "node TickStore",
+      "schema_file": "sql/sqlite/node/tick/schema.sql",
+      "default_file": "market_cache.sqlite3",
+      "tables": [
+        {
+          "name": "ticks",
+          "columns": [
+            {"name": "id", "type": "INTEGER", "nullable": false, "primary_key": true, "autoincrement": true},
+            {"name": "symbol", "type": "TEXT", "nullable": false},
+            {"name": "datetime", "type": "TEXT", "nullable": false},
+            {"name": "last_price", "type": "REAL", "nullable": false},
+            {"name": "volume", "type": "INTEGER", "nullable": false, "default": 0},
+            {"name": "bid1", "type": "REAL", "nullable": true},
+            {"name": "ask1", "type": "REAL", "nullable": true},
+            {"name": "payload", "type": "TEXT", "nullable": false}
+          ],
+          "indexes": [
+            {"name": "idx_ticks_symbol_datetime", "columns": ["symbol", "datetime", "id"], "unique": false},
+            {"name": "idx_ticks_unique", "columns": ["symbol", "datetime", "last_price", "volume", "bid1", "ask1"], "unique": true}
+          ]
+        },
+        {
+          "name": "tick_series",
+          "without_rowid": true,
+          "columns": [
+            {"name": "symbol", "type": "TEXT", "nullable": false, "primary_key": true},
+            {"name": "last_datetime", "type": "TEXT", "nullable": false, "default": ""},
+            {"name": "last_write_ns", "type": "INTEGER", "nullable": false, "default": 0},
+            {"name": "tick_count", "type": "INTEGER", "nullable": false, "default": 0}
+          ]
+        }
+      ],
+      "queries": ["insert", "select_recent", "select_range", "select_last", "prune", "count", "select_series_meta", "upsert_series"]
+    },
+    {
+      "id": "DB-ARCHIVE-JOBS",
+      "engine": "sqlite",
+      "owner": "archive JobStore",
+      "schema_file": "sql/sqlite/archive/jobs/schema.sql",
+      "default_file": "run/archived-jobs.sqlite3",
+      "tables": [
+        {
+          "name": "jobs",
+          "columns": [
+            {"name": "id", "type": "TEXT", "nullable": false, "primary_key": true},
+            {"name": "kind", "type": "TEXT", "nullable": false},
+            {"name": "params", "type": "TEXT", "nullable": false},
+            {"name": "state", "type": "TEXT", "nullable": false},
+            {"name": "stage", "type": "TEXT", "nullable": false},
+            {"name": "priority", "type": "INTEGER", "nullable": false, "default": 0},
+            {"name": "progress", "type": "INTEGER", "nullable": false, "default": 0},
+            {"name": "cancel", "type": "INTEGER", "nullable": false, "default": 0},
+            {"name": "result", "type": "TEXT", "nullable": false, "default": "{}"},
+            {"name": "error", "type": "TEXT", "nullable": false, "default": ""},
+            {"name": "created_ns", "type": "INTEGER", "nullable": false},
+            {"name": "started_ns", "type": "INTEGER", "nullable": false, "default": 0},
+            {"name": "finished_ns", "type": "INTEGER", "nullable": false, "default": 0}
+          ],
+          "indexes": [
+            {"name": "idx_jobs_state", "columns": ["state"], "unique": false}
+          ]
+        }
+      ],
+      "queries": ["insert", "select", "delete"]
+    },
+    {
+      "id": "DB-CLIENT-LOCAL-CACHE",
+      "engine": "sqlite",
+      "owner": "native client local cache",
+      "schema_file": "sql/sqlite/client/local_cache/schema.sql",
+      "tables": [
+        {
+          "name": "instruments",
+          "columns": [
+            {"name": "instrument_id", "type": "TEXT", "nullable": false, "primary_key": true},
+            {"name": "exchange_id", "type": "TEXT", "nullable": false},
+            {"name": "class_name", "type": "TEXT", "nullable": false},
+            {"name": "product_id", "type": "TEXT", "nullable": false},
+            {"name": "name", "type": "TEXT", "nullable": false},
+            {"name": "expired", "type": "INTEGER", "nullable": false},
+            {"name": "json", "type": "TEXT", "nullable": false},
+            {"name": "updated_at_ms", "type": "INTEGER", "nullable": false}
+          ],
+          "indexes": [
+            {"name": "idx_instruments_exchange", "columns": ["exchange_id"], "unique": false}
+          ]
+        },
+        {
+          "name": "klines",
+          "columns": [
+            {"name": "symbol", "type": "TEXT", "nullable": false},
+            {"name": "duration_ns", "type": "INTEGER", "nullable": false},
+            {"name": "time_ms", "type": "INTEGER", "nullable": false},
+            {"name": "open", "type": "REAL", "nullable": false},
+            {"name": "high", "type": "REAL", "nullable": false},
+            {"name": "low", "type": "REAL", "nullable": false},
+            {"name": "close", "type": "REAL", "nullable": false},
+            {"name": "volume", "type": "REAL", "nullable": false},
+            {"name": "open_oi", "type": "INTEGER", "nullable": true},
+            {"name": "close_oi", "type": "INTEGER", "nullable": true}
+          ],
+          "primary_key": ["symbol", "duration_ns", "time_ms"],
+          "indexes": [
+            {"name": "idx_klines_lookup", "columns": ["symbol", "duration_ns", "time_ms DESC"], "unique": false}
+          ]
+        },
+        {
+          "name": "meta",
+          "columns": [
+            {"name": "key", "type": "TEXT", "nullable": false, "primary_key": true},
+            {"name": "value", "type": "TEXT", "nullable": false}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "DB-ARCHIVE-DUCKDB",
+      "engine": "duckdb",
+      "owner": "archive ArchiveDb",
+      "schema_file": "sql/duckdb/archive/schema.sql",
+      "default_file": "archive/archive.duckdb",
+      "schema_version": "2",
+      "tables": [
+        {
+          "name": "kline_bars",
+          "columns": [
+            {"name": "symbol", "type": "VARCHAR", "nullable": false},
+            {"name": "duration_ns", "type": "BIGINT", "nullable": false},
+            {"name": "datetime_ns", "type": "BIGINT", "nullable": false},
+            {"name": "open", "type": "DOUBLE", "nullable": false},
+            {"name": "high", "type": "DOUBLE", "nullable": false},
+            {"name": "low", "type": "DOUBLE", "nullable": false},
+            {"name": "close", "type": "DOUBLE", "nullable": false},
+            {"name": "volume", "type": "UBIGINT", "nullable": false},
+            {"name": "open_oi", "type": "UBIGINT", "nullable": false},
+            {"name": "close_oi", "type": "UBIGINT", "nullable": false},
+            {"name": "source", "type": "VARCHAR", "nullable": false},
+            {"name": "updated_ns", "type": "BIGINT", "nullable": false}
+          ],
+          "indexes": [
+            {"name": "kline_bars_lookup", "columns": ["symbol", "duration_ns", "datetime_ns"]}
+          ]
+        },
+        {
+          "name": "series_state",
+          "columns": [
+            {"name": "symbol", "type": "VARCHAR", "nullable": false},
+            {"name": "duration_ns", "type": "BIGINT", "nullable": false},
+            {"name": "earliest_ns", "type": "BIGINT", "nullable": false},
+            {"name": "latest_ns", "type": "BIGINT", "nullable": false},
+            {"name": "complete_before_ns", "type": "BIGINT", "nullable": false},
+            {"name": "history_complete", "type": "BOOLEAN", "nullable": false, "default": false},
+            {"name": "last_probe_ns", "type": "BIGINT", "nullable": false, "default": 0},
+            {"name": "status", "type": "VARCHAR", "nullable": false},
+            {"name": "last_error", "type": "VARCHAR", "nullable": false},
+            {"name": "last_run_ns", "type": "BIGINT", "nullable": false}
+          ],
+          "indexes": [
+            {"name": "series_state_lookup", "columns": ["symbol", "duration_ns", "last_run_ns"]}
+          ]
+        },
+        {
+          "name": "sync_runs",
+          "columns": [
+            {"name": "run_id", "type": "VARCHAR", "nullable": false},
+            {"name": "started_ns", "type": "BIGINT", "nullable": false},
+            {"name": "finished_ns", "type": "BIGINT", "nullable": false},
+            {"name": "kind", "type": "VARCHAR", "nullable": false},
+            {"name": "status", "type": "VARCHAR", "nullable": false},
+            {"name": "message", "type": "VARCHAR", "nullable": false}
+          ]
+        },
+        {
+          "name": "schema_meta",
+          "columns": [
+            {"name": "key", "type": "VARCHAR", "nullable": false, "primary_key": true},
+            {"name": "value", "type": "VARCHAR", "nullable": false}
+          ]
+        }
+      ],
+      "queries": ["upsert_series_state", "select_series_state", "page_before", "page_range", "all_bars", "count_kline_rows", "count_series", "select_ticks", "read_parquet", "read_parquet_glob", "copy_parquet"]
+    }
+  ]
+}

@@ -1,0 +1,1925 @@
+{
+  "schema_version": 1,
+  "surface": "rest.node",
+  "frozen_at": "2026-12-13",
+  "base_url_default": "http://127.0.0.1:18081",
+  "content_type": "application/json; charset=utf-8",
+  "routing": {
+    "method_not_matched": 404,
+    "unknown_path": 404,
+    "path_params": "{name} segments are URL-decoded; numeric params use from_chars and fail with 400",
+    "query_params": "parsed as strings; handlers coerce/validate",
+    "body_limit_bytes": 1048576,
+    "error_body": {
+      "error": "string"
+    },
+    "command_rejection": "HTTP 200 + {\"success\":false,\"error\":\"...\"} for order-level rejection"
+  },
+  "auth": {
+    "default": "disabled for loopback development",
+    "enabled": "serve.auth.enabled; Bearer token or query token for WS",
+    "healthz_exempt_default": true,
+    "loopback_only_routes": [
+      "/settlement*",
+      "/transfer*",
+      "POST /accounts",
+      "DELETE /accounts/{id}"
+    ]
+  },
+  "account_scoping": {
+    "query_key": "account",
+    "default": "node primary_account",
+    "unknown_account_multi_account": "404 {\"error\":\"account not found\",\"account\":\"<id>\"}",
+    "single_account_mode": "when MultiAccountManager is absent, AccountRouter maps any non-empty account id to the primary TqApi; the id is not validated"
+  },
+  "routes": [
+    {
+      "id": "REST-NODE-001",
+      "method": "GET",
+      "path": "/healthz",
+      "handler": "healthz",
+      "request": {
+        "kind": "none"
+      },
+      "response": {
+        "status": [
+          "200"
+        ],
+        "top_level": [
+          "ok",
+          "package",
+          "version",
+          "package_aliases"
+        ]
+      },
+      "auth": "exempt when serve.auth.exempt_healthz",
+      "account_scope": false,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.healthz"
+      ]
+    },
+    {
+      "id": "REST-NODE-002",
+      "method": "GET",
+      "path": "/readyz",
+      "handler": "readyz",
+      "request": {
+        "kind": "none"
+      },
+      "response": {
+        "status": [
+          "200",
+          "503"
+        ],
+        "top_level": [
+          "ready",
+          "started",
+          "closed",
+          "md",
+          "td"
+        ],
+        "note": "body is always present; read body even on 503"
+      },
+      "auth": "optional",
+      "account_scope": false,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.readyz.not_ready",
+        "rest.readyz.ready"
+      ]
+    },
+    {
+      "id": "REST-NODE-003",
+      "method": "GET",
+      "path": "/metrics",
+      "handler": "metrics",
+      "request": {
+        "kind": "none"
+      },
+      "response": {
+        "status": [
+          "200"
+        ],
+        "top_level": [
+          "ready",
+          "started",
+          "closed",
+          "md",
+          "td",
+          "ws",
+          "history_router",
+          "tick_fanout",
+          "kline_store",
+          "process",
+          "gateway?"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": false,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.metrics.shape"
+      ]
+    },
+    {
+      "id": "REST-NODE-004",
+      "method": "GET",
+      "path": "/portfolio",
+      "handler": "portfolio",
+      "request": {
+        "kind": "none"
+      },
+      "response": {
+        "status": [
+          "200"
+        ],
+        "top_level": [
+          "default",
+          "accounts",
+          "positions",
+          "totals"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": "aggregate",
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.portfolio"
+      ]
+    },
+    {
+      "id": "REST-NODE-005",
+      "method": "GET",
+      "path": "/settlement",
+      "handler": "settlement",
+      "request": {
+        "kind": "query",
+        "query": [
+          "account",
+          "trading_day"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "403",
+          "404",
+          "502"
+        ],
+        "shape": "CTP settlement query result",
+        "top_level": [
+          "trading_day",
+          "settlement_id",
+          "broker_id",
+          "account_id",
+          "currency",
+          "content"
+        ]
+      },
+      "auth": "loopback or serve.auth",
+      "account_scope": true,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.settlement.not_supported"
+      ]
+    },
+    {
+      "id": "REST-NODE-006",
+      "method": "GET",
+      "path": "/settlement/confirm-status",
+      "handler": "settlement_confirm_status",
+      "request": {
+        "kind": "query",
+        "query": [
+          "account",
+          "trading_day"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "403",
+          "404",
+          "502"
+        ],
+        "shape": "CTP settlement confirm status",
+        "top_level": [
+          "broker_id",
+          "investor_id",
+          "confirm_date",
+          "confirm_time",
+          "settlement_id",
+          "account_id",
+          "currency"
+        ]
+      },
+      "auth": "loopback or serve.auth",
+      "account_scope": true,
+      "side_effects": "none",
+      "golden_cases": []
+    },
+    {
+      "id": "REST-NODE-007",
+      "method": "POST",
+      "path": "/settlement/confirm",
+      "handler": "settlement_confirm",
+      "request": {
+        "kind": "body+query",
+        "query": [
+          "account"
+        ],
+        "body": "SettlementConfirmRequest",
+        "body_fields": [
+          "trading_day"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "403",
+          "404",
+          "502"
+        ],
+        "shape": "CTP settlement confirm result",
+        "top_level": [
+          "broker_id",
+          "investor_id",
+          "confirm_date",
+          "confirm_time",
+          "settlement_id",
+          "account_id",
+          "currency"
+        ]
+      },
+      "auth": "loopback or serve.auth",
+      "account_scope": true,
+      "side_effects": "confirms settlement on the upstream CTP account",
+      "idempotency": "upstream CTP semantics; audited",
+      "golden_cases": []
+    },
+    {
+      "id": "REST-NODE-008",
+      "method": "GET",
+      "path": "/transfer/limits",
+      "handler": "transfer_limits",
+      "request": {
+        "kind": "query",
+        "query": [
+          "account"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "403"
+        ],
+        "top_level": [
+          "max_amount",
+          "daily_limit",
+          "daily_used"
+        ]
+      },
+      "auth": "loopback or serve.auth",
+      "account_scope": true,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.transfer_limits"
+      ]
+    },
+    {
+      "id": "REST-NODE-009",
+      "method": "GET",
+      "path": "/transfer/banks",
+      "handler": "transfer_banks",
+      "request": {
+        "kind": "query",
+        "query": [
+          "account"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "403",
+          "404",
+          "502"
+        ],
+        "shape": "CTP transfer banks",
+        "top_level": [
+          "banks"
+        ],
+        "item_fields": [
+          "bank_id",
+          "bank_branch_id",
+          "bank_name",
+          "active"
+        ]
+      },
+      "auth": "loopback or serve.auth",
+      "account_scope": true,
+      "side_effects": "none",
+      "golden_cases": []
+    },
+    {
+      "id": "REST-NODE-010",
+      "method": "GET",
+      "path": "/transfer/registration",
+      "handler": "transfer_registration",
+      "request": {
+        "kind": "query",
+        "query": [
+          "account",
+          "bank_id"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "403",
+          "404",
+          "502"
+        ],
+        "shape": "CTP bank registration",
+        "top_level": [
+          "accounts"
+        ],
+        "item_fields": [
+          "trade_day",
+          "bank_id",
+          "bank_branch_id",
+          "bank_account",
+          "broker_id",
+          "broker_branch_id",
+          "account_id",
+          "currency",
+          "customer_name",
+          "id_card_type",
+          "id_card_no",
+          "bank_account_type",
+          "cust_type"
+        ]
+      },
+      "auth": "loopback or serve.auth",
+      "account_scope": true,
+      "side_effects": "none",
+      "golden_cases": []
+    },
+    {
+      "id": "REST-NODE-011",
+      "method": "GET",
+      "path": "/transfer/serial",
+      "handler": "transfer_serial",
+      "request": {
+        "kind": "query",
+        "query": [
+          "account",
+          "bank_id"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "403",
+          "404",
+          "502"
+        ],
+        "shape": "CTP transfer serial",
+        "top_level": [
+          "transactions"
+        ],
+        "item_fields": [
+          "plate_serial",
+          "trade_date",
+          "trading_day",
+          "trade_time",
+          "trade_code",
+          "bank_id",
+          "bank_branch_id",
+          "bank_account",
+          "account_id",
+          "currency",
+          "amount",
+          "error_id",
+          "error_msg"
+        ]
+      },
+      "auth": "loopback or serve.auth",
+      "account_scope": true,
+      "side_effects": "none",
+      "golden_cases": []
+    },
+    {
+      "id": "REST-NODE-012",
+      "method": "POST",
+      "path": "/transfer/balance",
+      "handler": "transfer_balance",
+      "request": {
+        "kind": "body+query",
+        "query": [
+          "account"
+        ],
+        "body": "BankBalanceRequest",
+        "body_fields": [
+          "bank_id",
+          "bank_branch_id",
+          "bank_account",
+          "bank_password",
+          "id_card_type",
+          "id_card_no",
+          "customer_name",
+          "currency_id"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "403",
+          "404",
+          "502"
+        ],
+        "shape": "CTP bank balance result",
+        "top_level": [
+          "bank_account",
+          "account_id",
+          "currency",
+          "bank_available",
+          "bank_fetch"
+        ]
+      },
+      "auth": "loopback or serve.auth",
+      "account_scope": true,
+      "side_effects": "none",
+      "sensitive": "bank_password must stay in body",
+      "golden_cases": []
+    },
+    {
+      "id": "REST-NODE-013",
+      "method": "POST",
+      "path": "/transfer",
+      "handler": "transfer_submit",
+      "request": {
+        "kind": "body+query",
+        "query": [
+          "account"
+        ],
+        "body": "TransferRequest",
+        "body_fields": [
+          "direction",
+          "bank_id",
+          "bank_branch_id",
+          "bank_account",
+          "bank_password",
+          "amount",
+          "customer_name",
+          "id_card_type",
+          "id_card_no",
+          "currency_id",
+          "idempotency_key"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "403",
+          "404",
+          "429",
+          "502"
+        ],
+        "shape": "CTP transfer submit result plus idempotency_key",
+        "top_level": [
+          "success",
+          "direction",
+          "trade_code",
+          "bank_id",
+          "bank_account",
+          "account_id",
+          "amount",
+          "currency",
+          "plate_serial",
+          "trade_date",
+          "trade_time",
+          "request_id",
+          "idempotency_key?"
+        ]
+      },
+      "auth": "loopback or serve.auth",
+      "account_scope": true,
+      "side_effects": "moves money with the upstream bank/CTP",
+      "idempotency": "idempotency_key required, 1-128 chars, scoped by account; cached success replays without resubmitting",
+      "audit": true,
+      "golden_cases": []
+    },
+    {
+      "id": "REST-NODE-014",
+      "method": "GET",
+      "path": "/accounts",
+      "handler": "accounts",
+      "request": {
+        "kind": "none"
+      },
+      "response": {
+        "status": [
+          "200"
+        ],
+        "top_level": [
+          "default",
+          "accounts"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": "aggregate",
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.accounts",
+        "rest.accounts.ready"
+      ]
+    },
+    {
+      "id": "REST-NODE-015",
+      "method": "POST",
+      "path": "/accounts",
+      "handler": "create_account",
+      "request": {
+        "kind": "body",
+        "body": "DynamicAccountRequest",
+        "body_fields": [
+          "id",
+          "label",
+          "ipc"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "403",
+          "409",
+          "502",
+          "503"
+        ],
+        "top_level": [
+          "account_id",
+          "label",
+          "primary",
+          "ready"
+        ]
+      },
+      "auth": "loopback or serve.auth",
+      "account_scope": false,
+      "side_effects": "creates an in-memory account and connects a gateway IPC client",
+      "idempotency": "same id -> 409",
+      "golden_cases": []
+    },
+    {
+      "id": "REST-NODE-016",
+      "method": "DELETE",
+      "path": "/accounts/{id}",
+      "handler": "delete_account",
+      "request": {
+        "kind": "path",
+        "path_params": [
+          "id"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "403",
+          "404",
+          "409",
+          "503"
+        ],
+        "top_level": [
+          "removed",
+          "account_id"
+        ]
+      },
+      "auth": "loopback or serve.auth",
+      "account_scope": false,
+      "side_effects": "removes the in-memory account and its WS hub",
+      "idempotency": "second delete -> 404",
+      "golden_cases": []
+    },
+    {
+      "id": "REST-NODE-017",
+      "method": "GET",
+      "path": "/holiday/status",
+      "handler": "holiday_status",
+      "request": {
+        "kind": "none"
+      },
+      "response": {
+        "status": [
+          "200"
+        ],
+        "top_level": [
+          "enabled",
+          "loaded",
+          "source",
+          "dates",
+          "version"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": false,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.holiday_status"
+      ]
+    },
+    {
+      "id": "REST-NODE-018",
+      "method": "GET",
+      "path": "/trading-status",
+      "handler": "trading_status",
+      "request": {
+        "kind": "query",
+        "query": [
+          "account"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "404"
+        ],
+        "top_level": [
+          "phase",
+          "trading",
+          "expected_disconnect",
+          "trading_day",
+          "session",
+          "updated_at_ns"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.trading_status.shape"
+      ]
+    },
+    {
+      "id": "REST-NODE-019",
+      "method": "GET",
+      "path": "/catalog/status",
+      "handler": "catalog_status",
+      "request": {
+        "kind": "none"
+      },
+      "response": {
+        "status": [
+          "200",
+          "503"
+        ],
+        "top_level": [
+          "enabled",
+          "loaded",
+          "source",
+          "file",
+          "url",
+          "total",
+          "active",
+          "futures",
+          "options",
+          "loaded_at",
+          "refresh_interval_sec"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": false,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.catalog_status.not_ready"
+      ]
+    },
+    {
+      "id": "REST-NODE-020",
+      "method": "GET",
+      "path": "/catalog/instruments",
+      "handler": "catalog_instruments",
+      "request": {
+        "kind": "query",
+        "query": [
+          "classes",
+          "exchange",
+          "product",
+          "q",
+          "underlying",
+          "include_expired",
+          "limit",
+          "offset"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "503"
+        ],
+        "top_level": [
+          "instruments",
+          "count",
+          "catalog"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": false,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.catalog_instruments.not_ready"
+      ]
+    },
+    {
+      "id": "REST-NODE-021",
+      "method": "GET",
+      "path": "/catalog/instruments/{instrument_id}",
+      "handler": "catalog_instrument",
+      "request": {
+        "kind": "path",
+        "path_params": [
+          "instrument_id"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "404",
+          "503"
+        ],
+        "shape": "InstrumentCatalog::to_json(item)"
+      },
+      "auth": "optional",
+      "account_scope": false,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.catalog_instrument.not_ready"
+      ]
+    },
+    {
+      "id": "REST-NODE-022",
+      "method": "GET",
+      "path": "/catalog/options/products",
+      "handler": "option_products",
+      "request": {
+        "kind": "none"
+      },
+      "response": {
+        "status": [
+          "200",
+          "503"
+        ],
+        "top_level": [
+          "products",
+          "catalog"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": false,
+      "side_effects": "none",
+      "golden_cases": []
+    },
+    {
+      "id": "REST-NODE-023",
+      "method": "GET",
+      "path": "/catalog/option-chain/{underlying}",
+      "handler": "option_chain",
+      "request": {
+        "kind": "path",
+        "path_params": [
+          "underlying"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "404",
+          "503"
+        ],
+        "top_level": [
+          "underlying",
+          "underlying_contract",
+          "underlying_quote",
+          "expire_datetime",
+          "product",
+          "product_name",
+          "calls",
+          "puts"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": false,
+      "side_effects": "subscribes quotes for contracts touched by the chain",
+      "golden_cases": [
+        "rest.option_chain.not_ready"
+      ]
+    },
+    {
+      "id": "REST-NODE-024",
+      "method": "GET",
+      "path": "/option/analytics/{underlying}",
+      "handler": "option_analytics",
+      "request": {
+        "kind": "path+query",
+        "path_params": [
+          "underlying"
+        ],
+        "query": [
+          "spot",
+          "rate",
+          "dividend",
+          "vol",
+          "window",
+          "model",
+          "steps"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "404",
+          "503"
+        ],
+        "top_level": [
+          "underlying",
+          "spot",
+          "expire_datetime",
+          "time_to_expiry",
+          "rate",
+          "dividend",
+          "vol",
+          "model",
+          "steps",
+          "atm_strike",
+          "rows"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": false,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.option_analytics.not_ready"
+      ]
+    },
+    {
+      "id": "REST-NODE-025",
+      "method": "GET",
+      "path": "/option/surface/{underlying}",
+      "handler": "option_surface",
+      "request": {
+        "kind": "path+query",
+        "path_params": [
+          "underlying"
+        ],
+        "query": [
+          "spot",
+          "rate",
+          "dividend",
+          "vol",
+          "window",
+          "model",
+          "steps"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "404",
+          "503"
+        ],
+        "top_level": [
+          "underlying",
+          "spot",
+          "rate",
+          "dividend",
+          "model",
+          "steps",
+          "expiries"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": false,
+      "side_effects": "none",
+      "golden_cases": []
+    },
+    {
+      "id": "REST-NODE-026",
+      "method": "GET",
+      "path": "/kline-cache/status",
+      "handler": "kline_cache_status",
+      "request": {
+        "kind": "none"
+      },
+      "response": {
+        "status": [
+          "200"
+        ],
+        "top_level": [
+          "enabled",
+          "ready",
+          "writer_failed",
+          "file",
+          "max_bars_per_series",
+          "flush_interval_ms",
+          "fresh_after_sec",
+          "accepted",
+          "written",
+          "dropped",
+          "flushes",
+          "pending",
+          "last_error"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": false,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.kline_cache_status"
+      ]
+    },
+    {
+      "id": "REST-NODE-027",
+      "method": "GET",
+      "path": "/tick-cache/status",
+      "handler": "tick_cache_status",
+      "request": {
+        "kind": "none"
+      },
+      "response": {
+        "status": [
+          "200"
+        ],
+        "top_level": [
+          "enabled",
+          "ready"
+        ],
+        "with_store_top_level": [
+          "enabled",
+          "ready",
+          "writer_failed",
+          "file",
+          "max_ticks_per_series",
+          "accepted",
+          "written",
+          "dropped",
+          "flushes",
+          "pending",
+          "last_error"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": false,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.tick_cache_status"
+      ]
+    },
+    {
+      "id": "REST-NODE-028",
+      "method": "GET",
+      "path": "/quote/{symbol}",
+      "handler": "quote",
+      "request": {
+        "kind": "path",
+        "path_params": [
+          "symbol"
+        ]
+      },
+      "response": {
+        "status": [
+          "200"
+        ],
+        "shape": "quote snapshot: instrument_id + Quote fields + optional catalog static fields",
+        "note": "first access creates a placeholder quote and subscribes"
+      },
+      "auth": "optional",
+      "account_scope": false,
+      "side_effects": "upstream subscription on first access",
+      "golden_cases": [
+        "rest.quote.placeholder",
+        "rest.quote"
+      ]
+    },
+    {
+      "id": "REST-NODE-029",
+      "method": "GET",
+      "path": "/quotes",
+      "handler": "quotes",
+      "request": {
+        "kind": "query",
+        "query": [
+          "symbols"
+        ]
+      },
+      "response": {
+        "status": [
+          "200"
+        ],
+        "top_level": [
+          "quotes"
+        ],
+        "note": "symbols is a comma-separated list; at most 500 non-empty symbols are returned"
+      },
+      "auth": "optional",
+      "account_scope": false,
+      "side_effects": "upstream subscription for each symbol",
+      "golden_cases": [
+        "rest.quotes.placeholder",
+        "rest.quotes"
+      ]
+    },
+    {
+      "id": "REST-NODE-030",
+      "method": "GET",
+      "path": "/ticks/{symbol}",
+      "handler": "ticks",
+      "request": {
+        "kind": "path+query",
+        "path_params": [
+          "symbol"
+        ],
+        "query": [
+          "source",
+          "limit"
+        ]
+      },
+      "response": {
+        "status": [
+          "200"
+        ],
+        "top_level": [
+          "instrument_id",
+          "source",
+          "ticks"
+        ],
+        "source_enum": [
+          "memory",
+          "cache"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": false,
+      "side_effects": "source=memory may subscribe the quote",
+      "golden_cases": [
+        "rest.ticks.empty",
+        "rest.ticks"
+      ]
+    },
+    {
+      "id": "REST-NODE-031",
+      "method": "GET",
+      "path": "/trading-snapshot",
+      "handler": "trading_snapshot",
+      "request": {
+        "kind": "query",
+        "query": [
+          "account"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "404"
+        ],
+        "top_level": [
+          "account",
+          "orders",
+          "trades",
+          "positions"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.trading_snapshot"
+      ]
+    },
+    {
+      "id": "REST-NODE-032",
+      "method": "GET",
+      "path": "/kline/{symbol}/{duration_ns}",
+      "handler": "kline",
+      "request": {
+        "kind": "path+query",
+        "path_params": [
+          "symbol",
+          "duration_ns"
+        ],
+        "query": [
+          "width",
+          "limit",
+          "before",
+          "adjust"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "503"
+        ],
+        "top_level": [
+          "symbol",
+          "duration_ns",
+          "bars",
+          "has_more",
+          "source",
+          "limit",
+          "next_before?",
+          "adjust?",
+          "adjusted?",
+          "adjust_warnings?"
+        ],
+        "source_enum": [
+          "stream",
+          "cache",
+          "tq",
+          "exhausted",
+          "archive",
+          "fake-history"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": false,
+      "side_effects": "may subscribe kline stream and wait up to 3s for first bars",
+      "golden_cases": []
+    },
+    {
+      "id": "REST-NODE-033",
+      "method": "GET",
+      "path": "/account",
+      "handler": "account",
+      "request": {
+        "kind": "query",
+        "query": [
+          "account"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "404"
+        ],
+        "shape": "account_to_json(Account)",
+        "top_level": [
+          "currency",
+          "pre_balance",
+          "deposit",
+          "withdraw",
+          "static_balance",
+          "close_profit",
+          "commission",
+          "premium",
+          "position_profit",
+          "float_profit",
+          "balance",
+          "margin",
+          "frozen_margin",
+          "frozen_commission",
+          "frozen_premium",
+          "available",
+          "risk_ratio"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.account",
+        "rest.account.single_account_ignores_unknown_id"
+      ]
+    },
+    {
+      "id": "REST-NODE-034",
+      "method": "GET",
+      "path": "/orders",
+      "handler": "orders",
+      "request": {
+        "kind": "query",
+        "query": [
+          "account"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "404"
+        ],
+        "top_level": [
+          "orders"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.orders"
+      ]
+    },
+    {
+      "id": "REST-NODE-035",
+      "method": "GET",
+      "path": "/trades",
+      "handler": "trades",
+      "request": {
+        "kind": "query",
+        "query": [
+          "account"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "404"
+        ],
+        "top_level": [
+          "trades"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.trades"
+      ]
+    },
+    {
+      "id": "REST-NODE-036",
+      "method": "GET",
+      "path": "/positions",
+      "handler": "positions",
+      "request": {
+        "kind": "query",
+        "query": [
+          "account"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "404"
+        ],
+        "top_level": [
+          "positions"
+        ],
+        "note": "zero-volume positions are hidden in REST"
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.positions"
+      ]
+    },
+    {
+      "id": "REST-NODE-037",
+      "method": "POST",
+      "path": "/order",
+      "handler": "insert_order",
+      "request": {
+        "kind": "body+query",
+        "query": [
+          "account"
+        ],
+        "body": "InsertOrderReq",
+        "body_fields": [
+          "instrument_id",
+          "exchange_id",
+          "direction",
+          "offset",
+          "price_type",
+          "limit_price",
+          "time_cond",
+          "volume_cond",
+          "advanced",
+          "offset_leg2",
+          "volume",
+          "min_volume"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "404"
+        ],
+        "top_level": [
+          "success",
+          "order_id",
+          "error"
+        ],
+        "note": "business rejection is 200 with success=false"
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "places a real/sim order upstream",
+      "idempotency": "none at REST level; callers must use their own dedupe",
+      "golden_cases": [
+        "rest.order.missing_body",
+        "rest.order.invalid_json"
+      ]
+    },
+    {
+      "id": "REST-NODE-038",
+      "method": "POST",
+      "path": "/pre-insert",
+      "handler": "pre_insert_order",
+      "request": {
+        "kind": "body+query",
+        "query": [
+          "account"
+        ],
+        "body": "InsertOrderReq"
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "404"
+        ],
+        "shape": "array containing exactly one PreInsertCheck object",
+        "array_item_top_level": [
+          "ok",
+          "error",
+          "price",
+          "margin_per_lot",
+          "margin",
+          "commission",
+          "available",
+          "max_volume"
+        ],
+        "note": "the C++ baseline uses json{check} which serializes as a single-element array; preserved as-is for v0.5.1 compatibility"
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.pre_insert"
+      ]
+    },
+    {
+      "id": "REST-NODE-039",
+      "method": "POST",
+      "path": "/orders/cancel-all",
+      "handler": "cancel_all_orders",
+      "request": {
+        "kind": "query",
+        "query": [
+          "account"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "404"
+        ],
+        "top_level": [
+          "success",
+          "order_ids",
+          "errors"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "cancels all live orders for the account",
+      "golden_cases": [
+        "rest.cancel_all.empty"
+      ]
+    },
+    {
+      "id": "REST-NODE-040",
+      "method": "POST",
+      "path": "/positions/flatten",
+      "handler": "flatten_positions",
+      "request": {
+        "kind": "body+query",
+        "query": [
+          "account"
+        ],
+        "body": "FlattenRequest",
+        "body_fields": [
+          "symbol"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "404"
+        ],
+        "top_level": [
+          "success",
+          "order_ids",
+          "errors"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "cancels live orders and closes positions; not atomic",
+      "golden_cases": [
+        "rest.flatten.empty"
+      ]
+    },
+    {
+      "id": "REST-NODE-041",
+      "method": "POST",
+      "path": "/positions/roll",
+      "handler": "roll_position",
+      "request": {
+        "kind": "body+query",
+        "query": [
+          "account"
+        ],
+        "body": "RollPositionRequest",
+        "body_fields": [
+          "from_symbol",
+          "to_symbol",
+          "volume"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "404"
+        ],
+        "top_level": [
+          "success",
+          "order_ids",
+          "errors"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "submits a close-old/open-new order pair; not atomic",
+      "golden_cases": []
+    },
+    {
+      "id": "REST-NODE-042",
+      "method": "POST",
+      "path": "/positions/reverse",
+      "handler": "reverse_position",
+      "request": {
+        "kind": "body+query",
+        "query": [
+          "account"
+        ],
+        "body": "ReversePositionRequest",
+        "body_fields": [
+          "symbol"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "404"
+        ],
+        "top_level": [
+          "success",
+          "order_ids",
+          "errors"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "submits a close-and-open-opposite order pair; not atomic",
+      "golden_cases": []
+    },
+    {
+      "id": "REST-NODE-043",
+      "method": "DELETE",
+      "path": "/order/{id}",
+      "handler": "cancel_order",
+      "request": {
+        "kind": "path+query",
+        "path_params": [
+          "id"
+        ],
+        "query": [
+          "account"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "404"
+        ],
+        "top_level": [
+          "success",
+          "order_id",
+          "error"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "cancels an order upstream",
+      "idempotency": "second cancel returns success=false/error from the gateway",
+      "golden_cases": []
+    },
+    {
+      "id": "REST-NODE-044",
+      "method": "POST",
+      "path": "/task/target",
+      "handler": "target_create",
+      "request": {
+        "kind": "body+query",
+        "query": [
+          "account"
+        ],
+        "body": "TargetTaskRequest",
+        "body_fields": [
+          "symbol",
+          "target_volume",
+          "mode",
+          "max_volume"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "404"
+        ],
+        "top_level": [
+          "success",
+          "task_id",
+          "account",
+          "symbol",
+          "target_volume"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "creates an in-memory TargetPosTask; not persisted across restart",
+      "idempotency": "no",
+      "golden_cases": [
+        "rest.task_target.create"
+      ]
+    },
+    {
+      "id": "REST-NODE-045",
+      "method": "DELETE",
+      "path": "/task/target/{id}",
+      "handler": "target_delete",
+      "request": {
+        "kind": "path+query",
+        "path_params": [
+          "id"
+        ],
+        "query": [
+          "account"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "404"
+        ],
+        "top_level": [
+          "success",
+          "task_id",
+          "account"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "cancels and removes the target task",
+      "golden_cases": [
+        "rest.task_target.delete"
+      ]
+    },
+    {
+      "id": "REST-NODE-046",
+      "method": "POST",
+      "path": "/task/order",
+      "handler": "order_task_create",
+      "request": {
+        "kind": "body+query",
+        "query": [
+          "account"
+        ],
+        "body": "OrderTaskRequest",
+        "body_fields": [
+          "order"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "404"
+        ],
+        "top_level": [
+          "success",
+          "task_id",
+          "account"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "creates an in-memory InsertOrderTask; not persisted across restart",
+      "golden_cases": []
+    },
+    {
+      "id": "REST-NODE-047",
+      "method": "DELETE",
+      "path": "/task/order/{id}",
+      "handler": "order_task_delete",
+      "request": {
+        "kind": "path+query",
+        "path_params": [
+          "id"
+        ],
+        "query": [
+          "account"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "404"
+        ],
+        "top_level": [
+          "success",
+          "task_id",
+          "account"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "cancels and removes the order task",
+      "golden_cases": []
+    },
+    {
+      "id": "REST-NODE-048",
+      "method": "GET",
+      "path": "/tasks",
+      "handler": "tasks",
+      "request": {
+        "kind": "query",
+        "query": [
+          "account"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "404"
+        ],
+        "top_level": [
+          "account",
+          "targets",
+          "orders",
+          "algos"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.tasks.empty",
+        "rest.tasks.one"
+      ]
+    },
+    {
+      "id": "REST-NODE-049",
+      "method": "POST",
+      "path": "/algo",
+      "handler": "algo_create",
+      "request": {
+        "kind": "body+query",
+        "query": [
+          "account"
+        ],
+        "body": "AlgoTaskRequest",
+        "body_fields": [
+          "order",
+          "algo",
+          "price_mode",
+          "display_volume",
+          "levels",
+          "duration_sec",
+          "interval_sec",
+          "price_offset_ticks",
+          "max_children"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "404"
+        ],
+        "top_level": [
+          "success",
+          "task_id",
+          "account",
+          "algo",
+          "snapshot"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "creates an in-memory algo task that submits child orders",
+      "not_persisted": true,
+      "golden_cases": []
+    },
+    {
+      "id": "REST-NODE-050",
+      "method": "GET",
+      "path": "/algos",
+      "handler": "algos",
+      "request": {
+        "kind": "query",
+        "query": [
+          "account"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "404"
+        ],
+        "top_level": [
+          "account",
+          "algos"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.algos.empty"
+      ]
+    },
+    {
+      "id": "REST-NODE-051",
+      "method": "DELETE",
+      "path": "/algo/{id}",
+      "handler": "algo_delete",
+      "request": {
+        "kind": "path+query",
+        "path_params": [
+          "id"
+        ],
+        "query": [
+          "account"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "404"
+        ],
+        "top_level": [
+          "success",
+          "task_id",
+          "account"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "cancels the algo task and its active children",
+      "golden_cases": []
+    },
+    {
+      "id": "REST-NODE-052",
+      "method": "GET",
+      "path": "/risk/status",
+      "handler": "risk_status",
+      "request": {
+        "kind": "query",
+        "query": [
+          "account"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "404"
+        ],
+        "top_level": [
+          "rules"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "none",
+      "golden_cases": [
+        "rest.risk_status.empty",
+        "rest.risk_status.one"
+      ]
+    },
+    {
+      "id": "REST-NODE-053",
+      "method": "DELETE",
+      "path": "/risk/rules",
+      "handler": "risk_clear",
+      "request": {
+        "kind": "query",
+        "query": [
+          "account"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "404"
+        ],
+        "top_level": [
+          "success",
+          "rules"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "clears all risk rules for the account",
+      "golden_cases": [
+        "rest.risk_clear"
+      ]
+    },
+    {
+      "id": "REST-NODE-054",
+      "method": "POST",
+      "path": "/risk/rules",
+      "handler": "risk_add",
+      "request": {
+        "kind": "body+query",
+        "query": [
+          "account"
+        ],
+        "body": "RiskRuleRequest",
+        "body_fields": [
+          "type",
+          "limit",
+          "symbols",
+          "window_ms"
+        ],
+        "type_enum": [
+          "OPEN_COUNT_LIMIT",
+          "OPEN_VOLUME_LIMIT",
+          "ORDER_RATE_LIMIT"
+        ]
+      },
+      "response": {
+        "status": [
+          "200",
+          "400",
+          "404"
+        ],
+        "top_level": [
+          "success",
+          "type",
+          "rules"
+        ]
+      },
+      "auth": "optional",
+      "account_scope": true,
+      "side_effects": "adds an in-memory risk rule",
+      "golden_cases": [
+        "rest.risk_add"
+      ]
+    },
+    {
+      "id": "REST-NODE-055",
+      "method": "GET",
+      "path": "/stream",
+      "handler": "websocket_upgrade",
+      "request": {
+        "kind": "websocket",
+        "query": [
+          "account",
+          "encoding"
+        ]
+      },
+      "response": {
+        "status": [
+          "101",
+          "426"
+        ],
+        "top_level_on_non_upgrade": [
+          "error"
+        ],
+        "note": "WebSocket messages are frozen in ws.json"
+      },
+      "auth": "optional; Bearer header or allow_query_token query token",
+      "account_scope": true,
+      "side_effects": "opens a WS session and upstream subscriptions",
+      "golden_cases": [
+        "ws.live.quote_flow"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1216 @@
+{
+  "schema_version": 1,
+  "surface": "ipc",
+  "frozen_at": "2026-12-13",
+  "transport": {
+    "transports": [
+      "uds",
+      "tcp"
+    ],
+    "tcp_cross_host_requires": "tls/mTLS",
+    "frame": {
+      "layout": "[length:u32be][type:u8][encoding:u8][payload:length-2 bytes]",
+      "length_includes": [
+        "type",
+        "encoding",
+        "payload"
+      ],
+      "min_length": 2,
+      "max_length": "u32 range; implementations must reject length < 2",
+      "byte_order": "big-endian for length only"
+    },
+    "encodings": [
+      {
+        "name": "json",
+        "code": 0
+      },
+      {
+        "name": "msgpack",
+        "code": 1
+      }
+    ],
+    "default_encoding": "msgpack",
+    "handshake": {
+      "first_frame": "Hello",
+      "reply": "HelloAck",
+      "protocol_version": 1
+    },
+    "heartbeat": {
+      "default_interval_ms": 5000,
+      "default_timeout_ms": 15000
+    }
+  },
+  "streams": {
+    "kinds": [
+      "Md",
+      "Td"
+    ],
+    "meta_fields": [
+      "epoch",
+      "seq"
+    ],
+    "seq_start": 1,
+    "resume_body": {
+      "epoch": "string",
+      "md_next_seq": "u64",
+      "td_next_seq": "u64"
+    },
+    "resume_ack_fields": [
+      "epoch",
+      "md_replay",
+      "td_replay",
+      "md_from_seq",
+      "td_from_seq",
+      "td_snapshot_required",
+      "error"
+    ],
+    "replay": {
+      "default_max_frames": 4096,
+      "default_max_bytes": 16777216,
+      "epoch_mismatch": "full resync; td must reconcile before ready"
+    },
+    "command_idempotency": {
+      "key": "<op>:<rid>",
+      "first": "execute and cache CommandAck",
+      "duplicate": "return cached CommandAck without a second order"
+    }
+  },
+  "frame_types": [
+    {
+      "code": 1,
+      "name": "Hello",
+      "body": "HelloBody",
+      "direction": "client->gateway",
+      "reserved": false,
+      "golden_cases": [
+        "ipc.hello.json",
+        "ipc.hello.msgpack"
+      ]
+    },
+    {
+      "code": 2,
+      "name": "HelloAck",
+      "body": "HelloAckBody",
+      "direction": "gateway->client",
+      "reserved": false,
+      "golden_cases": [
+        "ipc.hello_ack.json",
+        "ipc.hello_ack.msgpack"
+      ]
+    },
+    {
+      "code": 3,
+      "name": "Subscribe",
+      "body": "SubscribeBody",
+      "direction": "node->gateway",
+      "reserved": false,
+      "golden_cases": [
+        "ipc.subscribe.json",
+        "ipc.subscribe.msgpack",
+        "ipc.subscribe_release.json",
+        "ipc.subscribe_release.msgpack"
+      ]
+    },
+    {
+      "code": 4,
+      "name": "SubscribeAck",
+      "body": "SubscribeAckBody",
+      "direction": "gateway->node",
+      "reserved": false,
+      "golden_cases": [
+        "ipc.subscribe_ack.json",
+        "ipc.subscribe_ack.msgpack"
+      ]
+    },
+    {
+      "code": 5,
+      "name": "Snapshot",
+      "body": "OpaqueBody",
+      "direction": "reserved",
+      "reserved": true,
+      "golden_cases": [
+        "ipc.reserved_snapshot.json",
+        "ipc.reserved_snapshot.msgpack"
+      ]
+    },
+    {
+      "code": 6,
+      "name": "Diff",
+      "body": "OpaqueBody",
+      "direction": "reserved",
+      "reserved": true,
+      "golden_cases": [
+        "ipc.reserved_diff.json",
+        "ipc.reserved_diff.msgpack"
+      ]
+    },
+    {
+      "code": 7,
+      "name": "Command",
+      "body": "CommandBody",
+      "direction": "node->gateway",
+      "reserved": false,
+      "golden_cases": [
+        "ipc.command_insert_limit.json",
+        "ipc.command_insert_limit.msgpack",
+        "ipc.command_insert_unknown_price.json",
+        "ipc.command_insert_unknown_price.msgpack",
+        "ipc.command_cancel.json",
+        "ipc.command_cancel.msgpack"
+      ]
+    },
+    {
+      "code": 8,
+      "name": "CommandAck",
+      "body": "CommandAckBody",
+      "direction": "gateway->node",
+      "reserved": false,
+      "golden_cases": [
+        "ipc.command_ack.json",
+        "ipc.command_ack.msgpack"
+      ]
+    },
+    {
+      "code": 9,
+      "name": "GatewayEvent",
+      "body": "GatewayEventBody",
+      "direction": "gateway->node",
+      "reserved": false,
+      "golden_cases": [
+        "ipc.gateway_event.json",
+        "ipc.gateway_event.msgpack"
+      ]
+    },
+    {
+      "code": 10,
+      "name": "MarketDataPush",
+      "body": "MarketDataPushBody",
+      "direction": "gateway->node",
+      "reserved": false,
+      "golden_cases": [
+        "ipc.market_data_quote.json",
+        "ipc.market_data_quote.msgpack",
+        "ipc.market_data_kline.json",
+        "ipc.market_data_kline.msgpack"
+      ]
+    },
+    {
+      "code": 11,
+      "name": "TradePush",
+      "body": "TradePushBody",
+      "direction": "gateway->node",
+      "reserved": false,
+      "golden_cases": [
+        "ipc.trade_push.json",
+        "ipc.trade_push.msgpack"
+      ]
+    },
+    {
+      "code": 12,
+      "name": "QueryOrders",
+      "body": "OpaqueBody",
+      "direction": "reserved",
+      "reserved": true,
+      "golden_cases": [
+        "ipc.reserved_query_orders.json",
+        "ipc.reserved_query_orders.msgpack"
+      ]
+    },
+    {
+      "code": 13,
+      "name": "QueryOrdersAck",
+      "body": "OpaqueBody",
+      "direction": "reserved",
+      "reserved": true,
+      "golden_cases": [
+        "ipc.reserved_query_orders_ack.json",
+        "ipc.reserved_query_orders_ack.msgpack"
+      ]
+    },
+    {
+      "code": 14,
+      "name": "Heartbeat",
+      "body": "HeartbeatBody",
+      "direction": "bidirectional",
+      "reserved": false,
+      "golden_cases": [
+        "ipc.heartbeat.json",
+        "ipc.heartbeat.msgpack"
+      ]
+    },
+    {
+      "code": 15,
+      "name": "HeartbeatAck",
+      "body": "HeartbeatBody",
+      "direction": "bidirectional",
+      "reserved": false,
+      "golden_cases": [
+        "ipc.heartbeat_ack.json",
+        "ipc.heartbeat_ack.msgpack"
+      ]
+    },
+    {
+      "code": 16,
+      "name": "Goodbye",
+      "body": "GoodbyeBody",
+      "direction": "bidirectional",
+      "reserved": false,
+      "golden_cases": [
+        "ipc.goodbye.json",
+        "ipc.goodbye.msgpack"
+      ]
+    },
+    {
+      "code": 17,
+      "name": "Resume",
+      "body": "ResumeBody",
+      "direction": "node->gateway",
+      "reserved": false,
+      "golden_cases": [
+        "ipc.resume.json",
+        "ipc.resume.msgpack"
+      ]
+    },
+    {
+      "code": 18,
+      "name": "ResumeAck",
+      "body": "ResumeAckBody",
+      "direction": "gateway->node",
+      "reserved": false,
+      "golden_cases": [
+        "ipc.resume_ack.json",
+        "ipc.resume_ack.msgpack"
+      ]
+    },
+    {
+      "code": 19,
+      "name": "TradeSnapshot",
+      "body": "TradeSnapshotBody",
+      "direction": "gateway->node",
+      "reserved": false,
+      "golden_cases": [
+        "ipc.trade_snapshot.json",
+        "ipc.trade_snapshot.msgpack"
+      ]
+    },
+    {
+      "code": 20,
+      "name": "ServiceRequest",
+      "body": "ServiceRequest",
+      "direction": "node->gateway",
+      "reserved": false,
+      "golden_cases": [
+        "ipc.service_request_auth_snapshot.json",
+        "ipc.service_request_auth_snapshot.msgpack"
+      ]
+    },
+    {
+      "code": 21,
+      "name": "ServiceResponse",
+      "body": "ServiceResponse",
+      "direction": "gateway->node",
+      "reserved": false,
+      "golden_cases": [
+        "ipc.service_response_auth_snapshot.json",
+        "ipc.service_response_auth_snapshot.msgpack"
+      ]
+    }
+  ],
+  "bodies": [
+    {
+      "name": "HelloBody",
+      "fields": [
+        {
+          "name": "version",
+          "type": "int",
+          "default": 1
+        },
+        {
+          "name": "role",
+          "type": "IpcRole",
+          "enum": [
+            "Gateway",
+            "Node"
+          ]
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "HelloAckBody",
+      "fields": [
+        {
+          "name": "ok",
+          "type": "bool"
+        },
+        {
+          "name": "error",
+          "type": "string",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "SubscribeBody",
+      "fields": [
+        {
+          "name": "symbols",
+          "type": "array<string>"
+        },
+        {
+          "name": "klines",
+          "type": "array<KlineSub>"
+        },
+        {
+          "name": "release",
+          "type": "bool",
+          "default": false
+        }
+      ],
+      "kline_sub_fields": [
+        {
+          "name": "symbol",
+          "type": "string"
+        },
+        {
+          "name": "duration_ns",
+          "type": "i64"
+        },
+        {
+          "name": "view_width",
+          "type": "int"
+        }
+      ]
+    },
+    {
+      "name": "SubscribeAckBody",
+      "fields": [
+        {
+          "name": "ok",
+          "type": "bool"
+        },
+        {
+          "name": "error",
+          "type": "string",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "ResumeBody",
+      "fields": [
+        {
+          "name": "epoch",
+          "type": "string"
+        },
+        {
+          "name": "md_next_seq",
+          "type": "u64",
+          "default": 0
+        },
+        {
+          "name": "td_next_seq",
+          "type": "u64",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "ResumeAckBody",
+      "fields": [
+        {
+          "name": "epoch",
+          "type": "string"
+        },
+        {
+          "name": "md_replay",
+          "type": "bool"
+        },
+        {
+          "name": "td_replay",
+          "type": "bool"
+        },
+        {
+          "name": "md_from_seq",
+          "type": "u64"
+        },
+        {
+          "name": "td_from_seq",
+          "type": "u64"
+        },
+        {
+          "name": "td_snapshot_required",
+          "type": "bool"
+        },
+        {
+          "name": "error",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "name": "MarketDataPushBody",
+      "fields": [
+        {
+          "name": "meta",
+          "type": "StreamMeta",
+          "fields": [
+            "epoch",
+            "seq"
+          ]
+        },
+        {
+          "name": "kind",
+          "type": "MdPushKind",
+          "enum": [
+            "Diff",
+            "Kline"
+          ]
+        },
+        {
+          "name": "data",
+          "type": "object",
+          "schema": "market_data_diff"
+        }
+      ],
+      "legacy_compatibility": "if kind/data are absent, the whole object is treated as data with kind=Diff and empty meta"
+    },
+    {
+      "name": "TradePushBody",
+      "fields": [
+        {
+          "name": "meta",
+          "type": "StreamMeta",
+          "fields": [
+            "epoch",
+            "seq"
+          ]
+        },
+        {
+          "name": "kind",
+          "type": "TradePushKind",
+          "enum": [
+            "Diff"
+          ]
+        },
+        {
+          "name": "data",
+          "type": "object",
+          "schema": "trade_diff"
+        }
+      ],
+      "legacy_compatibility": "if kind/data are absent, the whole object is treated as data with kind=Diff and empty meta"
+    },
+    {
+      "name": "TradeSnapshotBody",
+      "fields": [
+        {
+          "name": "meta",
+          "type": "StreamMeta"
+        },
+        {
+          "name": "data",
+          "type": "object",
+          "schema": "trade_diff"
+        },
+        {
+          "name": "ready",
+          "type": "bool",
+          "default": true
+        }
+      ],
+      "semantics": "data may contain reset=true; consumer clears trading entities before applying"
+    },
+    {
+      "name": "GatewayEventBody",
+      "fields": [
+        {
+          "name": "kind",
+          "type": "GatewayEventKind",
+          "enum": [
+            "Connected",
+            "Disconnected",
+            "Error"
+          ]
+        },
+        {
+          "name": "text",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "name": "CommandBody",
+      "fields": [
+        {
+          "name": "op",
+          "type": "CommandOp",
+          "enum": [
+            "InsertOrder",
+            "CancelOrder"
+          ]
+        },
+        {
+          "name": "rid",
+          "type": "string"
+        },
+        {
+          "name": "insert",
+          "type": "InsertOrderReq",
+          "when": "op=InsertOrder"
+        },
+        {
+          "name": "cancel",
+          "type": "CancelOrderReq",
+          "when": "op=CancelOrder"
+        }
+      ],
+      "insert_order_req_fields": [
+        {
+          "name": "instrument_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "exchange_id",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "direction",
+          "type": "Direction",
+          "required": true
+        },
+        {
+          "name": "offset",
+          "type": "Offset",
+          "required": true
+        },
+        {
+          "name": "price_type",
+          "type": "PriceType",
+          "required": true
+        },
+        {
+          "name": "limit_price",
+          "type": "double|null",
+          "required": true,
+          "null_means": "kUnknownDouble"
+        },
+        {
+          "name": "time_cond",
+          "type": "TimeCondition",
+          "required": true
+        },
+        {
+          "name": "volume_cond",
+          "type": "VolumeCondition",
+          "required": true
+        },
+        {
+          "name": "advanced",
+          "type": "AdvancedOrder",
+          "default": "NONE"
+        },
+        {
+          "name": "offset_leg2",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "name": "volume",
+          "type": "u64",
+          "required": true
+        },
+        {
+          "name": "min_volume",
+          "type": "u64",
+          "default": 0
+        }
+      ],
+      "cancel_order_req_fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "exchange_order_id",
+          "type": "string",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "name": "CommandAckBody",
+      "fields": [
+        {
+          "name": "success",
+          "type": "bool"
+        },
+        {
+          "name": "order_id",
+          "type": "string"
+        },
+        {
+          "name": "error_msg",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "name": "HeartbeatBody",
+      "fields": []
+    },
+    {
+      "name": "GoodbyeBody",
+      "fields": [
+        {
+          "name": "reason",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "name": "ServiceRequest",
+      "fields": [
+        {
+          "name": "rid",
+          "type": "u64"
+        },
+        {
+          "name": "service",
+          "type": "string"
+        },
+        {
+          "name": "method",
+          "type": "string"
+        },
+        {
+          "name": "params",
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "name": "ServiceResponse",
+      "fields": [
+        {
+          "name": "rid",
+          "type": "u64"
+        },
+        {
+          "name": "ok",
+          "type": "bool"
+        },
+        {
+          "name": "result",
+          "type": "object"
+        },
+        {
+          "name": "error",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "name": "OpaqueBody",
+      "fields": [
+        {
+          "name": "*",
+          "type": "any",
+          "note": "raw JSON pass-through for reserved frames"
+        }
+      ]
+    }
+  ],
+  "services": [
+    {
+      "service": "auth",
+      "owner": "gw GatewayHost",
+      "methods": [
+        {
+          "method": "snapshot",
+          "params": {},
+          "result_fields": [
+            "enabled",
+            "logged_in",
+            "user_name",
+            "user_agent",
+            "auth_id",
+            "product_type",
+            "expire_days",
+            "grants",
+            "last_error",
+            "catalog_token_enabled"
+          ],
+          "security": "must not include a Bearer token"
+        },
+        {
+          "method": "catalog_token",
+          "params": {
+            "purpose": "instrument_catalog"
+          },
+          "result_fields": [
+            "authorization",
+            "expire_days"
+          ],
+          "errors": [
+            "TqAuth is disabled",
+            "catalog token export is disabled",
+            "catalog token purpose must be 'instrument_catalog'",
+            "no valid authorization token"
+          ]
+        },
+        {
+          "method": "login",
+          "params": {
+            "mode": "real|bt"
+          },
+          "result_fields": []
+        },
+        {
+          "method": "refresh",
+          "params": {},
+          "result_fields": []
+        },
+        {
+          "method": "md_url",
+          "params": {
+            "stock": "bool",
+            "backtest": "bool"
+          },
+          "result_fields": [
+            "url"
+          ]
+        },
+        {
+          "method": "td_url",
+          "params": {
+            "broker_name": "string",
+            "account_id": "string"
+          },
+          "result_fields": [
+            "url",
+            "broker_type",
+            "smtype",
+            "smconfig"
+          ]
+        },
+        {
+          "method": "add_account",
+          "params": {
+            "account_id": "string"
+          },
+          "result_fields": []
+        }
+      ]
+    },
+    {
+      "service": "metrics",
+      "owner": "gw GatewayHost",
+      "methods": [
+        {
+          "method": "snapshot",
+          "params": {},
+          "result_fields": [
+            "process",
+            "md",
+            "td"
+          ],
+          "volatile_fields": [
+            "process.pid",
+            "process.uptime_ms"
+          ]
+        }
+      ]
+    },
+    {
+      "service": "md_history",
+      "owner": "gw GatewayHost",
+      "methods": [
+        {
+          "method": "fetch",
+          "params": [
+            "symbol",
+            "duration_ns",
+            "before_ns",
+            "limit"
+          ],
+          "result_fields": [
+            "bars",
+            "has_more",
+            "source"
+          ]
+        }
+      ]
+    },
+    {
+      "service": "ctp_account",
+      "owner": "gw CtpTdGateway (CTP builds only)",
+      "methods": [
+        {
+          "method": "settlement.query",
+          "params": [
+            "trading_day"
+          ],
+          "result_fields": [
+            "trading_day",
+            "settlement_id",
+            "broker_id",
+            "account_id",
+            "currency",
+            "content"
+          ],
+          "note": "content is assembled from all OnRspQrySettlementInfo fragments and converted GB18030 -> UTF-8"
+        },
+        {
+          "method": "settlement.confirm_status",
+          "params": [
+            "trading_day"
+          ],
+          "result_fields": [
+            "broker_id",
+            "investor_id",
+            "confirm_date",
+            "confirm_time",
+            "settlement_id",
+            "account_id",
+            "currency"
+          ]
+        },
+        {
+          "method": "settlement.confirm",
+          "params": [
+            "trading_day"
+          ],
+          "result_fields": [
+            "broker_id",
+            "investor_id",
+            "confirm_date",
+            "confirm_time",
+            "settlement_id",
+            "account_id",
+            "currency"
+          ]
+        },
+        {
+          "method": "transfer.banks",
+          "params": [
+            "bank_id",
+            "bank_branch_id"
+          ],
+          "result_fields": [
+            "banks"
+          ],
+          "item_fields": [
+            "bank_id",
+            "bank_branch_id",
+            "bank_name",
+            "active"
+          ]
+        },
+        {
+          "method": "transfer.registration",
+          "params": [
+            "bank_id",
+            "bank_branch_id"
+          ],
+          "result_fields": [
+            "accounts"
+          ],
+          "item_fields": [
+            "trade_day",
+            "bank_id",
+            "bank_branch_id",
+            "bank_account",
+            "broker_id",
+            "broker_branch_id",
+            "account_id",
+            "currency",
+            "customer_name",
+            "id_card_type",
+            "id_card_no",
+            "bank_account_type",
+            "cust_type"
+          ]
+        },
+        {
+          "method": "transfer.serial",
+          "params": [
+            "bank_id"
+          ],
+          "result_fields": [
+            "transactions"
+          ],
+          "item_fields": [
+            "plate_serial",
+            "trade_date",
+            "trading_day",
+            "trade_time",
+            "trade_code",
+            "bank_id",
+            "bank_branch_id",
+            "bank_account",
+            "account_id",
+            "currency",
+            "amount",
+            "error_id",
+            "error_msg"
+          ]
+        },
+        {
+          "method": "transfer.bank_balance",
+          "params": [
+            "bank_id",
+            "bank_branch_id",
+            "bank_account",
+            "bank_password",
+            "id_card_type",
+            "id_card_no",
+            "customer_name",
+            "currency_id"
+          ],
+          "result_fields": [
+            "bank_account",
+            "account_id",
+            "currency",
+            "bank_available",
+            "bank_fetch"
+          ]
+        },
+        {
+          "method": "transfer.submit",
+          "params": [
+            "direction",
+            "bank_id",
+            "bank_branch_id",
+            "bank_account",
+            "bank_password",
+            "amount",
+            "customer_name",
+            "id_card_type",
+            "id_card_no",
+            "currency_id"
+          ],
+          "result_fields": [
+            "success",
+            "direction",
+            "trade_code",
+            "bank_id",
+            "bank_account",
+            "account_id",
+            "amount",
+            "currency",
+            "plate_serial",
+            "trade_date",
+            "trade_time",
+            "request_id"
+          ]
+        }
+      ],
+      "encoding_note": "GB18030 text from CTP is converted to UTF-8 before JSON encoding (v0.5.1 fix)"
+    }
+  ],
+  "payload_shapes": {
+    "market_data_diff": {
+      "container": {
+        "quotes": {
+          "<instrument_id>": "quote_partial"
+        },
+        "klines": {
+          "<instrument_id>": {
+            "<duration_ns>": "kline_update"
+          }
+        }
+      },
+      "quote_partial": {
+        "note": "only fields whose QuoteField bit is set; NaN/non-finite -> null",
+        "fields": [
+          "datetime",
+          "volume_multiple",
+          "price_tick",
+          "price_decs",
+          "max_market_order_volume",
+          "min_market_order_volume",
+          "max_limit_order_volume",
+          "min_limit_order_volume",
+          "margin",
+          "commission",
+          "last_price",
+          "pre_settlement",
+          "pre_close",
+          "pre_open_interest",
+          "open",
+          "highest",
+          "lowest",
+          "volume",
+          "turnover",
+          "open_interest",
+          "close",
+          "average",
+          "settlement",
+          "upper_limit",
+          "lower_limit",
+          "bid_price1",
+          "ask_price1",
+          "bid_price2",
+          "ask_price2",
+          "bid_price3",
+          "ask_price3",
+          "bid_price4",
+          "ask_price4",
+          "bid_price5",
+          "ask_price5",
+          "bid_volume1",
+          "ask_volume1",
+          "bid_volume2",
+          "ask_volume2",
+          "bid_volume3",
+          "ask_volume3",
+          "bid_volume4",
+          "ask_volume4",
+          "bid_volume5",
+          "ask_volume5"
+        ]
+      },
+      "kline_update": {
+        "fields": [
+          "reset",
+          "bars"
+        ],
+        "bars": [
+          "datetime",
+          "open",
+          "high",
+          "low",
+          "close",
+          "volume",
+          "open_oi",
+          "close_oi"
+        ]
+      }
+    },
+    "trade_diff": {
+      "container": {
+        "trade": {
+          "<account_id>": {
+            "user": {
+              "accounts": {
+                "<currency>": "account"
+              },
+              "orders": {
+                "<order_id>": "order"
+              },
+              "trades": {
+                "<trade_id>": "trade"
+              },
+              "positions": {
+                "<instrument_id>": "position"
+              }
+            }
+          }
+        }
+      },
+      "reset": "optional boolean; consumer clears trading entities before applying",
+      "account_fields": [
+        "currency",
+        "pre_balance",
+        "deposit",
+        "withdraw",
+        "static_balance",
+        "close_profit",
+        "commission",
+        "premium",
+        "position_profit",
+        "float_profit",
+        "balance",
+        "margin",
+        "frozen_margin",
+        "frozen_commission",
+        "frozen_premium",
+        "available",
+        "risk_ratio"
+      ],
+      "order_fields": [
+        "order_id",
+        "order_type",
+        "instrument_id",
+        "exchange_id",
+        "direction",
+        "offset",
+        "volume_orign",
+        "volume_left",
+        "trade_type",
+        "price_type",
+        "limit_price",
+        "time_cond",
+        "volume_cond",
+        "advanced",
+        "offset_leg2",
+        "min_volume",
+        "hedge_flag",
+        "status",
+        "last_msg",
+        "insert_date_time",
+        "exchange_order_id",
+        "trade_price",
+        "is_error",
+        "is_dead"
+      ],
+      "trade_fields": [
+        "trade_id",
+        "order_id",
+        "exchange_id",
+        "instrument_id",
+        "exchange_trade_id",
+        "direction",
+        "offset",
+        "volume",
+        "price",
+        "trade_date_time",
+        "commission"
+      ],
+      "position_fields": [
+        "instrument_id",
+        "exchange_id",
+        "volume_long_today",
+        "volume_long_his",
+        "volume_long",
+        "volume_long_frozen_today",
+        "volume_long_frozen_his",
+        "volume_short_today",
+        "volume_short_his",
+        "volume_short",
+        "volume_short_frozen_today",
+        "volume_short_frozen_his",
+        "order_volume_buy_open",
+        "order_volume_buy_close",
+        "order_volume_sell_open",
+        "order_volume_sell_close",
+        "open_price_long",
+        "open_price_short",
+        "open_cost_long",
+        "open_cost_short",
+        "position_price_long",
+        "position_price_short",
+        "position_cost_long",
+        "position_cost_short",
+        "last_price",
+        "float_profit_long",
+        "float_profit_short",
+        "float_profit",
+        "position_profit_long",
+        "position_profit_short",
+        "position_profit",
+        "margin_long",
+        "margin_short",
+        "margin"
+      ]
+    }
+  }
+}

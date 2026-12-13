@@ -428,6 +428,24 @@ if(TQSDK_BUILD_BENCH_TOOLS)
         INSTALL_RPATH "$ORIGIN")
 endif()
 
+# ---------- Phase 0 契约 golden 捕获工具 ----------
+# 只读捕获 C++ 基线行为；不参与安装，不改变 gw/node/archive 运行路径。
+option(TQSDK_BUILD_CONTRACT_TOOLS "Build Phase 0 contract golden capture harness" ${TQSDK_BUILD_TESTS})
+if(TQSDK_BUILD_CONTRACT_TOOLS)
+    add_executable(tqsdk-contract-capture
+        tools/contract_capture/main.cpp
+        tools/contract_capture/common.cpp
+        tools/contract_capture/ipc_capture.cpp
+        tools/contract_capture/ws_capture.cpp
+        tools/contract_capture/rest_capture.cpp
+    )
+    target_include_directories(tqsdk-contract-capture PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_BINARY_DIR}/generated)
+    target_link_libraries(tqsdk-contract-capture PRIVATE tqsdk_core)
+    set_target_properties(tqsdk-contract-capture PROPERTIES BUILD_RPATH "$ORIGIN")
+endif()
+
 # ---------- 测试 ----------
 if(TQSDK_BUILD_TESTS)
     enable_testing()
@@ -541,6 +559,25 @@ if(TQSDK_BUILD_TESTS)
         add_test(NAME CliHelpGateway COMMAND $<TARGET_FILE:tqsdk-gw> --help)
         add_test(NAME CliHelpArchived COMMAND $<TARGET_FILE:tqsdk-archived> --help)
         add_test(NAME CliHelpArchiveCli COMMAND $<TARGET_FILE:tqsdk-archive-cli> --help)
+    endif()
+
+    # Phase 0 contract gates: inventory/source parity and deterministic golden
+    # corpus regeneration. These are test-only and never start prod services.
+    if(Python3_Interpreter_FOUND)
+        add_test(
+            NAME ContractInventory
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tools/contract_inventory/check_contracts.py)
+        set_tests_properties(ContractInventory PROPERTIES TIMEOUT 60)
+    endif()
+    if(TARGET tqsdk-contract-capture)
+        add_test(
+            NAME ContractGolden
+            COMMAND $<TARGET_FILE:tqsdk-contract-capture> --check
+                    --out ${CMAKE_CURRENT_SOURCE_DIR}/contracts/golden)
+        set_tests_properties(ContractGolden PROPERTIES
+            TIMEOUT 180
+            ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
     endif()
 
     # ctypes binding test: the C++ target is built by the normal build, then

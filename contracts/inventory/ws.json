@@ -1,0 +1,409 @@
+{
+  "schema_version": 1,
+  "surface": "ws",
+  "frozen_at": "2026-12-13",
+  "endpoint": {
+    "default_path": "/stream",
+    "query": {
+      "account": "optional account id; multi-account unknown account -> HTTP 404 before upgrade; single-account mode maps any id to the primary TqApi",
+      "encoding": "json|msgpack; overrides serve.ws.binary"
+    },
+    "protocol_version": 1,
+    "framing": "one JSON object per WebSocket message; text UTF-8 JSON, or binary MessagePack when negotiated",
+    "heartbeat_interval_ms_default": 30000,
+    "max_clients_default": 256,
+    "backpressure": {
+      "max_queue_default": 1024,
+      "max_queue_bytes_default": 16777216,
+      "slow_consumer_close_after_default": 2048,
+      "policy": "drop oldest queued messages first; close after cumulative drops reach threshold; client must reconnect and resubscribe"
+    }
+  },
+  "semantics": {
+    "subscriptions": "symbols and klines are incremental subscriptions",
+    "topics": "topics absent or empty means quotes/klines only; explicit topics replace the connection's trading topic set",
+    "trading_topics": [
+      "account",
+      "orders",
+      "trades",
+      "positions"
+    ],
+    "snapshot": "sent after subscribed; contains only the client's subscribed entities",
+    "diff": "contains only changed fields/entities; unchanged entity JSON is not resent",
+    "account_isolation": "one WebSocketHub per account; clients must reconnect when switching account"
+  },
+  "client_messages": [
+    {
+      "name": "WsSubscribe",
+      "type_struct": "WsSubscribe",
+      "discriminator": {
+        "field": "op",
+        "value": "subscribe"
+      },
+      "fields": [
+        {
+          "name": "op",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "symbols",
+          "type": "array<string>",
+          "default": []
+        },
+        {
+          "name": "klines",
+          "type": "array<KlineSubscription>",
+          "default": []
+        },
+        {
+          "name": "topics",
+          "type": "array<string>",
+          "default": [],
+          "presence_sensitive": true
+        }
+      ],
+      "kline_fields": [
+        {
+          "name": "symbol",
+          "type": "string"
+        },
+        {
+          "name": "duration_ns",
+          "type": "i64"
+        },
+        {
+          "name": "view_width",
+          "type": "int",
+          "default": 200,
+          "note": "non-positive values become 200"
+        }
+      ],
+      "filters": [
+        "empty symbols are dropped",
+        "klines with empty symbol or duration_ns <= 0 are dropped"
+      ],
+      "golden_cases": [
+        "ws.client.subscribe"
+      ]
+    },
+    {
+      "name": "WsUnsubscribe",
+      "type_struct": "WsUnsubscribe",
+      "discriminator": {
+        "field": "op",
+        "value": "unsubscribe"
+      },
+      "fields": [
+        {
+          "name": "op",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "symbols",
+          "type": "array<string>",
+          "default": []
+        },
+        {
+          "name": "klines",
+          "type": "array<KlineSubscription>",
+          "default": []
+        }
+      ],
+      "golden_cases": [
+        "ws.client.unsubscribe"
+      ]
+    },
+    {
+      "name": "WsPing",
+      "type_struct": "WsPing",
+      "discriminator": {
+        "field": "op",
+        "value": "ping"
+      },
+      "fields": [
+        {
+          "name": "op",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "golden_cases": [
+        "ws.client.ping"
+      ]
+    }
+  ],
+  "server_messages": [
+    {
+      "name": "WsWelcome",
+      "type_struct": "WsWelcome",
+      "discriminator": {
+        "field": "type",
+        "value": "welcome"
+      },
+      "fields": [
+        {
+          "name": "type",
+          "type": "string"
+        },
+        {
+          "name": "protocol",
+          "type": "int",
+          "value": 1
+        },
+        {
+          "name": "heartbeat_interval_ms",
+          "type": "i64",
+          "default": 30000
+        },
+        {
+          "name": "encoding",
+          "type": "string",
+          "enum": [
+            "json",
+            "msgpack"
+          ]
+        }
+      ],
+      "golden_cases": [
+        "ws.server.welcome",
+        "ws.server.welcome.msgpack"
+      ]
+    },
+    {
+      "name": "WsSubscribed",
+      "type_struct": "WsSubscribed",
+      "discriminator": {
+        "field": "type",
+        "value": "subscribed"
+      },
+      "fields": [
+        {
+          "name": "type",
+          "type": "string"
+        },
+        {
+          "name": "symbols",
+          "type": "array<string>"
+        },
+        {
+          "name": "klines",
+          "type": "array<KlineSubscription>"
+        },
+        {
+          "name": "topics",
+          "type": "array<string>"
+        }
+      ],
+      "golden_cases": [
+        "ws.server.subscribed"
+      ]
+    },
+    {
+      "name": "WsUnsubscribed",
+      "type_struct": "WsUnsubscribed",
+      "discriminator": {
+        "field": "type",
+        "value": "unsubscribed"
+      },
+      "fields": [
+        {
+          "name": "type",
+          "type": "string"
+        },
+        {
+          "name": "symbols",
+          "type": "array<string>"
+        },
+        {
+          "name": "klines",
+          "type": "array<KlineSubscription>"
+        }
+      ],
+      "golden_cases": [
+        "ws.server.unsubscribed"
+      ]
+    },
+    {
+      "name": "WsSnapshot",
+      "type_struct": "WsSnapshot",
+      "discriminator": {
+        "field": "type",
+        "value": "snapshot"
+      },
+      "fields": [
+        {
+          "name": "type",
+          "type": "string"
+        },
+        {
+          "name": "data",
+          "type": "object",
+          "schema": "ws_snapshot_data"
+        }
+      ],
+      "golden_cases": [
+        "ws.server.snapshot"
+      ]
+    },
+    {
+      "name": "WsDiff",
+      "type_struct": "WsDiff",
+      "discriminator": {
+        "field": "type",
+        "value": "diff"
+      },
+      "fields": [
+        {
+          "name": "type",
+          "type": "string"
+        },
+        {
+          "name": "seq",
+          "type": "u64",
+          "note": "monotonic per hub, starts at 1"
+        },
+        {
+          "name": "timestamp_ns",
+          "type": "i64",
+          "volatile": true
+        },
+        {
+          "name": "data",
+          "type": "object",
+          "schema": "ws_diff_data"
+        }
+      ],
+      "golden_cases": [
+        "ws.server.diff"
+      ]
+    },
+    {
+      "name": "WsPong",
+      "type_struct": "WsPong",
+      "discriminator": {
+        "field": "type",
+        "value": "pong"
+      },
+      "fields": [
+        {
+          "name": "type",
+          "type": "string"
+        }
+      ],
+      "golden_cases": [
+        "ws.server.pong"
+      ]
+    },
+    {
+      "name": "WsError",
+      "type_struct": "WsError",
+      "discriminator": {
+        "field": "type",
+        "value": "error"
+      },
+      "fields": [
+        {
+          "name": "type",
+          "type": "string"
+        },
+        {
+          "name": "error",
+          "type": "string",
+          "stability": "advisory"
+        }
+      ],
+      "golden_cases": [
+        "ws.server.error"
+      ]
+    }
+  ],
+  "payload_shapes": {
+    "ws_snapshot_data": {
+      "quotes": {
+        "<instrument_id>": "quote snapshot; NaN/non-finite -> null"
+      },
+      "klines": {
+        "<instrument_id>": {
+          "<duration_ns>": {
+            "bars": "KlineBar[]"
+          }
+        }
+      },
+      "account": "account (only when topic account is subscribed)",
+      "orders": {
+        "<order_id>": "order (only when topic orders is subscribed)"
+      },
+      "trades": {
+        "<trade_id>": "trade (only when topic trades is subscribed)"
+      },
+      "positions": {
+        "<instrument_id>": "position (only when topic positions is subscribed)"
+      }
+    },
+    "ws_diff_data": {
+      "quotes": {
+        "<instrument_id>": "partial quote; only changed fields"
+      },
+      "klines": {
+        "<instrument_id>": {
+          "<duration_ns>": {
+            "reset": "bool",
+            "bars": "KlineBar[]"
+          }
+        }
+      },
+      "account": "account (only when subscribed and not previously sent)",
+      "orders": {
+        "<order_id>": "order (only when subscribed and not previously sent)"
+      },
+      "trades": {
+        "<trade_id>": "trade (only when subscribed and not previously sent)"
+      },
+      "positions": {
+        "<instrument_id>": "position (only when subscribed and not previously sent)"
+      }
+    },
+    "kline_bar": [
+      "datetime",
+      "open",
+      "high",
+      "low",
+      "close",
+      "volume",
+      "open_oi",
+      "close_oi"
+    ]
+  },
+  "parse_errors": [
+    {
+      "input": "invalid json",
+      "error_contains": "invalid json"
+    },
+    {
+      "input": "[]",
+      "error_contains": "must be a JSON object"
+    },
+    {
+      "input": "{}",
+      "error_contains": "missing op"
+    },
+    {
+      "input": "{\"op\":1}",
+      "error_contains": "op must be a string"
+    },
+    {
+      "input": "{\"op\":\"\"}",
+      "error_contains": "missing op"
+    },
+    {
+      "input": "{\"op\":\"nope\"}",
+      "error_contains": "unknown op"
+    },
+    {
+      "input": "{\"type\":\"nope\"}",
+      "error_contains": "unknown type"
+    }
+  ]
+}

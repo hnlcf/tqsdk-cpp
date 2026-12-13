@@ -1,0 +1,171 @@
+{
+  "schema_version": 1,
+  "contract_set": "tqsdk-backend-v0.5.1",
+  "phase": "phase-0",
+  "status": "frozen",
+  "baseline": {
+    "git_commit": "7b75da12ee8ca599de87e219e5c9769b10f7c401",
+    "git_tag": "v0.5.1",
+    "product_version": "0.5.1",
+    "frozen_at": "2026-12-13",
+    "ctest_total": 453,
+    "native_total": 305,
+    "python_total": 21
+  },
+  "purpose": [
+    "Freeze the observable contracts of the C++ backend before any Rust implementation starts.",
+    "Give every later Rust implementation a stable target and a machine-checkable diff.",
+    "Make accidental wire/config/DB changes fail CI instead of being discovered after cutover."
+  ],
+  "non_goals": [
+    "No runtime behavior changes in Phase 0.",
+    "No CTP rewrite or CTP shim work in Phase 0.",
+    "No REST/WS/IPC wire-format changes.",
+    "No f64/NaN model changes.",
+    "No merging of gw/node/archive process boundaries."
+  ],
+  "freeze_rules": [
+    "A contract change is a deliberate, reviewed change to an inventory file plus a new golden corpus revision; an implementation change alone is never sufficient.",
+    "Routes, frame types, WS discriminators, SQL tables, and config keys may not be removed or renamed while any Phase 0-4 compatibility gate is active.",
+    "New optional response fields are additive; existing field names, types, enum spellings, JSON null semantics, and top-level shapes are frozen.",
+    "Error strings are advisory unless a golden case marks compare=exact; HTTP status and JSON shape are frozen.",
+    "Every golden case records its comparison mode: exact, shape, or advisory."
+  ],
+  "compatibility": {
+    "process_boundaries": [
+      "frontend -> node: REST/WS only",
+      "node -> gw: IPC only",
+      "archive DuckDB single writer: tqsdk-archived only"
+    ],
+    "forbidden_changes": [
+      "Renaming an existing REST path or WS message type.",
+      "Changing IPC FrameType numeric values or the frame header layout.",
+      "Changing InsertOrderReq/CommandAck field names or enum spellings.",
+      "Changing SQLite/DuckDB table or column names used by an existing reader.",
+      "Introducing serde_json::Value as the core internal domain type in Rust."
+    ],
+    "numeric_model": {
+      "phase_1": "unchanged",
+      "domain_type": "f64",
+      "sentinel": "kUnknownDouble = quiet_NaN",
+      "json_encoding": "non-finite double -> null",
+      "json_decoding": "null or missing -> kUnknownDouble",
+      "forbidden_in_phase_1": [
+        "Decimal/rust_decimal migration",
+        "NaN policy changes",
+        "Silent rounding changes"
+      ]
+    },
+    "opaque_json_boundary": {
+      "rust_core": "typed structs and enums; serde_json::Value is not a core domain type",
+      "contract_tests": "serde_json::Value is allowed in tqsdk-contract and tqsdk-contract-diff because those crates compare intentionally open wire payloads"
+    }
+  },
+  "surfaces": [
+    {
+      "id": "ipc",
+      "path": "ipc.json",
+      "source_of_truth": [
+        "include/tqsdk/ipc/frame.h",
+        "include/tqsdk/ipc/codec.h",
+        "include/tqsdk/ipc/protocol.h",
+        "include/tqsdk/ipc/stream_seq.h",
+        "include/tqsdk/ipc/ipc_session.h",
+        "src/gateway/tq_auth_service.cpp",
+        "src/gateway/metrics_service.cpp",
+        "src/gateway/kline_history_service.cpp",
+        "src/gateway/ctp/ctp_account_service.cpp"
+      ],
+      "count": 21
+    },
+    {
+      "id": "rest.node",
+      "path": "rest_node.json",
+      "source_of_truth": [
+        "src/node/serve/http_routes.cpp",
+        "src/node/serve/http_routes_*.cpp",
+        "include/tqsdk/node/serve/http_server.h",
+        "include/tqsdk/node/serve/router.h"
+      ],
+      "count": 55
+    },
+    {
+      "id": "rest.archive",
+      "path": "rest_archive.json",
+      "source_of_truth": [
+        "src/archive/archive_http_server.cpp",
+        "src/archive/archive_daemon.cpp"
+      ],
+      "count": 17
+    },
+    {
+      "id": "ws",
+      "path": "ws.json",
+      "source_of_truth": [
+        "include/tqsdk/node/serve/ws_protocol.h",
+        "include/tqsdk/node/serve/ws_stream.h",
+        "src/node/serve/ws_stream.cpp"
+      ],
+      "count": 10
+    },
+    {
+      "id": "config",
+      "path": "config.json",
+      "source_of_truth": [
+        "src/config/config_parser.cpp",
+        "src/archive/archive_config.cpp",
+        "include/tqsdk/config/common.h",
+        "include/tqsdk/config/node_model.h",
+        "include/tqsdk/config/gateway_model.h",
+        "include/tqsdk/archive/archive_config.h"
+      ],
+      "count": 3
+    },
+    {
+      "id": "db",
+      "path": "db.json",
+      "source_of_truth": [
+        "sql/sqlite/node/kline/schema.sql",
+        "sql/sqlite/node/tick/schema.sql",
+        "sql/sqlite/archive/jobs/schema.sql",
+        "sql/sqlite/client/local_cache/schema.sql",
+        "sql/duckdb/archive/schema.sql"
+      ],
+      "count": 5
+    },
+    {
+      "id": "serialization",
+      "path": "serialization.json",
+      "source_of_truth": [
+        "include/tqsdk/base/types.h",
+        "include/tqsdk/base/domain/sentinel.h",
+        "include/tqsdk/base/domain/enum_util.h",
+        "include/tqsdk/node/serve/json_convert.cpp"
+      ],
+      "count": 1
+    }
+  ],
+  "owners": {
+    "ipc": "gw/node transport",
+    "rest.node": "node serve",
+    "rest.archive": "archive",
+    "ws": "node serve",
+    "config": "gw/node/archive entrypoints",
+    "db": "node cache + archive",
+    "serialization": "domain/serve"
+  },
+  "golden_corpus": {
+    "root": "contracts/golden",
+    "manifest": "contracts/golden/manifest.json",
+    "producer": "tools/contract_capture",
+    "consumer": "rust/crates/tqsdk-contract-diff",
+    "regeneration_rule": "Regenerate only after an approved inventory change; review the byte-level diff before committing."
+  },
+  "change_process": [
+    "1. Update the affected inventory JSON and explain the compatibility decision.",
+    "2. Update or add the golden case and its compare mode.",
+    "3. Regenerate the corpus with tqsdk-contract-capture --out contracts/golden.",
+    "4. Run python3 tools/contract_inventory/check_contracts.py and ctest -R 'Contract'.",
+    "5. Run cargo test --offline in rust/ and a baseline-vs-candidate diff in Phase 1+."
+  ]
+}

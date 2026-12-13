@@ -1,0 +1,8 @@
+{"accepted":false,"case_id":"ws.parse.invalid_json","compare":"advisory","direction":"client","error":"invalid json","input":"{","kind":"ws_parse_error","volatile_paths":[]}
+{"accepted":false,"case_id":"ws.parse.client_array","compare":"advisory","direction":"client","error":"client message must be a JSON object","input":"[]","kind":"ws_parse_error","volatile_paths":[]}
+{"accepted":false,"case_id":"ws.parse.client_missing_op","compare":"advisory","direction":"client","error":"missing op","input":"{}","kind":"ws_parse_error","volatile_paths":[]}
+{"accepted":false,"case_id":"ws.parse.client_op_not_string","compare":"advisory","direction":"client","error":"op must be a string","input":"{\"op\":1}","kind":"ws_parse_error","volatile_paths":[]}
+{"accepted":false,"case_id":"ws.parse.client_empty_op","compare":"advisory","direction":"client","error":"missing op","input":"{\"op\":\"\"}","kind":"ws_parse_error","volatile_paths":[]}
+{"accepted":false,"case_id":"ws.parse.client_unknown_op","compare":"advisory","direction":"client","error":"unknown op: nope","input":"{\"op\":\"nope\"}","kind":"ws_parse_error","volatile_paths":[]}
+{"accepted":false,"case_id":"ws.parse.server_missing_type","compare":"advisory","direction":"server","error":"missing type","input":"{}","kind":"ws_parse_error","volatile_paths":[]}
+{"accepted":false,"case_id":"ws.parse.server_unknown_type","compare":"advisory","direction":"server","error":"unknown type: nope","input":"{\"type\":\"nope\"}","kind":"ws_parse_error","volatile_paths":[]}

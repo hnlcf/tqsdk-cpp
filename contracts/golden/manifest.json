@@ -1,0 +1,52 @@
+{
+  "baseline": {
+    "git_commit": "7b75da12ee8ca599de87e219e5c9769b10f7c401",
+    "version": "0.5.1"
+  },
+  "cases": [
+    {
+      "category": "ipc",
+      "file": "ipc/frames.jsonl",
+      "id": "ipc.frames",
+      "key": "case_id",
+      "kind": "jsonl",
+      "records": 50
+    },
+    {
+      "category": "ws",
+      "file": "ws/messages.jsonl",
+      "id": "ws.messages",
+      "key": "case_id",
+      "kind": "jsonl",
+      "records": 11
+    },
+    {
+      "category": "ws_parse_error",
+      "file": "ws/parse_errors.jsonl",
+      "id": "ws.parse_errors",
+      "key": "case_id",
+      "kind": "jsonl",
+      "records": 8
+    },
+    {
+      "category": "ws_live",
+      "file": "ws/live_quote_flow.jsonl",
+      "id": "ws.live.quote_flow",
+      "key": "case_id",
+      "kind": "jsonl",
+      "records": 1
+    },
+    {
+      "category": "rest",
+      "file": "rest/http.jsonl",
+      "id": "rest.http",
+      "key": "case_id",
+      "kind": "jsonl",
+      "records": 45
+    }
+  ],
+  "corpus": "tqsdk-backend-v0.5.1",
+  "generated_by": "tools/contract_capture",
+  "phase": "phase-0",
+  "schema_version": 1
+}
