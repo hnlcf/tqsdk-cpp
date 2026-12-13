@@ -1,30 +1,18 @@
-# Shared data/cache settings (node).
-[cache]
-file = "market_cache.sqlite3"
-
+# Node catalog sources. Only tqsdk-node downloads these files.
 [cache.instruments]
 enabled = true
 file = "run/symbol.json"
 url = "https://openmd.shinnytech.com/t/md/symbols/symbol.json"
 refresh_interval_sec = 21600
-initial_delay_sec = 60
-
-[cache.kline]
-enabled = true
-max_bars_per_series = 50000
-flush_interval_ms = 250
-max_pending_bars = 50000
-fresh_after_sec = 900
-
-[cache.tick]
-enabled = false
-max_ticks_per_series = 200000
-flush_interval_ms = 250
-max_pending_ticks = 50000
 
 [cache.continuous]
 enabled = true
-url = "https://files.shinnytech.com/continuous_table.json"
 file = "run/continuous_table.json"
+url = "https://files.shinnytech.com/continuous_table.json"
 refresh_interval_sec = 86400
-initial_delay_sec = 1
+
+[cache.holiday]
+enabled = true
+file = "run/shinny_chinese_holiday.json"
+url = "https://files.shinnytech.com/shinny_chinese_holiday.json"
+refresh_interval_sec = 43200

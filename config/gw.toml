@@ -1,20 +1,18 @@
-# tqsdk-gw 接入进程入口配置
+# tqsdk-gw gateway process configuration
 #
-# 启动目录模式：
+# Start with a directory:
 #   tqsdk-gw -c /etc/tqsdk
-# 入口通过 [gateway].ipc 选择一个 IPC 组；本示例直接内联 [ipc.gw-a]，
-# 与 run/live 生成的配置形式一致。
 #
-# 共享网关配置：
-#   shared/tq.toml    TqAuth、TQ TD 账户
-#   shared/tq_md.toml TQ MD 默认地址
-#   shared/ctp.toml   CTP 前置和账户
-#   shared/sim.toml   SimTd 规格/初始价格
+# Shared gateway fragments:
+#   shared/tq.toml     TQ TD account (auth section currently reserved)
+#   shared/tq_md.toml  TQ MD endpoint
+#   shared/ctp.toml    CTP fronts/account
+#   shared/sim.toml    SimTd initial state
 #
-# 切换网关只改 [md].kind / [td].kind：
-#   sim -> td.kind="sim"
-#   ctp -> td.kind="ctp"（需 TQSDK_ENABLE_CTP=ON）
-#   tq  -> td.kind="tq" 且 auto_url=true
+# Adapter selection:
+#   sim -> td.kind = "sim"
+#   ctp -> td.kind = "ctp" (uses the ctp/ CTP bridge)
+#   tq  -> td.kind = "tq"
 [gateway]
 ipc = "gw-a"
 
@@ -28,16 +26,18 @@ handshake_timeout_ms = 5000
 heartbeat_interval_ms = 5000
 heartbeat_timeout_ms = 15000
 
-# 跨机 TCP 必须启用 TLS；示例见 config/ipc/gw-a.toml 的 TLS 注释。
+# Cross-host TCP should enable TLS. Gateway and node share this group; the
+# gateway uses the gateway_* identity, the node uses the node_* identity.
 # [ipc.gw-a.tls]
 # enabled = true
-# ...
-# [ipc.gw-a.tls.gateway]
-# cert_file = "..."
-# key_file = "..."
-# [ipc.gw-a.tls.node]
-# cert_file = "..."
-# key_file = "..."
+# ca_file = "/etc/tqsdk/pki/ca.pem"
+# gateway_cert_file = "/etc/tqsdk/pki/gw-a.crt"
+# gateway_key_file = "/etc/tqsdk/pki/gw-a.key"
+# node_cert_file = "/etc/tqsdk/pki/node-a.crt"
+# node_key_file = "/etc/tqsdk/pki/node-a.key"
+# server_name = "gw-a.internal"
+# verify_peer = true
+# require_client_cert = true
 
 [include]
 files = [
@@ -47,8 +47,7 @@ files = [
     "shared/sim.toml",
 ]
 
-# TQ MD 默认地址来自 shared/tq_md.toml；这里只选择实时 kind。
-# archive / composite 属于 node 历史路由，不能放在 gw。
+# TQ MD defaults come from shared/tq_md.toml.
 [md]
 kind = "tq"
 

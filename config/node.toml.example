@@ -1,0 +1,65 @@
+# tqsdk-node reference config.
+# Copy to config/node.toml for local deployment; never commit real credentials.
+primary_account = "default"
+
+[include]
+files = ["shared/cache.toml"]
+
+[[accounts]]
+id = "default"
+ipc = "gw-a"
+
+[ipc.gw-a]
+name = "gw-a"
+transport = "tcp"
+tcp_host = "127.0.0.1"
+tcp_port = 4321
+encoding = "msgpack"
+handshake_timeout_ms = 5000
+heartbeat_interval_ms = 5000
+heartbeat_timeout_ms = 15000
+
+# Optional second account/IPC group.
+# [[accounts]]
+# id = "account-b"
+# ipc = "gw-b"
+#
+# [ipc.gw-b]
+# name = "gw-b"
+# transport = "tcp"
+# tcp_host = "127.0.0.1"
+# tcp_port = 4322
+# encoding = "msgpack"
+
+# IPC TLS identity. Both gateway and node read this shared group; the gateway
+# uses gateway_cert_file/gateway_key_file, the node uses node_cert_file/node_key_file.
+# [ipc.gw-a.tls]
+# enabled = true
+# ca_file = "/etc/tqsdk/pki/ca.pem"
+# gateway_cert_file = "/etc/tqsdk/pki/gw-a.crt"
+# gateway_key_file = "/etc/tqsdk/pki/gw-a.key"
+# node_cert_file = "/etc/tqsdk/pki/node-a.crt"
+# node_key_file = "/etc/tqsdk/pki/node-a.key"
+# server_name = "gw-a.internal"
+# verify_peer = true
+# require_client_cert = true
+
+[serve]
+bind = "127.0.0.1"
+port = 18081
+symbols = ["SHFE.rb2701"]
+
+# Token auth is optional. Prefer exporting the value at runtime rather than
+# committing it; the Rust schema currently reads the literal token field.
+# [serve.auth]
+# enabled = true
+# token = "change-me"
+
+[serve.ws]
+path = "/stream"
+heartbeat_interval_ms = 30000
+max_clients = 256
+max_queue = 1024
+max_queue_bytes = 16777216
+slow_consumer_close_after = 2048
+binary = false
