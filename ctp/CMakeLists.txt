@@ -90,6 +90,7 @@ target_link_libraries(tqsdk_ctp_bridge PRIVATE ctp_trader ctp_md nlohmann_json::
 set_target_properties(tqsdk_ctp_bridge PROPERTIES
     VERSION ${PROJECT_VERSION}
     SOVERSION 0
+    BUILD_RPATH "$ORIGIN"
     INSTALL_RPATH "$ORIGIN")
 install(TARGETS tqsdk_ctp_bridge
     RUNTIME DESTINATION bin

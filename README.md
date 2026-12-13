@@ -36,6 +36,18 @@ scripts/                    CTP/smoke helpers
 scripts/legacy/             historical C++ scripts
 ```
 
+## One-shot backend build
+
+```bash
+./scripts/build_backend.sh              # release build
+./scripts/build_backend.sh --test       # build + CTest + cargo test
+./scripts/build_backend.sh --debug --clean
+```
+
+Output is `dist/backend/` with binaries, CTP bridge, CTP runtime libs, and the
+C ABI header. The script finds vcpkg via `VCPKG_ROOT`, `./vcpkg`, or common
+local locations; set `VCPKG_TOOLCHAIN_FILE` to override.
+
 ## Build
 
 ### 1. CTP bridge
@@ -70,8 +82,8 @@ IPC TLS/mTLS is configured under `[ipc.<group>.tls]`; `gateway_cert_file` /
 
 ```bash
 export TQSDK_CTP_BRIDGE_LIB_DIR="$PWD/build-ctp2"
-cargo run --offline -p tqsdk-node --bin tqsdk-node-rs -- -c config
-cargo run --offline -p tqsdk-gateway --bin tqsdk-gw-rs -- -c config
+cargo run --offline -p tqsdk-node --bin tqsdk-node -- -c config
+cargo run --offline -p tqsdk-gateway --bin tqsdk-gw -- -c config
 ```
 
 The exact config files and CTP front/account values are deployment-specific;

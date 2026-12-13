@@ -7,7 +7,7 @@ license.workspace = true
 description = "Rust gateway process for TQSDK (sim/mock/TQ/CTP adapters)"
 
 [[bin]]
-name = "tqsdk-gw-rs"
+name = "tqsdk-gw"
 path = "src/main.rs"
 
 [dependencies]
@@ -21,10 +21,16 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 tqsdk-ipc = { path = "../tqsdk-ipc" }
 tqsdk-domain = { path = "../tqsdk-domain" }
-tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "logging"] }
-rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = [
+    "ring",
+    "logging",
+] }
+rustls = { version = "=0.23.48", default-features = false, features = [
+    "ring",
+    "std",
+    "tls12",
+] }
 webpki-roots = "=1.0.12"
 ws-pmd = "=0.1.0"
 http = "=1.5.0"
 base64 = "=0.22.1"
-

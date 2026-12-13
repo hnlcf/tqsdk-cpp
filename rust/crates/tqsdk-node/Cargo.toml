@@ -6,7 +6,7 @@ license.workspace = true
 description = "Phase 1 read-only Rust node for TQSDK"
 
 [[bin]]
-name = "tqsdk-node-rs"
+name = "tqsdk-node"
 path = "src/main.rs"
 
 [dependencies]

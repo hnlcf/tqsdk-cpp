@@ -11,370 +11,61 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 60
     env:
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
-      VCPKG_MANIFEST_DIR: ${{ github.workspace }}/ci
-      # x-gha was removed from vcpkg; the filesystem default cache is saved by
-      # actions/cache so tagged releases reuse the binaries CI already built.
-      VCPKG_BINARY_SOURCES: "clear;default,readwrite"
-      VCPKG_COMMIT: ba33ef1a2fb3c6519e819cd767bb8fd1677f1323
-      TQSDK_PACKAGE_BUILD_DIR: build-package
-      TQSDK_PACKAGE_OUTPUT_DIR: dist
-      TQSDK_PACKAGE_FORMATS: deb,rpm,tgz,container
-      TQSDK_CONTAINER_ENGINE: docker
-      # Incremental artefacts double the size of board/apps/desktop/target and
-      # are useless in a one-shot release build.
+      VCPKG_INSTALLED_DIR: ${{ github.workspace }}/vcpkg_installed
       CARGO_INCREMENTAL: "0"
-
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Install build/release tools
+      - name: Install build tools
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            cmake ninja-build clang g++-14 libstdc++-14-dev libssl-dev curl zip unzip tar \
-            rpm binutils gzip dpkg \
-            libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev patchelf
+            cmake ninja-build g++ libssl-dev curl zip unzip tar patchelf
 
-      - uses: astral-sh/setup-uv@v6
-        with:
-          version: "0.11.28"
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 12.16.1
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: board/pnpm-lock.yaml
+      - name: Bootstrap vcpkg
+        run: |
+          if [ ! -f "$VCPKG_ROOT/bootstrap-vcpkg.sh" ]; then
+            rm -rf "$VCPKG_ROOT"
+            git clone --depth 1 https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+          fi
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 
       - uses: dtolnay/rust-toolchain@stable
-
-      # The Tauri desktop bundle is one of the release artifacts; without the
-      # Cargo cache the backend job spends ~20 min compiling crates from
-      # scratch right before packaging.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            board/extensions/host -> target
-            board/apps/desktop -> target
+            . -> target
 
-      - name: Checkout and bootstrap vcpkg
+      - name: Build backend
+        run: ./scripts/build_backend.sh --release --test --jobs "$(nproc)"
+
+      - name: Package backend
         run: |
-          # Fetch the exact commit recorded in ci/vcpkg.json ("builtin-baseline")
-          # so ports and the baseline stay in lockstep and the binary cache keeps
-          # hitting across runs. A plain --depth 1 clone of master breaks once
-          # master moves past the pinned baseline.
-          if [ ! -d "$VCPKG_ROOT/.git" ]; then
-            git init -q "$VCPKG_ROOT"
-            git -C "$VCPKG_ROOT" remote add origin https://github.com/microsoft/vcpkg.git
-          fi
-          git -C "$VCPKG_ROOT" fetch -q --depth 1 origin "$VCPKG_COMMIT"
-          git -C "$VCPKG_ROOT" checkout -q --detach FETCH_HEAD
-          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p dist
+          tar -C dist -czf "dist/tqsdk-backend-${VERSION}-linux-x86_64.tar.gz" backend
+          (cd dist && sha256sum "tqsdk-backend-${VERSION}-linux-x86_64.tar.gz" > SHA256SUMS)
 
-      - name: Cache vcpkg binaries
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/vcpkg/archives
-          key: vcpkg-bin-${{ runner.os }}-gcc14-${{ hashFiles('ci/vcpkg.json') }}
-          restore-keys: |
-            vcpkg-bin-${{ runner.os }}-gcc14-
-
-      - name: Configure C++ runtime
-        run: |
-          cmake -S . -B build-package -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
-            -DVCPKG_MANIFEST_DIR="$VCPKG_MANIFEST_DIR" \
-            -DCMAKE_CXX_COMPILER=g++-14 \
-            -DTQSDK_BUILD_TESTS=OFF \
-            -DTQSDK_ENABLE_CTP=ON \
-            -DTQSDK_BUILD_APPS=ON \
-            -DTQSDK_BUILD_EXAMPLES=OFF
-
-      - name: Free vcpkg build data
-        run: |
-          df -h "$PWD" "$HOME"
-          rm -rf "$VCPKG_ROOT/buildtrees" "$VCPKG_ROOT/packages" \
-            "$VCPKG_ROOT/downloads" \
-            build-package/vcpkg_installed/vcpkg/blds \
-            build-package/vcpkg_installed/vcpkg/buildtrees \
-            build-package/vcpkg_installed/vcpkg/packages
-          df -h "$PWD" "$HOME"
-
-      - name: Build C++ runtime and backtest library
-        run: |
-          cmake --build build-package -j $(nproc) \
-            --target tqsdk-gw tqsdk-node tqsdk-archived tqsdk-archive-cli tqsdk_backtest tqsdk_core
-
-      - name: Free C++ object files
-        run: |
-          df -h "$PWD" "$HOME"
-          find build-package -type f \( -name '*.o' -o -name '*.obj' \) -delete
-          df -h "$PWD" "$HOME"
-
-      - name: Build TQSDK Board
-        run: |
-          pnpm --dir board install --frozen-lockfile
-          VITE_API_BASE=/api pnpm --dir board build
-
-      - name: Python tests
-        env:
-          TQSDK_BACKTEST_LIB: ${{ github.workspace }}/build-package/libtqsdk_backtest.so
-        run: |
-          uv sync --extra dev
-          uv run python -m unittest discover -s python/tests -v
-
-      - name: Build DEB/RPM/TGZ/image/Python wheel
-        env:
-          VERSION: ${{ github.ref_name }}
-        run: |
-          VERSION="${VERSION#v}"
-          rpmbuild --version
-          ./scripts/package_release.sh \
-            --skip-build --skip-web \
-            --version "$VERSION" \
-            --formats deb,rpm,tgz,container
-
-      - name: Free packaging staging
-        run: |
-          df -h "$PWD" "$HOME"
-          # The next step starts a cold Cargo build. The staging trees are
-          # already compressed into dist/*.deb, dist/*.rpm and dist/*.tar.gz
-          # (the container image included), so drop them to make room.
-          rm -rf dist/stage
-          df -h "$PWD" "$HOME"
-
-      - name: Build desktop DEB/RPM/AppImage
-        env:
-          TQSDK_APPIMAGETOOL: ${{ github.workspace }}/appimagetool-x86_64.AppImage
-        run: |
-          curl -L --fail --retry 3 --max-time 300 \
-            -o "$TQSDK_APPIMAGETOOL" \
-            https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage
-          chmod +x "$TQSDK_APPIMAGETOOL"
-          ./scripts/package_desktop.sh \
-            --build-dir build-package \
-            --output-dir dist \
-            --version "${GITHUB_REF_NAME#v}" \
-            --formats deb,rpm,appimage
-
-      - name: Verify backend checksums
-        run: |
-          cd dist
-          sha256sum -c SHA256SUMS
-          for file in tqsdk-board-desktop-*.SHA256SUMS; do
-            [ -f "$file" ] || continue
-            sha256sum -c "$file"
-          done
-
-      - name: Upload backend artifacts
+      - name: Upload backend artifact
         uses: actions/upload-artifact@v4
         with:
           name: release-backend
           path: |
-            dist/tqsdk*.deb
-            dist/tqsdk-*.rpm
-            dist/tqsdk-*.tar.gz
-            dist/tqsdk-board*.deb
-            dist/tqsdk-board*.rpm
-            dist/tqsdk-board*.AppImage
-            dist/tqsdk-board-desktop-*.SHA256SUMS
-            dist/*.whl
+            dist/tqsdk-backend-*.tar.gz
             dist/SHA256SUMS
           if-no-files-found: error
-
-  native-linux:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    env:
-      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
-      DOTNET_NOLOGO: "1"
-      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: board/native/global.json
-
-      - name: Install native build/package tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            clang zlib1g-dev libfontconfig1 libfreetype6 libicu-dev \
-            rpm dpkg
-
-      - name: Restore and build native client
-        working-directory: board/native
-        run: |
-          dotnet restore TqSdk.Board.Native.slnx
-          dotnet build TqSdk.Board.Native.slnx -c Release --no-restore
-
-      - name: Publish Linux NativeAOT client
-        run: ./scripts/publish_native_aot.sh linux-x64 artifacts/native-aot/linux-x64
-
-      - name: Package Linux native client
-        env:
-          VERSION: ${{ github.ref_name }}
-        run: |
-          ./scripts/package_native.sh \
-            --aot-dir artifacts/native-aot/linux-x64 \
-            --version "${VERSION#v}" \
-            --formats tar,deb,rpm \
-            --output-dir dist-native
-
-      - name: Verify Linux native package
-        run: |
-          test -x artifacts/native-aot/linux-x64/TqSdk.Desktop
-          test -x artifacts/native-aot/linux-x64/host/TqSdk.IndicatorHost
-          test -x artifacts/native-aot/linux-x64/host/compiler/TqSdk.Indicator.Compiler
-          test -x artifacts/native-aot/linux-x64/host/TqSdk.StrategyHost
-          # deb 文件名是 tqsdk-native_<version>_<arch>.deb（下划线），
-          # 不能用 tqsdk-native-* 匹配，否则会静默漏上传。
-          test -f dist-native/tqsdk-native_*.deb
-          test -f dist-native/tqsdk-native-*.rpm
-          test -f dist-native/tqsdk-native-*.tar.gz
-          ls -lh dist-native/tqsdk-native*
-
-      - name: Upload Linux native artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-native-linux
-          path: dist-native/tqsdk-native*
-          if-no-files-found: error
-
-  native-windows:
-    runs-on: windows-latest
-    timeout-minutes: 45
-    env:
-      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
-      DOTNET_NOLOGO: "1"
-      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: board/native/global.json
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Restore and build native client
-        working-directory: board/native
-        run: |
-          dotnet restore TqSdk.Board.Native.slnx
-          dotnet build TqSdk.Board.Native.slnx -c Release --no-restore
-
-      - name: Publish Windows NativeAOT client
-        shell: pwsh
-        run: |
-          ./scripts/publish_native_aot.ps1 -Rid win-x64 -Out artifacts/native-aot/win-x64
-
-      - name: Package Windows native client
-        shell: pwsh
-        run: |
-          $version = "${{ github.ref_name }}".TrimStart("v")
-          ./scripts/package_native.ps1 `
-            -AotDir artifacts/native-aot/win-x64 `
-            -Version $version `
-            -OutputDir dist-native
-
-      - name: Verify Windows native package
-        shell: pwsh
-        run: |
-          $desktop = "artifacts/native-aot/win-x64/TqSdk.Desktop.exe"
-          if (-not (Test-Path $desktop)) { throw "missing $desktop" }
-          $archive = Get-ChildItem "dist-native/tqsdk-native-*.zip" | Select-Object -First 1
-          if ($null -eq $archive) { throw "missing Windows zip" }
-          Get-Item $desktop, $archive.FullName | Select-Object FullName, Length
-
-      - name: Upload Windows native artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-native-windows
-          path: dist-native/tqsdk-native-*.zip
-          if-no-files-found: error
-
-  templates:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
-      DOTNET_NOLOGO: "1"
-      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: board/native/global.json
-
-      - name: Package C#/F# plugin templates
-        env:
-          VERSION: ${{ github.ref_name }}
-        run: |
-          ./scripts/package_plugin_templates.sh \
-            --version "${VERSION#v}" \
-            --output-dir dist-templates
-
-      - name: Build standalone templates
-        run: |
-          rm -rf /tmp/tq-templates
-          mkdir -p /tmp/tq-templates
-          cd /tmp/tq-templates
-          for archive in "${GITHUB_WORKSPACE}"/dist-templates/*.zip; do
-            unzip -q "$archive"
-          done
-          dotnet build tqsdk-indicator-csharp-template/TqSdk.Indicator.CSharp.Template.slnx -c Release
-          dotnet build tqsdk-strategy-csharp-template/TqSdk.Strategy.CSharp.Template.slnx -c Release
-          dotnet build tqsdk-strategy-fsharp-template/TqSdk.Strategy.FSharp.Template.slnx -c Release
-          test -f tqsdk-indicator-fsharp-template/IndicatorTemplate.fs
-          test -f tqsdk-indicator-fsharp-template/MultiEma.fs
-
-      - name: Upload plugin templates
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-templates
-          path: dist-templates/tqsdk-*-template-*.zip
-          if-no-files-found: error
-
-  publish:
-    needs: [backend, native-linux, native-windows, templates]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: release-*
-          path: release-assets
-          merge-multiple: true
-
-      - name: List release assets
-        run: ls -lh release-assets
-
-      - name: Generate checksums
-        run: |
-          cd release-assets
-          find . -maxdepth 1 -type f ! -name SHA256SUMS \
-            -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS
-          cat SHA256SUMS
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: TQSDK ${{ github.ref_name }}
           generate_release_notes: true
-          fail_on_unmatched_files: true
-          # Tags with a pre-release marker (-rc1, -beta2) must not become the
-          # "Latest" release; plain vX.Y.Z tags stay normal releases.
           prerelease: ${{ contains(github.ref_name, '-') }}
-          files: release-assets/**
+          files: |
+            dist/tqsdk-backend-*.tar.gz
+            dist/SHA256SUMS

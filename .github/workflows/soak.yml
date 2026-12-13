@@ -1,8 +1,5 @@
 name: soak
 
-# Long-running soak must use a self-hosted runner with a persistent CTP/Sim
-# environment. GitHub-hosted jobs are capped at 6 hours and are not suitable
-# for 24h/72h campaigns.
 on:
   workflow_dispatch:
     inputs:
@@ -15,29 +12,17 @@ on:
         required: true
         default: "600"
   schedule:
-    # Friday 18:00 Asia/Shanghai; start the weekly 72h campaign.
     - cron: "0 10 * * 5"
 
 jobs:
   soak:
     runs-on: [self-hosted, linux, tqsdk-soak]
     timeout-minutes: 4500
-    env:
-      VCPKG_ROOT: /opt/vcpkg
     steps:
       - uses: actions/checkout@v4
 
-      - name: Configure
-        run: |
-          cmake -S . -B build-soak -G Ninja \
-            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
-            -DTQSDK_ENABLE_CTP=ON \
-            -DTQSDK_BUILD_TESTS=OFF \
-            -DTQSDK_BUILD_APPS=ON
-
-      - name: Build gw/node
-        run: cmake --build build-soak --target tqsdk-gw tqsdk-node -j $(nproc)
+      - name: Build backend
+        run: ./scripts/build_backend.sh --release
 
       - name: Run soak
         run: |
@@ -45,9 +30,14 @@ jobs:
           RECONNECT="${{ github.event.inputs.reconnect_interval }}"
           if [ -z "$DURATION" ]; then DURATION=259200; fi
           if [ -z "$RECONNECT" ]; then RECONNECT=600; fi
-          ./scripts/soak_long_job.sh \
+          python3 scripts/ctp_week_soak.py \
             --duration "$DURATION" \
-            --reconnect-interval "$RECONNECT" \
+            --interval 15 \
+            --execute \
+            --gw-bin "$PWD/dist/backend/bin/tqsdk-gw" \
+            --node-bin "$PWD/dist/backend/bin/tqsdk-node" \
+            --gw-config "${TQSDK_GW_CONFIG:-run/live/gw.toml}" \
+            --node-config "${TQSDK_NODE_CONFIG:-run/live/node.toml}" \
             --out-dir "artifacts/soak_${DURATION}"
 
       - name: Upload soak artifacts
