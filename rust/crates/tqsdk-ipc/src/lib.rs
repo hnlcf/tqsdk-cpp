@@ -4,6 +4,7 @@ pub mod frame;
 pub mod handle;
 pub mod msgpack;
 pub mod protocol;
+pub mod tls;
 
 pub use connection::{ConnectOptions, IpcConnection, Transport};
 pub use error::{IpcError, Result};
@@ -13,3 +14,4 @@ pub use frame::{
 };
 pub use handle::{IpcHandle, IpcOutbound, channel};
 pub use protocol::*;
+pub use tls::TlsOptions;

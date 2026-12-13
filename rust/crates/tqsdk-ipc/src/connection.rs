@@ -5,6 +5,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpStream, UnixStream};
+use tokio_rustls::TlsConnector;
 
 use crate::error::{IpcError, Result};
 use crate::frame::{Frame, FrameEncoding, FrameType, read_frame, write_body};
@@ -22,6 +23,7 @@ pub enum Transport {
 pub struct ConnectOptions {
     pub transport: Transport,
     pub encoding: FrameEncoding,
+    pub tls: Option<crate::TlsOptions>,
 }
 
 pub struct IpcConnection {
@@ -45,7 +47,19 @@ impl IpcConnection {
                     ))
                 })??;
                 stream.set_nodelay(true).ok();
-                Box::new(stream)
+                if let Some(tls) = &options.tls {
+                    let connector = TlsConnector::from(std::sync::Arc::new(tls.client_config()?));
+                    Box::new(
+                        connector
+                            .connect(tls.server_name()?, stream)
+                            .await
+                            .map_err(|error| {
+                                IpcError::Protocol(format!("IPC TLS handshake failed: {error}"))
+                            })?,
+                    )
+                } else {
+                    Box::new(stream)
+                }
             }
             Transport::Uds { socket } => Box::new(UnixStream::connect(socket).await?),
         };

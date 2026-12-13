@@ -159,6 +159,7 @@ async fn run_connection(
     let options = ConnectOptions {
         transport: config.transport.clone(),
         encoding: config.encoding,
+        tls: config.tls.clone(),
     };
     tracing::info!(transport = ?config.transport, encoding = ?config.encoding, "connecting IPC gateway");
     let mut connection = IpcConnection::connect(&options)

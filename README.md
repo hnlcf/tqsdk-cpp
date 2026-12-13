@@ -60,6 +60,10 @@ cargo fmt --manifest-path rust/Cargo.toml --all -- --check
 The gateway binary links `libtqsdk_ctp_bridge.so` at build time; there is no
 `dlopen`/`libloading` fallback. A missing bridge library fails the Rust build.
 
+IPC TLS/mTLS is configured under `[ipc.<group>.tls]`; `gateway_cert_file` /
+`gateway_key_file` are used by the gateway and `node_cert_file` /
+`node_key_file` by the node. Non-loopback TCP should use TLS.
+
 ## Run (development)
 
 ```bash

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use thiserror::Error;
-use tqsdk_ipc::{FrameEncoding, Transport};
+use tqsdk_ipc::{FrameEncoding, TlsOptions, Transport};
 
 use tqsdk_serve::ServeSettings;
 
@@ -81,6 +81,26 @@ struct IpcFile {
 struct TlsFile {
     #[serde(default)]
     enabled: bool,
+    #[serde(default)]
+    ca_file: String,
+    #[serde(default)]
+    cert_file: String,
+    #[serde(default)]
+    key_file: String,
+    #[serde(default)]
+    node_cert_file: String,
+    #[serde(default)]
+    node_key_file: String,
+    #[serde(default)]
+    server_name: String,
+    #[serde(default = "default_true")]
+    verify_peer: bool,
+    #[serde(default = "default_true")]
+    require_client_cert: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -131,6 +151,7 @@ pub struct IpcRuntimeConfig {
     pub heartbeat_interval: Duration,
     pub heartbeat_timeout: Duration,
     pub name: String,
+    pub tls: Option<TlsOptions>,
 }
 
 #[derive(Debug, Clone)]
@@ -186,13 +207,6 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
         Some(ipc_file) => ipc_file.clone(),
         None => load_ipc_group(&path, &account.ipc)?,
     };
-    if ipc_file.tls.as_ref().is_some_and(|tls| tls.enabled) {
-        return Err(ConfigError::Invalid(
-            "IPC TLS is not implemented in phase 1; use loopback UDS/TCP or the C++ node"
-                .to_string(),
-        ));
-    }
-
     let transport_kind = ipc_file.transport.unwrap_or_else(|| {
         if ipc_file.tcp_port.unwrap_or(0) > 0 {
             TransportKind::Tcp
@@ -220,6 +234,43 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
     let encoding = match ipc_file.encoding {
         EncodingKind::Json => FrameEncoding::Json,
         EncodingKind::Msgpack => FrameEncoding::MessagePack,
+    };
+
+    let tls = match ipc_file.tls.as_ref() {
+        Some(tls) if tls.enabled => {
+            let cert_file = if tls.node_cert_file.is_empty() {
+                &tls.cert_file
+            } else {
+                &tls.node_cert_file
+            };
+            let key_file = if tls.node_key_file.is_empty() {
+                &tls.key_file
+            } else {
+                &tls.node_key_file
+            };
+            if tls.ca_file.is_empty() || cert_file.is_empty() || key_file.is_empty() {
+                return Err(ConfigError::Invalid(
+                    "ipc.tls requires ca_file, cert_file/key_file or node_cert_file/node_key_file"
+                        .to_string(),
+                ));
+            }
+            Some(TlsOptions {
+                ca_file: PathBuf::from(&tls.ca_file),
+                cert_file: PathBuf::from(cert_file),
+                key_file: PathBuf::from(key_file),
+                server_name: if tls.server_name.is_empty() {
+                    match &transport {
+                        Transport::Tcp { host, .. } => host.clone(),
+                        Transport::Uds { .. } => "localhost".to_string(),
+                    }
+                } else {
+                    tls.server_name.clone()
+                },
+                verify_peer: tls.verify_peer,
+                require_client_cert: tls.require_client_cert,
+            })
+        }
+        _ => None,
     };
 
     let mut serve = ServeSettings {
@@ -279,6 +330,7 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
                 .name
                 .clone()
                 .unwrap_or_else(|| "rust-node".to_string()),
+            tls,
         },
         serve,
         source: path,
@@ -624,6 +676,38 @@ encoding = "json"
             Transport::Uds { ref socket } if socket == Path::new("/tmp/fixture-gw.sock")
         ));
         assert!(matches!(loaded.ipc.encoding, FrameEncoding::Json));
+        std::fs::remove_dir_all(dir).ok();
+    }
+    #[test]
+    fn loads_ipc_tls_options() {
+        let dir = temp_dir("tls");
+        let path = dir.join("node.toml");
+        std::fs::write(
+            &path,
+            r#"
+[[accounts]]
+id = "main"
+ipc = "gw-a"
+[ipc.gw-a]
+transport = "tcp"
+tcp_host = "127.0.0.1"
+tcp_port = 4321
+[ipc.gw-a.tls]
+enabled = true
+ca_file = "/tmp/ca.pem"
+cert_file = "/tmp/node.pem"
+key_file = "/tmp/node.key"
+server_name = "gw.test"
+verify_peer = true
+require_client_cert = true
+"#,
+        )
+        .expect("write config");
+        let loaded = load(&path).expect("load TLS config");
+        let tls = loaded.ipc.tls.expect("tls options");
+        assert_eq!(tls.server_name, "gw.test");
+        assert!(tls.verify_peer);
+        assert!(tls.require_client_cert);
         std::fs::remove_dir_all(dir).ok();
     }
 }

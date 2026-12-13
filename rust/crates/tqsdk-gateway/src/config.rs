@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use thiserror::Error;
-use tqsdk_ipc::{FrameEncoding, Transport};
+use tqsdk_ipc::{FrameEncoding, TlsOptions, Transport};
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -94,6 +94,34 @@ struct IpcFile {
     heartbeat_interval_ms: Option<u64>,
     #[serde(default)]
     heartbeat_timeout_ms: Option<u64>,
+    #[serde(default)]
+    tls: Option<TlsFile>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+struct TlsFile {
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    ca_file: String,
+    #[serde(default)]
+    cert_file: String,
+    #[serde(default)]
+    key_file: String,
+    #[serde(default)]
+    gateway_cert_file: String,
+    #[serde(default)]
+    gateway_key_file: String,
+    #[serde(default)]
+    server_name: String,
+    #[serde(default = "default_true")]
+    verify_peer: bool,
+    #[serde(default = "default_true")]
+    require_client_cert: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -295,6 +323,7 @@ pub struct GatewayIpcConfig {
     pub handshake_timeout: Duration,
     pub heartbeat_interval: Duration,
     pub heartbeat_timeout: Duration,
+    pub tls: Option<TlsOptions>,
 }
 
 #[allow(dead_code)]
@@ -401,6 +430,35 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedGatewayConfig, ConfigError> 
         }
     };
 
+    let tls = match ipc.tls.as_ref() {
+        Some(tls) if tls.enabled => {
+            let cert_file = if tls.gateway_cert_file.is_empty() {
+                &tls.cert_file
+            } else {
+                &tls.gateway_cert_file
+            };
+            let key_file = if tls.gateway_key_file.is_empty() {
+                &tls.key_file
+            } else {
+                &tls.gateway_key_file
+            };
+            if tls.ca_file.is_empty() || cert_file.is_empty() || key_file.is_empty() {
+                return Err(ConfigError::Invalid(
+                    "ipc.tls requires ca_file and gateway cert/key".to_string(),
+                ));
+            }
+            Some(TlsOptions {
+                ca_file: PathBuf::from(&tls.ca_file),
+                cert_file: PathBuf::from(cert_file),
+                key_file: PathBuf::from(key_file),
+                server_name: tls.server_name.clone(),
+                verify_peer: tls.verify_peer,
+                require_client_cert: tls.require_client_cert,
+            })
+        }
+        _ => None,
+    };
+
     Ok(LoadedGatewayConfig {
         ipc: GatewayIpcConfig {
             name: ipc.name.clone().unwrap_or_else(|| format!("gw-{ipc_key}")),
@@ -409,6 +467,7 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedGatewayConfig, ConfigError> 
             handshake_timeout: Duration::from_millis(ipc.handshake_timeout_ms.unwrap_or(5000)),
             heartbeat_interval: Duration::from_millis(ipc.heartbeat_interval_ms.unwrap_or(5000)),
             heartbeat_timeout: Duration::from_millis(ipc.heartbeat_timeout_ms.unwrap_or(15000)),
+            tls,
         },
         md,
         td,

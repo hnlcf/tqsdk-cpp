@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
+use tokio_rustls::TlsAcceptor;
 use tqsdk_ipc::{
     CommandAckBody, CommandBody, Frame, FrameEncoding, FrameType, HeartbeatBody, HelloAckBody,
     HelloBody, PROTOCOL_VERSION, ROLE_GATEWAY, ROLE_NODE, ResumeBody, ServiceRequest,
@@ -63,6 +64,16 @@ pub async fn run(config: LoadedGatewayConfig) -> Result<(), String> {
 
     match config.ipc.transport.clone() {
         tqsdk_ipc::Transport::Tcp { host, port } => {
+            let acceptor = config
+                .ipc
+                .tls
+                .as_ref()
+                .map(|tls| {
+                    tls.server_config()
+                        .map(|config| TlsAcceptor::from(std::sync::Arc::new(config)))
+                })
+                .transpose()
+                .map_err(|error| format!("IPC TLS server config: {error}"))?;
             let listener = TcpListener::bind((host.as_str(), port))
                 .await
                 .map_err(|error| format!("bind tcp {host}:{port}: {error}"))?;
@@ -77,10 +88,19 @@ pub async fn run(config: LoadedGatewayConfig) -> Result<(), String> {
                 let hub = hub.clone();
                 let td = td.clone();
                 let md = md.clone();
+                let acceptor = acceptor.clone();
                 tokio::spawn(async move {
                     tracing::info!(%peer, "node connected");
-                    if let Err(error) = serve_session(stream, config, hub, td, md, md_present).await
-                    {
+                    let result = match acceptor {
+                        Some(acceptor) => match acceptor.accept(stream).await {
+                            Ok(stream) => {
+                                serve_session(stream, config, hub, td, md, md_present).await
+                            }
+                            Err(error) => Err(format!("IPC TLS accept: {error}")),
+                        },
+                        None => serve_session(stream, config, hub, td, md, md_present).await,
+                    };
+                    if let Err(error) = result {
                         tracing::warn!(%error, "gateway session ended");
                     }
                 });

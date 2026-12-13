@@ -31,3 +31,6 @@ clap = { version = "=4.6.10", features = ["derive"] }
 tracing = "=0.1.44"
 tracing-subscriber = { version = "=0.3.23", features = ["env-filter", "fmt"] }
 tower-http = { version = "=0.7.1", features = ["trace"] }
+tokio-rustls = "=0.26.6"
+rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+base64 = "=0.22.1"
