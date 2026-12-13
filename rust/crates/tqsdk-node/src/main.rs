@@ -28,7 +28,7 @@ struct Cli {
     #[arg(
         short = 'l',
         long,
-        default_value = "info,tqsdk_node=debug,tqsdk_serve=debug,tqsdk_catalog=debug",
+        default_value = "info,tqsdk_node=debug,tqsdk_serve=debug,tqsdk_catalog=debug,tqsdk_ipc=debug",
         value_name = "FILTER"
     )]
     log_level: String,

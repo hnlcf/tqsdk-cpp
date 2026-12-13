@@ -546,6 +546,12 @@ impl ActorState {
                 .collect(),
             release,
         };
+        tracing::debug!(
+            symbols = body.symbols.len(),
+            klines = body.klines.len(),
+            release = body.release,
+            "actor sending IPC subscription"
+        );
         let _ = self.ipc.subscribe(body);
     }
 

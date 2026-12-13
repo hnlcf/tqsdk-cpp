@@ -35,6 +35,12 @@ pub fn channel() -> (IpcHandle, mpsc::UnboundedReceiver<IpcOutbound>) {
 
 impl IpcHandle {
     pub fn subscribe(&self, body: SubscribeBody) -> Result<()> {
+        tracing::debug!(
+            symbols = body.symbols.len(),
+            klines = body.klines.len(),
+            release = body.release,
+            "queue IPC subscribe"
+        );
         self.tx
             .send(IpcOutbound::Subscribe(body))
             .map_err(|_| IpcError::Closed("ipc runtime is not running".to_string()))

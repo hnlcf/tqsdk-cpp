@@ -88,25 +88,25 @@ pub struct Instrument {
     pub underlying_symbol: String,
     #[serde(default)]
     pub option_class: String,
-    #[serde(default)]
-    pub strike_price: f64,
-    #[serde(default)]
-    pub last_price: f64,
-    #[serde(default)]
-    pub pre_volume: f64,
-    #[serde(default)]
-    pub open_interest: f64,
-    #[serde(default)]
-    pub volume_multiple: f64,
-    #[serde(default)]
-    pub price_tick: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_f64")]
+    pub strike_price: Option<f64>,
+    #[serde(default, deserialize_with = "de_opt_f64")]
+    pub last_price: Option<f64>,
+    #[serde(default, deserialize_with = "de_opt_f64")]
+    pub pre_volume: Option<f64>,
+    #[serde(default, deserialize_with = "de_opt_f64")]
+    pub open_interest: Option<f64>,
+    #[serde(default, deserialize_with = "de_opt_f64")]
+    pub volume_multiple: Option<f64>,
+    #[serde(default, deserialize_with = "de_opt_f64")]
+    pub price_tick: Option<f64>,
+    #[serde(default, deserialize_with = "de_opt_f64")]
     pub margin: Option<f64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_f64")]
     pub commission: Option<f64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_f64")]
     pub margin_rate: Option<f64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_f64")]
     pub commission_rate: Option<f64>,
     #[serde(default)]
     pub price_decs: i32,
@@ -114,8 +114,8 @@ pub struct Instrument {
     pub delivery_year: i32,
     #[serde(default)]
     pub delivery_month: i32,
-    #[serde(default)]
-    pub expire_datetime: f64,
+    #[serde(default, deserialize_with = "de_opt_f64")]
+    pub expire_datetime: Option<f64>,
     #[serde(default)]
     pub expired: bool,
     #[serde(flatten)]
@@ -137,6 +137,18 @@ struct Data {
     continuous_source: String,
     holiday_source: String,
     last_error: String,
+}
+
+fn de_opt_f64<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(match value {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) => text.parse::<f64>().ok(),
+        _ => None,
+    })
 }
 
 #[derive(Debug, thiserror::Error)]

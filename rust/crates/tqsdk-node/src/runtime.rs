@@ -221,6 +221,13 @@ async fn run_connection(
                 if let Some(item) = item {
                     match item {
                         IpcOutbound::Subscribe(body) => {
+                            tracing::debug!(
+                                symbols = body.symbols.len(),
+                                klines = body.klines.len(),
+                                release = body.release,
+                                handshake,
+                                "IPC outbound subscription"
+                            );
                             desired.apply(body.clone());
                             if handshake {
                                 connection.send(FrameType::Subscribe, &body).await
