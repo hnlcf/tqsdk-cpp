@@ -9,7 +9,7 @@ use crate::config::SimTdFile;
 use crate::hub::HubHandle;
 
 #[derive(Clone)]
-pub struct TdHandle {
+pub struct SimTdHandle {
     tx: mpsc::Sender<TdCommand>,
 }
 
@@ -32,7 +32,7 @@ pub enum TdCommand {
     },
 }
 
-impl TdHandle {
+impl SimTdHandle {
     pub fn spawn(config: SimTdFile, hub: HubHandle) -> Self {
         let (tx, rx) = mpsc::channel(1024);
         tokio::spawn(run_sim(rx, config, hub));
@@ -81,16 +81,62 @@ impl TdHandle {
         })
     }
 
-    pub async fn snapshot(&self) -> Value {
+    pub async fn snapshot(&self) -> (Value, bool) {
         let (reply, rx) = oneshot::channel();
         if self.tx.send(TdCommand::Snapshot { reply }).await.is_err() {
-            return json!({});
+            return (json!({}), false);
         }
-        rx.await.unwrap_or_else(|_| json!({}))
+        rx.await
+            .map(|value| (value, true))
+            .unwrap_or_else(|_| (json!({}), false))
     }
 
     pub async fn set_price(&self, symbol: String, price: f64) {
         let _ = self.tx.send(TdCommand::SetPrice { symbol, price }).await;
+    }
+}
+
+#[derive(Clone)]
+pub enum TdHandle {
+    Sim(SimTdHandle),
+    Tq(crate::tq_td::TqTdHandle),
+}
+
+impl TdHandle {
+    pub fn sim(config: SimTdFile, hub: HubHandle) -> Self {
+        Self::Sim(SimTdHandle::spawn(config, hub))
+    }
+
+    pub fn tq(config: crate::config::TqTdFile, hub: HubHandle) -> Self {
+        Self::Tq(crate::tq_td::TqTdHandle::spawn(config, hub))
+    }
+
+    pub async fn insert(&self, rid: String, insert: tqsdk_ipc::InsertOrderBody) -> CommandAckBody {
+        match self {
+            Self::Sim(handle) => handle.insert(rid, insert).await,
+            Self::Tq(handle) => handle.insert(rid, insert).await,
+        }
+    }
+
+    pub async fn cancel(&self, cancel: CancelOrderBody) -> CommandAckBody {
+        match self {
+            Self::Sim(handle) => handle.cancel(cancel).await,
+            Self::Tq(handle) => handle.cancel(cancel).await,
+        }
+    }
+
+    pub async fn snapshot(&self) -> (Value, bool) {
+        match self {
+            Self::Sim(handle) => handle.snapshot().await,
+            Self::Tq(handle) => handle.snapshot().await,
+        }
+    }
+
+    pub async fn set_price(&self, symbol: String, price: f64) {
+        match self {
+            Self::Sim(handle) => handle.set_price(symbol, price).await,
+            Self::Tq(_) => {}
+        }
     }
 }
 

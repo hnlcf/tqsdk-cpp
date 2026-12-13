@@ -178,14 +178,17 @@ async fn run_tq(config: TqMdFile, hub: HubHandle, mut commands: mpsc::Receiver<M
             }
             let _ = width;
         }
-        let _ = ws.send_json(&json!({"aid": "peek_message"})).await;
-        let mut heartbeat = tokio::time::interval(Duration::from_secs(10));
-        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut peek_outstanding = false;
+        if !subscriptions.symbols.is_empty() {
+            let _ = ws.send_json(&json!({"aid": "peek_message"})).await;
+            peek_outstanding = true;
+        }
         loop {
             tokio::select! {
                 message = ws.recv_json() => {
                     match message {
                         Ok(value) => {
+                            peek_outstanding = false;
                             if value.get("aid").and_then(Value::as_str) == Some("rtn_data")
                                 && let Some(data) = value.get("data")
                             {
@@ -194,8 +197,11 @@ async fn run_tq(config: TqMdFile, hub: HubHandle, mut commands: mpsc::Receiver<M
                                     hub.publish_market(merged).await;
                                 }
                             }
-                            if ws.send_json(&json!({"aid": "peek_message"})).await.is_err() {
-                                break;
+                            if !subscriptions.symbols.is_empty() && !peek_outstanding {
+                                if ws.send_json(&json!({"aid": "peek_message"})).await.is_err() {
+                                    break;
+                                }
+                                peek_outstanding = true;
                             }
                         }
                         Err(error) => {
@@ -216,17 +222,18 @@ async fn run_tq(config: TqMdFile, hub: HubHandle, mut commands: mpsc::Receiver<M
                                     break;
                                 }
                             }
+                            if !subscriptions.symbols.is_empty()
+                                && !peek_outstanding
+                                && ws.send_json(&json!({"aid": "peek_message"})).await.is_ok()
+                            {
+                                peek_outstanding = true;
+                            }
                         }
                         Some(MdCommand::Release { symbols, klines }) => {
                             subscriptions.release(&symbols, &klines);
                             let _ = send_quote_subscription(&mut ws, &subscriptions).await;
                         }
                         None => return,
-                    }
-                }
-                _ = heartbeat.tick() => {
-                    if ws.send_json(&json!({"aid": "heartbeat"})).await.is_err() {
-                        break;
                     }
                 }
             }

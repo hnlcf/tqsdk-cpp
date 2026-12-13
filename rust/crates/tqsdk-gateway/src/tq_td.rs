@@ -1,0 +1,330 @@
+use serde_json::{Map, Value, json};
+use tokio::sync::{mpsc, oneshot};
+use tqsdk_domain::TradingState;
+use tqsdk_ipc::{CancelOrderBody, CommandAckBody, Direction, InsertOrderBody, Offset};
+
+use crate::config::TqTdFile;
+use crate::hub::HubHandle;
+use crate::tq_ws::TqWs;
+
+#[derive(Clone)]
+pub struct TqTdHandle {
+    tx: mpsc::Sender<TqTdCommand>,
+}
+
+enum TqTdCommand {
+    Insert {
+        rid: String,
+        insert: InsertOrderBody,
+        reply: oneshot::Sender<CommandAckBody>,
+    },
+    Cancel {
+        cancel: CancelOrderBody,
+        reply: oneshot::Sender<CommandAckBody>,
+    },
+    Snapshot {
+        reply: oneshot::Sender<(Value, bool)>,
+    },
+}
+
+impl TqTdHandle {
+    pub fn spawn(config: TqTdFile, hub: HubHandle) -> Self {
+        let (tx, rx) = mpsc::channel(256);
+        tokio::spawn(run_tq_td(config, hub, rx));
+        Self { tx }
+    }
+
+    pub async fn insert(&self, rid: String, insert: InsertOrderBody) -> CommandAckBody {
+        let (reply, rx) = oneshot::channel();
+        if self
+            .tx
+            .send(TqTdCommand::Insert { rid, insert, reply })
+            .await
+            .is_err()
+        {
+            return ack_error("TQ trading gateway unavailable");
+        }
+        rx.await
+            .unwrap_or_else(|_| ack_error("TQ trading gateway unavailable"))
+    }
+
+    pub async fn cancel(&self, cancel: CancelOrderBody) -> CommandAckBody {
+        let (reply, rx) = oneshot::channel();
+        if self
+            .tx
+            .send(TqTdCommand::Cancel { cancel, reply })
+            .await
+            .is_err()
+        {
+            return ack_error("TQ trading gateway unavailable");
+        }
+        rx.await
+            .unwrap_or_else(|_| ack_error("TQ trading gateway unavailable"))
+    }
+
+    pub async fn snapshot(&self) -> (Value, bool) {
+        let (reply, rx) = oneshot::channel();
+        if self.tx.send(TqTdCommand::Snapshot { reply }).await.is_err() {
+            return (json!({}), false);
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(15), rx)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or((json!({}), false))
+    }
+}
+
+fn ack_error(message: &str) -> CommandAckBody {
+    CommandAckBody {
+        success: false,
+        order_id: String::new(),
+        error_msg: message.to_string(),
+    }
+}
+
+struct TqState {
+    trading: TradingState,
+    ready: bool,
+    pending_snapshots: Vec<oneshot::Sender<(Value, bool)>>,
+}
+
+impl TqState {
+    fn snapshot(&self, account_key: &str) -> Value {
+        json!({
+            "trade": {
+                account_key: {
+                    "user": {
+                        "accounts": {"CNY": self.trading.account_json()},
+                        "orders": self.trading.orders_json(),
+                        "trades": self.trading.trades_json(),
+                        "positions": self.trading.positions_json(false),
+                    }
+                }
+            }
+        })
+    }
+
+    fn apply_slice(&mut self, slice: &Value, account_key: &str) -> Option<Value> {
+        let trade = slice.get("trade")?.as_object()?;
+        let mut normalized = Map::new();
+        for node in trade.values() {
+            let user = if node.get("user").is_some() {
+                node.clone()
+            } else {
+                json!({"user": node})
+            };
+            normalized.insert(account_key.to_string(), user);
+        }
+        let normalized = json!({"trade": normalized});
+        let changed = self.trading.apply_diff(&normalized, false);
+        if self.ready && !changed.is_empty() {
+            return Some(normalized);
+        }
+        None
+    }
+
+    fn complete(&mut self, slice: &Value, account_key: &str) {
+        if self.ready || !trade_complete(slice) {
+            return;
+        }
+        self.ready = true;
+        let snapshot = self.snapshot(account_key);
+        for reply in self.pending_snapshots.drain(..) {
+            let _ = reply.send((snapshot.clone(), true));
+        }
+    }
+}
+
+async fn run_tq_td(config: TqTdFile, hub: HubHandle, mut commands: mpsc::Receiver<TqTdCommand>) {
+    let mut state = TqState {
+        trading: TradingState::default(),
+        ready: false,
+        pending_snapshots: Vec::new(),
+    };
+    let account_key = if config.account_id.is_empty() {
+        "default".to_string()
+    } else {
+        config.account_id.clone()
+    };
+    loop {
+        let mut ws = match TqWs::connect_url(&config.td_url, None).await {
+            Ok(ws) => {
+                tracing::info!(url = %config.td_url, "TQ TD connected");
+                ws
+            }
+            Err(error) => {
+                tracing::warn!(%error, "TQ TD connect failed");
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                continue;
+            }
+        };
+        if send_login(&mut ws, &config).await.is_err() {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            continue;
+        }
+        state.ready = false;
+        loop {
+            tokio::select! {
+                message = ws.recv_json() => {
+                    match message {
+                        Ok(value) => {
+                            if value.get("aid").and_then(Value::as_str) == Some("rtn_data")
+                                && let Some(data) = value.get("data").and_then(Value::as_array)
+                            {
+                                for slice in data {
+                                    if let Some(diff) = state.apply_slice(slice, &account_key) {
+                                        hub.publish_trade(diff).await;
+                                    }
+                                    state.complete(slice, &account_key);
+                                }
+                            }
+                            let _ = ws.send_json(&json!({"aid": "peek_message"})).await;
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "TQ TD frame failed");
+                            break;
+                        }
+                    }
+                }
+                command = commands.recv() => {
+                    match command {
+                        Some(TqTdCommand::Insert { rid, insert, reply }) => {
+                            let result = send_insert(&mut ws, &config, &rid, &insert).await;
+                            let _ = reply.send(match result {
+                                Ok(()) => CommandAckBody { success: true, order_id: rid, error_msg: String::new() },
+                                Err(error) => CommandAckBody { success: false, order_id: rid, error_msg: error },
+                            });
+                        }
+                        Some(TqTdCommand::Cancel { cancel, reply }) => {
+                            let result = send_cancel(&mut ws, &config, &cancel).await;
+                            let _ = reply.send(match result {
+                                Ok(()) => CommandAckBody { success: true, order_id: cancel.order_id, error_msg: String::new() },
+                                Err(error) => CommandAckBody { success: false, order_id: cancel.order_id, error_msg: error },
+                            });
+                        }
+                        Some(TqTdCommand::Snapshot { reply }) => {
+                            let value = state.snapshot(&account_key);
+                            if state.ready {
+                                let _ = reply.send((value, true));
+                            } else {
+                                state.pending_snapshots.push(reply);
+                            }
+                        }
+                        None => return,
+                    }
+                }
+            }
+        }
+        tracing::warn!("TQ TD disconnected; reconnecting");
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+}
+
+async fn send_login(ws: &mut TqWs, config: &TqTdFile) -> Result<(), String> {
+    let mut login = json!({
+        "aid": "req_login",
+        "bid": config.broker_name,
+        "user_name": config.account_id,
+        "password": config.password,
+        "client_app_id": "tqsdk-gw-rs",
+    });
+    if !config.broker_id.is_empty() {
+        login["broker_id"] = json!(config.broker_id);
+    }
+    if !config.front_url.is_empty() {
+        login["front"] = json!(config.front_url);
+    }
+    ws.send_json(&login).await?;
+    ws.send_json(&json!({"aid": "confirm_settlement"})).await?;
+    ws.send_json(&json!({"aid": "peek_message"})).await
+}
+
+async fn send_insert(
+    ws: &mut TqWs,
+    config: &TqTdFile,
+    rid: &str,
+    insert: &InsertOrderBody,
+) -> Result<(), String> {
+    let (exchange, instrument) = split_instrument(&insert.instrument_id, &insert.exchange_id);
+    let mut order = json!({
+        "aid": "insert_order",
+        "user_id": config.account_id,
+        "order_id": rid,
+        "exchange_id": exchange,
+        "instrument_id": instrument,
+        "direction": insert.direction,
+        "offset": insert.offset,
+        "volume": insert.volume,
+        "price_type": insert.price_type,
+        "time_condition": insert.time_cond,
+        "volume_condition": insert.volume_cond,
+    });
+    if insert.price_type == tqsdk_ipc::PriceType::LIMIT {
+        order["limit_price"] = json!(insert.limit_price);
+    }
+    if !insert.offset_leg2.is_empty() {
+        order["offset_leg2"] = json!(insert.offset_leg2);
+    }
+    ws.send_json(&order).await
+}
+
+async fn send_cancel(
+    ws: &mut TqWs,
+    config: &TqTdFile,
+    cancel: &CancelOrderBody,
+) -> Result<(), String> {
+    ws.send_json(&json!({
+        "aid": "cancel_order",
+        "user_id": config.account_id,
+        "order_id": cancel.order_id,
+    }))
+    .await
+}
+
+fn split_instrument(instrument_id: &str, exchange_id: &str) -> (String, String) {
+    match instrument_id.split_once('.') {
+        Some((exchange, instrument)) => (
+            if exchange_id.is_empty() {
+                exchange.to_string()
+            } else {
+                exchange_id.to_string()
+            },
+            instrument.to_string(),
+        ),
+        None => (exchange_id.to_string(), instrument_id.to_string()),
+    }
+}
+
+fn trade_complete(value: &Value) -> bool {
+    match value {
+        Value::Object(object) => {
+            if object.get("trade_more_data").and_then(Value::as_bool) == Some(false) {
+                return true;
+            }
+            object.values().any(trade_complete)
+        }
+        Value::Array(values) => values.iter().any(trade_complete),
+        _ => false,
+    }
+}
+
+// Keep enum names in the wire values exact even when the compiler warns about
+// matching variants in future adapter code.
+#[allow(dead_code)]
+fn _direction_name(direction: Direction) -> &'static str {
+    match direction {
+        Direction::BUY => "BUY",
+        Direction::SELL => "SELL",
+    }
+}
+
+#[allow(dead_code)]
+fn _offset_name(offset: Offset) -> &'static str {
+    match offset {
+        Offset::OPEN => "OPEN",
+        Offset::CLOSE => "CLOSE",
+        Offset::CLOSETODAY => "CLOSETODAY",
+        Offset::CLOSEYESTERDAY => "CLOSEYESTERDAY",
+    }
+}

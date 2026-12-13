@@ -43,9 +43,10 @@ pub async fn run(config: LoadedGatewayConfig) -> Result<(), String> {
     let hub = HubHandle::spawn();
     let td = match &config.td {
         TdRuntimeConfig::None => None,
-        TdRuntimeConfig::Sim(sim) => Some(TdHandle::spawn(sim.clone(), hub.clone())),
-        TdRuntimeConfig::Tq(_) | TdRuntimeConfig::Ctp(_) => {
-            return Err("td.kind=tq/ctp is not implemented in the Rust gateway yet".to_string());
+        TdRuntimeConfig::Sim(sim) => Some(TdHandle::sim(sim.clone(), hub.clone())),
+        TdRuntimeConfig::Tq(tq) => Some(TdHandle::tq(tq.clone(), hub.clone())),
+        TdRuntimeConfig::Ctp(_) => {
+            return Err("td.kind=ctp is not implemented in the Rust gateway yet".to_string());
         }
     };
     let md_present = !matches!(config.md, MdRuntimeConfig::None);
@@ -350,11 +351,11 @@ async fn handle_frame<S: GatewayStream>(
             if plan.ack.td_snapshot_required
                 && let Some(td) = td
             {
-                let data = td.snapshot().await;
+                let (data, ready) = td.snapshot().await;
                 let (epoch, seq) = hub.snapshot_seq().await;
                 let body = json!({
                     "meta": {"epoch": epoch, "seq": seq},
-                    "ready": true,
+                    "ready": ready,
                     "data": data,
                 });
                 send_value(stream, config.ipc.encoding, FrameType::TradeSnapshot, &body).await?;

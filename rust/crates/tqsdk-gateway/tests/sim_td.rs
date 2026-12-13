@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use tqsdk_gateway::config::SimTdFile;
 use tqsdk_gateway::hub::HubHandle;
-use tqsdk_gateway::td::TdHandle;
+use tqsdk_gateway::td::{SimTdHandle, TdHandle};
 use tqsdk_ipc::{Direction, InsertOrderBody, Offset, PriceType, TimeCondition, VolumeCondition};
 
 fn sim_config() -> SimTdFile {
@@ -48,11 +48,11 @@ fn order(price: Option<f64>, volume: u64) -> InsertOrderBody {
 #[tokio::test]
 async fn sim_td_rests_cancels_and_fills() {
     let hub = HubHandle::spawn();
-    let td = TdHandle::spawn(sim_config(), hub);
+    let td = TdHandle::Sim(SimTdHandle::spawn(sim_config(), hub));
 
     let ack = td.insert("r1".to_string(), order(Some(3000.0), 1)).await;
     assert!(ack.success);
-    let snapshot = td.snapshot().await;
+    let snapshot = td.snapshot().await.0;
     assert_eq!(
         snapshot["trade"][""]["user"]["orders"]["r1"]["status"],
         "ALIVE"
@@ -68,7 +68,7 @@ async fn sim_td_rests_cancels_and_fills() {
 
     let ack = td.insert("r2".to_string(), order(None, 2)).await;
     assert!(ack.success);
-    let snapshot = td.snapshot().await;
+    let snapshot = td.snapshot().await.0;
     let user = &snapshot["trade"][""]["user"];
     assert_eq!(user["positions"]["SHFE.rb2701"]["volume_long"], 2);
     assert_eq!(user["trades"]["trade_0"]["volume"], 2);

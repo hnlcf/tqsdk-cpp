@@ -3,6 +3,7 @@ mod hub;
 mod md;
 mod server;
 mod td;
+mod tq_td;
 mod tq_ws;
 
 use std::path::PathBuf;

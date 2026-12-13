@@ -106,6 +106,22 @@ impl TqWs {
         })
     }
 
+    pub async fn connect_url(url: &str, authorization: Option<&str>) -> Result<Self, String> {
+        let Some(rest) = url.strip_prefix("wss://") else {
+            return Err(format!("only wss:// is supported: {url}"));
+        };
+        let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let (host, port) = authority
+            .rsplit_once(':')
+            .map(|(host, port)| {
+                port.parse::<u16>()
+                    .map(|port| (host.to_string(), port))
+                    .map_err(|error| format!("invalid port in {url}: {error}"))
+            })
+            .unwrap_or_else(|| Ok((authority.to_string(), 443)))?;
+        Self::connect(&host, port, &format!("/{path}"), authorization).await
+    }
+
     pub async fn send_json(&mut self, value: &serde_json::Value) -> Result<(), String> {
         let text = serde_json::to_string(value).map_err(|error| error.to_string())?;
         let prepared = self
