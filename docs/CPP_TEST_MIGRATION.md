@@ -62,3 +62,7 @@ Rust 迁移不追求文件名一一对应，而是按“同一行为、同一 go
 - 失败会将 stdout/stderr 原样带回 Rust test
 
 这样剩余 444 个 C++ 用例全部进入 `cargo test` 门禁；纯逻辑/领域测试仍按上面的矩阵原生迁移到 Rust。
+
+## 最终约束
+
+`tqsdk-cpp-compat` 不是永久测试方案。最终主分支只保留 CTP 相关 C++ 测试；其余测试在 Rust 行为覆盖后随 C++ 实现一起删除。详见 `docs/FINAL_CPP_BOUNDARY.md`。
