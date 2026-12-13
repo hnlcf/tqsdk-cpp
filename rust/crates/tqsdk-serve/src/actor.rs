@@ -5,8 +5,10 @@ use std::time::Instant;
 use serde_json::{Map, Value, json};
 use thiserror::Error;
 use tokio::sync::{broadcast, mpsc, oneshot};
-use tqsdk_domain::{MarketDelta, MarketState, TradingState};
-use tqsdk_ipc::{KlineSub, SubscribeBody};
+use tqsdk_domain::{Entity, MarketDelta, MarketState, Quote, TradingState};
+use tqsdk_ipc::{IpcHandle, KlineSub, SubscribeBody};
+
+use crate::risk::{RiskManager, RiskOrder, RiskRuleSpec};
 
 #[derive(Debug, Clone)]
 pub struct ServeSettings {
@@ -153,6 +155,7 @@ pub enum ReadRequest {
     Positions,
     TradingSnapshot,
     Portfolio,
+    RiskStatus,
 }
 
 #[derive(Debug, Clone)]
@@ -160,6 +163,14 @@ pub struct SnapshotRequest {
     pub symbols: Vec<String>,
     pub klines: Vec<(String, i64)>,
     pub topics: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TradingView {
+    pub account: Entity,
+    pub orders: BTreeMap<String, Entity>,
+    pub positions: BTreeMap<String, Entity>,
+    pub quotes: BTreeMap<String, Quote>,
 }
 
 #[derive(Debug)]
@@ -200,6 +211,22 @@ enum Command {
         request: ReadRequest,
         reply: ReadReply,
     },
+    TradingView {
+        symbols: Vec<String>,
+        reply: oneshot::Sender<Result<TradingView, ActorError>>,
+    },
+    RiskCheck {
+        order: RiskOrder,
+        reply: oneshot::Sender<Result<Option<String>, ActorError>>,
+    },
+    RiskOnInsert(RiskOrder),
+    RiskAdd {
+        spec: RiskRuleSpec,
+        reply: oneshot::Sender<Result<Result<usize, String>, ActorError>>,
+    },
+    RiskClear {
+        reply: oneshot::Sender<Result<usize, ActorError>>,
+    },
     ApplyMarket(Value),
     ApplyTrade {
         data: Value,
@@ -219,10 +246,11 @@ pub struct ActorHandle {
     tx: mpsc::Sender<Command>,
     events: broadcast::Sender<Arc<NodeEvent>>,
     settings: Arc<ServeSettings>,
+    ipc: IpcHandle,
 }
 
 impl ActorHandle {
-    pub fn spawn(settings: ServeSettings, upstream: mpsc::UnboundedSender<SubscribeBody>) -> Self {
+    pub fn spawn(settings: ServeSettings, ipc: IpcHandle) -> Self {
         let (tx, rx) = mpsc::channel(4096);
         let (events, _) = broadcast::channel(512);
         let settings = Arc::new(settings);
@@ -230,9 +258,14 @@ impl ActorHandle {
             tx,
             events: events.clone(),
             settings: settings.clone(),
+            ipc: ipc.clone(),
         };
-        tokio::spawn(run_actor(rx, events, settings, upstream));
+        tokio::spawn(run_actor(rx, events, settings, ipc));
         handle
+    }
+
+    pub fn ipc(&self) -> IpcHandle {
+        self.ipc.clone()
     }
 
     pub fn settings(&self) -> Arc<ServeSettings> {
@@ -291,6 +324,34 @@ impl ActorHandle {
     pub async fn read(&self, request: ReadRequest) -> Result<Value, ActorError> {
         let (reply, rx) = oneshot::channel();
         self.send(Command::Read { request, reply }).await?;
+        rx.await.map_err(|_| ActorError::Unavailable)?
+    }
+
+    pub async fn trading_view(&self, symbols: Vec<String>) -> Result<TradingView, ActorError> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::TradingView { symbols, reply }).await?;
+        rx.await.map_err(|_| ActorError::Unavailable)?
+    }
+
+    pub async fn risk_check(&self, order: RiskOrder) -> Result<Option<String>, ActorError> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::RiskCheck { order, reply }).await?;
+        rx.await.map_err(|_| ActorError::Unavailable)?
+    }
+
+    pub async fn risk_on_insert(&self, order: RiskOrder) -> Result<(), ActorError> {
+        self.send(Command::RiskOnInsert(order)).await
+    }
+
+    pub async fn risk_add(&self, spec: RiskRuleSpec) -> Result<Result<usize, String>, ActorError> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::RiskAdd { spec, reply }).await?;
+        rx.await.map_err(|_| ActorError::Unavailable)?
+    }
+
+    pub async fn risk_clear(&self) -> Result<usize, ActorError> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::RiskClear { reply }).await?;
         rx.await.map_err(|_| ActorError::Unavailable)?
     }
 
@@ -407,7 +468,7 @@ struct ActorState {
     market: MarketState,
     status: Status,
     subscriptions: SubscriptionBook,
-    upstream: mpsc::UnboundedSender<SubscribeBody>,
+    ipc: IpcHandle,
     events: broadcast::Sender<Arc<NodeEvent>>,
     settings: Arc<ServeSettings>,
     started_at: Instant,
@@ -418,6 +479,7 @@ struct ActorState {
     td_frames: u64,
     md_resume_requests: u64,
     td_resume_requests: u64,
+    risk: RiskManager,
 }
 
 impl ActorState {
@@ -437,7 +499,7 @@ impl ActorState {
                 .collect(),
             release,
         };
-        let _ = self.upstream.send(body);
+        let _ = self.ipc.subscribe(body);
     }
 
     fn ensure_quote(&mut self, symbol: &str) {
@@ -529,6 +591,24 @@ impl ActorState {
         Value::Object(snapshot)
     }
 
+    fn trading_view(&mut self, symbols: &[String]) -> TradingView {
+        self.ensure_quotes(symbols);
+        TradingView {
+            account: self.market.trading.account.clone(),
+            orders: self.market.trading.orders.clone(),
+            positions: self.market.trading.positions.clone(),
+            quotes: symbols
+                .iter()
+                .filter_map(|symbol| {
+                    self.market
+                        .quotes
+                        .get(symbol)
+                        .map(|quote| (symbol.clone(), quote.clone()))
+                })
+                .collect(),
+        }
+    }
+
     fn read(&mut self, request: &ReadRequest, status: &Status) -> Value {
         match request {
             ReadRequest::Status => status.readiness_json(),
@@ -580,6 +660,7 @@ impl ActorState {
                 json!({"positions": self.market.trading.positions_json(true)})
             }
             ReadRequest::TradingSnapshot => self.market.trading.trading_snapshot(true),
+            ReadRequest::RiskStatus => json!({"rules": self.risk.size()}),
             ReadRequest::Portfolio => {
                 let account = self.market.trading.account_json();
                 let account_id = self.settings.primary_account.as_str();
@@ -809,13 +890,13 @@ async fn run_actor(
     mut rx: mpsc::Receiver<Command>,
     events: broadcast::Sender<Arc<NodeEvent>>,
     settings: Arc<ServeSettings>,
-    upstream: mpsc::UnboundedSender<SubscribeBody>,
+    ipc: IpcHandle,
 ) {
     let mut actor = ActorState {
         market: MarketState::new(),
         status: Status::default(),
         subscriptions: SubscriptionBook::default(),
-        upstream,
+        ipc,
         events: events.clone(),
         settings,
         started_at: Instant::now(),
@@ -826,6 +907,7 @@ async fn run_actor(
         td_frames: 0,
         md_resume_requests: 0,
         td_resume_requests: 0,
+        risk: RiskManager::default(),
     };
     let preload = actor.settings.symbols.clone();
     actor.ensure_quotes(&preload);
@@ -849,6 +931,21 @@ async fn run_actor(
             Command::WsRemove { symbols, klines } => actor.ws_remove(&symbols, &klines),
             Command::Snapshot { request, reply } => {
                 let _ = reply.send(actor.snapshot(&request));
+            }
+            Command::TradingView { symbols, reply } => {
+                let _ = reply.send(Ok(actor.trading_view(&symbols)));
+            }
+            Command::RiskCheck { order, reply } => {
+                let _ = reply.send(Ok(actor.risk.check_insert(&order)));
+            }
+            Command::RiskOnInsert(order) => actor.risk.on_insert(&order),
+            Command::RiskAdd { spec, reply } => {
+                let result = actor.risk.add(spec).map(|()| actor.risk.size());
+                let _ = reply.send(Ok(result));
+            }
+            Command::RiskClear { reply } => {
+                actor.risk.clear();
+                let _ = reply.send(Ok(0));
             }
             Command::Read { request, reply } => {
                 let status = actor.status.clone();

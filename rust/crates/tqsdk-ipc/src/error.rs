@@ -13,6 +13,8 @@ pub enum IpcError {
     Msgpack(String),
     #[error("unsupported: {0}")]
     Unsupported(String),
+    #[error("closed: {0}")]
+    Closed(String),
 }
 
 pub type Result<T> = std::result::Result<T, IpcError>;

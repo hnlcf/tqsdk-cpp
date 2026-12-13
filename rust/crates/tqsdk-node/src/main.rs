@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
-use tokio::sync::mpsc;
 use tqsdk_serve::{ActorHandle, StatusUpdate};
 use tracing_subscriber::EnvFilter;
 
@@ -52,12 +51,12 @@ async fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let (upstream_tx, upstream_rx) = mpsc::unbounded_channel();
-    let actor = ActorHandle::spawn(loaded.serve.clone(), upstream_tx);
+    let (ipc, ipc_rx) = tqsdk_ipc::channel();
+    let actor = ActorHandle::spawn(loaded.serve.clone(), ipc);
     let ipc_actor = actor.clone();
     let ipc_config = loaded.ipc.clone();
     let ipc_task = tokio::spawn(async move {
-        runtime::run_ipc(ipc_config, ipc_actor, upstream_rx).await;
+        runtime::run_ipc(ipc_config, ipc_actor, ipc_rx).await;
     });
     let server_actor = actor.clone();
     let mut server_task = tokio::spawn(async move { tqsdk_serve::serve(server_actor).await });

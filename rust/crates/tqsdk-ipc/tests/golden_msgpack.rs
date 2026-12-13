@@ -59,3 +59,26 @@ fn frame_header_roundtrips_the_golden_layout() {
 fn rejects_truncated_msgpack() {
     assert!(msgpack::decode(&[0x82, 0xa1]).is_err());
 }
+
+#[test]
+fn command_bodies_roundtrip_through_typed_model() {
+    let path = repo_root().join("contracts/golden/ipc/frames.jsonl");
+    let text = std::fs::read_to_string(&path).expect("frames corpus");
+    let mut checked = 0;
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let record: Value = serde_json::from_str(line).expect("record json");
+        let case_id = record["case_id"].as_str().unwrap_or("");
+        if !(case_id.starts_with("ipc.command_insert") || case_id.starts_with("ipc.command_cancel"))
+            || record["encoding"] != "json"
+        {
+            continue;
+        }
+        let decoded = record["decoded"].clone();
+        let body: tqsdk_ipc::CommandBody =
+            serde_json::from_value(decoded.clone()).expect("typed command");
+        let reencoded = serde_json::to_value(body).expect("command json");
+        assert_eq!(reencoded, decoded, "typed command mismatch for {case_id}");
+        checked += 1;
+    }
+    assert!(checked >= 2, "expected command golden cases");
+}

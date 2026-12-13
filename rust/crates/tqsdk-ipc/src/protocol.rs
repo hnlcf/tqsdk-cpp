@@ -117,3 +117,122 @@ pub fn decode_body<T: DeserializeOwned>(frame: &Frame) -> Result<T> {
 pub fn decode_value(frame: &Frame) -> Result<Value> {
     frame.decode_json()
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Direction {
+    #[default]
+    BUY,
+    SELL,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Offset {
+    #[default]
+    OPEN,
+    CLOSE,
+    CLOSETODAY,
+    CLOSEYESTERDAY,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum PriceType {
+    ANY,
+    #[default]
+    LIMIT,
+    BEST,
+    FIVELEVEL,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum TimeCondition {
+    IOC,
+    GFS,
+    #[default]
+    GFD,
+    GTD,
+    GTC,
+    GFA,
+    FOK,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum VolumeCondition {
+    #[default]
+    ANY,
+    MIN,
+    ALL,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum AdvancedOrder {
+    #[default]
+    NONE,
+    FAK,
+    FOK,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InsertOrderBody {
+    pub instrument_id: String,
+    #[serde(default)]
+    pub exchange_id: String,
+    #[serde(default)]
+    pub direction: Direction,
+    #[serde(default)]
+    pub offset: Offset,
+    #[serde(default)]
+    pub price_type: PriceType,
+    #[serde(default)]
+    pub limit_price: Option<f64>,
+    #[serde(default)]
+    pub time_cond: TimeCondition,
+    #[serde(default)]
+    pub volume_cond: VolumeCondition,
+    #[serde(default)]
+    pub advanced: AdvancedOrder,
+    #[serde(default)]
+    pub offset_leg2: String,
+    pub volume: u64,
+    #[serde(default)]
+    pub min_volume: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CancelOrderBody {
+    pub order_id: String,
+    #[serde(default)]
+    pub exchange_order_id: String,
+}
+
+/// Node -> gateway command. The wire discriminator is `op`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op")]
+pub enum CommandBody {
+    InsertOrder {
+        #[serde(default)]
+        rid: String,
+        insert: InsertOrderBody,
+    },
+    CancelOrder {
+        #[serde(default)]
+        rid: String,
+        cancel: CancelOrderBody,
+    },
+}
+
+impl CommandBody {
+    pub fn rid(&self) -> &str {
+        match self {
+            Self::InsertOrder { rid, .. } | Self::CancelOrder { rid, .. } => rid,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CommandAckBody {
+    pub success: bool,
+    #[serde(default)]
+    pub order_id: String,
+    #[serde(default)]
+    pub error_msg: String,
+}

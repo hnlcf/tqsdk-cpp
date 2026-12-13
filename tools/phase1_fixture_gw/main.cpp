@@ -172,6 +172,8 @@ int main(int argc, char** argv) {
                {{"datetime", "2023-11-14 22:13:20.000000"},
                 {"last_price", args.price},
                 {"volume", 42},
+                {"upper_limit", args.price + 200.0},
+                {"lower_limit", args.price - 200.0},
                 {"bid_price1", args.price},
                 {"ask_price1", args.price + 1.0}}}}}});
         quote_timer->expires_after(std::chrono::milliseconds(args.interval_ms));

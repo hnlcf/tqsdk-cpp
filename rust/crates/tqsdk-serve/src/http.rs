@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use axum::extract::rejection::JsonRejection;
 use axum::extract::ws::{WebSocketUpgrade, rejection::WebSocketUpgradeRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::{Method, StatusCode};
@@ -13,11 +14,19 @@ use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 
 use crate::actor::{ActorError, ActorHandle, ReadRequest};
+use crate::risk::RiskRuleSpec;
+use crate::tasks::{AlgoTaskRequest, OrderTaskRequest, TargetTaskRequest, TaskManager};
+use crate::trading::{
+    BankBalanceRequest, FlattenRequest, InsertOrderRequest, ReverseRequest, RollRequest,
+    SettlementConfirmRequest, TradeError, TradingService, TransferRequest,
+};
 use crate::ws;
 
 #[derive(Clone)]
 pub struct AppState {
     pub actor: ActorHandle,
+    pub trading: TradingService,
+    pub tasks: TaskManager,
 }
 
 type ApiResponse = (StatusCode, Json<Value>);
@@ -40,7 +49,13 @@ pub async fn serve_listener(actor: ActorHandle, listener: TcpListener) -> io::Re
 }
 
 fn app(actor: ActorHandle) -> Router {
-    let state = AppState { actor };
+    let trading = TradingService::new(actor.clone());
+    let task_manager = TaskManager::spawn(actor.clone(), trading.clone());
+    let state = AppState {
+        actor,
+        trading,
+        tasks: task_manager,
+    };
     let ws_path = state.actor.settings().ws_path.clone();
     let router = Router::new()
         .route("/healthz", get(healthz))
@@ -76,28 +91,28 @@ fn app(actor: ActorHandle) -> Router {
         .route("/algos", get(algos))
         .route("/risk/status", get(risk_status))
         .route("/transfer/limits", get(transfer_limits))
-        .route("/settlement", get(service_not_supported))
-        .route("/settlement/confirm-status", get(service_not_supported))
-        .route("/transfer/banks", get(service_not_supported))
-        .route("/transfer/registration", get(service_not_supported))
-        .route("/transfer/serial", get(service_not_supported))
-        .route("/order", post(read_only))
-        .route("/order/{id}", delete(read_only))
-        .route("/pre-insert", post(read_only))
-        .route("/orders/cancel-all", post(read_only))
-        .route("/positions/flatten", post(read_only))
-        .route("/positions/roll", post(read_only))
-        .route("/positions/reverse", post(read_only))
-        .route("/task/target", post(read_only))
-        .route("/task/target/{id}", delete(read_only))
-        .route("/task/order", post(read_only))
-        .route("/task/order/{id}", delete(read_only))
-        .route("/algo", post(read_only))
-        .route("/algo/{id}", delete(read_only))
-        .route("/risk/rules", post(read_only).delete(read_only))
-        .route("/settlement/confirm", post(read_only))
-        .route("/transfer", post(read_only))
-        .route("/transfer/balance", post(read_only))
+        .route("/settlement", get(settlement))
+        .route("/settlement/confirm-status", get(settlement_confirm_status))
+        .route("/transfer/banks", get(transfer_banks))
+        .route("/transfer/registration", get(transfer_registration))
+        .route("/transfer/serial", get(transfer_serial))
+        .route("/order", post(insert_order))
+        .route("/order/{id}", delete(cancel_order))
+        .route("/pre-insert", post(pre_insert))
+        .route("/orders/cancel-all", post(cancel_all_orders))
+        .route("/positions/flatten", post(flatten_positions))
+        .route("/positions/roll", post(roll_position))
+        .route("/positions/reverse", post(reverse_position))
+        .route("/task/target", post(create_target_task))
+        .route("/task/target/{id}", delete(delete_target_task))
+        .route("/task/order", post(create_order_task))
+        .route("/task/order/{id}", delete(delete_order_task))
+        .route("/algo", post(create_algo_task))
+        .route("/algo/{id}", delete(delete_algo_task))
+        .route("/risk/rules", post(add_risk_rule).delete(clear_risk_rules))
+        .route("/settlement/confirm", post(settlement_confirm))
+        .route("/transfer", post(transfer_submit))
+        .route("/transfer/balance", post(transfer_balance))
         .route("/stream", get(stream))
         .fallback(fallback)
         .layer(TraceLayer::new_for_http());
@@ -333,6 +348,120 @@ async fn kline(
     .await
 }
 
+async fn insert_order(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+    payload: Result<Json<InsertOrderRequest>, JsonRejection>,
+) -> ApiResponse {
+    let request = match json_payload(payload) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    trade_result(state.trading.insert(request).await)
+}
+
+async fn cancel_order(
+    State(state): State<AppState>,
+    Path(order_id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResponse {
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    trade_result(state.trading.cancel(order_id).await)
+}
+
+async fn pre_insert(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+    payload: Result<Json<InsertOrderRequest>, JsonRejection>,
+) -> ApiResponse {
+    let request = match json_payload(payload) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    match state.trading.pre_insert(request).await {
+        Ok(value) => ok(json!([value])),
+        Err(TradeError::Actor(error)) => actor_error(error),
+        Err(TradeError::BadRequest(message)) => error(StatusCode::BAD_REQUEST, message),
+    }
+}
+
+async fn cancel_all_orders(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResponse {
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    trade_result(state.trading.cancel_all().await)
+}
+
+async fn flatten_positions(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+    payload: Result<Json<FlattenRequest>, JsonRejection>,
+) -> ApiResponse {
+    let request = match json_payload(payload) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    trade_result(state.trading.flatten(request).await)
+}
+
+async fn roll_position(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+    payload: Result<Json<RollRequest>, JsonRejection>,
+) -> ApiResponse {
+    let request = match json_payload(payload) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    trade_result(state.trading.roll(request).await)
+}
+
+async fn reverse_position(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+    payload: Result<Json<ReverseRequest>, JsonRejection>,
+) -> ApiResponse {
+    let request = match json_payload(payload) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    trade_result(state.trading.reverse(request).await)
+}
+
+fn json_payload<T>(payload: Result<Json<T>, JsonRejection>) -> Result<T, ApiResponse> {
+    payload
+        .map(|Json(value)| value)
+        .map_err(|rejection| error(StatusCode::BAD_REQUEST, rejection.body_text()))
+}
+
+fn trade_result(result: Result<Value, TradeError>) -> ApiResponse {
+    match result {
+        Ok(value) => ok(value),
+        Err(TradeError::Actor(error)) => actor_error(error),
+        Err(TradeError::BadRequest(message)) => error(StatusCode::BAD_REQUEST, message),
+    }
+}
+
 async fn tasks(
     State(state): State<AppState>,
     Query(query): Query<HashMap<String, String>>,
@@ -340,12 +469,7 @@ async fn tasks(
     if let Some(response) = validate_account(&query, &state.actor) {
         return response;
     }
-    ok(json!({
-        "account": state.actor.settings().primary_account,
-        "targets": [],
-        "orders": [],
-        "algos": [],
-    }))
+    task_result(state.tasks.list().await)
 }
 
 async fn algos(
@@ -355,11 +479,136 @@ async fn algos(
     if let Some(response) = validate_account(&query, &state.actor) {
         return response;
     }
-    ok(json!({"account": state.actor.settings().primary_account, "algos": []}))
+    task_result(state.tasks.list_algos().await)
 }
 
-async fn risk_status() -> ApiResponse {
-    ok(json!({"rules": 0}))
+async fn create_target_task(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+    payload: Result<Json<TargetTaskRequest>, JsonRejection>,
+) -> ApiResponse {
+    let request = match json_payload(payload) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    task_result(state.tasks.create_target(request).await)
+}
+
+async fn delete_target_task(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResponse {
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    task_result(state.tasks.delete_target(id).await)
+}
+
+async fn create_order_task(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+    payload: Result<Json<OrderTaskRequest>, JsonRejection>,
+) -> ApiResponse {
+    let request = match json_payload(payload) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    task_result(state.tasks.create_order(request).await)
+}
+
+async fn delete_order_task(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResponse {
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    task_result(state.tasks.delete_order(id).await)
+}
+
+async fn create_algo_task(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+    payload: Result<Json<AlgoTaskRequest>, JsonRejection>,
+) -> ApiResponse {
+    let request = match json_payload(payload) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    task_result(state.tasks.create_algo(request).await)
+}
+
+async fn delete_algo_task(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResponse {
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    task_result(state.tasks.delete_algo(id).await)
+}
+
+fn task_result(result: Result<Value, String>) -> ApiResponse {
+    match result {
+        Ok(value) => ok(value),
+        Err(message) if message.contains("not found") => error(StatusCode::NOT_FOUND, message),
+        Err(message) => error(StatusCode::BAD_REQUEST, message),
+    }
+}
+
+async fn risk_status(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResponse {
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    read(state, ReadRequest::RiskStatus).await
+}
+
+async fn add_risk_rule(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+    payload: Result<Json<RiskRuleSpec>, JsonRejection>,
+) -> ApiResponse {
+    let spec = match json_payload(payload) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    let kind = spec.kind.map(|kind| kind.as_str()).unwrap_or("UNKNOWN");
+    match state.actor.risk_add(spec).await {
+        Ok(Ok(rules)) => ok(json!({"success": true, "type": kind, "rules": rules})),
+        Ok(Err(message)) => error(StatusCode::BAD_REQUEST, message),
+        Err(error) => actor_error(error),
+    }
+}
+
+async fn clear_risk_rules(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResponse {
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    match state.actor.risk_clear().await {
+        Ok(rules) => ok(json!({"success": true, "rules": rules})),
+        Err(error) => actor_error(error),
+    }
 }
 
 async fn transfer_limits(
@@ -369,17 +618,199 @@ async fn transfer_limits(
     if let Some(response) = validate_account(&query, &state.actor) {
         return response;
     }
-    ok(json!({"max_amount": 0.0, "daily_limit": 0.0, "daily_used": 0.0}))
+    ok(json!({
+        "max_amount": env_limit("TQSDK_TRANSFER_MAX_AMOUNT"),
+        "daily_limit": env_limit("TQSDK_TRANSFER_DAILY_LIMIT"),
+        "daily_used": 0.0,
+    }))
 }
 
-async fn service_not_supported(
+async fn settlement(
     State(state): State<AppState>,
     Query(query): Query<HashMap<String, String>>,
 ) -> ApiResponse {
     if let Some(response) = validate_account(&query, &state.actor) {
         return response;
     }
-    error(StatusCode::BAD_GATEWAY, "trading service not supported")
+    let trading_day = query.get("trading_day").cloned().unwrap_or_default();
+    ctp_service(
+        &state,
+        "settlement.query",
+        json!({"trading_day": trading_day}),
+    )
+    .await
+}
+
+async fn settlement_confirm_status(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResponse {
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    let trading_day = query.get("trading_day").cloned().unwrap_or_default();
+    ctp_service(
+        &state,
+        "settlement.confirm_status",
+        json!({"trading_day": trading_day}),
+    )
+    .await
+}
+
+async fn settlement_confirm(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+    payload: Result<Json<SettlementConfirmRequest>, JsonRejection>,
+) -> ApiResponse {
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    let request = match json_payload(payload) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    ctp_service(
+        &state,
+        "settlement.confirm",
+        json!({"trading_day": request.trading_day}),
+    )
+    .await
+}
+
+async fn transfer_banks(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResponse {
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    ctp_service(&state, "transfer.banks", json!({})).await
+}
+
+async fn transfer_registration(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResponse {
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    ctp_service(
+        &state,
+        "transfer.registration",
+        json!({"bank_id": query.get("bank_id").cloned().unwrap_or_default()}),
+    )
+    .await
+}
+
+async fn transfer_serial(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResponse {
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    ctp_service(
+        &state,
+        "transfer.serial",
+        json!({"bank_id": query.get("bank_id").cloned().unwrap_or_default()}),
+    )
+    .await
+}
+
+async fn transfer_balance(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+    payload: Result<Json<BankBalanceRequest>, JsonRejection>,
+) -> ApiResponse {
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    let request = match json_payload(payload) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    ctp_service(
+        &state,
+        "transfer.bank_balance",
+        json!({
+            "bank_id": request.bank_id,
+            "bank_branch_id": request.bank_branch_id,
+            "bank_account": request.bank_account,
+            "bank_password": request.bank_password,
+            "id_card_type": request.id_card_type,
+            "id_card_no": request.id_card_no,
+            "customer_name": request.customer_name,
+            "currency_id": request.currency_id,
+        }),
+    )
+    .await
+}
+
+async fn transfer_submit(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+    payload: Result<Json<TransferRequest>, JsonRejection>,
+) -> ApiResponse {
+    if let Some(response) = validate_account(&query, &state.actor) {
+        return response;
+    }
+    let request = match json_payload(payload) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    if request.idempotency_key.is_empty() || request.idempotency_key.len() > 128 {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "idempotency_key is required (1-128 chars)",
+        );
+    }
+    if !request.amount.is_finite() || request.amount <= 0.0 {
+        return error(StatusCode::BAD_REQUEST, "amount must be positive");
+    }
+    if request.bank_id.is_empty()
+        || request.bank_account.is_empty()
+        || request.bank_password.is_empty()
+    {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "bank_id, bank_account and bank_password are required",
+        );
+    }
+    match ctp_service_value(
+        &state,
+        "transfer.submit",
+        json!({
+            "direction": request.direction.as_str(),
+            "bank_id": request.bank_id,
+            "bank_branch_id": request.bank_branch_id,
+            "bank_account": request.bank_account,
+            "bank_password": request.bank_password,
+            "amount": request.amount,
+            "customer_name": request.customer_name,
+            "id_card_type": request.id_card_type,
+            "id_card_no": request.id_card_no,
+            "currency_id": request.currency_id,
+        }),
+    )
+    .await
+    {
+        Ok(mut value) => {
+            value["idempotency_key"] = json!(request.idempotency_key);
+            ok(value)
+        }
+        Err(message) => error(StatusCode::BAD_GATEWAY, message),
+    }
+}
+
+async fn ctp_service(state: &AppState, method: &str, params: Value) -> ApiResponse {
+    match ctp_service_value(state, method, params).await {
+        Ok(value) => ok(value),
+        Err(message) => error(StatusCode::BAD_GATEWAY, message),
+    }
+}
+
+async fn ctp_service_value(state: &AppState, method: &str, params: Value) -> Result<Value, String> {
+    state.trading.service(method, params).await
 }
 
 async fn read_only() -> ApiResponse {
@@ -430,6 +861,14 @@ fn validate_account(query: &HashMap<String, String>, actor: &ActorHandle) -> Opt
         StatusCode::NOT_FOUND,
         Json(json!({"account": account, "error": "account not found"})),
     ))
+}
+
+fn env_limit(name: &str) -> f64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .unwrap_or(0.0)
 }
 
 fn ok(body: Value) -> ApiResponse {

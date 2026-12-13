@@ -2,7 +2,6 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 use tqsdk_serve::{ActorHandle, ServeSettings, StatusUpdate, serve_listener};
 
@@ -25,8 +24,30 @@ fn settings(port: u16) -> ServeSettings {
 }
 
 async fn spawn() -> (ActorHandle, std::net::SocketAddr) {
-    let (tx, _rx) = mpsc::unbounded_channel();
-    let actor = ActorHandle::spawn(settings(0), tx);
+    let (ipc, mut ipc_rx) = tqsdk_ipc::channel();
+    tokio::spawn(async move {
+        while let Some(item) = ipc_rx.recv().await {
+            match item {
+                tqsdk_ipc::IpcOutbound::Command { body, reply } => {
+                    let _ = reply.send(Ok(tqsdk_ipc::CommandAckBody {
+                        success: true,
+                        order_id: body.rid().to_string(),
+                        error_msg: String::new(),
+                    }));
+                }
+                tqsdk_ipc::IpcOutbound::Service { reply, .. } => {
+                    let _ = reply.send(Ok(tqsdk_ipc::ServiceResponse {
+                        rid: 0,
+                        ok: false,
+                        result: serde_json::json!({}),
+                        error: "not implemented in test".to_string(),
+                    }));
+                }
+                tqsdk_ipc::IpcOutbound::Subscribe(_) => {}
+            }
+        }
+    });
+    let actor = ActorHandle::spawn(settings(0), ipc);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
     tokio::spawn(serve_listener(actor.clone(), listener));
@@ -49,6 +70,23 @@ async fn http_get(addr: std::net::SocketAddr, path: &str) -> (u16, Value) {
         .expect("status");
     let body = serde_json::from_str(body).expect("json body");
     (status, body)
+}
+
+async fn http_delete(addr: std::net::SocketAddr, path: &str) -> (u16, Value) {
+    let mut stream = TcpStream::connect(addr).await.expect("connect");
+    let request = format!("DELETE {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.expect("write");
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).await.expect("read");
+    let text = String::from_utf8_lossy(&response);
+    let (head, body) = text.split_once("\r\n\r\n").expect("http response");
+    let status = head
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|value| value.parse::<u16>().ok())
+        .expect("status");
+    (status, serde_json::from_str(body).expect("json body"))
 }
 
 async fn http_post(addr: std::net::SocketAddr, path: &str, body: &str) -> (u16, Value) {
@@ -139,9 +177,23 @@ async fn rest_readiness_quote_and_trading_snapshot() {
     assert_eq!(body["account"]["balance"], 1000000.0);
     assert!(body["orders"].as_object().expect("orders").is_empty());
 
-    let (status, body) = http_post(addr, "/order", "{}").await;
-    assert_eq!(status, 501);
-    assert_eq!(body["error"], "phase 1 node is read-only");
+    let (status, body) = http_post(
+        addr,
+        "/order",
+        r#"{"instrument_id":"SHFE.rb2701","direction":"BUY","offset":"OPEN","volume":1}"#,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["success"], true);
+    assert!(body["order_id"].as_str().unwrap_or("").starts_with('r'));
+
+    let (status, body) = http_get(addr, "/orders").await;
+    assert_eq!(status, 200);
+    assert!(
+        body["orders"]
+            .as_object()
+            .is_some_and(|orders| !orders.is_empty())
+    );
 
     let (status, body) = http_get(addr, "/account?account=missing").await;
     assert_eq!(status, 404);
@@ -151,6 +203,49 @@ async fn rest_readiness_quote_and_trading_snapshot() {
     let (status, body) = http_get(addr, "/stream").await;
     assert_eq!(status, 426);
     assert_eq!(body["error"], "websocket upgrade required");
+
+    let (status, body) = http_post(
+        addr,
+        "/pre-insert",
+        r#"{"instrument_id":"SHFE.rb2701","direction":"BUY","offset":"OPEN","price_type":"LIMIT","limit_price":3000.0,"volume":1}"#,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(body.is_array());
+    assert_eq!(body[0]["ok"], true);
+
+    let (status, body) = http_post(
+        addr,
+        "/order",
+        r#"{"instrument_id":"SHFE.rb2701","direction":"SIDEWAYS","volume":1}"#,
+    )
+    .await;
+    assert_eq!(status, 400);
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("unknown variant")
+    );
+
+    let (status, _body) = http_post(
+        addr,
+        "/risk/rules",
+        r#"{"type":"OPEN_COUNT_LIMIT","limit":0,"symbols":["SHFE.rb2701"]}"#,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (status, body) = http_post(
+        addr,
+        "/order",
+        r#"{"instrument_id":"SHFE.rb2701","direction":"BUY","offset":"OPEN","volume":1}"#,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["success"], false);
+    assert!(body["error"].as_str().unwrap_or("").contains("触发风控"));
+    let (status, _body) = http_delete(addr, "/risk/rules").await;
+    assert_eq!(status, 200);
 }
 
 async fn next_ws_json(ws: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Value {

@@ -2,11 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::{mpsc::UnboundedReceiver, oneshot};
 use tqsdk_ipc::{
-    ConnectOptions, Frame, FrameType, HeartbeatBody, HelloAckBody, HelloBody, IpcConnection,
-    KlineSub, ResumeAckBody, ResumeBody, StreamMeta, SubscribeBody, decode_body,
-    protocol::PROTOCOL_VERSION, protocol::ROLE_GATEWAY, protocol::ROLE_NODE,
+    CommandAckBody, ConnectOptions, Frame, FrameType, HeartbeatBody, HelloAckBody, HelloBody,
+    IpcConnection, IpcError, IpcOutbound, KlineSub, ResumeAckBody, ResumeBody, ServiceResponse,
+    StreamMeta, SubscribeBody, decode_body, protocol::PROTOCOL_VERSION, protocol::ROLE_GATEWAY,
+    protocol::ROLE_NODE,
 };
 use tqsdk_serve::{ActorHandle, StatusUpdate};
 
@@ -97,7 +98,7 @@ impl StreamTracker {
 pub async fn run_ipc(
     config: IpcRuntimeConfig,
     actor: ActorHandle,
-    mut subscriptions: UnboundedReceiver<SubscribeBody>,
+    mut outbound: UnboundedReceiver<IpcOutbound>,
 ) {
     let mut desired = DesiredSubscriptions::default();
     let mut md_tracker = StreamTracker::default();
@@ -105,13 +106,21 @@ pub async fn run_ipc(
     let mut backoff = Duration::from_millis(200);
 
     loop {
-        while let Ok(body) = subscriptions.try_recv() {
-            desired.apply(body);
+        while let Ok(item) = outbound.try_recv() {
+            match item {
+                IpcOutbound::Subscribe(body) => desired.apply(body),
+                IpcOutbound::Command { reply, .. } => {
+                    let _ = reply.send(Err(IpcError::Closed("ipc disconnected".to_string())));
+                }
+                IpcOutbound::Service { reply, .. } => {
+                    let _ = reply.send(Err(IpcError::Closed("ipc disconnected".to_string())));
+                }
+            }
         }
         match run_connection(
             &config,
             &actor,
-            &mut subscriptions,
+            &mut outbound,
             &mut desired,
             &mut md_tracker,
             &mut td_tracker,
@@ -132,10 +141,16 @@ pub async fn run_ipc(
     }
 }
 
+#[derive(Default)]
+struct PendingReplies {
+    commands: BTreeMap<String, oneshot::Sender<Result<CommandAckBody, IpcError>>>,
+    services: BTreeMap<u64, oneshot::Sender<Result<ServiceResponse, IpcError>>>,
+}
+
 async fn run_connection(
     config: &IpcRuntimeConfig,
     actor: &ActorHandle,
-    subscriptions: &mut UnboundedReceiver<SubscribeBody>,
+    outbound: &mut UnboundedReceiver<IpcOutbound>,
     desired: &mut DesiredSubscriptions,
     md_tracker: &mut StreamTracker,
     td_tracker: &mut StreamTracker,
@@ -160,6 +175,7 @@ async fn run_connection(
         .await
         .map_err(|error| format!("send hello: {error}"))?;
 
+    let mut pending = PendingReplies::default();
     let mut handshake = false;
     let handshake_started = Instant::now();
     let mut last_rx = Instant::now();
@@ -175,24 +191,49 @@ async fn run_connection(
             frame = connection.recv() => {
                 let frame = frame.map_err(|error| format!("receive: {error}"))?;
                 last_rx = Instant::now();
-                if handle_frame(
-                    &mut connection,
-                    actor,
-                    &frame,
-                    &mut handshake,
+                let mut context = FrameContext {
+                    handshake: &mut handshake,
                     desired,
                     md_tracker,
                     td_tracker,
-                ).await? {
+                    pending: &mut pending,
+                };
+                if handle_frame(&mut connection, actor, &frame, &mut context).await? {
                     return Ok(());
                 }
             }
-            body = subscriptions.recv() => {
-                if let Some(body) = body {
-                    desired.apply(body.clone());
-                    if handshake {
-                        connection.send(FrameType::Subscribe, &body).await
-                            .map_err(|error| format!("send subscribe: {error}"))?;
+            item = outbound.recv() => {
+                if let Some(item) = item {
+                    match item {
+                        IpcOutbound::Subscribe(body) => {
+                            desired.apply(body.clone());
+                            if handshake {
+                                connection.send(FrameType::Subscribe, &body).await
+                                    .map_err(|error| format!("send subscribe: {error}"))?;
+                            }
+                        }
+                        IpcOutbound::Command { body, reply } => {
+                            if !handshake {
+                                let _ = reply.send(Err(IpcError::Closed(
+                                    "ipc handshake incomplete".to_string(),
+                                )));
+                                continue;
+                            }
+                            pending.commands.insert(body.rid().to_string(), reply);
+                            connection.send(FrameType::Command, &body).await
+                                .map_err(|error| format!("send command: {error}"))?;
+                        }
+                        IpcOutbound::Service { body, reply } => {
+                            if !handshake {
+                                let _ = reply.send(Err(IpcError::Closed(
+                                    "ipc handshake incomplete".to_string(),
+                                )));
+                                continue;
+                            }
+                            pending.services.insert(body.rid, reply);
+                            connection.send(FrameType::ServiceRequest, &body).await
+                                .map_err(|error| format!("send service request: {error}"))?;
+                        }
                     }
                 }
             }
@@ -233,15 +274,25 @@ async fn send_resume(
         .map_err(|error| format!("send resume: {error}"))
 }
 
+struct FrameContext<'a> {
+    handshake: &'a mut bool,
+    desired: &'a DesiredSubscriptions,
+    md_tracker: &'a mut StreamTracker,
+    td_tracker: &'a mut StreamTracker,
+    pending: &'a mut PendingReplies,
+}
+
 async fn handle_frame(
     connection: &mut IpcConnection,
     actor: &ActorHandle,
     frame: &Frame,
-    handshake: &mut bool,
-    desired: &DesiredSubscriptions,
-    md_tracker: &mut StreamTracker,
-    td_tracker: &mut StreamTracker,
+    context: &mut FrameContext<'_>,
 ) -> Result<bool, String> {
+    let handshake = &mut *context.handshake;
+    let desired = context.desired;
+    let md_tracker = &mut *context.md_tracker;
+    let td_tracker = &mut *context.td_tracker;
+    let pending = &mut *context.pending;
     match frame.frame_type {
         FrameType::Hello => {
             let hello: HelloBody =
@@ -409,8 +460,25 @@ async fn handle_frame(
                 tracing::warn!(%error, "IPC subscribe rejected");
             }
         }
+        FrameType::CommandAck => {
+            let ack: CommandAckBody =
+                decode_body(frame).map_err(|error| format!("decode command ack: {error}"))?;
+            if let Some(reply) = pending.commands.remove(&ack.order_id) {
+                let _ = reply.send(Ok(ack));
+            } else {
+                tracing::warn!(order_id = %ack.order_id, "unmatched command ack");
+            }
+        }
+        FrameType::ServiceResponse => {
+            let response: ServiceResponse =
+                decode_body(frame).map_err(|error| format!("decode service response: {error}"))?;
+            if let Some(reply) = pending.services.remove(&response.rid) {
+                let _ = reply.send(Ok(response));
+            } else {
+                tracing::warn!(rid = response.rid, "unmatched service response");
+            }
+        }
         FrameType::Goodbye => return Ok(true),
-        FrameType::ServiceResponse => {}
         _ => {}
     }
     Ok(false)
