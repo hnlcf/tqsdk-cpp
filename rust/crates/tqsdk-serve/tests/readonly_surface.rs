@@ -22,6 +22,7 @@ fn settings(port: u16) -> ServeSettings {
         symbols: Vec::new(),
         ws_binary: false,
         auth_token: None,
+        account_ids: vec!["default".to_string()],
     }
 }
 

@@ -13,6 +13,11 @@ use tqsdk_ipc::{IpcHandle, KlineSub, SubscribeBody};
 use crate::risk::{RiskManager, RiskOrder, RiskRuleSpec};
 use crate::topic::WsTopic;
 
+tokio::task_local! {
+    /// Account selected by the HTTP/WS routing middleware for this request.
+    pub static CURRENT_ACCOUNT: String;
+}
+
 #[derive(Debug, Clone)]
 pub struct ServeSettings {
     pub bind: String,
@@ -29,6 +34,7 @@ pub struct ServeSettings {
     pub symbols: Vec<String>,
     pub ws_binary: bool,
     pub auth_token: Option<String>,
+    pub account_ids: Vec<String>,
 }
 
 impl Default for ServeSettings {
@@ -48,6 +54,7 @@ impl Default for ServeSettings {
             symbols: Vec::new(),
             ws_binary: false,
             auth_token: None,
+            account_ids: Vec::new(),
         }
     }
 }
@@ -252,6 +259,7 @@ pub struct ActorHandle {
     events: broadcast::Sender<Arc<NodeEvent>>,
     settings: Arc<ServeSettings>,
     ipc: IpcHandle,
+    accounts: Arc<BTreeMap<String, ActorHandle>>,
 }
 
 impl ActorHandle {
@@ -264,25 +272,59 @@ impl ActorHandle {
             events: events.clone(),
             settings: settings.clone(),
             ipc: ipc.clone(),
+            accounts: Arc::new(BTreeMap::new()),
         };
         tokio::spawn(run_actor(rx, events, settings, ipc));
         handle
     }
 
+    pub fn with_accounts(mut self, accounts: BTreeMap<String, ActorHandle>) -> Self {
+        self.accounts = Arc::new(accounts);
+        self
+    }
+
+    pub fn account(&self, account: &str) -> ActorHandle {
+        self.accounts
+            .get(account)
+            .cloned()
+            .unwrap_or_else(|| self.clone())
+    }
+
+    pub fn has_account(&self, account: &str) -> bool {
+        account.is_empty()
+            || if self.accounts.is_empty() {
+                account == self.settings.primary_account
+            } else {
+                self.accounts.contains_key(account)
+            }
+    }
+
+    fn target(&self) -> &ActorHandle {
+        if self.accounts.is_empty() {
+            return self;
+        }
+        CURRENT_ACCOUNT
+            .try_with(|account| self.accounts.get(account))
+            .ok()
+            .flatten()
+            .unwrap_or(self)
+    }
+
     pub fn ipc(&self) -> IpcHandle {
-        self.ipc.clone()
+        self.target().ipc.clone()
     }
 
     pub fn settings(&self) -> Arc<ServeSettings> {
-        self.settings.clone()
+        self.target().settings.clone()
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<Arc<NodeEvent>> {
-        self.events.subscribe()
+        self.target().events.subscribe()
     }
 
     async fn send(&self, command: Command) -> Result<(), ActorError> {
-        self.tx
+        self.target()
+            .tx
             .send(command)
             .await
             .map_err(|_| ActorError::Unavailable)
@@ -647,15 +689,27 @@ impl ActorState {
             }
             ReadRequest::Accounts => {
                 let account = self.market.trading.account_json();
+                let ids = if self.settings.account_ids.is_empty() {
+                    vec![self.settings.primary_account.clone()]
+                } else {
+                    self.settings.account_ids.clone()
+                };
+                let accounts: Vec<Value> = ids
+                    .into_iter()
+                    .map(|id| {
+                        let primary = id == self.settings.primary_account;
+                        json!({
+                            "account_id": id,
+                            "label": "",
+                            "primary": primary,
+                            "ready": primary && status.ready(),
+                            "account": if primary { account.clone() } else { Value::Null },
+                        })
+                    })
+                    .collect();
                 json!({
                     "default": self.settings.primary_account,
-                    "accounts": [{
-                        "account_id": self.settings.primary_account,
-                        "label": "",
-                        "primary": true,
-                        "ready": status.ready(),
-                        "account": account,
-                    }],
+                    "accounts": accounts,
                 })
             }
             ReadRequest::Account => self.market.trading.account_json(),
@@ -999,5 +1053,39 @@ async fn run_actor(
                 actor.ws_slow_closed = actor.ws_slow_closed.saturating_add(1);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings(account: &str) -> ServeSettings {
+        ServeSettings {
+            primary_account: account.to_string(),
+            default_account: account.to_string(),
+            account_ids: vec!["a".to_string(), "b".to_string()],
+            ..ServeSettings::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn routes_to_selected_account() {
+        let (ipc_a, _rx_a) = tqsdk_ipc::channel();
+        let (ipc_b, _rx_b) = tqsdk_ipc::channel();
+        let actor_a = ActorHandle::spawn(settings("a"), ipc_a);
+        let actor_b = ActorHandle::spawn(settings("b"), ipc_b);
+        let mut accounts = BTreeMap::new();
+        accounts.insert("a".to_string(), actor_a.clone());
+        accounts.insert("b".to_string(), actor_b);
+        let router = actor_a.with_accounts(accounts);
+        assert!(router.has_account("b"));
+        assert!(!router.has_account("missing"));
+        CURRENT_ACCOUNT
+            .scope("b".to_string(), async {
+                assert_eq!(router.settings().primary_account, "b");
+            })
+            .await;
+        assert_eq!(router.settings().primary_account, "a");
     }
 }

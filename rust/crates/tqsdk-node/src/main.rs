@@ -51,13 +51,29 @@ async fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let (ipc, ipc_rx) = tqsdk_ipc::channel();
-    let actor = ActorHandle::spawn(loaded.serve.clone(), ipc);
-    let ipc_actor = actor.clone();
-    let ipc_config = loaded.ipc.clone();
-    let ipc_task = tokio::spawn(async move {
-        runtime::run_ipc(ipc_config, ipc_actor, ipc_rx).await;
-    });
+    let mut actors = std::collections::BTreeMap::new();
+    let mut ipc_tasks = Vec::new();
+    for account in &loaded.accounts {
+        let (ipc, ipc_rx) = tqsdk_ipc::channel();
+        let mut settings = loaded.serve.clone();
+        settings.primary_account = account.id.clone();
+        settings.default_account = account.id.clone();
+        let actor = ActorHandle::spawn(settings, ipc);
+        let ipc_actor = actor.clone();
+        let ipc_config = account.ipc.clone();
+        ipc_tasks.push(tokio::spawn(async move {
+            runtime::run_ipc(ipc_config, ipc_actor, ipc_rx).await;
+        }));
+        actors.insert(account.id.clone(), actor);
+    }
+    let primary = loaded
+        .accounts
+        .iter()
+        .position(|account| account.id == loaded.primary_account)
+        .and_then(|index| actors.get(&loaded.accounts[index].id).cloned())
+        .or_else(|| actors.values().next().cloned())
+        .expect("at least one configured account");
+    let actor = primary.with_accounts(actors);
     let server_actor = actor.clone();
     let mut server_task = tokio::spawn(async move { tqsdk_serve::serve(server_actor).await });
 
@@ -76,6 +92,8 @@ async fn main() -> ExitCode {
 
     actor.status(StatusUpdate::Closed).await.ok();
     server_task.abort();
-    ipc_task.abort();
+    for task in ipc_tasks {
+        task.abort();
+    }
     ExitCode::SUCCESS
 }

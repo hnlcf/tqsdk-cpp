@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 
-use crate::actor::{ActorError, ActorHandle, ReadRequest};
+use crate::actor::{ActorError, ActorHandle, CURRENT_ACCOUNT, ReadRequest};
 use crate::risk::RiskRuleSpec;
 use crate::tasks::{AlgoTaskRequest, OrderTaskRequest, TargetTaskRequest, TaskManager};
 use crate::trading::{
@@ -32,6 +32,46 @@ pub struct AppState {
 }
 
 type ApiResponse = (StatusCode, Json<Value>);
+
+async fn route_account(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let account = query_account(request.uri().query().unwrap_or(""));
+    if let Some(account) = &account
+        && !state.actor.has_account(account)
+    {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"account": account, "error": "account not found"})),
+        )
+            .into_response();
+    }
+    let account = account.unwrap_or_else(|| state.actor.settings().primary_account.clone());
+    CURRENT_ACCOUNT.scope(account, next.run(request)).await
+}
+
+fn query_account(query: &str) -> Option<String> {
+    query.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        if key != "account" || value.is_empty() {
+            return None;
+        }
+        let mut decoded = String::new();
+        let bytes = value.as_bytes();
+        let mut index = 0;
+        while index < bytes.len() {
+            if bytes[index] == b'%'
+                && index + 2 < bytes.len()
+                && let Ok(byte) = u8::from_str_radix(&value[index + 1..index + 3], 16)
+            {
+                decoded.push(byte as char);
+                index += 3;
+                continue;
+            }
+            decoded.push(bytes[index] as char);
+            index += 1;
+        }
+        Some(decoded)
+    })
+}
 
 async fn require_auth(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let Some(expected) = state.actor.settings().auth_token.clone() else {
@@ -155,6 +195,7 @@ fn app(actor: ActorHandle) -> Router {
         router.route(Box::leak(ws_path.clone().into_boxed_str()), get(stream))
     };
     router
+        .layer(middleware::from_fn_with_state(state.clone(), route_account))
         .layer(middleware::from_fn_with_state(state.clone(), require_auth))
         .with_state(state)
 }
@@ -858,9 +899,14 @@ async fn stream(
     if let Some(response) = validate_account(&query, &state.actor) {
         return response.into_response();
     }
+    let account = query
+        .get("account")
+        .cloned()
+        .unwrap_or_else(|| state.actor.settings().primary_account.clone());
+    let actor = state.actor.account(&account);
     match websocket {
         Ok(websocket) => websocket
-            .on_upgrade(move |socket| ws::handle_ws(state.actor, socket, query))
+            .on_upgrade(move |socket| ws::handle_ws(actor, socket, query))
             .into_response(),
         Err(_) => error(StatusCode::UPGRADE_REQUIRED, "websocket upgrade required").into_response(),
     }
@@ -887,7 +933,7 @@ fn actor_error(failure: ActorError) -> ApiResponse {
 
 fn validate_account(query: &HashMap<String, String>, actor: &ActorHandle) -> Option<ApiResponse> {
     let account = query.get("account").map(String::as_str).unwrap_or("");
-    if account.is_empty() || account == actor.settings().primary_account {
+    if account.is_empty() || actor.has_account(account) {
         return None;
     }
     Some((

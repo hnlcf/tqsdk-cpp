@@ -155,9 +155,16 @@ pub struct IpcRuntimeConfig {
 }
 
 #[derive(Debug, Clone)]
+pub struct AccountRuntime {
+    pub id: String,
+    pub ipc: IpcRuntimeConfig,
+}
+
+#[derive(Debug)]
 pub struct LoadedConfig {
     pub primary_account: String,
     pub ipc: IpcRuntimeConfig,
+    pub accounts: Vec<AccountRuntime>,
     pub serve: ServeSettings,
     pub source: PathBuf,
 }
@@ -207,6 +214,61 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
         Some(ipc_file) => ipc_file.clone(),
         None => load_ipc_group(&path, &account.ipc)?,
     };
+    let ipc = build_ipc_runtime(&ipc_file)?;
+
+    let account_ids: Vec<String> = file.accounts.iter().map(|entry| entry.id.clone()).collect();
+    let mut serve = ServeSettings {
+        primary_account: primary.clone(),
+        default_account: primary.clone(),
+        node_name: ipc_file
+            .name
+            .clone()
+            .unwrap_or_else(|| "rust-node".to_string()),
+        symbols: file.serve.symbols.clone(),
+        auth_token,
+        account_ids: account_ids.clone(),
+        ..ServeSettings::default()
+    };
+    if let Some(bind) = file.serve.bind {
+        serve.bind = bind;
+    }
+    if let Some(port) = file.serve.port {
+        serve.port = port;
+    }
+    if let Some(ws) = file.serve.ws {
+        if let Some(path) = ws.path {
+            serve.ws_path = path;
+        }
+        if let Some(interval) = ws.heartbeat_interval_ms {
+            serve.heartbeat_interval_ms = interval;
+        }
+        if let Some(max_clients) = ws.max_clients {
+            serve.max_clients = max_clients;
+        }
+        if let Some(max_queue) = ws.max_queue {
+            serve.max_queue = max_queue;
+        }
+        if let Some(max_queue_bytes) = ws.max_queue_bytes {
+            serve.max_queue_bytes = max_queue_bytes;
+        }
+        if let Some(after) = ws.slow_consumer_close_after {
+            serve.slow_consumer_close_after = after;
+        }
+        if let Some(binary) = ws.binary {
+            serve.ws_binary = binary;
+        }
+    }
+
+    Ok(LoadedConfig {
+        primary_account: primary,
+        ipc,
+        accounts: build_accounts(&path, &file.accounts, &file.ipc)?,
+        serve,
+        source: path,
+    })
+}
+
+fn build_ipc_runtime(ipc_file: &IpcFile) -> Result<IpcRuntimeConfig, ConfigError> {
     let transport_kind = ipc_file.transport.unwrap_or_else(|| {
         if ipc_file.tcp_port.unwrap_or(0) > 0 {
             TransportKind::Tcp
@@ -235,7 +297,6 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
         EncodingKind::Json => FrameEncoding::Json,
         EncodingKind::Msgpack => FrameEncoding::MessagePack,
     };
-
     let tls = match ipc_file.tls.as_ref() {
         Some(tls) if tls.enabled => {
             let cert_file = if tls.node_cert_file.is_empty() {
@@ -272,69 +333,42 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
         }
         _ => None,
     };
-
-    let mut serve = ServeSettings {
-        primary_account: primary.clone(),
-        default_account: primary.clone(),
-        node_name: ipc_file
+    Ok(IpcRuntimeConfig {
+        transport,
+        encoding,
+        handshake_timeout: Duration::from_millis(ipc_file.handshake_timeout_ms.unwrap_or(5000)),
+        heartbeat_interval: Duration::from_millis(ipc_file.heartbeat_interval_ms.unwrap_or(5000)),
+        heartbeat_timeout: Duration::from_millis(ipc_file.heartbeat_timeout_ms.unwrap_or(15000)),
+        name: ipc_file
             .name
             .clone()
             .unwrap_or_else(|| "rust-node".to_string()),
-        symbols: file.serve.symbols.clone(),
-        auth_token,
-        ..ServeSettings::default()
-    };
-    if let Some(bind) = file.serve.bind {
-        serve.bind = bind;
-    }
-    if let Some(port) = file.serve.port {
-        serve.port = port;
-    }
-    if let Some(ws) = file.serve.ws {
-        if let Some(path) = ws.path {
-            serve.ws_path = path;
-        }
-        if let Some(interval) = ws.heartbeat_interval_ms {
-            serve.heartbeat_interval_ms = interval;
-        }
-        if let Some(max_clients) = ws.max_clients {
-            serve.max_clients = max_clients;
-        }
-        if let Some(max_queue) = ws.max_queue {
-            serve.max_queue = max_queue;
-        }
-        if let Some(max_queue_bytes) = ws.max_queue_bytes {
-            serve.max_queue_bytes = max_queue_bytes;
-        }
-        if let Some(after) = ws.slow_consumer_close_after {
-            serve.slow_consumer_close_after = after;
-        }
-        if let Some(binary) = ws.binary {
-            serve.ws_binary = binary;
-        }
-    }
-
-    Ok(LoadedConfig {
-        primary_account: primary,
-        ipc: IpcRuntimeConfig {
-            transport,
-            encoding,
-            handshake_timeout: Duration::from_millis(ipc_file.handshake_timeout_ms.unwrap_or(5000)),
-            heartbeat_interval: Duration::from_millis(
-                ipc_file.heartbeat_interval_ms.unwrap_or(5000),
-            ),
-            heartbeat_timeout: Duration::from_millis(
-                ipc_file.heartbeat_timeout_ms.unwrap_or(15000),
-            ),
-            name: ipc_file
-                .name
-                .clone()
-                .unwrap_or_else(|| "rust-node".to_string()),
-            tls,
-        },
-        serve,
-        source: path,
+        tls,
     })
+}
+
+fn build_accounts(
+    path: &Path,
+    entries: &[AccountEntry],
+    ipc: &BTreeMap<String, IpcFile>,
+) -> Result<Vec<AccountRuntime>, ConfigError> {
+    let mut out = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if entry.id.is_empty() || entry.ipc.is_empty() {
+            return Err(ConfigError::Invalid(
+                "each account requires non-empty id and ipc".to_string(),
+            ));
+        }
+        let ipc_file = match ipc.get(&entry.ipc) {
+            Some(file) => file.clone(),
+            None => load_ipc_group(path, &entry.ipc)?,
+        };
+        out.push(AccountRuntime {
+            id: entry.id.clone(),
+            ipc: build_ipc_runtime(&ipc_file)?,
+        });
+    }
+    Ok(out)
 }
 
 fn load_document(path: &Path) -> Result<toml::Value, ConfigError> {
@@ -708,6 +742,39 @@ require_client_cert = true
         assert_eq!(tls.server_name, "gw.test");
         assert!(tls.verify_peer);
         assert!(tls.require_client_cert);
+        std::fs::remove_dir_all(dir).ok();
+    }
+    #[test]
+    fn loads_multiple_account_runtimes() {
+        let dir = temp_dir("multi-account");
+        let path = dir.join("node.toml");
+        std::fs::write(
+            &path,
+            r#"
+primary_account = "a"
+[[accounts]]
+id = "a"
+ipc = "gw-a"
+[[accounts]]
+id = "b"
+ipc = "gw-b"
+[ipc.gw-a]
+transport = "tcp"
+tcp_port = 4001
+[ipc.gw-b]
+transport = "tcp"
+tcp_port = 4002
+"#,
+        )
+        .expect("write config");
+        let loaded = load(&path).expect("load multi account");
+        assert_eq!(loaded.primary_account, "a");
+        assert_eq!(loaded.accounts.len(), 2);
+        assert_eq!(loaded.accounts[1].id, "b");
+        assert!(matches!(
+            loaded.accounts[1].ipc.transport,
+            Transport::Tcp { port: 4002, .. }
+        ));
         std::fs::remove_dir_all(dir).ok();
     }
 }

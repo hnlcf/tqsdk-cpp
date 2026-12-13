@@ -44,5 +44,6 @@ TEST(CtpBridgeAbi, CommandsBeforeStartAreRejected) {
     EXPECT_NE(tq_ctp_insert_order(bridge, R"({"rid":"1","order":{}})"), 0);
     EXPECT_NE(tq_ctp_cancel_order(bridge, R"({"order_id":"1"})"), 0);
     EXPECT_NE(tq_ctp_request_snapshot(bridge), 0);
+    EXPECT_NE(tq_ctp_request_service(bridge, R"({"rid":"s1","method":"settlement.query"})"), 0);
     tq_ctp_destroy(bridge);
 }
