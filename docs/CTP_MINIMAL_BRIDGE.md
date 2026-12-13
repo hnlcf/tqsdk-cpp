@@ -86,3 +86,19 @@ C ABI 只负责 CTP 结构体 -> JSON 的翻译，不依赖 nlohmann 以外的 C
 5. 最终删除旧 CTP gateway 类族和 C++ 测试，只保留 bridge ABI smoke。
 
 > 当前 `tools/ctp_shim` 和 `tqsdk_ctp_min` 仅作为迁移期验证，不是最终形态。
+
+## 链接策略
+
+最终不推荐用 `dlopen` 查找固定依赖的 CTP bridge。应采用构建期链接：
+
+- Cargo feature：`ctp-ffi`
+- `build.rs`：
+  - 读取 `TQSDK_CTP_BRIDGE_LIB_DIR`
+  - 否则查找 `build-ctp/`、`build/`
+  - `cargo:rustc-link-search=native=...`
+  - `cargo:rustc-link-lib=dylib=tqsdk_ctp_bridge`
+- 安装时把 `libtqsdk_ctp_bridge.so` 放在 binary 同目录，并通过 RPATH `$ORIGIN` 解析；
+- 缺少库或符号时在构建期失败，而不是运行时才发现；
+- `dlopen` 只保留给“可选插件/多 bridge 实现”场景，不作为默认 CTP 依赖加载方式。
+
+当前 `tqsdk-gateway/src/ctp_ffi.rs` 的 `libloading` 路径是迁移期实现，最终应替换为直接链接。
