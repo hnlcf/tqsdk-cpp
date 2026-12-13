@@ -1,0 +1,8 @@
+[package]
+name = "tqsdk-cpp-compat"
+version = "0.5.1"
+edition.workspace = true
+license.workspace = true
+description = "Rust test entrypoint for legacy C++ fixture-based suites"
+
+[dev-dependencies]

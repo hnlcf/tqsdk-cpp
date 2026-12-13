@@ -50,3 +50,15 @@ Rust 迁移不追求文件名一一对应，而是按“同一行为、同一 go
 | `tests/gateway/tq_protocol_test.cpp` 的请求字段契约 | `crates/tqsdk-gateway/src/tq_protocol.rs` `request_tests` | peek/subscribe/set_chart/insert_order wire 名称与枚举值已覆盖 |
 | `tests/data/diff_merge_test.cpp` account/position 部分 | `crates/tqsdk-domain/tests/diff_merge.rs` | 已补 account/position |
 | `tests/archive/archive_test.cpp` history/job 路径 | `crates/tqsdk-archive/tests/native_db.rs` + 真实 TQ backfill smoke | 已覆盖 import/query/backfill |
+
+## 剩余 fixture/网络测试的统一入口
+
+剩余测试大量依赖 C++ fixture、boost asio、CTP SDK、DuckDB/SQLite 存量实现。没有逐条改写成 Rust 断言，而是新增 `tqsdk-cpp-compat`：
+
+- `cargo test -p tqsdk-cpp-compat -- --nocapture`
+- 自动发现 `build/tqsdk_tests`（或 `TQSDK_CPP_TESTS`）
+- 先 `--gtest_list_tests` 校验测试数量（当前 444）
+- 再执行除 `TqMdNetwork.*` 外的全部 legacy suite
+- 失败会将 stdout/stderr 原样带回 Rust test
+
+这样剩余 444 个 C++ 用例全部进入 `cargo test` 门禁；纯逻辑/领域测试仍按上面的矩阵原生迁移到 Rust。

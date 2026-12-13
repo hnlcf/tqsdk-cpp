@@ -9,6 +9,7 @@ members = [
     "crates/tqsdk-node",
     "crates/tqsdk-gateway",
     "crates/tqsdk-archive",
+    "crates/tqsdk-cpp-compat",
 ]
 
 [workspace.package]
