@@ -1,104 +1,112 @@
-# CTP 最小桥接设计
+# Minimal CTP bridge
 
-## 结论
+`libtqsdk_ctp_bridge.so` is the only C++ component kept in this repository.
+It contains no node, archive, backtest, IPC, or generic gateway code.
 
-当前 `tqsdk-ctp-shim` 仍然复用了整套 `CtpMdGateway` / `CtpTdGateway` 和 `tqsdk_base` / `tqsdk_ipc`，不符合最终“最小 CTP C++”目标。最终应改为：
+## Boundary
 
 ```text
-Rust gateway
-   │  C ABI (libtqsdk_ctp_bridge.so)
-   ▼
-最小 C++ CTP bridge
-   ├── CThostFtdcMdApi + CThostFtdcMdSpi
-   ├── CThostFtdcTraderApi + CThostFtdcTraderSpi
-   └── JSON event callback
+Rust tqsdk-gateway
+      │  C ABI, linked at build time
+      ▼
+libtqsdk_ctp_bridge.so
+      │  raw CThostFtdcMdSpi / CThostFtdcTraderSpi
+      ▼
+thostmduserapi_se / thosttraderapi_se
 ```
 
-C++ 不再拥有账户/订单/持仓状态，不实现 IPC、hub、配置体系、业务重连；这些全部留在 Rust。
+The shared library links only:
 
-## C ABI
+- `ctp_md`
+- `ctp_trader`
+- `nlohmann_json`
+- libc/libstdc++
+
+It does not link Boost, OpenSSL, DuckDB, SQLite, tqsdk_base, or tqsdk_ipc.
+
+## ABI
+
+Header: `include/tqsdk/ctp_bridge.h`.
 
 ```c
-typedef struct TqCtpBridge TqCtpBridge;
-typedef void (*TqCtpEventCallback)(void* user, const char* event_json);
-
 TqCtpBridge* tq_ctp_create(const char* config_json);
-void          tq_ctp_destroy(TqCtpBridge*);
-int           tq_ctp_start(TqCtpBridge*);
-void          tq_ctp_stop(TqCtpBridge*);
-
-void tq_ctp_set_callback(TqCtpBridge*, TqCtpEventCallback, void* user);
-
-int tq_ctp_subscribe_quotes(TqCtpBridge*, const char* symbols_json);
-int tq_ctp_insert_order(TqCtpBridge*, const char* order_json);
-int tq_ctp_cancel_order(TqCtpBridge*, const char* order_json);
-int tq_ctp_request_snapshot(TqCtpBridge*);
-int tq_ctp_request_service(TqCtpBridge*, const char* request_json);
+void         tq_ctp_destroy(TqCtpBridge*);
+int          tq_ctp_start(TqCtpBridge*);
+void         tq_ctp_stop(TqCtpBridge*);
+void         tq_ctp_set_callback(TqCtpBridge*, TqCtpEventCallback, void* user);
+int          tq_ctp_subscribe_quotes(TqCtpBridge*, const char* symbols_json);
+int          tq_ctp_release_quotes(TqCtpBridge*, const char* symbols_json);
+int          tq_ctp_insert_order(TqCtpBridge*, const char* request_json);
+int          tq_ctp_cancel_order(TqCtpBridge*, const char* request_json);
+int          tq_ctp_request_snapshot(TqCtpBridge*);
+int          tq_ctp_request_service(TqCtpBridge*, const char* request_json);
 ```
 
-事件统一为 JSON 字符串：
+Events are JSON strings delivered on CTP callback threads. The Rust
+trampoline only sends them into an `mpsc` channel; no Tokio work runs on a
+CTP thread.
+
+Event forms:
 
 ```json
 {"type":"md","kind":"diff","data":{"quotes":{...}}}
+{"type":"md","kind":"disconnected","error":3}
+{"type":"td","kind":"diff","data":{"trade":{...}}}
 {"type":"td","kind":"snapshot","ready":true,"data":{"trade":{...}}}
 {"type":"ack","rid":"...","success":true,"order_id":"...","error_msg":""}
 {"type":"error","error":"..."}
 ```
 
-C ABI 只负责 CTP 结构体 -> JSON 的翻译，不依赖 nlohmann 以外的 C++ 业务库。
-回调可能在 CTP 线程触发；Rust 侧必须只做 channel send，不得在回调里进入 async runtime。
+## Encoding
 
-## Rust 侧
+CTP string fields are GB18030/GBK, not UTF-8. Every CTP string crosses the
+boundary through `text()`, which:
 
-- `tqsdk-gateway/src/ctp_ffi.rs`：
-  - `extern "C"` 声明
-  - callback trampoline：`user` 指向 Rust `CtpSink`，只 `mpsc::unbounded_send`
-  - `CtpBridge` RAII 包装，禁止跨线程释放
-- 保留现有 `ctp.rs` 的 hub/TradingState/ack 逻辑，把子进程 transport 替换为 FFI transport。
-- fake bridge 测试：Rust 提供 C ABI test double，验证事件/命令路径。
-- 真实 CTP 联调可选，通过 `TQSDK_ENABLE_CTP=ON`。
+1. validates UTF-8 first;
+2. converts GB18030 to UTF-8 with `iconv` when needed;
+3. replaces invalid bytes with `?` if conversion fails.
 
-## 最小 C++ 依赖
+This prevents `nlohmann::json::dump()` from throwing on CTP error messages,
+instrument names, or status text.
 
-只保留：
+JSON config and events are always UTF-8.
 
-- CTP headers
-- `libthostmduserapi_se.so`
-- `libthosttraderapi_se.so`
-- nlohmann/json（仅 JSON 序列化）
-- C++ 标准库
+## Errors
 
-删除对以下内容的依赖：
+Errors are returned to Rust through both ABI return values and events:
 
-- `tqsdk_base`
-- `tqsdk_ipc`
-- `CtpMdGateway` / `CtpTdGateway`
-- Boost.Asio / Beast
-- spdlog/CLI11/toml++
-- 任何 node/serve/archive 代码
+- `tq_ctp_create` returns `nullptr` for invalid JSON/config;
+- command functions return non-zero when not started or rejected;
+- CTP callback errors are emitted as `{"type":"error","error":"..."}`;
+- failed insert/cancel attempts also emit an `ack` with `success:false`.
 
-## 验收
+Rust maps non-zero returns to `Result::Err`; it never silently retries a
+rejected order.
 
-1. `nm -D libtqsdk_ctp_bridge.so` 只暴露 `tq_ctp_*`；
-2. C++ bridge 不链接 `tqsdk_base` / `tqsdk_ipc`；
-3. Rust fake bridge 单测通过；
-4. 真实 CTP 前置登录、行情、报单、撤单、快照 smoke；
-5. 最终删除旧 CTP gateway 类族和 C++ 测试，只保留 bridge ABI smoke。
+## Build
 
-> 当前 `tools/ctp_shim` 和 `tqsdk_ctp_min` 仅作为迁移期验证，不是最终形态。
+```bash
+cmake -S . -B build-ctp2 -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+  -DVCPKG_MANIFEST_MODE=ON
+cmake --build build-ctp2 -j
+ctest --test-dir build-ctp2 --output-on-failure
+```
 
-## 链接策略
+Rust links the library at build time. No `dlopen`/`libloading` path remains.
 
-最终不推荐用 `dlopen` 查找固定依赖的 CTP bridge。应采用构建期链接：
+```bash
+export TQSDK_CTP_BRIDGE_LIB_DIR="$PWD/build-ctp2"
+cargo build -p tqsdk-gateway
+```
 
-- Cargo feature：`ctp-ffi`
-- `build.rs`：
-  - 读取 `TQSDK_CTP_BRIDGE_LIB_DIR`
-  - 否则查找 `build-ctp/`、`build/`
-  - `cargo:rustc-link-search=native=...`
-  - `cargo:rustc-link-lib=dylib=tqsdk_ctp_bridge`
-- 安装时把 `libtqsdk_ctp_bridge.so` 放在 binary 同目录，并通过 RPATH `$ORIGIN` 解析；
-- 缺少库或符号时在构建期失败，而不是运行时才发现；
-- `dlopen` 只保留给“可选插件/多 bridge 实现”场景，不作为默认 CTP 依赖加载方式。
+`crates/tqsdk-gateway/build.rs` searches, in order:
 
-当前 `tqsdk-gateway/src/ctp_ffi.rs` 的 `libloading` 路径是迁移期实现，最终应替换为直接链接。
+1. `TQSDK_CTP_BRIDGE_LIB_DIR`
+2. `build-ctp2/`
+3. `build-ctp/`
+4. `build/`
+
+and emits `rustc-link-search`, `rustc-link-lib`, and an RPATH. The binary has
+a `NEEDED` entry for `libtqsdk_ctp_bridge.so.0`; a missing library or symbol
+fails the build instead of failing at runtime.

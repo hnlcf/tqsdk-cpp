@@ -268,8 +268,6 @@ pub struct CtpTdFile {
     pub app_id: String,
     #[serde(default)]
     pub flow_path: String,
-    #[serde(default)]
-    pub shim_path: String,
     #[serde(default = "default_order_interval_ms")]
     pub order_interval_ms: u64,
     #[serde(default = "default_front_timeout_ms")]

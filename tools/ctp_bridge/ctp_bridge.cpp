@@ -29,6 +29,8 @@ struct Config {
     std::string td_front;
     std::string md_front;
     std::string flow_path = "/tmp/tqsdk_ctp";
+    bool enable_md = true;
+    bool enable_td = true;
 };
 
 bool valid_utf8(std::string_view value) {
@@ -177,8 +179,8 @@ struct TqCtpBridge {
     CThostFtdcTraderApi* td_api = nullptr;
     class MdSpi* md_spi = nullptr;
     class TdSpi* td_spi = nullptr;
-    bool md_logged_in = false;
-    bool td_logged_in = false;
+    std::atomic<bool> md_logged_in{false};
+    std::atomic<bool> td_logged_in{false};
     std::vector<std::string> symbols;
     std::map<std::string, CThostFtdcInputOrderField> cached_inputs;
     std::map<std::string, CThostFtdcOrderField> cached_orders;
@@ -565,7 +567,9 @@ extern "C" TqCtpBridge* tq_ctp_create(const char* config_json) {
                           value.value("password", ""), value.value("auth_code", ""),
                           value.value("app_id", ""), value.value("td_front", ""),
                           value.value("md_front", ""),
-                          value.value("flow_path", "/tmp/tqsdk_ctp")};
+                          value.value("flow_path", "/tmp/tqsdk_ctp"),
+                          value.value("enable_md", true),
+                          value.value("enable_td", true)};
         return bridge;
     } catch (...) {
         return nullptr;
@@ -587,30 +591,37 @@ extern "C" int tq_ctp_start(TqCtpBridge* bridge) {
     if (bridge == nullptr || bridge->started.exchange(true)) {
         return bridge == nullptr ? -1 : 0;
     }
-    bridge->md_api = CThostFtdcMdApi::CreateFtdcMdApi(bridge->config.flow_path.c_str());
-    if (bridge->md_api == nullptr) {
-        bridge->emit_error("CreateFtdcMdApi failed");
-        bridge->started = false;
-        return -1;
+    if (bridge->config.enable_md) {
+        bridge->md_api = CThostFtdcMdApi::CreateFtdcMdApi(bridge->config.flow_path.c_str());
+        if (bridge->md_api == nullptr) {
+            bridge->emit_error("CreateFtdcMdApi failed");
+            bridge->started = false;
+            return -1;
+        }
+        bridge->md_spi = new MdSpi(bridge);
+        bridge->md_api->RegisterSpi(bridge->md_spi);
+        bridge->md_api->RegisterFront(const_cast<char*>(bridge->config.md_front.c_str()));
+        bridge->md_api->Init();
     }
-    bridge->md_spi = new MdSpi(bridge);
-    bridge->md_api->RegisterSpi(bridge->md_spi);
-    bridge->md_api->RegisterFront(const_cast<char*>(bridge->config.md_front.c_str()));
-    bridge->md_api->Init();
 
-    bridge->td_api = CThostFtdcTraderApi::CreateFtdcTraderApi(bridge->config.flow_path.c_str());
-    if (bridge->td_api == nullptr) {
-        bridge->emit_error("CreateFtdcTraderApi failed");
-        bridge->md_api->Release();
-        bridge->md_api = nullptr;
-        bridge->started = false;
-        return -1;
+    if (bridge->config.enable_td) {
+        bridge->td_api =
+            CThostFtdcTraderApi::CreateFtdcTraderApi(bridge->config.flow_path.c_str());
+        if (bridge->td_api == nullptr) {
+            bridge->emit_error("CreateFtdcTraderApi failed");
+            if (bridge->md_api != nullptr) {
+                bridge->md_api->Release();
+                bridge->md_api = nullptr;
+            }
+            bridge->started = false;
+            return -1;
+        }
+        bridge->td_spi = new TdSpi(bridge);
+        bridge->td_api->RegisterSpi(bridge->td_spi);
+        bridge->td_api->SubscribePrivateTopic(THOST_TERT_QUICK);
+        bridge->td_api->RegisterFront(const_cast<char*>(bridge->config.td_front.c_str()));
+        bridge->td_api->Init();
     }
-    bridge->td_spi = new TdSpi(bridge);
-    bridge->td_api->RegisterSpi(bridge->td_spi);
-    bridge->td_api->SubscribePrivateTopic(THOST_TERT_QUICK);
-    bridge->td_api->RegisterFront(const_cast<char*>(bridge->config.td_front.c_str()));
-    bridge->td_api->Init();
     return 0;
 }
 
@@ -648,9 +659,11 @@ extern "C" int tq_ctp_subscribe_quotes(TqCtpBridge* bridge, const char* symbols_
         } else if (value.is_array()) {
             symbols = value.get<std::vector<std::string>>();
         }
-        std::lock_guard lock(bridge->mutex);
-        bridge->symbols = symbols;
-        if (bridge->md_logged_in) {
+        {
+            std::lock_guard lock(bridge->mutex);
+            bridge->symbols = symbols;
+        }
+        if (bridge->md_logged_in.load() && bridge->md_api != nullptr) {
             for (const auto& symbol : symbols) {
                 const std::string instrument = split_instrument(symbol);
                 char* values[] = {const_cast<char*>(instrument.c_str())};
@@ -707,6 +720,10 @@ extern "C" int tq_ctp_insert_order(TqCtpBridge* bridge, const char* request_json
         input.ContingentCondition = THOST_FTDC_CC_Immediately;
         input.ForceCloseReason = THOST_FTDC_FCC_NotForceClose;
         input.RequestID = ++bridge->request_id;
+        if (bridge->td_api == nullptr) {
+            bridge->emit_error("CTP trader API is disabled");
+            return -1;
+        }
         bridge->cached_inputs[rid] = input;
         const int result = bridge->td_api->ReqOrderInsert(&input, input.RequestID);
         bridge->emit({{"type", "ack"},
@@ -741,6 +758,10 @@ extern "C" int tq_ctp_cancel_order(TqCtpBridge* bridge, const char* request_json
             std::memcpy(action.InstrumentID, input->second.InstrumentID,
                         sizeof(action.InstrumentID));
         }
+        if (bridge->td_api == nullptr) {
+            bridge->emit_error("CTP trader API is disabled");
+            return -1;
+        }
         const int result = bridge->td_api->ReqOrderAction(&action, ++bridge->request_id);
         bridge->emit({{"type", "ack"},
                       {"rid", rid},
@@ -754,7 +775,7 @@ extern "C" int tq_ctp_cancel_order(TqCtpBridge* bridge, const char* request_json
 }
 
 extern "C" int tq_ctp_request_snapshot(TqCtpBridge* bridge) {
-    if (bridge == nullptr) {
+    if (bridge == nullptr || !bridge->started.load()) {
         return -1;
     }
     bridge->emit({{"type", "snapshot"},

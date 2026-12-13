@@ -69,7 +69,7 @@ enum CtpEventKind {
 }
 
 #[derive(Clone)]
-pub struct CtpShimHandle {
+pub struct CtpHandle {
     tx: mpsc::Sender<CtpCommand>,
 }
 
@@ -97,7 +97,7 @@ enum CtpCommand {
     },
 }
 
-impl CtpShimHandle {
+impl CtpHandle {
     pub fn spawn_md(config: CtpTdFile, hub: HubHandle) -> Self {
         Self::spawn(config, hub, true, false)
     }
@@ -128,13 +128,13 @@ impl CtpShimHandle {
             .await
             .is_err()
         {
-            return ack_error("CTP shim unavailable");
+            return ack_error("CTP bridge unavailable");
         }
         tokio::time::timeout(Duration::from_secs(15), rx)
             .await
             .ok()
             .and_then(Result::ok)
-            .unwrap_or_else(|| ack_error("CTP shim timeout"))
+            .unwrap_or_else(|| ack_error("CTP bridge timeout"))
     }
 
     pub async fn cancel(&self, cancel: CancelOrderBody) -> CommandAckBody {
@@ -145,13 +145,13 @@ impl CtpShimHandle {
             .await
             .is_err()
         {
-            return ack_error("CTP shim unavailable");
+            return ack_error("CTP bridge unavailable");
         }
         tokio::time::timeout(Duration::from_secs(15), rx)
             .await
             .ok()
             .and_then(Result::ok)
-            .unwrap_or_else(|| ack_error("CTP shim timeout"))
+            .unwrap_or_else(|| ack_error("CTP bridge timeout"))
     }
 
     pub async fn snapshot(&self) -> (Value, bool) {
@@ -186,12 +186,12 @@ impl CtpShimHandle {
             .await
             .is_err()
         {
-            return Err("CTP shim unavailable".to_string());
+            return Err("CTP bridge unavailable".to_string());
         }
         tokio::time::timeout(Duration::from_secs(20), rx)
             .await
             .map_err(|_| "CTP service timeout".to_string())?
-            .map_err(|_| "CTP shim stopped".to_string())?
+            .map_err(|_| "CTP bridge stopped".to_string())?
     }
 }
 
@@ -221,6 +221,8 @@ async fn run(
         "flow_path": config.flow_path,
         "order_interval_ms": config.order_interval_ms,
         "front_timeout_ms": config.front_timeout_ms,
+        "enable_md": _enable_md,
+        "enable_td": _enable_td,
     })
     .to_string();
     loop {
@@ -341,7 +343,7 @@ async fn handle_output(
     let event = match serde_json::from_value::<CtpEvent>(value) {
         Ok(event) => event,
         Err(error) => {
-            tracing::warn!(%error, "invalid CTP shim event");
+            tracing::warn!(%error, "invalid CTP bridge event");
             return;
         }
     };
@@ -388,7 +390,7 @@ async fn handle_output(
             }
         }
         CtpEvent::Error { error } => {
-            tracing::warn!(%error, "CTP shim error");
+            tracing::warn!(%error, "CTP bridge error");
         }
     }
 }

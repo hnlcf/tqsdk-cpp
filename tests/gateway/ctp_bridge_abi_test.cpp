@@ -32,3 +32,13 @@ TEST(CtpBridgeAbi, InvalidConfigReturnsNull) {
     EXPECT_EQ(tq_ctp_create(nullptr), nullptr);
     EXPECT_EQ(tq_ctp_create("{"), nullptr);
 }
+
+TEST(CtpBridgeAbi, CommandsBeforeStartAreRejected) {
+    TqCtpBridge* bridge = tq_ctp_create(R"({"broker_id":"9999","user_id":"test"})");
+    ASSERT_NE(bridge, nullptr);
+    EXPECT_NE(tq_ctp_subscribe_quotes(bridge, R"(["SHFE.rb2701"])"), 0);
+    EXPECT_NE(tq_ctp_insert_order(bridge, R"({"rid":"1","order":{}})"), 0);
+    EXPECT_NE(tq_ctp_cancel_order(bridge, R"({"order_id":"1"})"), 0);
+    EXPECT_NE(tq_ctp_request_snapshot(bridge), 0);
+    tq_ctp_destroy(bridge);
+}

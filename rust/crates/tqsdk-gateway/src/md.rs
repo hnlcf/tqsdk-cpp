@@ -45,7 +45,7 @@ pub(crate) struct TqMdHandle {
 #[derive(Clone)]
 pub(crate) enum MdHandle {
     Tq(TqMdHandle),
-    Ctp(crate::ctp::CtpShimHandle),
+    Ctp(crate::ctp::CtpHandle),
 }
 
 impl MdHandle {
@@ -54,7 +54,7 @@ impl MdHandle {
     }
 
     pub fn ctp(config: crate::config::CtpTdFile, hub: HubHandle) -> Self {
-        Self::Ctp(crate::ctp::CtpShimHandle::spawn_md(config, hub))
+        Self::Ctp(crate::ctp::CtpHandle::spawn_md(config, hub))
     }
 
     pub async fn add(&self, symbols: Vec<String>, klines: Vec<(String, i64, i32)>) {

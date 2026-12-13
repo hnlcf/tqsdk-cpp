@@ -100,7 +100,7 @@ impl SimTdHandle {
 pub enum TdHandle {
     Sim(SimTdHandle),
     Tq(crate::tq_td::TqTdHandle),
-    Ctp(crate::ctp::CtpShimHandle),
+    Ctp(crate::ctp::CtpHandle),
 }
 
 impl TdHandle {
@@ -113,7 +113,7 @@ impl TdHandle {
     }
 
     pub fn ctp(config: crate::config::CtpTdFile, hub: HubHandle) -> Self {
-        Self::Ctp(crate::ctp::CtpShimHandle::spawn_td(config, hub))
+        Self::Ctp(crate::ctp::CtpHandle::spawn_td(config, hub))
     }
 
     pub async fn insert(&self, rid: String, insert: tqsdk_ipc::InsertOrderBody) -> CommandAckBody {
