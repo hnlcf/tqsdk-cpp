@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
+use tokio::sync::mpsc;
 use tokio_rustls::TlsAcceptor;
 use tqsdk_ipc::{
     CommandAckBody, CommandBody, Frame, FrameEncoding, FrameType, HeartbeatBody, HelloAckBody,
@@ -206,6 +207,27 @@ async fn serve_session<S: GatewayStream + 'static>(
         }
     }
 
+    // Decode on a dedicated reader task. The session's select loop must never
+    // cancel a partially-read frame future; otherwise the next frame starts
+    // at a byte offset and the length prefix is misread.
+    let (mut reader, mut writer) = tokio::io::split(stream);
+    let (frame_tx, mut frame_rx) = mpsc::channel(16);
+    let reader_task = tokio::spawn(async move {
+        loop {
+            match read_frame(&mut reader).await {
+                Ok(frame) => {
+                    if frame_tx.send(frame).await.is_err() {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    tracing::debug!(%error, "gateway IPC reader stopped");
+                    break;
+                }
+            }
+        }
+    });
+
     let mut subscriptions = SessionSubscriptions::default();
     let mut events = hub.subscribe();
     let mut heartbeat = tokio::time::interval(config.ipc.heartbeat_interval);
@@ -215,8 +237,10 @@ async fn serve_session<S: GatewayStream + 'static>(
 
     loop {
         tokio::select! {
-            frame = read_frame(&mut stream) => {
-                let frame = frame.map_err(|error| format!("read: {error}"))?;
+            frame = frame_rx.recv() => {
+                let Some(frame) = frame else {
+                    return Err("IPC reader closed".to_string());
+                };
                 last_rx = Instant::now();
                 let mut context = SessionContext {
                     config: &config,
@@ -227,7 +251,7 @@ async fn serve_session<S: GatewayStream + 'static>(
                     subscriptions: &mut subscriptions,
                     command_cache: &mut command_cache,
                 };
-                if handle_frame(&mut stream, &mut context, frame).await? {
+                if handle_frame(&mut writer, &mut context, frame).await? {
                     break;
                 }
             }
@@ -236,10 +260,10 @@ async fn serve_session<S: GatewayStream + 'static>(
                     Ok(event) => {
                         match event.as_ref() {
                             HubEvent::Market(body) if md_matches(body, &subscriptions) => {
-                                send_value(&mut stream, config.ipc.encoding, FrameType::MarketDataPush, body).await?;
+                                send_value(&mut writer, config.ipc.encoding, FrameType::MarketDataPush, body).await?;
                             }
                             HubEvent::Trade(body) => {
-                                send_value(&mut stream, config.ipc.encoding, FrameType::TradePush, body).await?;
+                                send_value(&mut writer, config.ipc.encoding, FrameType::TradePush, body).await?;
                             }
                             _ => {}
                         }
@@ -255,16 +279,17 @@ async fn serve_session<S: GatewayStream + 'static>(
                 if last_rx.elapsed() > config.ipc.heartbeat_timeout {
                     return Err("heartbeat timeout".to_string());
                 }
-                send_body(&mut stream, config.ipc.encoding, FrameType::Heartbeat, &HeartbeatBody {}).await?;
+                send_body(&mut writer, config.ipc.encoding, FrameType::Heartbeat, &HeartbeatBody {}).await?;
             }
         }
     }
-    tracing::info!(md_frames = 0, td_frames = 0, "node session disconnected");
+    reader_task.abort();
+    tracing::info!("node session disconnected");
     Ok(())
 }
 
-async fn handle_frame<S: GatewayStream>(
-    stream: &mut S,
+async fn handle_frame<W: AsyncWrite + Unpin>(
+    writer: &mut W,
     context: &mut SessionContext<'_>,
     frame: Frame,
 ) -> Result<bool, String> {
@@ -280,7 +305,7 @@ async fn handle_frame<S: GatewayStream>(
     match frame.frame_type {
         FrameType::Heartbeat => {
             send_body(
-                stream,
+                writer,
                 config.ipc.encoding,
                 FrameType::HeartbeatAck,
                 &HeartbeatBody {},
@@ -358,18 +383,18 @@ async fn handle_frame<S: GatewayStream>(
                     .await;
                 }
             }
-            send_body(stream, config.ipc.encoding, FrameType::SubscribeAck, &ack).await?;
+            send_body(writer, config.ipc.encoding, FrameType::SubscribeAck, &ack).await?;
         }
         FrameType::Resume => {
             let body: ResumeBody = decode_body(&frame).map_err(|error| error.to_string())?;
             let plan = hub
                 .resume(body.epoch, body.md_next_seq, body.td_next_seq)
                 .await;
-            send_body(stream, config.ipc.encoding, FrameType::ResumeAck, &plan.ack).await?;
+            send_body(writer, config.ipc.encoding, FrameType::ResumeAck, &plan.ack).await?;
             for frame_body in plan.md_frames {
                 if md_matches(&frame_body, subscriptions) {
                     send_value(
-                        stream,
+                        writer,
                         config.ipc.encoding,
                         FrameType::MarketDataPush,
                         &frame_body,
@@ -379,7 +404,7 @@ async fn handle_frame<S: GatewayStream>(
             }
             for frame_body in plan.td_frames {
                 send_value(
-                    stream,
+                    writer,
                     config.ipc.encoding,
                     FrameType::TradePush,
                     &frame_body,
@@ -396,7 +421,7 @@ async fn handle_frame<S: GatewayStream>(
                     "ready": ready,
                     "data": data,
                 });
-                send_value(stream, config.ipc.encoding, FrameType::TradeSnapshot, &body).await?;
+                send_value(writer, config.ipc.encoding, FrameType::TradeSnapshot, &body).await?;
             }
         }
         FrameType::Command => {
@@ -422,7 +447,7 @@ async fn handle_frame<S: GatewayStream>(
                 command_cache.insert(key, ack.clone());
                 ack
             };
-            send_body(stream, config.ipc.encoding, FrameType::CommandAck, &ack).await?;
+            send_body(writer, config.ipc.encoding, FrameType::CommandAck, &ack).await?;
         }
         FrameType::ServiceRequest => {
             let request: ServiceRequest = decode_body(&frame).map_err(|error| error.to_string())?;
@@ -456,7 +481,7 @@ async fn handle_frame<S: GatewayStream>(
                 error,
             };
             send_body(
-                stream,
+                writer,
                 config.ipc.encoding,
                 FrameType::ServiceResponse,
                 &response,
@@ -508,14 +533,14 @@ fn md_matches(body: &Value, subscriptions: &SessionSubscriptions) -> bool {
     false
 }
 
-async fn send_body<S, T>(
-    stream: &mut S,
+async fn send_body<W, T>(
+    stream: &mut W,
     encoding: FrameEncoding,
     frame_type: FrameType,
     body: &T,
 ) -> Result<(), String>
 where
-    S: GatewayStream,
+    W: AsyncWrite + Unpin,
     T: Serialize,
 {
     write_body(stream, frame_type, encoding, body)
@@ -523,8 +548,8 @@ where
         .map_err(|error| format!("send {frame_type:?}: {error}"))
 }
 
-async fn send_value(
-    stream: &mut impl GatewayStream,
+async fn send_value<W: AsyncWrite + Unpin>(
+    stream: &mut W,
     encoding: FrameEncoding,
     frame_type: FrameType,
     body: &Value,

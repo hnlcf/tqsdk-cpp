@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -398,7 +399,7 @@ impl Catalog {
 fn agent() -> Result<ureq::Agent, CatalogError> {
     Ok(ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(10))
-        .timeout_read(Duration::from_secs(60))
+        .timeout_read(Duration::from_secs(900))
         .timeout_write(Duration::from_secs(10))
         .build())
 }
@@ -408,8 +409,11 @@ fn fetch_json(url: &str) -> Result<Value, CatalogError> {
         .get(url)
         .call()
         .map_err(|error| CatalogError::Http(format!("GET {url}: {error}")))?;
-    let text = response
-        .into_string()
+    let mut text = String::new();
+    response
+        .into_reader()
+        .take(64 * 1024 * 1024)
+        .read_to_string(&mut text)
         .map_err(|error| CatalogError::Http(format!("read {url}: {error}")))?;
     serde_json::from_str(&text).map_err(CatalogError::Json)
 }

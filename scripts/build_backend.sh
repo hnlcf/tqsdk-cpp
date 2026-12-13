@@ -24,6 +24,7 @@ JOBS="${JOBS:-$(nproc 2>/dev/null || echo 2)}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --release) PROFILE="release"; shift ;;
         --debug) PROFILE="debug"; shift ;;
         --test) RUN_TESTS=1; shift ;;
         --clean) CLEAN=1; shift ;;

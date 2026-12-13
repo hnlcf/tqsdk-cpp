@@ -16,6 +16,11 @@ use ws_pmd::{
 
 const MAX_MESSAGE: usize = 16 * 1024 * 1024;
 
+#[allow(deprecated)]
+fn install_rustls_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 pub struct TqWs {
     stream: tokio_rustls::client::TlsStream<TcpStream>,
     decoder: ws_pmd::Decoder,
@@ -29,6 +34,7 @@ impl TqWs {
         path: &str,
         authorization: Option<&str>,
     ) -> Result<Self, String> {
+        install_rustls_provider();
         let tcp = TcpStream::connect((host, port))
             .await
             .map_err(|error| format!("tcp connect {host}:{port}: {error}"))?;
