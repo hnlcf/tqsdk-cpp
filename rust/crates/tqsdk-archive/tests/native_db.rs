@@ -88,3 +88,40 @@ fn native_archive_tick_parquet_roundtrip() {
     std::fs::remove_dir_all(ticks_dir).ok();
     std::fs::remove_file(path).ok();
 }
+
+#[test]
+fn native_archive_compacts_tick_partitions() {
+    let (path, db) = temp_db();
+    let ticks_dir = std::env::temp_dir().join(format!(
+        "tqsdk-archive-compact-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let tick = json!({
+        "instrument_id": "SHFE.rb2701",
+        "datetime": "2026-12-13 10:00:00.000000",
+        "last_price": 3800.0,
+        "volume": 42,
+        "bid_price": [3799.0, null, null, null, null],
+        "ask_price": [3801.0, null, null, null, null],
+        "bid_volume": [1, 0, 0, 0, 0],
+        "ask_volume": [2, 0, 0, 0, 0]
+    });
+    db.write_ticks_json(&ticks_dir, std::slice::from_ref(&tick))
+        .expect("first tick file");
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    db.write_ticks_json(&ticks_dir, &[tick])
+        .expect("second tick file");
+    let (partitions, removed) = db.compact_ticks(&ticks_dir).expect("compact");
+    assert_eq!(partitions, 1);
+    assert_eq!(removed, 2);
+    let ticks = db
+        .read_ticks(&ticks_dir, "SHFE.rb2701", 10)
+        .expect("read compacted");
+    assert_eq!(ticks.len(), 2);
+    std::fs::remove_dir_all(ticks_dir).ok();
+    std::fs::remove_file(path).ok();
+}

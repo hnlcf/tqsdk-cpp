@@ -357,9 +357,9 @@ async fn jobs_submit(
         tokio::task::spawn_blocking(move || {
             let result = match kind.as_str() {
                 "import" => import_job(&db, &params),
-                "compact_ticks" => {
-                    Err("compact_ticks is not implemented by native archive".to_string())
-                }
+                "compact_ticks" => db.compact_ticks(&ticks_dir).map(|(partitions, files)| {
+                    format!("compacted {partitions} partitions, removed {files} files")
+                }),
                 "derive" => derive_job(&db, &params, &ticks_dir),
                 other => Err(format!(
                     "job kind '{other}' is not implemented by native archive"

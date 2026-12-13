@@ -352,6 +352,47 @@ impl ArchiveDb {
         Ok((accepted, files))
     }
 
+    pub fn compact_ticks(&self, ticks_dir: &Path) -> Result<(usize, usize), String> {
+        use std::path::PathBuf;
+
+        let mut partitions: Vec<PathBuf> = Vec::new();
+        collect_partitions(ticks_dir, &mut partitions)?;
+        let mut compacted = 0usize;
+        let mut removed = 0usize;
+        for dir in partitions {
+            let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+                .map_err(|error| error.to_string())?
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "parquet"))
+                .collect();
+            if files.len() <= 1 {
+                continue;
+            }
+            files.sort();
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_micros())
+                .unwrap_or(0);
+            let temp = dir.join(format!(".compact-{stamp}.parquet"));
+            let pattern = format!("{}/**/*.parquet", dir.display());
+            let sql = format!(
+                "COPY (SELECT * FROM read_parquet({}, union_by_name=true)) TO {} (FORMAT PARQUET);",
+                quote(&pattern),
+                quote(&temp.display().to_string())
+            );
+            self.run(&sql)?;
+            for file in &files {
+                std::fs::remove_file(file).map_err(|error| error.to_string())?;
+                removed += 1;
+            }
+            let final_path = dir.join(format!("part-{stamp}-compact.parquet"));
+            std::fs::rename(&temp, &final_path).map_err(|error| error.to_string())?;
+            compacted += 1;
+        }
+        Ok((compacted, removed))
+    }
+
     pub fn read_ticks(
         &self,
         ticks_dir: &Path,
@@ -520,4 +561,24 @@ fn now_ns() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_nanos() as i64)
         .unwrap_or(0)
+}
+
+fn collect_partitions(root: &Path, out: &mut Vec<std::path::PathBuf>) -> Result<(), String> {
+    if !root.exists() {
+        return Ok(());
+    }
+    for entry in std::fs::read_dir(root).map_err(|error| error.to_string())? {
+        let path = entry.map_err(|error| error.to_string())?.path();
+        if path.is_dir() {
+            collect_partitions(&path, out)?;
+        }
+    }
+    if std::fs::read_dir(root)
+        .map_err(|error| error.to_string())?
+        .filter_map(Result::ok)
+        .any(|entry| entry.path().extension().is_some_and(|ext| ext == "parquet"))
+    {
+        out.push(root.to_path_buf());
+    }
+    Ok(())
 }
