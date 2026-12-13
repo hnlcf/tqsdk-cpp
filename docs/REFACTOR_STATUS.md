@@ -17,7 +17,7 @@
 
 - IPC TLS/mTLS is implemented for TCP; configure `[ipc.<group>.tls]` with CA and role cert/key.
 - Multi-account runtime is incomplete: most actor paths still use the primary
-  account.
+  account. TLS/mTLS is implemented.
 - Full migration of the old 414 C++ behavior tests is not complete.
-- CTP service RPCs (settlement/bank/transfer) are explicitly unsupported.
+- CTP settlement query/confirm/status RPCs are implemented; bank transfer RPCs remain unsupported.
 - Real CTP front/account integration and soak tests remain external.

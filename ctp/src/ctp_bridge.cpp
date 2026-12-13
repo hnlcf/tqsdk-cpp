@@ -195,6 +195,9 @@ struct TqCtpBridge {
     std::string front_id;
     int session_id = 0;
     int request_id = 0;
+    bool settlement_confirmed = false;
+    std::string settlement_text;
+    std::map<int, std::string> service_requests;
     std::chrono::steady_clock::time_point last_order{};
 
     void emit(const json& value) {
@@ -204,6 +207,21 @@ struct TqCtpBridge {
         }
         const std::string text = value.dump();
         callback(user, text.c_str());
+    }
+
+    void finish_service(int request_id, CThostFtdcRspInfoField* rsp,
+                        const json& result) {
+        const auto found = service_requests.find(request_id);
+        if (found == service_requests.end()) {
+            return;
+        }
+        const std::string rid = found->second;
+        service_requests.erase(found);
+        emit({{"type", "service"},
+              {"rid", rid},
+              {"ok", rsp == nullptr || rsp->ErrorID == 0},
+              {"result", result},
+              {"error", rsp == nullptr ? std::string{} : text(rsp->ErrorMsg)}});
     }
 
     void emit_error(const std::string& message) {
@@ -391,6 +409,34 @@ public:
         }
         bridge_->td_logged_in = true;
         query_snapshot();
+    }
+
+    void OnRspQrySettlementInfo(CThostFtdcSettlementInfoField* info,
+                                CThostFtdcRspInfoField* rsp,
+                                int request_id,
+                                bool last) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        if (info != nullptr) {
+            bridge_->settlement_text += text(info->Content);
+        }
+        if (last) {
+            bridge_->finish_service(request_id, rsp,
+                                    {{"content", bridge_->settlement_text}});
+            bridge_->settlement_text.clear();
+        }
+    }
+
+    void OnRspQrySettlementInfoConfirm(CThostFtdcSettlementInfoConfirmField* confirm,
+                                       CThostFtdcRspInfoField* rsp,
+                                       int request_id,
+                                       bool last) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        (void)confirm;
+        if (last) {
+            bridge_->settlement_confirmed = rsp == nullptr || rsp->ErrorID == 0;
+            bridge_->finish_service(request_id, rsp,
+                                    {{"confirmed", bridge_->settlement_confirmed}});
+        }
     }
 
     void OnRspQryTradingAccount(CThostFtdcTradingAccountField* account,
@@ -893,11 +939,64 @@ extern "C" int tq_ctp_request_snapshot(TqCtpBridge* bridge) {
 }
 
 extern "C" int tq_ctp_request_service(TqCtpBridge* bridge, const char* request_json) {
-    (void)request_json;
-    if (bridge != nullptr) {
-        bridge->emit_error("CTP service is not implemented");
+    if (bridge == nullptr || request_json == nullptr || !bridge->started.load()) {
+        return -1;
     }
-    return -1;
+    try {
+        const auto request = json::parse(request_json);
+        const std::string rid = request.value("rid", "");
+        const std::string method = request.value("method", "");
+        std::lock_guard<std::recursive_mutex> lock(bridge->mutex);
+        if (bridge->td_api == nullptr) {
+            bridge->emit_error("CTP trader API is disabled");
+            return -1;
+        }
+        if (method == "settlement.query") {
+            CThostFtdcQrySettlementInfoField query{};
+            set_field(query.BrokerID, sizeof(query.BrokerID), bridge->config.broker_id);
+            set_field(query.InvestorID, sizeof(query.InvestorID), bridge->config.user_id);
+            const int id = ++bridge->request_id;
+            bridge->service_requests[id] = rid;
+            bridge->settlement_text.clear();
+            if (bridge->td_api->ReqQrySettlementInfo(&query, id) != 0) {
+                bridge->service_requests.erase(id);
+                bridge->emit({{"type", "service"}, {"rid", rid}, {"ok", false},
+                              {"result", json::object()},
+                              {"error", "ReqQrySettlementInfo rejected"}});
+                return -1;
+            }
+            return 0;
+        }
+        if (method == "settlement.confirm") {
+            CThostFtdcSettlementInfoConfirmField confirm{};
+            set_field(confirm.BrokerID, sizeof(confirm.BrokerID), bridge->config.broker_id);
+            set_field(confirm.InvestorID, sizeof(confirm.InvestorID), bridge->config.user_id);
+            const int id = ++bridge->request_id;
+            bridge->service_requests[id] = rid;
+            if (bridge->td_api->ReqSettlementInfoConfirm(&confirm, id) != 0) {
+                bridge->service_requests.erase(id);
+                bridge->emit({{"type", "service"}, {"rid", rid}, {"ok", false},
+                              {"result", json::object()},
+                              {"error", "ReqSettlementInfoConfirm rejected"}});
+                return -1;
+            }
+            return 0;
+        }
+        if (method == "settlement.confirm_status") {
+            bridge->emit({{"type", "service"}, {"rid", rid}, {"ok", true},
+                          {"result", {{"confirmed", bridge->settlement_confirmed}}},
+                          {"error", std::string{}}});
+            return 0;
+        }
+        bridge->emit({{"type", "service"},
+                      {"rid", rid},
+                      {"ok", false},
+                      {"result", json::object()},
+                      {"error", "CTP service '" + method + "' is not supported"}});
+        return -1;
+    } catch (...) {
+        return -1;
+    }
 }
 
 extern "C" int tq_ctp_abi_version(void) {
