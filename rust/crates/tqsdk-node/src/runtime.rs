@@ -105,6 +105,13 @@ pub async fn run_ipc(
     let mut md_tracker = StreamTracker::default();
     let mut td_tracker = StreamTracker::default();
     let mut backoff = Duration::from_millis(200);
+    tracing::info!(
+        name = %config.name,
+        transport = ?config.transport,
+        encoding = ?config.encoding,
+        tls = config.tls.is_some(),
+        "IPC runtime starting"
+    );
 
     loop {
         while let Ok(item) = outbound.try_recv() {
@@ -161,7 +168,12 @@ async fn run_connection(
         encoding: config.encoding,
         tls: config.tls.clone(),
     };
-    tracing::info!(transport = ?config.transport, encoding = ?config.encoding, "connecting IPC gateway");
+    tracing::debug!(
+        transport = ?config.transport,
+        encoding = ?config.encoding,
+        tls = config.tls.is_some(),
+        "connecting IPC gateway"
+    );
     let mut connection = IpcConnection::connect(&options)
         .await
         .map_err(|error| format!("connect failed: {error}"))?;
@@ -172,6 +184,7 @@ async fn run_connection(
         role: ROLE_NODE.to_string(),
         name: config.name.clone(),
     };
+    tracing::debug!(name = %hello.name, version = hello.version, "sending IPC hello");
     connection
         .send(FrameType::Hello, &hello)
         .await
@@ -295,6 +308,7 @@ async fn handle_frame(
     let md_tracker = &mut *context.md_tracker;
     let td_tracker = &mut *context.td_tracker;
     let pending = &mut *context.pending;
+    tracing::trace!(frame_type = ?frame.frame_type, bytes = frame.payload.len(), "IPC frame received");
     match frame.frame_type {
         FrameType::Hello => {
             let hello: HelloBody =
@@ -319,7 +333,11 @@ async fn handle_frame(
             }
             if !*handshake {
                 *handshake = true;
-                tracing::info!(peer = %hello.name, "IPC hello accepted");
+                tracing::info!(
+                    peer = %hello.name,
+                    version = hello.version,
+                    "IPC hello accepted"
+                );
                 send_resume(connection, md_tracker, td_tracker).await?;
             }
         }
@@ -387,6 +405,7 @@ async fn handle_frame(
             if !md_tracker.observe(&meta) {
                 return Ok(false);
             }
+            tracing::debug!(seq = meta.seq, "IPC market data pushed");
             actor
                 .apply_market(MarketDataPatch::from_value(&value["data"]))
                 .await
@@ -404,6 +423,7 @@ async fn handle_frame(
             if !td_tracker.observe(&meta) {
                 return Ok(false);
             }
+            tracing::debug!(seq = meta.seq, "IPC trade pushed");
             actor
                 .apply_trade(TradePatch::from_value(&value["data"]), false)
                 .await
@@ -425,6 +445,7 @@ async fn handle_frame(
                 return Ok(false);
             }
             let ready = value.get("ready").and_then(Value::as_bool).unwrap_or(true);
+            tracing::debug!(seq = meta.seq, ready, "IPC trade snapshot");
             actor
                 .apply_trade(TradePatch::from_value(&value["data"]), true)
                 .await

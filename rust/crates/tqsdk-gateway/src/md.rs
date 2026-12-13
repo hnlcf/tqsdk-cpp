@@ -258,6 +258,13 @@ async fn run_tq(config: TqMdFile, hub: HubHandle, mut commands: mpsc::Receiver<M
                     match command {
                         Some(MdCommand::Add { symbols, klines }) => {
                             let (new_symbol, new_klines) = subscriptions.add(&symbols, &klines);
+                            tracing::debug!(
+                                symbols = subscriptions.symbols.len(),
+                                klines = subscriptions.klines.len(),
+                                new_symbol,
+                                new_klines = new_klines.len(),
+                                "TQ MD subscription updated"
+                            );
                             if new_symbol && send_quote_subscription(&mut ws, &subscriptions).await.is_err() {
                                 break;
                             }
@@ -275,6 +282,11 @@ async fn run_tq(config: TqMdFile, hub: HubHandle, mut commands: mpsc::Receiver<M
                         }
                         Some(MdCommand::Release { symbols, klines }) => {
                             subscriptions.release(&symbols, &klines);
+                            tracing::debug!(
+                                symbols = subscriptions.symbols.len(),
+                                klines = subscriptions.klines.len(),
+                                "TQ MD subscription released"
+                            );
                             let _ = send_quote_subscription(&mut ws, &subscriptions).await;
                         }
                         None => return,

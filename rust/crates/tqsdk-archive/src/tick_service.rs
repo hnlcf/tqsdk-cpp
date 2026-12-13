@@ -21,7 +21,9 @@ impl TickService {
     }
 
     pub fn stop(&self) {
-        self.running.store(false, Ordering::Relaxed);
+        if self.running.swap(false, Ordering::Relaxed) {
+            tracing::info!("tick collector stopping");
+        }
     }
 
     pub fn start(&self, config: ArchiveFile, db: ArchiveDb) -> Result<(), String> {
@@ -33,6 +35,11 @@ impl TickService {
             self.running.store(false, Ordering::Relaxed);
             return Err("archive.universe.symbols is empty; tick collection needs symbols".into());
         }
+        tracing::info!(
+            symbols = symbols.len(),
+            ticks_dir = %config.archive.ticks_dir.display(),
+            "tick collector starting"
+        );
         let ticks_dir = config.archive.ticks_dir.clone();
         let interval = Duration::from_millis(config.archive.tick.flush_interval_ms.max(100));
         let batch_size = config.archive.tick.batch_size.max(1);
@@ -66,6 +73,7 @@ async fn collect_loop(
                 continue;
             }
         };
+        tracing::info!(host = %tq.host, symbols = symbols.len(), "tick collector connected");
         let _ = ws
             .send_request(&TqRequest::SubscribeQuote {
                 ins_list: symbols.join(","),

@@ -168,6 +168,12 @@ impl Catalog {
     }
 
     pub fn load_local(&self) -> Result<(), CatalogError> {
+        tracing::debug!(
+            symbols = %self.config.symbols.file.display(),
+            continuous = %self.config.continuous.file.display(),
+            holidays = %self.config.holidays.file.display(),
+            "loading catalog from local cache"
+        );
         let mut data = self.data.write().expect("catalog lock");
         if self.config.symbols.enabled {
             match load_instruments(&self.config.symbols.file) {
@@ -190,12 +196,20 @@ impl Catalog {
             data.holidays = items;
             data.holiday_source = source;
         }
+        tracing::info!(
+            instruments = data.instruments.len(),
+            continuous_products = data.continuous.len(),
+            holidays = data.holidays.len(),
+            last_error = %data.last_error,
+            "catalog local cache loaded"
+        );
         Ok(())
     }
 
     /// Download all enabled sources, validate, atomically replace files and
     /// only then swap the in-memory snapshot.
     pub fn refresh_blocking(&self) -> Result<(), CatalogError> {
+        tracing::debug!("catalog refresh started");
         let symbols = if self.config.symbols.enabled {
             Some(fetch_json(&self.config.symbols.url)?)
         } else {
@@ -214,6 +228,11 @@ impl Catalog {
 
         if let Some(value) = &symbols {
             let instruments = parse_instruments(value)?;
+            tracing::info!(
+                url = %self.config.symbols.url,
+                instruments = instruments.len(),
+                "catalog symbols downloaded"
+            );
             write_atomic(&self.config.symbols.file, value.to_string().as_bytes())?;
             self.data.write().expect("catalog lock").instruments = instruments;
             self.data.write().expect("catalog lock").symbol_source =
@@ -221,6 +240,11 @@ impl Catalog {
         }
         if let Some(value) = &continuous {
             let table = parse_continuous(value)?;
+            tracing::info!(
+                url = %self.config.continuous.url,
+                products = table.len(),
+                "catalog continuous table downloaded"
+            );
             write_atomic(&self.config.continuous.file, value.to_string().as_bytes())?;
             let mut data = self.data.write().expect("catalog lock");
             data.continuous = table;
@@ -228,15 +252,25 @@ impl Catalog {
         }
         if let Some(value) = &holidays {
             let dates = parse_holidays(value)?;
+            tracing::info!(
+                url = %self.config.holidays.url,
+                dates = dates.len(),
+                "catalog holiday calendar downloaded"
+            );
             write_atomic(&self.config.holidays.file, value.to_string().as_bytes())?;
             let mut data = self.data.write().expect("catalog lock");
             data.holidays = dates;
             data.holiday_source = self.config.holidays.url.clone();
         }
+        tracing::debug!("catalog refresh finished");
         Ok(())
     }
 
     pub fn start_background_refresh(self: &Arc<Self>) {
+        tracing::info!(
+            symbols_interval_sec = self.config.symbols.refresh_interval.as_secs(),
+            "starting catalog background refresh"
+        );
         let catalog = self.clone();
         tokio::spawn(async move {
             if let Err(error) = catalog.load_local() {
@@ -482,6 +516,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), CatalogError> {
         fs::create_dir_all(parent)?;
     }
     let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    tracing::debug!(path = %path.display(), bytes = bytes.len(), "writing catalog cache");
     fs::write(&tmp, bytes)?;
     fs::rename(&tmp, path).map_err(|error| {
         let _ = fs::remove_file(&tmp);

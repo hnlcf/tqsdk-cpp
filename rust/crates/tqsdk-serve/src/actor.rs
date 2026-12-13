@@ -970,25 +970,44 @@ async fn run_actor(
     };
     let preload = actor.settings.symbols.clone();
     actor.ensure_quotes(&preload);
-    tracing::info!(symbols = preload.len(), "node actor started");
+    tracing::info!(
+        account = %actor.settings.primary_account,
+        symbols = preload.len(),
+        account_ids = actor.settings.account_ids.len(),
+        "node actor started"
+    );
     while let Some(command) = rx.recv().await {
         match command {
-            Command::EnsureQuotes(symbols) => actor.ensure_quotes(&symbols),
-            Command::EnsureTicks(symbol) => actor.ensure_ticks(&symbol),
+            Command::EnsureQuotes(symbols) => {
+                tracing::debug!(symbols = symbols.len(), "ensure quotes");
+                actor.ensure_quotes(&symbols)
+            }
+            Command::EnsureTicks(symbol) => {
+                tracing::debug!(%symbol, "ensure ticks");
+                actor.ensure_ticks(&symbol)
+            }
             Command::EnsureKline {
                 symbol,
                 duration_ns,
                 view_width,
-            } => actor.ensure_kline(&symbol, duration_ns, view_width),
+            } => {
+                tracing::debug!(%symbol, duration_ns, view_width, "ensure kline");
+                actor.ensure_kline(&symbol, duration_ns, view_width)
+            }
             Command::WsAdd { symbols, klines } => {
+                tracing::debug!(symbols = symbols.len(), klines = klines.len(), "WS add");
                 let klines: Vec<(String, i64)> = klines
                     .into_iter()
                     .map(|(symbol, duration_ns, _)| (symbol, duration_ns))
                     .collect();
                 actor.ws_add(&symbols, &klines);
             }
-            Command::WsRemove { symbols, klines } => actor.ws_remove(&symbols, &klines),
+            Command::WsRemove { symbols, klines } => {
+                tracing::debug!(symbols = symbols.len(), klines = klines.len(), "WS remove");
+                actor.ws_remove(&symbols, &klines)
+            }
             Command::Snapshot { request, reply } => {
+                tracing::debug!(topics = request.topics.len(), "snapshot requested");
                 let _ = reply.send(actor.snapshot(&request));
             }
             Command::TradingView { symbols, reply } => {
@@ -1012,6 +1031,11 @@ async fn run_actor(
                 let _ = reply.send(Ok(value));
             }
             Command::ApplyMarket(patch) => {
+                tracing::trace!(
+                    quotes = patch.quotes.len(),
+                    klines = patch.klines.len(),
+                    "applying market patch"
+                );
                 let delta = actor.market.apply_market_patch(&patch);
                 if !delta.is_empty() {
                     tracing::debug!(

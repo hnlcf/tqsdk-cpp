@@ -26,7 +26,12 @@ struct Cli {
     config: PathBuf,
     #[arg(long)]
     check_config: bool,
-    #[arg(short = 'l', long, default_value = "info", value_name = "FILTER")]
+    #[arg(
+        short = 'l',
+        long,
+        default_value = "info,tqsdk_gateway=debug,tqsdk_ipc=debug",
+        value_name = "FILTER"
+    )]
     log_level: String,
 }
 
@@ -36,7 +41,7 @@ fn main() -> ExitCode {
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(cli.log_level.clone()));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
-        .with_target(false)
+        .with_target(true)
         .init();
 
     let loaded = match config::load(&cli.config) {

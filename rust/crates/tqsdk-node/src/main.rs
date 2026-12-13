@@ -25,7 +25,12 @@ struct Cli {
     check_config: bool,
 
     /// Log filter when RUST_LOG is not set (for example: info, debug, tqsdk_node=debug).
-    #[arg(short = 'l', long, default_value = "info", value_name = "FILTER")]
+    #[arg(
+        short = 'l',
+        long,
+        default_value = "info,tqsdk_node=debug,tqsdk_serve=debug,tqsdk_catalog=debug",
+        value_name = "FILTER"
+    )]
     log_level: String,
 }
 
@@ -36,7 +41,7 @@ async fn main() -> ExitCode {
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(cli.log_level.clone()));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
-        .with_target(false)
+        .with_target(true)
         .init();
 
     let loaded = match config::load(&cli.config) {
@@ -46,7 +51,18 @@ async fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    tracing::info!(config = %loaded.summary(), "phase 1 read-only node");
+    tracing::info!(
+        config = %loaded.summary(),
+        accounts = loaded.accounts.len(),
+        primary = %loaded.primary_account,
+        "node configuration loaded"
+    );
+    tracing::debug!(
+        symbols_file = %loaded.catalog.symbols.file.display(),
+        continuous_file = %loaded.catalog.continuous.file.display(),
+        holiday_file = %loaded.catalog.holidays.file.display(),
+        "catalog file configuration"
+    );
     if cli.check_config {
         println!("configuration OK: {}", loaded.summary());
         return ExitCode::SUCCESS;
@@ -59,6 +75,7 @@ async fn main() -> ExitCode {
         let mut settings = loaded.serve.clone();
         settings.primary_account = account.id.clone();
         settings.default_account = account.id.clone();
+        tracing::info!(account = %account.id, "starting account actor");
         let actor = ActorHandle::spawn(settings, ipc);
         let ipc_actor = actor.clone();
         let ipc_config = account.ipc.clone();
@@ -76,7 +93,19 @@ async fn main() -> ExitCode {
         .expect("at least one configured account");
     let actor = primary.with_accounts(actors);
     let catalog = Catalog::new(loaded.catalog.clone());
+    tracing::info!(
+        instruments_enabled = loaded.catalog.symbols.enabled,
+        continuous_enabled = loaded.catalog.continuous.enabled,
+        holidays_enabled = loaded.catalog.holidays.enabled,
+        "catalog initialized"
+    );
     catalog.start_background_refresh();
+    tracing::info!(
+        bind = %loaded.serve.bind,
+        port = loaded.serve.port,
+        accounts = loaded.serve.account_ids.len(),
+        "starting HTTP/WS server"
+    );
     let server_actor = actor.clone();
     let server_catalog = catalog.clone();
     let mut server_task =
@@ -97,6 +126,7 @@ async fn main() -> ExitCode {
         }
     }
 
+    tracing::info!("shutting down node");
     actor.status(StatusUpdate::Closed).await.ok();
     server_task.abort();
     for task in ipc_tasks {

@@ -49,6 +49,14 @@ pub async fn run(config: LoadedGatewayConfig) -> Result<(), String> {
         TdRuntimeConfig::Ctp(ctp) => Some(TdHandle::ctp(ctp.clone(), hub.clone())),
     };
     let md_present = !matches!(config.md, MdRuntimeConfig::None);
+    tracing::info!(
+        md = ?config.md,
+        td = ?config.td,
+        transport = ?config.ipc.transport,
+        encoding = ?config.ipc.encoding,
+        tls = config.ipc.tls.is_some(),
+        "gateway adapters configured"
+    );
     let md = match &config.md {
         MdRuntimeConfig::None => None,
         MdRuntimeConfig::Mock(mock) => {
@@ -78,7 +86,7 @@ pub async fn run(config: LoadedGatewayConfig) -> Result<(), String> {
                 .await
                 .map_err(|error| format!("bind tcp {host}:{port}: {error}"))?;
             let local = listener.local_addr().map_err(|error| error.to_string())?;
-            tracing::info!(%local, "rust gateway listening");
+            tracing::info!(%local, tls = acceptor.is_some(), "gateway IPC TCP listening");
             loop {
                 let (stream, peer) = listener
                     .accept()
@@ -90,7 +98,7 @@ pub async fn run(config: LoadedGatewayConfig) -> Result<(), String> {
                 let md = md.clone();
                 let acceptor = acceptor.clone();
                 tokio::spawn(async move {
-                    tracing::info!(%peer, "node connected");
+                    tracing::debug!(%peer, "IPC TCP connection accepted");
                     let result = match acceptor {
                         Some(acceptor) => match acceptor.accept(stream).await {
                             Ok(stream) => {
@@ -179,7 +187,12 @@ async fn serve_session<S: GatewayStream + 'static>(
                     },
                 )
                 .await?;
-                tracing::info!(peer = %hello.name, "node handshake ok");
+                tracing::info!(
+                    peer = %hello.name,
+                    version = hello.version,
+                    encoding = ?config.ipc.encoding,
+                    "node handshake ok"
+                );
                 handshake = true;
             }
             FrameType::HelloAck => {
@@ -246,7 +259,7 @@ async fn serve_session<S: GatewayStream + 'static>(
             }
         }
     }
-    tracing::info!("node disconnected");
+    tracing::info!(md_frames = 0, td_frames = 0, "node session disconnected");
     Ok(())
 }
 
@@ -277,6 +290,12 @@ async fn handle_frame<S: GatewayStream>(
         FrameType::HeartbeatAck => {}
         FrameType::Subscribe => {
             let body: SubscribeBody = decode_body(&frame).map_err(|error| error.to_string())?;
+            tracing::debug!(
+                release = body.release,
+                symbols = body.symbols.len(),
+                klines = body.klines.len(),
+                "IPC subscribe"
+            );
             let mut ack = SubscribeAckBody {
                 ok: true,
                 error: String::new(),
@@ -407,6 +426,7 @@ async fn handle_frame<S: GatewayStream>(
         }
         FrameType::ServiceRequest => {
             let request: ServiceRequest = decode_body(&frame).map_err(|error| error.to_string())?;
+            tracing::debug!(service = %request.service, method = %request.method, "IPC service request");
             let (ok, result, error) = if request.service == "auth" {
                 (false, json!({}), "TqAuth is not configured".to_string())
             } else if let Some(td) = td {

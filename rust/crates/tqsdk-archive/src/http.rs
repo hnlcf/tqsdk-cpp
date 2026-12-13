@@ -330,6 +330,12 @@ async fn jobs_submit(
     }
     let job = state.jobs.create(&kind, params.clone());
     let id = job["id"].as_str().unwrap_or_default().to_string();
+    tracing::info!(
+        job_id = %id,
+        kind = %kind,
+        symbols = params.get("symbol").and_then(|value| value.as_array()).map_or(0, Vec::len),
+        "archive job queued"
+    );
     let jobs = state.jobs.clone();
     let db = state.db.clone();
     let ticks_dir = state.config.archive.ticks_dir.clone();
@@ -355,6 +361,7 @@ async fn jobs_submit(
         });
     } else {
         tokio::task::spawn_blocking(move || {
+            tracing::debug!(job_id = %id, kind = %kind, "archive blocking job started");
             let result = match kind.as_str() {
                 "import" => import_job(&db, &params),
                 "compact_ticks" => db.compact_ticks(&ticks_dir).map(|(partitions, files)| {
@@ -366,8 +373,14 @@ async fn jobs_submit(
                 )),
             };
             match result {
-                Ok(message) => jobs.update(&id, "done", &message),
-                Err(error) => jobs.update(&id, "failed", &error),
+                Ok(message) => {
+                    tracing::info!(job_id = %id, kind = %kind, %message, "archive job done");
+                    jobs.update(&id, "done", &message);
+                }
+                Err(error) => {
+                    tracing::warn!(job_id = %id, kind = %kind, %error, "archive job failed");
+                    jobs.update(&id, "failed", &error);
+                }
             }
         });
     }

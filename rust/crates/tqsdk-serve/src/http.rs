@@ -75,6 +75,21 @@ fn query_account(query: &str) -> Option<String> {
     })
 }
 
+async fn request_log(request: Request, next: Next) -> Response {
+    let method = request.method().clone();
+    let path = request.uri().path().to_string();
+    let started = std::time::Instant::now();
+    let response = next.run(request).await;
+    tracing::debug!(
+        %method,
+        %path,
+        status = response.status().as_u16(),
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "HTTP request"
+    );
+    response
+}
+
 async fn require_auth(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let Some(expected) = state.actor.settings().auth_token.clone() else {
         return next.run(request).await;
@@ -96,6 +111,7 @@ async fn require_auth(State(state): State<AppState>, request: Request, next: Nex
     if supplied.is_some_and(|token| token == expected) {
         next.run(request).await
     } else {
+        tracing::warn!(path = %request.uri().path(), "HTTP auth rejected");
         (
             StatusCode::UNAUTHORIZED,
             Json(json!({"error": "unauthorized"})),
@@ -213,6 +229,7 @@ fn app(actor: ActorHandle, catalog: std::sync::Arc<Catalog>) -> Router {
         router.route(Box::leak(ws_path.clone().into_boxed_str()), get(stream))
     };
     router
+        .layer(middleware::from_fn(request_log))
         .layer(middleware::from_fn_with_state(state.clone(), route_account))
         .layer(middleware::from_fn_with_state(state.clone(), require_auth))
         .with_state(state)

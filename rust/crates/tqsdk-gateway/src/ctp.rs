@@ -58,6 +58,19 @@ enum CtpEvent {
     },
 }
 
+impl CtpEvent {
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Md { .. } => "md",
+            Self::Td { .. } => "td",
+            Self::Ack { .. } => "ack",
+            Self::Snapshot { .. } => "snapshot",
+            Self::Service { .. } => "service",
+            Self::Error { .. } => "error",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum CtpEventKind {
@@ -228,7 +241,11 @@ async fn run(
     loop {
         let mut bridge = match CtpFfiBridge::open(&config_json) {
             Ok(bridge) => {
-                tracing::info!("CTP C ABI bridge started");
+                tracing::info!(
+                    enable_md = _enable_md,
+                    enable_td = _enable_td,
+                    "CTP C ABI bridge started"
+                );
                 bridge
             }
             Err(error) => {
@@ -263,16 +280,26 @@ async fn run(
                     };
                     match command {
                         CtpCommand::Subscribe(symbols) => {
+                            tracing::debug!(symbols = symbols.len(), "CTP subscribe requested");
                             if let Err(error) = bridge.subscribe(&symbols) {
                                 tracing::warn!(%error, "CTP subscribe failed");
                             }
                         }
                         CtpCommand::Release(symbols, _klines) => {
+                            tracing::debug!(symbols = symbols.len(), "CTP release requested");
                             if let Err(error) = bridge.release(&symbols) {
                                 tracing::warn!(%error, "CTP release failed");
                             }
                         }
                         CtpCommand::Insert { rid, order, reply } => {
+                            tracing::info!(
+                                rid = %rid,
+                                instrument = %order.instrument_id,
+                                direction = ?order.direction,
+                                offset = ?order.offset,
+                                volume = order.volume,
+                                "CTP order insert requested"
+                            );
                             let value = serde_json::to_value(&order).unwrap_or_default();
                             acks.insert(rid.clone(), reply);
                             if let Err(error) = bridge.insert_order(&rid, &value)
@@ -282,6 +309,7 @@ async fn run(
                             }
                         }
                         CtpCommand::Cancel { cancel, reply } => {
+                            tracing::info!(order_id = %cancel.order_id, "CTP cancel requested");
                             let value = json!({
                                 "order_id": cancel.order_id,
                                 "exchange_order_id": cancel.exchange_order_id,
@@ -294,6 +322,7 @@ async fn run(
                             }
                         }
                         CtpCommand::Snapshot { reply } => {
+                            tracing::debug!("CTP snapshot requested");
                             snapshots.push(reply);
                             if let Err(error) = bridge.request_snapshot() {
                                 if let Some(reply) = snapshots.pop() {
@@ -303,6 +332,7 @@ async fn run(
                             }
                         }
                         CtpCommand::Service { rid, service, method, params, reply } => {
+                            tracing::info!(rid = %rid, service = %service, method = %method, "CTP service requested");
                             services.insert(rid.clone(), reply);
                             let request = json!({
                                 "rid": rid,
@@ -320,6 +350,12 @@ async fn run(
                 }
             }
         }
+        tracing::warn!(
+            pending_acks = acks.len(),
+            pending_snapshots = snapshots.len(),
+            pending_services = services.len(),
+            "CTP bridge disconnected"
+        );
         for (_, reply) in acks.drain() {
             let _ = reply.send(ack_error("CTP bridge disconnected"));
         }
@@ -347,6 +383,7 @@ async fn handle_output(
             return;
         }
     };
+    tracing::debug!(event = ?event.kind(), "CTP bridge event");
     match event {
         CtpEvent::Md { kind, data } => {
             if matches!(kind, CtpEventKind::Diff) {
