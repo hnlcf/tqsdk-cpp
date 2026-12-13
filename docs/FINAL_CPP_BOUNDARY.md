@@ -3,10 +3,10 @@
 The only C++ target is `tqsdk_ctp_bridge`:
 
 ```text
-include/tqsdk/ctp_bridge.h
-tools/ctp_bridge/ctp_bridge.cpp
-tests/gateway/ctp_bridge_abi_test.cpp
-third_party/ctp/
+ctp/include/tqsdk/ctp_bridge.h
+ctp/src/ctp_bridge.cpp
+ctp/tests/ctp_bridge_abi_test.cpp
+ctp/third_party/ctp/
 ```
 
 It implements raw CTP MD/TD SPI and exposes a JSON event C ABI to Rust.

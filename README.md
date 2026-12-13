@@ -8,11 +8,13 @@ data merging, HTTP/WebSocket serving, archive, and TQ integration live in Rust.
 ## Layout
 
 ```text
-CMakeLists.txt              CTP bridge build only
-include/tqsdk/ctp_bridge.h  C ABI
-tools/ctp_bridge/           raw CThostFtdcMdSpi/TraderSpi bridge
-tests/gateway/              CTP ABI smoke tests
-third_party/ctp/            CTP SDK headers/libs
+CMakeLists.txt              workspace wrapper
+ctp/                        CTP-only C++ subtree
+  CMakeLists.txt
+  include/tqsdk/ctp_bridge.h
+  src/ctp_bridge.cpp
+  tests/ctp_bridge_abi_test.cpp
+  third_party/ctp/
 
 rust/
   crates/tqsdk-ipc/         IPC frame/body/sequence

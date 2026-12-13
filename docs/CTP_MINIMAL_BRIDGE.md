@@ -26,7 +26,7 @@ It does not link Boost, OpenSSL, DuckDB, SQLite, tqsdk_base, or tqsdk_ipc.
 
 ## ABI
 
-Header: `include/tqsdk/ctp_bridge.h`.
+Header: `ctp/include/tqsdk/ctp_bridge.h`.
 
 ```c
 TqCtpBridge* tq_ctp_create(const char* config_json);

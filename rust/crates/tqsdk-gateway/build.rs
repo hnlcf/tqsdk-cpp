@@ -18,7 +18,13 @@ fn main() {
         .clone()
         .filter(|dir| names.iter().any(|name| dir.join(name).is_file()))
         .or_else(|| {
-            [root.join("build-ctp2"), root.join("build-ctp"), root.join("build")]
+            [
+                root.join("build-ctp2"),
+                root.join("build-ctp"),
+                root.join("build"),
+                root.join("ctp/build-ctp2"),
+                root.join("ctp/build"),
+            ]
                 .into_iter()
                 .find(|dir| names.iter().any(|name| dir.join(name).is_file()))
         })
