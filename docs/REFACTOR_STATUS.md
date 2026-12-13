@@ -13,12 +13,15 @@
   cancellation checks.
 - Historical C++ docs/scripts removed; use the `legacy-cpp` branch if needed.
 
-## Open items
+## Known limitations
 
-- IPC TLS/mTLS is implemented for TCP; configure `[ipc.<group>.tls]` with CA and role cert/key.
-- Multi-account runtime: each account has its own Actor/IPC connection; HTTP/WS
-  `?account=` routing is implemented through the primary router.
-- Legacy C++ tests for removed components are archived on `legacy-cpp`; active
-  runtime coverage is migrated as documented in `TEST_MIGRATION.md`.
-- CTP settlement query/confirm/status RPCs are implemented; bank transfer RPCs remain unsupported.
+- IPC TLS/mTLS is implemented for TCP, but has no end-to-end certificate test yet.
+- Multi-account has actor/IPC routing; a real two-gateway integration run is
+  still required, and `/accounts` currently exposes non-primary account data
+  only through its routed actor.
+- Active runtime coverage is migrated as documented in `TEST_MIGRATION.md`;
+  legacy tests for removed components remain on `legacy-cpp`.
+- CTP settlement query/confirm/status RPCs are implemented; bank transfer RPCs
+  remain unsupported.
 - Real CTP front/account integration and soak tests remain external.
+- CI workflows and release packaging have not yet run on GitHub for this tree.
