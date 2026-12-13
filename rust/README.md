@@ -28,7 +28,8 @@ It emits link-search/link-lib/RPATH directives. Build the C++ bridge first.
 ## Commands
 
 ```bash
-export TQSDK_CTP_BRIDGE_LIB_DIR="$PWD/../build-ctp2"
+export TQSDK_CTP_BRIDGE_LIB_DIR="$PWD/build-ctp2"
+cd ..
 cargo fmt --all -- --check
 cargo clippy --offline --all-targets -- -D warnings
 cargo test --offline

@@ -1,14 +1,14 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/tqsdk-contract",
-    "crates/tqsdk-contract-diff",
-    "crates/tqsdk-ipc",
-    "crates/tqsdk-domain",
-    "crates/tqsdk-serve",
-    "crates/tqsdk-node",
-    "crates/tqsdk-gateway",
-    "crates/tqsdk-archive",
+    "rust/crates/tqsdk-contract",
+    "rust/crates/tqsdk-contract-diff",
+    "rust/crates/tqsdk-ipc",
+    "rust/crates/tqsdk-domain",
+    "rust/crates/tqsdk-serve",
+    "rust/crates/tqsdk-node",
+    "rust/crates/tqsdk-gateway",
+    "rust/crates/tqsdk-archive",
 ]
 
 [workspace.package]

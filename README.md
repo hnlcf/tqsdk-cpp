@@ -8,7 +8,9 @@ data merging, HTTP/WebSocket serving, archive, and TQ integration live in Rust.
 ## Layout
 
 ```text
-CMakeLists.txt              workspace wrapper
+CMakeLists.txt              workspace/build wrapper
+Cargo.toml                 Rust workspace root
+Cargo.lock                 Rust lockfile
 ctp/                        CTP-only C++ subtree
   CMakeLists.txt
   include/tqsdk/ctp_bridge.h
@@ -52,9 +54,9 @@ The bridge links only CTP SDK + nlohmann-json.
 
 ```bash
 export TQSDK_CTP_BRIDGE_LIB_DIR="$PWD/build-ctp2"
-cargo test --offline --manifest-path rust/Cargo.toml
-cargo clippy --offline --manifest-path rust/Cargo.toml --all-targets -- -D warnings
-cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+cargo test --offline
+cargo clippy --offline --all-targets -- -D warnings
+cargo fmt --all -- --check
 ```
 
 The gateway binary links `libtqsdk_ctp_bridge.so` at build time; there is no
@@ -68,8 +70,8 @@ IPC TLS/mTLS is configured under `[ipc.<group>.tls]`; `gateway_cert_file` /
 
 ```bash
 export TQSDK_CTP_BRIDGE_LIB_DIR="$PWD/build-ctp2"
-cargo run --offline --manifest-path rust/Cargo.toml -p tqsdk-node --bin tqsdk-node-rs -- -c config
-cargo run --offline --manifest-path rust/Cargo.toml -p tqsdk-gateway --bin tqsdk-gw-rs -- -c config
+cargo run --offline -p tqsdk-node --bin tqsdk-node-rs -- -c config
+cargo run --offline -p tqsdk-gateway --bin tqsdk-gw-rs -- -c config
 ```
 
 The exact config files and CTP front/account values are deployment-specific;

@@ -7,7 +7,7 @@
 # 可通过环境变量覆盖：
 #   NODE_URL=http://127.0.0.1:18081
 #   GW_CONFIG=/path/gw.toml NODE_CONFIG=/path/node.toml
-#   GW_BIN=./rust/target/debug/tqsdk-gw-rs NODE_BIN=./rust/target/debug/tqsdk-node-rs
+#   GW_BIN=./target/debug/tqsdk-gw-rs NODE_BIN=./target/debug/tqsdk-node-rs
 #
 # 该脚本只做只读查询和进程重启，不下单；退出时清理自己启动的进程。
 set -u
@@ -16,8 +16,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 NODE_URL=${NODE_URL:-http://127.0.0.1:18081}
 GW_CONFIG=${GW_CONFIG:-$ROOT/run/live/gw.toml}
 NODE_CONFIG=${NODE_CONFIG:-$ROOT/run/live/node.toml}
-GW_BIN=${GW_BIN:-$ROOT/rust/target/debug/tqsdk-gw-rs}
-NODE_BIN=${NODE_BIN:-$ROOT/rust/target/debug/tqsdk-node-rs}
+GW_BIN=${GW_BIN:-$ROOT/target/debug/tqsdk-gw-rs}
+NODE_BIN=${NODE_BIN:-$ROOT/target/debug/tqsdk-node-rs}
 GW_LOG=${GW_LOG:-/tmp/tqsdk_ctp_recovery_gw.log}
 NODE_LOG=${NODE_LOG:-/tmp/tqsdk_ctp_recovery_node.log}
 
