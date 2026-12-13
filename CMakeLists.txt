@@ -139,6 +139,16 @@ target_compile_definitions(tqsdk_ctp PUBLIC SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_TRA
 tqsdk_pch(tqsdk_ctp include/tqsdk/base/pch.h)
 set_target_properties(tqsdk_ctp PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION 0 INSTALL_RPATH "$ORIGIN")
 
+add_library(tqsdk_ctp_bridge SHARED tools/ctp_bridge/ctp_bridge.cpp)
+target_include_directories(tqsdk_ctp_bridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(tqsdk_ctp_bridge PRIVATE tqsdk_ctp)
+set_target_properties(tqsdk_ctp_bridge PROPERTIES
+    OUTPUT_NAME tqsdk_ctp_bridge
+    VERSION ${PROJECT_VERSION}
+    SOVERSION 0
+    INSTALL_RPATH "$ORIGIN")
+install(TARGETS tqsdk_ctp_bridge LIBRARY DESTINATION lib)
+
 add_executable(tqsdk-ctp-shim tools/ctp_shim/main.cpp)
 target_link_libraries(tqsdk-ctp-shim PRIVATE tqsdk_ctp)
 set_target_properties(tqsdk-ctp-shim PROPERTIES INSTALL_RPATH "$ORIGIN")
