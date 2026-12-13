@@ -262,12 +262,15 @@ impl ArchiveDb {
         if values.is_empty() {
             return Ok(0);
         }
-        let sql = format!(
-            "INSERT INTO kline_bars(symbol,duration_ns,datetime_ns,open,high,low,close,volume,open_oi,close_oi,source,updated_ns) VALUES {}",
-            values.join(",")
-        );
-        self.run(&sql)?;
-        Ok(values.len())
+        let count = values.len();
+        for chunk in values.chunks(128) {
+            let sql = format!(
+                "INSERT INTO kline_bars(symbol,duration_ns,datetime_ns,open,high,low,close,volume,open_oi,close_oi,source,updated_ns) VALUES {}",
+                chunk.join(",")
+            );
+            self.run(&sql)?;
+        }
+        Ok(count)
     }
 
     pub fn write_ticks_json(

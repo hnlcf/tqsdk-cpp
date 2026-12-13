@@ -37,6 +37,9 @@ pub fn router(db: ArchiveDb, config: ArchiveFile) -> Router {
         .route("/v1/jobs", get(jobs_list).post(jobs_submit))
         .route("/v1/jobs/{id}", get(job_get))
         .route("/v1/jobs/{id}/cancel", post(job_cancel))
+        .route("/v1/services/tick", get(tick_status))
+        .route("/v1/services/tick/start", post(tick_start))
+        .route("/v1/services/tick/stop", post(tick_stop))
         .fallback(not_found)
         .with_state(state)
         .layer(TraceLayer::new_for_http())
@@ -217,6 +220,37 @@ async fn ingest_ticks(
     ))
 }
 
+async fn tick_status(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    authorize(&state, &headers)?;
+    Ok(Json(json!({
+        "enabled": !state.config.archive.ticks_dir.as_os_str().is_empty(),
+        "running": false,
+        "message": "native archive tick service is not a background collector yet"
+    })))
+}
+
+async fn tick_start(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    authorize(&state, &headers)?;
+    Err(ApiError::new(
+        StatusCode::NOT_IMPLEMENTED,
+        "native archive tick service is not implemented yet",
+    ))
+}
+
+async fn tick_stop(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    authorize(&state, &headers)?;
+    Ok(Json(json!({"ok": true, "running": false})))
+}
+
 async fn jobs_list(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -280,6 +314,11 @@ async fn jobs_submit(
                 host: tq.host,
                 port: tq.port.parse().unwrap_or(443),
                 path: tq.path,
+                helper: if tq.history_helper.is_empty() {
+                    std::env::var("TQSDK_ARCHIVE_HISTORY_HELPER").unwrap_or_default()
+                } else {
+                    tq.history_helper.clone()
+                },
             };
             match run_history_job(&db, &options, &kind, &params).await {
                 Ok(message) => jobs.update(&id, "done", &message),

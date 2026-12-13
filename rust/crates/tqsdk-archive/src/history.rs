@@ -7,6 +7,7 @@ pub struct HistoryOptions {
     pub host: String,
     pub port: u16,
     pub path: String,
+    pub helper: String,
 }
 
 impl Default for HistoryOptions {
@@ -15,6 +16,7 @@ impl Default for HistoryOptions {
             host: "free-openmd.shinnytech.com".to_string(),
             port: 443,
             path: "/t/md/front/mobile".to_string(),
+            helper: std::env::var("TQSDK_ARCHIVE_HISTORY_HELPER").unwrap_or_default(),
         }
     }
 }
@@ -28,6 +30,11 @@ pub async fn fetch_page(
 ) -> Result<Vec<Value>, String> {
     if symbol.is_empty() || duration_ns <= 0 || before_ns <= 0 || limit == 0 {
         return Err("invalid kline history request".to_string());
+    }
+    if !options.helper.is_empty()
+        && let Ok(Some(bars)) = helper_page(options, symbol, duration_ns, before_ns, limit).await
+    {
+        return Ok(bars);
     }
     let mut ws = TqWs::connect(&options.host, options.port, &options.path, None).await?;
     let chart_id = format!("{:032x}", now_ns() as u128);
@@ -87,6 +94,45 @@ pub async fn fetch_page(
         ws.send_json(&json!({"aid": "peek_message"})).await?;
     }
     Ok(bars.into_values().collect())
+}
+
+async fn helper_page(
+    options: &HistoryOptions,
+    symbol: &str,
+    duration_ns: i64,
+    before_ns: i64,
+    limit: usize,
+) -> Result<Option<Vec<Value>>, String> {
+    let output = tokio::process::Command::new(&options.helper)
+        .arg(symbol)
+        .arg(duration_ns.to_string())
+        .arg(before_ns.to_string())
+        .arg(limit.to_string())
+        .arg(&options.host)
+        .arg(options.port.to_string())
+        .arg(&options.path)
+        .output()
+        .await
+        .map_err(|error| format!("history helper {}: {error}", options.helper))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    let value: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("history helper JSON: {error}"))?;
+    if value.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(value
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("history helper failed")
+            .to_string());
+    }
+    Ok(Some(
+        value
+            .get("bars")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
+    ))
 }
 
 fn history_bar(value: &Value) -> Value {

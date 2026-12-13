@@ -385,6 +385,13 @@ if(TQSDK_ENABLE_CTP)
     install(TARGETS tqsdk-ctp-shim RUNTIME DESTINATION bin)
 endif()
 
+if(TQSDK_BUILD_APPS)
+    add_executable(tqsdk-archive-history tools/archive_history/main.cpp)
+    target_include_directories(tqsdk-archive-history PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(tqsdk-archive-history PRIVATE tqsdk_archive)
+    install(TARGETS tqsdk-archive-history RUNTIME DESTINATION bin)
+endif()
+
 # ---------- 可执行文件：tqsdk-gw / tqsdk-node / tqsdk-archived / tqsdk-archive-cli ----------
 option(TQSDK_BUILD_APPS "Build gw/node/archive executables" ON)
 

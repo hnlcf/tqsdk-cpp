@@ -199,6 +199,7 @@ impl TqWs {
         fin: bool,
     ) -> Result<Vec<u8>, String> {
         if compressed {
+            let payload = payload.strip_suffix(&[0, 0, 0xff, 0xff]).unwrap_or(payload);
             match self
                 .decoder
                 .decompress(payload, fin, DecompressedLimit::bytes(MAX_MESSAGE))
