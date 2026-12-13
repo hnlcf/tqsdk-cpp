@@ -6,6 +6,7 @@ use serde::Deserialize;
 use thiserror::Error;
 use tqsdk_ipc::{FrameEncoding, TlsOptions, Transport};
 
+use tqsdk_catalog::{CatalogConfig, SourceConfig};
 use tqsdk_serve::ServeSettings;
 
 #[derive(Debug, Error)]
@@ -28,6 +29,30 @@ struct NodeFile {
     ipc: BTreeMap<String, IpcFile>,
     #[serde(default)]
     serve: ServeFile,
+    #[serde(default)]
+    cache: CacheFile,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct CacheFile {
+    #[serde(default)]
+    instruments: Option<SourceFile>,
+    #[serde(default)]
+    continuous: Option<SourceFile>,
+    #[serde(default)]
+    holiday: Option<SourceFile>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct SourceFile {
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    file: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    refresh_interval_sec: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -166,6 +191,7 @@ pub struct LoadedConfig {
     pub ipc: IpcRuntimeConfig,
     pub accounts: Vec<AccountRuntime>,
     pub serve: ServeSettings,
+    pub catalog: CatalogConfig,
     pub source: PathBuf,
 }
 
@@ -264,8 +290,35 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
         ipc,
         accounts: build_accounts(&path, &file.accounts, &file.ipc)?,
         serve,
+        catalog: build_catalog(&file.cache),
         source: path,
     })
+}
+
+fn build_catalog(cache: &CacheFile) -> CatalogConfig {
+    let mut config = CatalogConfig::default();
+    apply_source(&mut config.symbols, cache.instruments.as_ref());
+    apply_source(&mut config.continuous, cache.continuous.as_ref());
+    apply_source(&mut config.holidays, cache.holiday.as_ref());
+    config
+}
+
+fn apply_source(target: &mut SourceConfig, source: Option<&SourceFile>) {
+    let Some(source) = source else {
+        return;
+    };
+    if let Some(enabled) = source.enabled {
+        target.enabled = enabled;
+    }
+    if let Some(file) = &source.file {
+        target.file = PathBuf::from(file);
+    }
+    if let Some(url) = &source.url {
+        target.url = url.clone();
+    }
+    if let Some(interval) = source.refresh_interval_sec {
+        target.refresh_interval = Duration::from_secs(interval.max(60));
+    }
 }
 
 fn build_ipc_runtime(ipc_file: &IpcFile) -> Result<IpcRuntimeConfig, ConfigError> {

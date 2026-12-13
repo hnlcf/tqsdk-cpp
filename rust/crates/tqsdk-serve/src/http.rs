@@ -14,6 +14,7 @@ use axum::{Json, Router};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
+use tqsdk_catalog::Catalog;
 
 use crate::actor::{ActorError, ActorHandle, CURRENT_ACCOUNT, ReadRequest};
 use crate::risk::RiskRuleSpec;
@@ -29,6 +30,7 @@ pub struct AppState {
     pub actor: ActorHandle,
     pub trading: TradingService,
     pub tasks: TaskManager,
+    pub catalog: std::sync::Arc<Catalog>,
 }
 
 type ApiResponse = (StatusCode, Json<Value>);
@@ -103,6 +105,13 @@ async fn require_auth(State(state): State<AppState>, request: Request, next: Nex
 }
 
 pub async fn serve(actor: ActorHandle) -> io::Result<()> {
+    serve_with_catalog(actor, Catalog::new(Default::default())).await
+}
+
+pub async fn serve_with_catalog(
+    actor: ActorHandle,
+    catalog: std::sync::Arc<Catalog>,
+) -> io::Result<()> {
     let settings = actor.settings();
     let listener = TcpListener::bind((settings.bind.as_str(), settings.port)).await?;
     tracing::info!(
@@ -111,21 +120,30 @@ pub async fn serve(actor: ActorHandle) -> io::Result<()> {
         ws = %settings.ws_path,
         "http/ws server listening"
     );
-    serve_listener(actor, listener).await
+    serve_listener_with_catalog(actor, listener, catalog).await
 }
 
 pub async fn serve_listener(actor: ActorHandle, listener: TcpListener) -> io::Result<()> {
-    axum::serve(listener, app(actor)).await?;
+    serve_listener_with_catalog(actor, listener, Catalog::new(Default::default())).await
+}
+
+pub async fn serve_listener_with_catalog(
+    actor: ActorHandle,
+    listener: TcpListener,
+    catalog: std::sync::Arc<Catalog>,
+) -> io::Result<()> {
+    axum::serve(listener, app(actor, catalog)).await?;
     Ok(())
 }
 
-fn app(actor: ActorHandle) -> Router {
+fn app(actor: ActorHandle, catalog: std::sync::Arc<Catalog>) -> Router {
     let trading = TradingService::new(actor.clone());
     let task_manager = TaskManager::spawn(actor.clone(), trading.clone());
     let state = AppState {
         actor,
         trading,
         tasks: task_manager,
+        catalog,
     };
     let ws_path = state.actor.settings().ws_path.clone();
     let router = Router::new()
@@ -243,8 +261,15 @@ async fn portfolio(State(state): State<AppState>) -> ApiResponse {
     read(state, ReadRequest::Portfolio).await
 }
 
-async fn holiday_status() -> ApiResponse {
-    ok(json!({"enabled": true, "loaded": false, "source": "", "dates": 0, "version": 0}))
+async fn holiday_status(State(state): State<AppState>) -> ApiResponse {
+    let dates = state.catalog.holidays();
+    ok(json!({
+        "enabled": true,
+        "loaded": !dates.is_empty(),
+        "source": state.catalog.status_json()["holiday_source"],
+        "dates": dates.len(),
+        "version": 1,
+    }))
 }
 
 async fn trading_status(
@@ -267,35 +292,47 @@ async fn trading_status(
     }
 }
 
-async fn catalog_status() -> ApiResponse {
-    error(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "instrument catalog is not loaded",
-    )
+async fn catalog_status(State(state): State<AppState>) -> ApiResponse {
+    ok(state.catalog.status_json())
 }
 
-async fn catalog_instruments() -> ApiResponse {
-    catalog_status().await
+async fn catalog_instruments(State(state): State<AppState>) -> ApiResponse {
+    ok(json!({"instruments": state.catalog.instruments()}))
 }
 
-async fn catalog_instrument(Path(_id): Path<String>) -> ApiResponse {
-    catalog_status().await
+async fn catalog_instrument(State(state): State<AppState>, Path(id): Path<String>) -> ApiResponse {
+    match state.catalog.instrument(&id) {
+        Some(instrument) => ok(json!(instrument)),
+        None => error(StatusCode::NOT_FOUND, "instrument not found"),
+    }
 }
 
-async fn option_products() -> ApiResponse {
-    catalog_status().await
+async fn option_products(State(state): State<AppState>) -> ApiResponse {
+    ok(json!({"products": state.catalog.option_products()}))
 }
 
-async fn option_chain(Path(_underlying): Path<String>) -> ApiResponse {
-    catalog_status().await
+async fn option_chain(
+    State(state): State<AppState>,
+    Path(underlying): Path<String>,
+) -> ApiResponse {
+    ok(json!({
+        "underlying_symbol": underlying,
+        "options": state.catalog.option_chain(&underlying),
+    }))
 }
 
 async fn option_analytics(Path(_underlying): Path<String>) -> ApiResponse {
-    catalog_status().await
+    error(
+        StatusCode::NOT_IMPLEMENTED,
+        "option analytics is not implemented",
+    )
 }
 
 async fn option_surface(Path(_underlying): Path<String>) -> ApiResponse {
-    catalog_status().await
+    error(
+        StatusCode::NOT_IMPLEMENTED,
+        "option surface is not implemented",
+    )
 }
 
 async fn kline_cache_status() -> ApiResponse {

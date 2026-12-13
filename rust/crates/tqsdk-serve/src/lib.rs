@@ -10,7 +10,7 @@ pub use actor::{
     ActorError, ActorHandle, CURRENT_ACCOUNT, NodeEvent, ReadRequest, ServeSettings,
     SnapshotRequest, Status, StatusUpdate, TradingView,
 };
-pub use http::{serve, serve_listener};
+pub use http::{serve, serve_listener, serve_listener_with_catalog, serve_with_catalog};
 pub use risk::{RiskManager, RiskOrder, RiskRuleSpec};
 pub use tasks::{AlgoTaskRequest, OrderTaskRequest, TargetTaskRequest, TaskManager};
 pub use trading::{

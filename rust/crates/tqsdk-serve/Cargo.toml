@@ -13,6 +13,7 @@ axum.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
+tqsdk-catalog = { path = "../tqsdk-catalog" }
 tqsdk-domain = { path = "../tqsdk-domain" }
 tqsdk-ipc = { path = "../tqsdk-ipc" }
 

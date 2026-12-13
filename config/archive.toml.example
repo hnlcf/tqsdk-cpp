@@ -5,7 +5,7 @@
 
 [archive]
 db = "archive/archive.duckdb"
-symbols_file = "symbol.json"
+symbols_file = "run/symbol.json"
 ticks_dir = "archive/ticks"
 page_limit = 1000
 request_interval_ms = 500

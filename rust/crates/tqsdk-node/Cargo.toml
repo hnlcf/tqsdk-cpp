@@ -18,6 +18,7 @@ thiserror.workspace = true
 clap.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+tqsdk-catalog = { path = "../tqsdk-catalog" }
 tqsdk-domain = { path = "../tqsdk-domain" }
 tqsdk-ipc = { path = "../tqsdk-ipc" }
 tqsdk-serve = { path = "../tqsdk-serve" }

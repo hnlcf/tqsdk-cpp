@@ -452,15 +452,33 @@ pub fn resolve_universe(config: &ArchiveSection) -> Result<Vec<String>, String> 
     if !config.universe.all && !config.universe.priority {
         return Ok(Vec::new());
     }
-    let path = if config.symbols_file.as_os_str().is_empty() {
+    let configured = if config.symbols_file.as_os_str().is_empty() {
         PathBuf::from("symbol.json")
     } else {
         config.symbols_file.clone()
     };
-    let text = std::fs::read_to_string(&path)
-        .map_err(|error| format!("read symbols {}: {error}", path.display()))?;
-    let value: serde_json::Value =
-        serde_json::from_str(&text).map_err(|error| format!("parse symbols: {error}"))?;
+    let candidates = [configured.clone(), PathBuf::from("run/symbol.json")];
+    let mut chosen = None;
+    let mut last_error = String::new();
+    for path in candidates {
+        match std::fs::read_to_string(&path) {
+            Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
+                Ok(value) => {
+                    chosen = Some(value);
+                    break;
+                }
+                Err(error) => last_error = format!("parse symbols {}: {error}", path.display()),
+            },
+            Err(error) => last_error = format!("read symbols {}: {error}", path.display()),
+        }
+    }
+    let value = chosen.ok_or_else(|| {
+        if last_error.is_empty() {
+            "symbol.json is not available; start the node catalog downloader first".to_string()
+        } else {
+            last_error
+        }
+    })?;
     let Some(object) = value.as_object() else {
         return Err("symbol.json must be an object".to_string());
     };

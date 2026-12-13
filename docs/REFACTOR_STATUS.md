@@ -8,6 +8,8 @@
 - CTP events use GB18030→UTF-8 conversion and structured error events.
 - CTP ABI version is `1`; Rust checks it at startup.
 - Rust links `libtqsdk_ctp_bridge` at build time (no `dlopen`).
+- `tqsdk-catalog` owns remote symbol.json, continuous table, and holiday
+  download/validation/atomic refresh; node serves catalog endpoints.
 - Serve supports optional bearer/X-Tqsdk-Token auth.
 - Archive supports history jobs, tick ingest, real tick compaction, and
   cancellation checks.

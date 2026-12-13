@@ -4,6 +4,7 @@ Runtime crates:
 
 - `tqsdk-ipc` — frozen IPC frames and typed command/service bodies
 - `tqsdk-domain` — quote/kline/tick/scalar state and patches
+- `tqsdk-catalog` — symbol.json, continuous table, and trading calendar
 - `tqsdk-gateway` — TQ, Sim, and CTP gateway implementations
 - `tqsdk-node` — node process and runtime wiring
 - `tqsdk-serve` — REST/WS actor

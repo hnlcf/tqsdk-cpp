@@ -21,6 +21,7 @@ ctp/                        CTP-only C++ subtree
 rust/
   crates/tqsdk-ipc/         IPC frame/body/sequence
   crates/tqsdk-domain/      quotes, klines, ticks, patches, trading state
+  crates/tqsdk-catalog/     symbol/continuous/holiday catalog downloader
   crates/tqsdk-gateway/     TQ / Sim / CTP gateway + FFI
   crates/tqsdk-node/        node runtime
   crates/tqsdk-serve/       REST + WebSocket actor

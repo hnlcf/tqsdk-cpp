@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
+use tqsdk_catalog::Catalog;
 use tqsdk_serve::{ActorHandle, StatusUpdate};
 use tracing_subscriber::EnvFilter;
 
@@ -74,8 +75,14 @@ async fn main() -> ExitCode {
         .or_else(|| actors.values().next().cloned())
         .expect("at least one configured account");
     let actor = primary.with_accounts(actors);
+    let catalog = Catalog::new(loaded.catalog.clone());
+    catalog.start_background_refresh();
     let server_actor = actor.clone();
-    let mut server_task = tokio::spawn(async move { tqsdk_serve::serve(server_actor).await });
+    let server_catalog = catalog.clone();
+    let mut server_task =
+        tokio::spawn(
+            async move { tqsdk_serve::serve_with_catalog(server_actor, server_catalog).await },
+        );
 
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {

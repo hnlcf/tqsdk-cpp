@@ -1283,6 +1283,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tqsdk-catalog"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "ureq",
+]
+
+[[package]]
 name = "tqsdk-contract"
 version = "0.1.0"
 dependencies = [
@@ -1354,6 +1366,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "toml",
+ "tqsdk-catalog",
  "tqsdk-domain",
  "tqsdk-ipc",
  "tqsdk-serve",
@@ -1373,6 +1386,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tower-http",
+ "tqsdk-catalog",
  "tqsdk-domain",
  "tqsdk-ipc",
  "tracing",

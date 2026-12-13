@@ -9,6 +9,7 @@ members = [
     "rust/crates/tqsdk-node",
     "rust/crates/tqsdk-gateway",
     "rust/crates/tqsdk-archive",
+    "rust/crates/tqsdk-catalog",
 ]
 
 [workspace.package]

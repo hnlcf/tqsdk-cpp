@@ -1,0 +1,512 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+const SYMBOLS_URL: &str = "https://openmd.shinnytech.com/t/md/symbols/symbol.json";
+const CONTINUOUS_URL: &str = "https://files.shinnytech.com/continuous_table.json";
+const HOLIDAYS_URL: &str = "https://files.shinnytech.com/shinny_chinese_holiday.json";
+
+#[derive(Debug, Clone)]
+pub struct SourceConfig {
+    pub enabled: bool,
+    pub file: PathBuf,
+    pub url: String,
+    pub refresh_interval: Duration,
+}
+
+impl SourceConfig {
+    pub fn symbols() -> Self {
+        Self {
+            enabled: true,
+            file: PathBuf::from("symbol.json"),
+            url: SYMBOLS_URL.to_string(),
+            refresh_interval: Duration::from_secs(6 * 3600),
+        }
+    }
+
+    pub fn continuous() -> Self {
+        Self {
+            enabled: true,
+            file: PathBuf::from("continuous_table.json"),
+            url: CONTINUOUS_URL.to_string(),
+            refresh_interval: Duration::from_secs(24 * 3600),
+        }
+    }
+
+    pub fn holidays() -> Self {
+        Self {
+            enabled: true,
+            file: PathBuf::from("shinny_chinese_holiday.json"),
+            url: HOLIDAYS_URL.to_string(),
+            refresh_interval: Duration::from_secs(12 * 3600),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CatalogConfig {
+    pub symbols: SourceConfig,
+    pub continuous: SourceConfig,
+    pub holidays: SourceConfig,
+}
+
+impl Default for CatalogConfig {
+    fn default() -> Self {
+        Self {
+            symbols: SourceConfig::symbols(),
+            continuous: SourceConfig::continuous(),
+            holidays: SourceConfig::holidays(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+pub struct Instrument {
+    #[serde(default)]
+    pub instrument_id: String,
+    #[serde(default, rename = "class")]
+    pub class_name: String,
+    #[serde(default)]
+    pub exchange_id: String,
+    #[serde(default)]
+    pub ins_id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub product_id: String,
+    #[serde(default)]
+    pub product_short_name: String,
+    #[serde(default)]
+    pub underlying_product: String,
+    #[serde(default)]
+    pub underlying_symbol: String,
+    #[serde(default)]
+    pub option_class: String,
+    #[serde(default)]
+    pub strike_price: f64,
+    #[serde(default)]
+    pub last_price: f64,
+    #[serde(default)]
+    pub pre_volume: f64,
+    #[serde(default)]
+    pub open_interest: f64,
+    #[serde(default)]
+    pub volume_multiple: f64,
+    #[serde(default)]
+    pub price_tick: f64,
+    #[serde(default)]
+    pub margin: Option<f64>,
+    #[serde(default)]
+    pub commission: Option<f64>,
+    #[serde(default)]
+    pub margin_rate: Option<f64>,
+    #[serde(default)]
+    pub commission_rate: Option<f64>,
+    #[serde(default)]
+    pub price_decs: i32,
+    #[serde(default)]
+    pub delivery_year: i32,
+    #[serde(default)]
+    pub delivery_month: i32,
+    #[serde(default)]
+    pub expire_datetime: f64,
+    #[serde(default)]
+    pub expired: bool,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Roll {
+    pub date: String,
+    pub contract: String,
+}
+
+#[derive(Debug, Default)]
+struct Data {
+    instruments: BTreeMap<String, Instrument>,
+    continuous: BTreeMap<String, Vec<Roll>>,
+    holidays: BTreeSet<String>,
+    symbol_source: String,
+    continuous_source: String,
+    holiday_source: String,
+    last_error: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CatalogError {
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("json: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("http: {0}")]
+    Http(String),
+    #[error("catalog: {0}")]
+    Invalid(String),
+}
+
+pub struct Catalog {
+    config: CatalogConfig,
+    data: RwLock<Data>,
+}
+
+impl Catalog {
+    pub fn new(config: CatalogConfig) -> Arc<Self> {
+        Arc::new(Self {
+            config,
+            data: RwLock::new(Data::default()),
+        })
+    }
+
+    pub fn config(&self) -> &CatalogConfig {
+        &self.config
+    }
+
+    pub fn load_local(&self) -> Result<(), CatalogError> {
+        let mut data = self.data.write().expect("catalog lock");
+        if self.config.symbols.enabled {
+            match load_instruments(&self.config.symbols.file) {
+                Ok((items, source)) => {
+                    data.instruments = items;
+                    data.symbol_source = source;
+                }
+                Err(error) => data.last_error = error.to_string(),
+            }
+        }
+        if self.config.continuous.enabled
+            && let Ok((items, source)) = load_continuous(&self.config.continuous.file)
+        {
+            data.continuous = items;
+            data.continuous_source = source;
+        }
+        if self.config.holidays.enabled
+            && let Ok((items, source)) = load_holidays(&self.config.holidays.file)
+        {
+            data.holidays = items;
+            data.holiday_source = source;
+        }
+        Ok(())
+    }
+
+    /// Download all enabled sources, validate, atomically replace files and
+    /// only then swap the in-memory snapshot.
+    pub fn refresh_blocking(&self) -> Result<(), CatalogError> {
+        let symbols = if self.config.symbols.enabled {
+            Some(fetch_json(&self.config.symbols.url)?)
+        } else {
+            None
+        };
+        let continuous = if self.config.continuous.enabled {
+            Some(fetch_json(&self.config.continuous.url)?)
+        } else {
+            None
+        };
+        let holidays = if self.config.holidays.enabled {
+            Some(fetch_json(&self.config.holidays.url)?)
+        } else {
+            None
+        };
+
+        if let Some(value) = &symbols {
+            let instruments = parse_instruments(value)?;
+            write_atomic(&self.config.symbols.file, value.to_string().as_bytes())?;
+            self.data.write().expect("catalog lock").instruments = instruments;
+            self.data.write().expect("catalog lock").symbol_source =
+                self.config.symbols.url.clone();
+        }
+        if let Some(value) = &continuous {
+            let table = parse_continuous(value)?;
+            write_atomic(&self.config.continuous.file, value.to_string().as_bytes())?;
+            let mut data = self.data.write().expect("catalog lock");
+            data.continuous = table;
+            data.continuous_source = self.config.continuous.url.clone();
+        }
+        if let Some(value) = &holidays {
+            let dates = parse_holidays(value)?;
+            write_atomic(&self.config.holidays.file, value.to_string().as_bytes())?;
+            let mut data = self.data.write().expect("catalog lock");
+            data.holidays = dates;
+            data.holiday_source = self.config.holidays.url.clone();
+        }
+        Ok(())
+    }
+
+    pub fn start_background_refresh(self: &Arc<Self>) {
+        let catalog = self.clone();
+        tokio::spawn(async move {
+            if let Err(error) = catalog.load_local() {
+                tracing::warn!(%error, "catalog local load failed");
+            }
+            if let Err(error) = catalog.refresh_blocking() {
+                tracing::warn!(%error, "catalog initial refresh failed");
+            }
+            let interval = catalog
+                .config
+                .symbols
+                .refresh_interval
+                .max(Duration::from_secs(60));
+            let mut ticker = tokio::time::interval(interval);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                match tokio::task::spawn_blocking({
+                    let catalog = catalog.clone();
+                    move || catalog.refresh_blocking()
+                })
+                .await
+                {
+                    Ok(Ok(())) => tracing::info!("catalog refreshed"),
+                    Ok(Err(error)) => tracing::warn!(%error, "catalog refresh failed"),
+                    Err(error) => tracing::warn!(%error, "catalog refresh task failed"),
+                }
+            }
+        });
+    }
+
+    pub fn status_json(&self) -> Value {
+        let data = self.data.read().expect("catalog lock");
+        serde_json::json!({
+            "loaded": !data.instruments.is_empty(),
+            "instruments": data.instruments.len(),
+            "continuous_products": data.continuous.len(),
+            "holidays": data.holidays.len(),
+            "symbols_source": data.symbol_source,
+            "continuous_source": data.continuous_source,
+            "holiday_source": data.holiday_source,
+            "last_error": data.last_error,
+        })
+    }
+
+    pub fn instruments(&self) -> Vec<Instrument> {
+        self.data
+            .read()
+            .expect("catalog lock")
+            .instruments
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    pub fn instrument(&self, id: &str) -> Option<Instrument> {
+        self.data
+            .read()
+            .expect("catalog lock")
+            .instruments
+            .get(id)
+            .cloned()
+    }
+
+    pub fn option_products(&self) -> Vec<Value> {
+        let data = self.data.read().expect("catalog lock");
+        let mut products: BTreeMap<String, Value> = BTreeMap::new();
+        for instrument in data.instruments.values() {
+            if !matches!(instrument.class_name.as_str(), "FUTURE_OPTION" | "OPTION") {
+                continue;
+            }
+            let underlying = if instrument.underlying_symbol.is_empty() {
+                instrument.instrument_id.clone()
+            } else {
+                instrument.underlying_symbol.clone()
+            };
+            let entry = products.entry(underlying.clone()).or_insert_with(|| {
+                serde_json::json!({
+                    "underlying_symbol": underlying,
+                    "calls": 0,
+                    "puts": 0,
+                })
+            });
+            let key = if instrument.option_class == "PUT" {
+                "puts"
+            } else {
+                "calls"
+            };
+            if let Some(value) = entry[key].as_i64() {
+                entry[key] = serde_json::json!(value + 1);
+            }
+        }
+        products.into_values().collect()
+    }
+
+    pub fn option_chain(&self, underlying: &str) -> Vec<Instrument> {
+        self.data
+            .read()
+            .expect("catalog lock")
+            .instruments
+            .values()
+            .filter(|item| item.underlying_symbol == underlying)
+            .cloned()
+            .collect()
+    }
+
+    pub fn continuous_table(&self) -> BTreeMap<String, Vec<Roll>> {
+        self.data.read().expect("catalog lock").continuous.clone()
+    }
+
+    pub fn holidays(&self) -> BTreeSet<String> {
+        self.data.read().expect("catalog lock").holidays.clone()
+    }
+
+    pub fn is_holiday(&self, date: &str) -> bool {
+        self.data
+            .read()
+            .expect("catalog lock")
+            .holidays
+            .contains(date)
+    }
+}
+
+fn agent() -> Result<ureq::Agent, CatalogError> {
+    Ok(ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(60))
+        .timeout_write(Duration::from_secs(10))
+        .build())
+}
+
+fn fetch_json(url: &str) -> Result<Value, CatalogError> {
+    let response = agent()?
+        .get(url)
+        .call()
+        .map_err(|error| CatalogError::Http(format!("GET {url}: {error}")))?;
+    let text = response
+        .into_string()
+        .map_err(|error| CatalogError::Http(format!("read {url}: {error}")))?;
+    serde_json::from_str(&text).map_err(CatalogError::Json)
+}
+
+fn load_instruments(path: &Path) -> Result<(BTreeMap<String, Instrument>, String), CatalogError> {
+    let text = fs::read_to_string(path)?;
+    let value: Value = serde_json::from_str(&text)?;
+    Ok((parse_instruments(&value)?, path.display().to_string()))
+}
+
+fn parse_instruments(value: &Value) -> Result<BTreeMap<String, Instrument>, CatalogError> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| CatalogError::Invalid("symbol.json must be an object".to_string()))?;
+    let mut instruments = BTreeMap::new();
+    for (id, item) in object {
+        let mut instrument: Instrument = serde_json::from_value(item.clone())?;
+        instrument.instrument_id = id.clone();
+        instruments.insert(id.clone(), instrument);
+    }
+    Ok(instruments)
+}
+
+fn load_continuous(path: &Path) -> Result<(BTreeMap<String, Vec<Roll>>, String), CatalogError> {
+    let text = fs::read_to_string(path)?;
+    let value: Value = serde_json::from_str(&text)?;
+    Ok((parse_continuous(&value)?, path.display().to_string()))
+}
+
+fn parse_continuous(value: &Value) -> Result<BTreeMap<String, Vec<Roll>>, CatalogError> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| CatalogError::Invalid("continuous table must be an object".to_string()))?;
+    let mut out = BTreeMap::new();
+    for (product, rows) in object {
+        let Some(rows) = rows.as_array() else {
+            continue;
+        };
+        let mut rolls = Vec::new();
+        for row in rows {
+            let Some(row) = row.as_array() else {
+                continue;
+            };
+            if row.len() < 2 {
+                continue;
+            }
+            if let (Some(date), Some(contract)) = (row[0].as_str(), row[1].as_str()) {
+                rolls.push(Roll {
+                    date: date.to_string(),
+                    contract: contract.to_string(),
+                });
+            }
+        }
+        if !rolls.is_empty() {
+            out.insert(product.clone(), rolls);
+        }
+    }
+    if out.is_empty() {
+        return Err(CatalogError::Invalid(
+            "continuous table contains no products".to_string(),
+        ));
+    }
+    Ok(out)
+}
+
+fn load_holidays(path: &Path) -> Result<(BTreeSet<String>, String), CatalogError> {
+    let text = fs::read_to_string(path)?;
+    let value: Value = serde_json::from_str(&text)?;
+    Ok((parse_holidays(&value)?, path.display().to_string()))
+}
+
+fn parse_holidays(value: &Value) -> Result<BTreeSet<String>, CatalogError> {
+    let array = value
+        .as_array()
+        .ok_or_else(|| CatalogError::Invalid("holiday JSON must be an array".to_string()))?;
+    let dates: BTreeSet<String> = array
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|date| valid_date(date))
+        .map(str::to_string)
+        .collect();
+    if dates.is_empty() {
+        return Err(CatalogError::Invalid(
+            "holiday JSON contains no valid dates".to_string(),
+        ));
+    }
+    Ok(dates)
+}
+
+fn valid_date(value: &str) -> bool {
+    value.len() == 10
+        && value.as_bytes()[4] == b'-'
+        && value.as_bytes()[7] == b'-'
+        && value
+            .bytes()
+            .enumerate()
+            .all(|(index, byte)| matches!(index, 4 | 7) || byte.is_ascii_digit())
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), CatalogError> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    fs::write(&tmp, bytes)?;
+    fs::rename(&tmp, path).map_err(|error| {
+        let _ = fs::remove_file(&tmp);
+        CatalogError::Io(error)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_instruments_continuous_and_holidays() {
+        let instruments = parse_instruments(&serde_json::json!({
+            "SHFE.rb2701": {"class": "FUTURE", "exchange_id": "SHFE", "name": "rb2701"},
+            "DCE.m2701-C-3000": {"class": "FUTURE_OPTION", "underlying_symbol": "DCE.m2701", "option_class": "CALL"}
+        }))
+        .expect("instruments");
+        assert_eq!(instruments["SHFE.rb2701"].exchange_id, "SHFE");
+        let continuous = parse_continuous(&serde_json::json!({
+            "SHFE.rb": [["20260101", "SHFE.rb2601"], ["20260201", "SHFE.rb2605"]]
+        }))
+        .expect("continuous");
+        assert_eq!(continuous["SHFE.rb"].len(), 2);
+        let holidays = parse_holidays(&serde_json::json!(["2026-01-01", "bad"])).expect("holidays");
+        assert!(holidays.contains("2026-01-01"));
+    }
+}

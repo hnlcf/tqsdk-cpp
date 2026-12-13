@@ -1,0 +1,14 @@
+[package]
+name = "tqsdk-catalog"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Instrument, continuous-contract and trading-calendar catalog"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio.workspace = true
+ureq = { version = "=2.12.1", default-features = false }
