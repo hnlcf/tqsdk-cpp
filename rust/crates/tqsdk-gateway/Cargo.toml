@@ -1,4 +1,5 @@
 [package]
+build = "build.rs"
 name = "tqsdk-gateway"
 version = "0.5.1"
 edition.workspace = true
@@ -26,4 +27,4 @@ webpki-roots = "=1.0.12"
 ws-pmd = "=0.1.0"
 http = "=1.5.0"
 base64 = "=0.22.1"
-libloading = "=0.7.4"
+

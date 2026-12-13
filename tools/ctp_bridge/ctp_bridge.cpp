@@ -1,129 +1,571 @@
 #include "tqsdk/ctp_bridge.h"
 
-#include "tqsdk/gateway/ctp/ctp_md_gateway.h"
-#include "tqsdk/gateway/ctp/ctp_td_gateway.h"
-
-#include <boost/asio/co_spawn.hpp>
-#include <boost/asio/detached.hpp>
-#include <boost/asio/io_context.hpp>
-#include <boost/asio/post.hpp>
+#include <ThostFtdcMdApi.h>
+#include <ThostFtdcTraderApi.h>
+#include <ThostFtdcUserApiStruct.h>
 
 #include <nlohmann/json.hpp>
 
 #include <atomic>
-#include <chrono>
-#include <memory>
+#include <cmath>
+#include <cstring>
+#include <iconv.h>
+#include <string_view>
+#include <map>
 #include <mutex>
+#include <set>
 #include <string>
-#include <thread>
-#include <utility>
 #include <vector>
 
-namespace asio = boost::asio;
-using namespace tqsdk;
 using json = nlohmann::json;
 
+namespace {
+struct Config {
+    std::string broker_id;
+    std::string user_id;
+    std::string password;
+    std::string auth_code;
+    std::string app_id;
+    std::string td_front;
+    std::string md_front;
+    std::string flow_path = "/tmp/tqsdk_ctp";
+};
+
+bool valid_utf8(std::string_view value) {
+    std::size_t index = 0;
+    while (index < value.size()) {
+        const auto byte = static_cast<unsigned char>(value[index]);
+        if (byte < 0x80) {
+            ++index;
+            continue;
+        }
+        std::size_t width = 0;
+        if ((byte & 0xE0) == 0xC0) {
+            width = 2;
+        } else if ((byte & 0xF0) == 0xE0) {
+            width = 3;
+        } else if ((byte & 0xF8) == 0xF0) {
+            width = 4;
+        } else {
+            return false;
+        }
+        if (index + width > value.size()) {
+            return false;
+        }
+        for (std::size_t offset = 1; offset < width; ++offset) {
+            if ((static_cast<unsigned char>(value[index + offset]) & 0xC0) != 0x80) {
+                return false;
+            }
+        }
+        index += width;
+    }
+    return true;
+}
+
+std::string gb18030_to_utf8(const char* data, std::size_t size) {
+    iconv_t converter = iconv_open("UTF-8", "GB18030");
+    if (converter == reinterpret_cast<iconv_t>(-1)) {
+        return std::string(data, size);
+    }
+    std::string output(size * 4 + 8, '\0');
+    char* input = const_cast<char*>(data);
+    std::size_t input_left = size;
+    char* target = output.data();
+    std::size_t target_left = output.size();
+    const auto result = iconv(converter, &input, &input_left, &target, &target_left);
+    iconv_close(converter);
+    if (result == static_cast<std::size_t>(-1) && input_left != 0) {
+        std::string safe(data, size);
+        for (auto& byte : safe) {
+            if (static_cast<unsigned char>(byte) >= 0x80) {
+                byte = '?';
+            }
+        }
+        return safe;
+    }
+    output.resize(output.size() - target_left);
+    return output;
+}
+
+std::string text(const char* value) {
+    if (value == nullptr) {
+        return {};
+    }
+    const std::size_t size = ::strnlen(value, 4096);
+    if (size == 0) {
+        return {};
+    }
+    const std::string raw(value, size);
+    if (valid_utf8(raw)) {
+        return raw;
+    }
+    return gb18030_to_utf8(value, size);
+}
+
+void set_field(char* destination, std::size_t size, const std::string& value) {
+    if (destination == nullptr || size == 0) {
+        return;
+    }
+    std::memset(destination, 0, size);
+    std::memcpy(destination, value.data(), std::min(size - 1, value.size()));
+}
+
+json nullable_price(double value) {
+    return std::isfinite(value) && value < 1e100 ? json(value) : json(nullptr);
+}
+
+std::string split_exchange(const std::string& symbol) {
+    const auto dot = symbol.find('.');
+    return dot == std::string::npos ? std::string{} : symbol.substr(0, dot);
+}
+
+std::string split_instrument(const std::string& symbol) {
+    const auto dot = symbol.find('.');
+    return dot == std::string::npos ? symbol : symbol.substr(dot + 1);
+}
+
+std::string full_symbol(const std::string& exchange, const std::string& instrument) {
+    if (instrument.find('.') != std::string::npos || exchange.empty()) {
+        return instrument;
+    }
+    return exchange + "." + instrument;
+}
+
+std::string direction(char value) {
+    return value == THOST_FTDC_D_Sell ? "SELL" : "BUY";
+}
+
+std::string offset(char value) {
+    switch (value) {
+    case THOST_FTDC_OF_Close:
+        return "CLOSE";
+    case THOST_FTDC_OF_CloseToday:
+        return "CLOSETODAY";
+    case THOST_FTDC_OF_CloseYesterday:
+        return "CLOSEYESTERDAY";
+    default:
+        return "OPEN";
+    }
+}
+
+std::string order_status(char value) {
+    switch (value) {
+    case THOST_FTDC_OST_AllTraded:
+    case THOST_FTDC_OST_Canceled:
+    case THOST_FTDC_OST_NoTradeNotQueueing:
+        return "FINISHED";
+    case THOST_FTDC_OST_PartTradedQueueing:
+    case THOST_FTDC_OST_PartTradedNotQueueing:
+        return "PARTTRADED";
+    default:
+        return "ALIVE";
+    }
+}
+
+bool order_dead(char value) {
+    return value == THOST_FTDC_OST_AllTraded || value == THOST_FTDC_OST_Canceled;
+}
+} // namespace
+
 struct TqCtpBridge {
-    CtpConfig config;
+    Config config;
     TqCtpEventCallback callback = nullptr;
     void* user = nullptr;
-    std::mutex emit_mutex;
+    std::mutex mutex;
     std::atomic<bool> started{false};
-    asio::io_context io;
-    std::unique_ptr<CtpMdGateway> md;
-    std::unique_ptr<CtpTdGateway> td;
-    std::thread thread;
+    CThostFtdcMdApi* md_api = nullptr;
+    CThostFtdcTraderApi* td_api = nullptr;
+    class MdSpi* md_spi = nullptr;
+    class TdSpi* td_spi = nullptr;
+    bool md_logged_in = false;
+    bool td_logged_in = false;
+    std::vector<std::string> symbols;
+    std::map<std::string, CThostFtdcInputOrderField> cached_inputs;
+    std::map<std::string, CThostFtdcOrderField> cached_orders;
+    json account = json::object();
+    json positions = json::object();
+    json orders = json::object();
+    json trades = json::object();
+    std::set<std::string> pending_queries;
+    std::string front_id;
+    int session_id = 0;
+    int request_id = 0;
 
     void emit(const json& value) {
-        std::lock_guard lock(emit_mutex);
+        std::lock_guard lock(mutex);
         if (callback == nullptr) {
             return;
         }
         const std::string text = value.dump();
         callback(user, text.c_str());
     }
+
+    void emit_error(const std::string& message) {
+        emit({{"type", "error"}, {"error", message}});
+    }
+
+    json trade_payload() const {
+        json user = json::object();
+        user["accounts"] = {{"CNY", account}};
+        user["orders"] = orders;
+        user["trades"] = trades;
+        user["positions"] = positions;
+        json data = json::object();
+        data["trade"][config.user_id]["user"] = user;
+        return data;
+    }
+
+    json order_json(const CThostFtdcOrderField& order) const {
+        const std::string symbol = full_symbol(text(order.ExchangeID), text(order.InstrumentID));
+        const std::string rid = text(order.OrderRef);
+        return {{"order_id", rid},
+                {"instrument_id", symbol},
+                {"exchange_id", text(order.ExchangeID)},
+                {"direction", direction(order.Direction)},
+                {"offset", offset(order.CombOffsetFlag[0])},
+                {"price_type", order.OrderPriceType == THOST_FTDC_OPT_AnyPrice ? "ANY" : "LIMIT"},
+                {"limit_price", nullable_price(order.LimitPrice)},
+                {"volume_orign", order.VolumeTotalOriginal},
+                {"volume_left", order.VolumeTotalOriginal - order.VolumeTraded},
+                {"status", order_status(order.OrderStatus)},
+                {"is_dead", order_dead(order.OrderStatus)},
+                {"is_error", false},
+                {"last_msg", text(order.StatusMsg)},
+                {"order_type", "TRADE"},
+                {"advanced", "NONE"},
+                {"insert_date_time", 0}};
+    }
+
+    json trade_json(const CThostFtdcTradeField& trade) const {
+        return {{"trade_id", text(trade.TradeID)},
+                {"order_id", text(trade.OrderRef)},
+                {"instrument_id", full_symbol(text(trade.ExchangeID), text(trade.InstrumentID))},
+                {"direction", direction(trade.Direction)},
+                {"offset", offset(trade.OffsetFlag)},
+                {"price", nullable_price(trade.Price)},
+                {"volume", trade.Volume},
+                {"trade_date_time", 0}};
+    }
 };
 
-namespace {
+class MdSpi final : public CThostFtdcMdSpi {
+public:
+    explicit MdSpi(TqCtpBridge* bridge) : bridge_(bridge) {}
 
-json md_event(const MarketDataEvent& event) {
-    json out = {{"type", "md"}, {"data", event.payload}};
-    switch (event.kind) {
-    case MarketDataEvent::Kind::Diff:
-    case MarketDataEvent::Kind::Kline:
-        out["kind"] = "diff";
-        break;
-    case MarketDataEvent::Kind::Disconnected:
-        out["kind"] = "disconnected";
-        break;
-    case MarketDataEvent::Kind::Error:
-        out["kind"] = "error";
-        out["error"] = event.error_msg;
-        break;
+    void OnFrontConnected() override {
+        CThostFtdcReqUserLoginField request{};
+        set_field(request.BrokerID, sizeof(request.BrokerID), bridge_->config.broker_id);
+        set_field(request.UserID, sizeof(request.UserID), bridge_->config.user_id);
+        set_field(request.Password, sizeof(request.Password), bridge_->config.password);
+        bridge_->md_api->ReqUserLogin(&request, ++bridge_->request_id);
     }
-    return out;
-}
 
-json td_event(const TradeEvent& event) {
-    json out = {{"type", "td"}, {"data", event.payload}, {"ready", event.ready}};
-    switch (event.kind) {
-    case TradeEvent::Kind::Diff:
-        out["kind"] = "diff";
-        break;
-    case TradeEvent::Kind::Snapshot:
-        out["kind"] = "snapshot";
-        break;
-    case TradeEvent::Kind::Ack:
-        out["kind"] = "ack";
-        out["ack"] = {{"success", event.ack.success},
-                       {"order_id", event.ack.order_id},
-                       {"error_msg", event.ack.error_msg}};
-        break;
-    case TradeEvent::Kind::Error:
-        out["kind"] = "error";
-        out["error"] = event.error_msg;
-        break;
-    case TradeEvent::Kind::Disconnected:
-        out["kind"] = "disconnected";
-        break;
+    void OnFrontDisconnected(int reason) override {
+        bridge_->md_logged_in = false;
+        bridge_->emit({{"type", "md"}, {"kind", "disconnected"}, {"error", reason}});
     }
-    return out;
-}
 
-CtpConfig parse_config(const json& value) {
-    CtpConfig cfg;
-    cfg.broker_id  = value.value("broker_id", "");
-    cfg.user_id    = value.value("user_id", "");
-    cfg.password   = value.value("password", "");
-    cfg.auth_code  = value.value("auth_code", "");
-    cfg.app_id     = value.value("app_id", "");
-    cfg.td_front   = value.value("td_front", "");
-    cfg.md_front   = value.value("md_front", "");
-    cfg.flow_path  = value.value("flow_path", "/tmp/tqsdk_ctp");
-    cfg.order_interval = std::chrono::milliseconds(value.value("order_interval_ms", 100));
-    cfg.front_timeout  = std::chrono::milliseconds(value.value("front_timeout_ms", 30000));
-    return cfg;
-}
-
-std::vector<std::string> parse_symbols(const json& value) {
-    if (value.is_string()) {
-        return {value.get<std::string>()};
+    void OnRspUserLogin(CThostFtdcRspUserLoginField*,
+                        CThostFtdcRspInfoField* info,
+                        int,
+                        bool) override {
+        if (info != nullptr && info->ErrorID != 0) {
+            bridge_->emit({{"type", "md"}, {"kind", "error"}, {"error", text(info->ErrorMsg)}});
+            return;
+        }
+        bridge_->md_logged_in = true;
+        std::lock_guard lock(bridge_->mutex);
+        for (const auto& symbol : bridge_->symbols) {
+            const std::string value = split_instrument(symbol);
+            char* values[] = {const_cast<char*>(value.c_str())};
+            bridge_->md_api->SubscribeMarketData(values, 1);
+        }
     }
-    if (value.is_array()) {
-        return value.get<std::vector<std::string>>();
-    }
-    return {};
-}
 
-} // namespace
+    void OnRtnDepthMarketData(CThostFtdcDepthMarketDataField* depth) override {
+        if (depth == nullptr) {
+            return;
+        }
+        const std::string symbol = full_symbol(text(depth->ExchangeID), text(depth->InstrumentID));
+        json quote = {
+            {"instrument_id", symbol},
+            {"datetime", text(depth->TradingDay) + " " + text(depth->UpdateTime)},
+            {"last_price", nullable_price(depth->LastPrice)},
+            {"highest", nullable_price(depth->HighestPrice)},
+            {"lowest", nullable_price(depth->LowestPrice)},
+            {"open", nullable_price(depth->OpenPrice)},
+            {"close", nullable_price(depth->ClosePrice)},
+            {"pre_close", nullable_price(depth->PreClosePrice)},
+            {"pre_settlement", nullable_price(depth->PreSettlementPrice)},
+            {"average", nullable_price(depth->AveragePrice)},
+            {"turnover", nullable_price(depth->Turnover)},
+            {"open_interest", nullable_price(depth->OpenInterest)},
+            {"volume", depth->Volume},
+            {"upper_limit", nullable_price(depth->UpperLimitPrice)},
+            {"lower_limit", nullable_price(depth->LowerLimitPrice)},
+            {"bid_price1", nullable_price(depth->BidPrice1)},
+            {"ask_price1", nullable_price(depth->AskPrice1)},
+            {"bid_volume1", depth->BidVolume1},
+            {"ask_volume1", depth->AskVolume1},
+        };
+        bridge_->emit({{"type", "md"},
+                       {"kind", "diff"},
+                       {"data", {{"quotes", {{symbol, quote}}}}}});
+    }
+
+private:
+    TqCtpBridge* bridge_;
+};
+
+class TdSpi final : public CThostFtdcTraderSpi {
+public:
+    explicit TdSpi(TqCtpBridge* bridge) : bridge_(bridge) {}
+
+    void OnFrontConnected() override {
+        if (!bridge_->config.auth_code.empty()) {
+            CThostFtdcReqAuthenticateField request{};
+            set_field(request.BrokerID, sizeof(request.BrokerID), bridge_->config.broker_id);
+            set_field(request.UserID, sizeof(request.UserID), bridge_->config.user_id);
+            set_field(request.AuthCode, sizeof(request.AuthCode), bridge_->config.auth_code);
+            set_field(request.AppID, sizeof(request.AppID), bridge_->config.app_id);
+            bridge_->td_api->ReqAuthenticate(&request, ++bridge_->request_id);
+        } else {
+            login();
+        }
+    }
+
+    void OnFrontDisconnected(int reason) override {
+        bridge_->td_logged_in = false;
+        bridge_->emit({{"type", "td"}, {"kind", "disconnected"}, {"error", reason}});
+    }
+
+    void OnRspAuthenticate(CThostFtdcRspAuthenticateField*,
+                           CThostFtdcRspInfoField* info,
+                           int,
+                           bool) override {
+        if (info != nullptr && info->ErrorID != 0) {
+            bridge_->emit({{"type", "td"}, {"kind", "error"}, {"error", text(info->ErrorMsg)}});
+            return;
+        }
+        login();
+    }
+
+    void OnRspUserLogin(CThostFtdcRspUserLoginField* login,
+                        CThostFtdcRspInfoField* info,
+                        int,
+                        bool) override {
+        if (info != nullptr && info->ErrorID != 0) {
+            bridge_->emit({{"type", "td"}, {"kind", "error"}, {"error", text(info->ErrorMsg)}});
+            return;
+        }
+        if (login != nullptr) {
+            bridge_->front_id = std::to_string(login->FrontID);
+            bridge_->session_id = login->SessionID;
+        }
+        CThostFtdcSettlementInfoConfirmField request{};
+        set_field(request.BrokerID, sizeof(request.BrokerID), bridge_->config.broker_id);
+        set_field(request.InvestorID, sizeof(request.InvestorID), bridge_->config.user_id);
+        bridge_->td_api->ReqSettlementInfoConfirm(&request, ++bridge_->request_id);
+    }
+
+    void OnRspSettlementInfoConfirm(CThostFtdcSettlementInfoConfirmField*,
+                                    CThostFtdcRspInfoField* info,
+                                    int,
+                                    bool) override {
+        if (info != nullptr && info->ErrorID != 0) {
+            bridge_->emit({{"type", "td"}, {"kind", "error"}, {"error", text(info->ErrorMsg)}});
+            return;
+        }
+        bridge_->td_logged_in = true;
+        query_snapshot();
+    }
+
+    void OnRspQryTradingAccount(CThostFtdcTradingAccountField* account,
+                                CThostFtdcRspInfoField*,
+                                int,
+                                bool last) override {
+        if (account != nullptr) {
+            bridge_->account = {{"currency", "CNY"},
+                                 {"balance", account->Balance},
+                                 {"available", account->Available},
+                                 {"margin", account->CurrMargin},
+                                 {"frozen_margin", account->FrozenMargin},
+                                 {"risk_ratio", account->Balance > 0.0
+                                                    ? 1.0 - account->Available / account->Balance
+                                                    : 0.0}};
+        }
+        finish("account", last);
+    }
+
+    void OnRspQryInvestorPosition(CThostFtdcInvestorPositionField* position,
+                                  CThostFtdcRspInfoField*,
+                                  int,
+                                  bool last) override {
+        if (position != nullptr) {
+            const std::string symbol =
+                full_symbol(text(position->ExchangeID), text(position->InstrumentID));
+            auto& item = bridge_->positions[symbol];
+            if (!item.is_object()) {
+                item = json::object();
+            }
+            item["instrument_id"] = symbol;
+            if (position->PosiDirection == THOST_FTDC_PD_Long) {
+                item["volume_long"] = item.value("volume_long", 0) + position->Position;
+                item["volume_long_today"] =
+                    item.value("volume_long_today", 0) + position->TodayPosition;
+                item["open_price_long"] = position->OpenCost;
+            } else {
+                item["volume_short"] = item.value("volume_short", 0) + position->Position;
+                item["volume_short_today"] =
+                    item.value("volume_short_today", 0) + position->TodayPosition;
+                item["open_price_short"] = position->OpenCost;
+            }
+        }
+        finish("positions", last);
+    }
+
+    void OnRspQryOrder(CThostFtdcOrderField* order,
+                       CThostFtdcRspInfoField*,
+                       int,
+                       bool last) override {
+        if (order != nullptr) {
+            const std::string rid = text(order->OrderRef);
+            bridge_->cached_orders[rid] = *order;
+            bridge_->orders[rid] = bridge_->order_json(*order);
+        }
+        finish("orders", last);
+    }
+
+    void OnRspQryTrade(CThostFtdcTradeField* trade,
+                       CThostFtdcRspInfoField*,
+                       int,
+                       bool last) override {
+        if (trade != nullptr) {
+            bridge_->trades[text(trade->TradeID)] = bridge_->trade_json(*trade);
+        }
+        finish("trades", last);
+    }
+
+    void OnRtnOrder(CThostFtdcOrderField* order) override {
+        if (order == nullptr) {
+            return;
+        }
+        const std::string rid = text(order->OrderRef);
+        bridge_->cached_orders[rid] = *order;
+        bridge_->orders[rid] = bridge_->order_json(*order);
+        json data = json::object();
+        data["trade"][bridge_->config.user_id]["user"]["orders"][rid] = bridge_->orders[rid];
+        bridge_->emit({{"type", "td"}, {"kind", "diff"}, {"data", data}});
+    }
+
+    void OnRtnTrade(CThostFtdcTradeField* trade) override {
+        if (trade == nullptr) {
+            return;
+        }
+        const std::string id = text(trade->TradeID);
+        bridge_->trades[id] = bridge_->trade_json(*trade);
+        json data = json::object();
+        data["trade"][bridge_->config.user_id]["user"]["trades"][id] = bridge_->trades[id];
+        bridge_->emit({{"type", "td"}, {"kind", "diff"}, {"data", data}});
+    }
+
+    void OnRspOrderInsert(CThostFtdcInputOrderField* input,
+                          CThostFtdcRspInfoField* info,
+                          int,
+                          bool) override {
+        const std::string rid = input == nullptr ? std::string{} : text(input->OrderRef);
+        bridge_->emit({{"type", "ack"},
+                       {"rid", rid},
+                       {"success", info == nullptr || info->ErrorID == 0},
+                       {"order_id", rid},
+                       {"error_msg", info == nullptr ? std::string{} : text(info->ErrorMsg)}});
+    }
+
+    void OnErrRtnOrderInsert(CThostFtdcInputOrderField* input,
+                             CThostFtdcRspInfoField* info) override {
+        const std::string rid = input == nullptr ? std::string{} : text(input->OrderRef);
+        bridge_->emit({{"type", "ack"},
+                       {"rid", rid},
+                       {"success", false},
+                       {"order_id", rid},
+                       {"error_msg", info == nullptr ? std::string{} : text(info->ErrorMsg)}});
+    }
+
+    void OnRspOrderAction(CThostFtdcInputOrderActionField*,
+                          CThostFtdcRspInfoField* info,
+                          int,
+                          bool) override {
+        bridge_->emit({{"type", "error"},
+                       {"error", info == nullptr ? std::string{} : text(info->ErrorMsg)}});
+    }
+
+    void OnErrRtnOrderAction(CThostFtdcOrderActionField*,
+                             CThostFtdcRspInfoField* info) override {
+        bridge_->emit({{"type", "error"},
+                       {"error", info == nullptr ? std::string{} : text(info->ErrorMsg)}});
+    }
+
+private:
+    void login() {
+        CThostFtdcReqUserLoginField request{};
+        set_field(request.BrokerID, sizeof(request.BrokerID), bridge_->config.broker_id);
+        set_field(request.UserID, sizeof(request.UserID), bridge_->config.user_id);
+        set_field(request.Password, sizeof(request.Password), bridge_->config.password);
+        bridge_->td_api->ReqUserLogin(&request, ++bridge_->request_id);
+    }
+
+    void query_snapshot() {
+        bridge_->pending_queries = {"account", "positions", "orders", "trades"};
+        bridge_->account = json::object();
+        bridge_->positions = json::object();
+        bridge_->orders = json::object();
+        bridge_->trades = json::object();
+        CThostFtdcQryTradingAccountField account{};
+        set_field(account.BrokerID, sizeof(account.BrokerID), bridge_->config.broker_id);
+        set_field(account.InvestorID, sizeof(account.InvestorID), bridge_->config.user_id);
+        bridge_->td_api->ReqQryTradingAccount(&account, ++bridge_->request_id);
+        CThostFtdcQryInvestorPositionField position{};
+        set_field(position.BrokerID, sizeof(position.BrokerID), bridge_->config.broker_id);
+        set_field(position.InvestorID, sizeof(position.InvestorID), bridge_->config.user_id);
+        bridge_->td_api->ReqQryInvestorPosition(&position, ++bridge_->request_id);
+        CThostFtdcQryOrderField order{};
+        set_field(order.BrokerID, sizeof(order.BrokerID), bridge_->config.broker_id);
+        set_field(order.InvestorID, sizeof(order.InvestorID), bridge_->config.user_id);
+        bridge_->td_api->ReqQryOrder(&order, ++bridge_->request_id);
+        CThostFtdcQryTradeField trade{};
+        set_field(trade.BrokerID, sizeof(trade.BrokerID), bridge_->config.broker_id);
+        set_field(trade.InvestorID, sizeof(trade.InvestorID), bridge_->config.user_id);
+        bridge_->td_api->ReqQryTrade(&trade, ++bridge_->request_id);
+    }
+
+    void finish(const char* kind, bool last) {
+        if (!last) {
+            return;
+        }
+        bridge_->pending_queries.erase(kind);
+        if (bridge_->pending_queries.empty()) {
+            bridge_->emit({{"type", "td"},
+                           {"kind", "snapshot"},
+                           {"ready", true},
+                           {"data", bridge_->trade_payload()}});
+        }
+    }
+
+    TqCtpBridge* bridge_;
+};
 
 extern "C" TqCtpBridge* tq_ctp_create(const char* config_json) {
     if (config_json == nullptr) {
         return nullptr;
     }
     try {
+        auto value = json::parse(config_json);
         auto* bridge = new TqCtpBridge();
-        bridge->config = parse_config(json::parse(config_json));
+        bridge->config = {value.value("broker_id", ""), value.value("user_id", ""),
+                          value.value("password", ""), value.value("auth_code", ""),
+                          value.value("app_id", ""), value.value("td_front", ""),
+                          value.value("md_front", ""),
+                          value.value("flow_path", "/tmp/tqsdk_ctp")};
         return bridge;
     } catch (...) {
         return nullptr;
@@ -136,7 +578,7 @@ extern "C" void tq_ctp_set_callback(TqCtpBridge* bridge,
     if (bridge == nullptr) {
         return;
     }
-    std::lock_guard lock(bridge->emit_mutex);
+    std::lock_guard lock(bridge->mutex);
     bridge->callback = callback;
     bridge->user = user;
 }
@@ -145,28 +587,30 @@ extern "C" int tq_ctp_start(TqCtpBridge* bridge) {
     if (bridge == nullptr || bridge->started.exchange(true)) {
         return bridge == nullptr ? -1 : 0;
     }
-    auto executor = bridge->io.get_executor();
-    bridge->md = std::make_unique<CtpMdGateway>(executor, bridge->config);
-    bridge->td = std::make_unique<CtpTdGateway>(executor, bridge->config);
-    asio::co_spawn(bridge->io, bridge->md->start(), asio::detached);
-    asio::co_spawn(bridge->io, bridge->td->start(), asio::detached);
-    asio::co_spawn(
-        bridge->io,
-        [bridge]() -> asio::awaitable<void> {
-            while (auto event = co_await bridge->md->output().async_receive()) {
-                bridge->emit(md_event(*event));
-            }
-        },
-        asio::detached);
-    asio::co_spawn(
-        bridge->io,
-        [bridge]() -> asio::awaitable<void> {
-            while (auto event = co_await bridge->td->event_output().async_receive()) {
-                bridge->emit(td_event(*event));
-            }
-        },
-        asio::detached);
-    bridge->thread = std::thread([bridge] { bridge->io.run(); });
+    bridge->md_api = CThostFtdcMdApi::CreateFtdcMdApi(bridge->config.flow_path.c_str());
+    if (bridge->md_api == nullptr) {
+        bridge->emit_error("CreateFtdcMdApi failed");
+        bridge->started = false;
+        return -1;
+    }
+    bridge->md_spi = new MdSpi(bridge);
+    bridge->md_api->RegisterSpi(bridge->md_spi);
+    bridge->md_api->RegisterFront(const_cast<char*>(bridge->config.md_front.c_str()));
+    bridge->md_api->Init();
+
+    bridge->td_api = CThostFtdcTraderApi::CreateFtdcTraderApi(bridge->config.flow_path.c_str());
+    if (bridge->td_api == nullptr) {
+        bridge->emit_error("CreateFtdcTraderApi failed");
+        bridge->md_api->Release();
+        bridge->md_api = nullptr;
+        bridge->started = false;
+        return -1;
+    }
+    bridge->td_spi = new TdSpi(bridge);
+    bridge->td_api->RegisterSpi(bridge->td_spi);
+    bridge->td_api->SubscribePrivateTopic(THOST_TERT_QUICK);
+    bridge->td_api->RegisterFront(const_cast<char*>(bridge->config.td_front.c_str()));
+    bridge->td_api->Init();
     return 0;
 }
 
@@ -174,15 +618,13 @@ extern "C" void tq_ctp_stop(TqCtpBridge* bridge) {
     if (bridge == nullptr || !bridge->started.exchange(false)) {
         return;
     }
-    if (bridge->md) {
-        asio::co_spawn(bridge->io, bridge->md->stop(), asio::detached);
+    if (bridge->md_api != nullptr) {
+        bridge->md_api->Release();
+        bridge->md_api = nullptr;
     }
-    if (bridge->td) {
-        asio::co_spawn(bridge->io, bridge->td->stop(), asio::detached);
-    }
-    asio::post(bridge->io, [bridge] { bridge->io.stop(); });
-    if (bridge->thread.joinable()) {
-        bridge->thread.join();
+    if (bridge->td_api != nullptr) {
+        bridge->td_api->Release();
+        bridge->td_api = nullptr;
     }
 }
 
@@ -199,13 +641,22 @@ extern "C" int tq_ctp_subscribe_quotes(TqCtpBridge* bridge, const char* symbols_
         return -1;
     }
     try {
-        auto symbols = parse_symbols(json::parse(symbols_json));
-        asio::co_spawn(
-            bridge->io,
-            [bridge, symbols = std::move(symbols)]() -> asio::awaitable<void> {
-                co_await bridge->md->subscribe(symbols);
-            },
-            asio::detached);
+        const auto value = json::parse(symbols_json);
+        std::vector<std::string> symbols;
+        if (value.is_string()) {
+            symbols.push_back(value.get<std::string>());
+        } else if (value.is_array()) {
+            symbols = value.get<std::vector<std::string>>();
+        }
+        std::lock_guard lock(bridge->mutex);
+        bridge->symbols = symbols;
+        if (bridge->md_logged_in) {
+            for (const auto& symbol : symbols) {
+                const std::string instrument = split_instrument(symbol);
+                char* values[] = {const_cast<char*>(instrument.c_str())};
+                bridge->md_api->SubscribeMarketData(values, 1);
+            }
+        }
         return 0;
     } catch (...) {
         return -1;
@@ -213,22 +664,9 @@ extern "C" int tq_ctp_subscribe_quotes(TqCtpBridge* bridge, const char* symbols_
 }
 
 extern "C" int tq_ctp_release_quotes(TqCtpBridge* bridge, const char* symbols_json) {
-    if (bridge == nullptr || symbols_json == nullptr || !bridge->started.load()) {
-        return -1;
-    }
-    try {
-        auto symbols = parse_symbols(json::parse(symbols_json));
-        asio::co_spawn(
-            bridge->io,
-            [bridge, symbols = std::move(symbols)]() -> asio::awaitable<void> {
-                co_await bridge->md->release(
-                    symbols, std::vector<std::pair<std::string, int64_t>>{});
-            },
-            asio::detached);
-        return 0;
-    } catch (...) {
-        return -1;
-    }
+    (void)bridge;
+    (void)symbols_json;
+    return 0;
 }
 
 extern "C" int tq_ctp_insert_order(TqCtpBridge* bridge, const char* request_json) {
@@ -236,21 +674,47 @@ extern "C" int tq_ctp_insert_order(TqCtpBridge* bridge, const char* request_json
         return -1;
     }
     try {
-        const json request = json::parse(request_json);
+        const auto request = json::parse(request_json);
+        const auto order = request.at("order");
         const std::string rid = request.value("rid", "");
-        const auto order = request.at("order").get<InsertOrderReq>();
-        asio::co_spawn(
-            bridge->io,
-            [bridge, rid, order]() -> asio::awaitable<void> {
-                const auto ack = co_await bridge->td->insert_order(order, rid);
-                bridge->emit({{"type", "ack"},
-                              {"rid", rid},
-                              {"success", ack.success},
-                              {"order_id", ack.order_id},
-                              {"error_msg", ack.error_msg}});
-            },
-            asio::detached);
-        return 0;
+        CThostFtdcInputOrderField input{};
+        set_field(input.BrokerID, sizeof(input.BrokerID), bridge->config.broker_id);
+        set_field(input.InvestorID, sizeof(input.InvestorID), bridge->config.user_id);
+        set_field(input.UserID, sizeof(input.UserID), bridge->config.user_id);
+        const std::string symbol = order.value("instrument_id", "");
+        set_field(input.InstrumentID, sizeof(input.InstrumentID), split_instrument(symbol));
+        set_field(input.ExchangeID, sizeof(input.ExchangeID),
+                  order.value("exchange_id", split_exchange(symbol)));
+        set_field(input.OrderRef, sizeof(input.OrderRef), rid);
+        input.Direction = order.value("direction", "BUY") == "SELL" ? THOST_FTDC_D_Sell
+                                                                   : THOST_FTDC_D_Buy;
+        const auto offset_text = order.value("offset", "OPEN");
+        input.CombOffsetFlag[0] = offset_text == "CLOSE" ? THOST_FTDC_OF_Close
+            : offset_text == "CLOSETODAY" ? THOST_FTDC_OF_CloseToday
+            : offset_text == "CLOSEYESTERDAY" ? THOST_FTDC_OF_CloseYesterday
+            : THOST_FTDC_OF_Open;
+        input.CombHedgeFlag[0] = THOST_FTDC_HF_Speculation;
+        input.OrderPriceType = order.value("price_type", "LIMIT") == "LIMIT"
+                                   ? THOST_FTDC_OPT_LimitPrice
+                                   : THOST_FTDC_OPT_AnyPrice;
+        input.LimitPrice = order.value("limit_price", 0.0);
+        input.VolumeTotalOriginal = order.value("volume", 0);
+        input.TimeCondition = order.value("time_cond", "GFD") == "IOC" ? THOST_FTDC_TC_IOC
+                                                                     : THOST_FTDC_TC_GFD;
+        input.VolumeCondition = order.value("volume_cond", "ANY") == "ALL" ? THOST_FTDC_VC_CV
+                                                                          : THOST_FTDC_VC_AV;
+        input.MinVolume = 1;
+        input.ContingentCondition = THOST_FTDC_CC_Immediately;
+        input.ForceCloseReason = THOST_FTDC_FCC_NotForceClose;
+        input.RequestID = ++bridge->request_id;
+        bridge->cached_inputs[rid] = input;
+        const int result = bridge->td_api->ReqOrderInsert(&input, input.RequestID);
+        bridge->emit({{"type", "ack"},
+                      {"rid", rid},
+                      {"success", result == 0},
+                      {"order_id", rid},
+                      {"error_msg", result == 0 ? std::string{} : "ReqOrderInsert rejected"}});
+        return result;
     } catch (...) {
         return -1;
     }
@@ -261,63 +725,46 @@ extern "C" int tq_ctp_cancel_order(TqCtpBridge* bridge, const char* request_json
         return -1;
     }
     try {
-        const json request = json::parse(request_json);
-        CancelOrderReq cancel;
-        cancel.order_id = request.value("order_id", "");
-        cancel.exchange_order_id = request.value("exchange_order_id", "");
-        asio::co_spawn(
-            bridge->io,
-            [bridge, cancel]() -> asio::awaitable<void> {
-                const auto ack = co_await bridge->td->cancel_order(cancel);
-                bridge->emit({{"type", "ack"},
-                              {"rid", cancel.order_id},
-                              {"success", ack.success},
-                              {"order_id", ack.order_id},
-                              {"error_msg", ack.error_msg}});
-            },
-            asio::detached);
-        return 0;
+        const auto request = json::parse(request_json);
+        const std::string rid = request.value("order_id", "");
+        CThostFtdcInputOrderActionField action{};
+        set_field(action.BrokerID, sizeof(action.BrokerID), bridge->config.broker_id);
+        set_field(action.InvestorID, sizeof(action.InvestorID), bridge->config.user_id);
+        set_field(action.UserID, sizeof(action.UserID), bridge->config.user_id);
+        set_field(action.OrderRef, sizeof(action.OrderRef), rid);
+        action.FrontID = std::stoi(bridge->front_id.empty() ? "0" : bridge->front_id);
+        action.SessionID = bridge->session_id;
+        action.ActionFlag = THOST_FTDC_AF_Delete;
+        auto input = bridge->cached_inputs.find(rid);
+        if (input != bridge->cached_inputs.end()) {
+            std::memcpy(action.ExchangeID, input->second.ExchangeID, sizeof(action.ExchangeID));
+            std::memcpy(action.InstrumentID, input->second.InstrumentID,
+                        sizeof(action.InstrumentID));
+        }
+        const int result = bridge->td_api->ReqOrderAction(&action, ++bridge->request_id);
+        bridge->emit({{"type", "ack"},
+                      {"rid", rid},
+                      {"success", result == 0},
+                      {"order_id", rid},
+                      {"error_msg", result == 0 ? std::string{} : "ReqOrderAction rejected"}});
+        return result;
     } catch (...) {
         return -1;
     }
 }
 
 extern "C" int tq_ctp_request_snapshot(TqCtpBridge* bridge) {
-    if (bridge == nullptr || !bridge->started.load()) {
+    if (bridge == nullptr) {
         return -1;
     }
-    asio::post(bridge->io, [bridge] {
-        bridge->emit({{"type", "snapshot"},
-                      {"data", bridge->td->snapshot()},
-                      {"ready", bridge->td->snapshot_ready()}});
-    });
+    bridge->emit({{"type", "snapshot"},
+                  {"data", bridge->trade_payload()},
+                  {"ready", bridge->pending_queries.empty()}});
     return 0;
 }
 
 extern "C" int tq_ctp_request_service(TqCtpBridge* bridge, const char* request_json) {
-    if (bridge == nullptr || request_json == nullptr || !bridge->started.load()) {
-        return -1;
-    }
-    try {
-        const json request = json::parse(request_json);
-        const std::string rid = request.value("rid", "");
-        asio::co_spawn(
-            bridge->io,
-            [bridge, request, rid]() -> asio::awaitable<void> {
-                auto result = co_await bridge->td->request_service(
-                    request.value("service", ""),
-                    request.value("method", ""),
-                    request.value("params", json::object()),
-                    std::chrono::milliseconds(request.value("timeout_ms", 15000)));
-                bridge->emit({{"type", "service"},
-                              {"rid", rid},
-                              {"ok", result.ok},
-                              {"result", result.result},
-                              {"error", result.error}});
-            },
-            asio::detached);
-        return 0;
-    } catch (...) {
-        return -1;
-    }
+    (void)bridge;
+    (void)request_json;
+    return -1;
 }

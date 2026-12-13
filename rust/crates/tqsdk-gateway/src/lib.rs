@@ -1,6 +1,5 @@
 pub mod config;
 pub mod ctp;
-#[allow(dead_code)]
 pub mod ctp_ffi;
 pub mod hub;
 pub mod md;
