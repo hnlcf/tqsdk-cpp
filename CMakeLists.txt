@@ -86,7 +86,14 @@ set_target_properties(tqsdk_ctp_bridge PROPERTIES
     VERSION ${PROJECT_VERSION}
     SOVERSION 0
     INSTALL_RPATH "$ORIGIN")
-install(TARGETS tqsdk_ctp_bridge LIBRARY DESTINATION lib)
+install(TARGETS tqsdk_ctp_bridge
+    RUNTIME DESTINATION bin
+    LIBRARY DESTINATION lib
+    ARCHIVE DESTINATION lib)
+install(FILES
+    "${CTP_TRADER_LIB}"
+    "${CTP_MD_LIB}"
+    DESTINATION lib)
 install(FILES include/tqsdk/ctp_bridge.h DESTINATION include/tqsdk)
 
 if(TQSDK_BUILD_TESTS)

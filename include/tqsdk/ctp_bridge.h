@@ -7,6 +7,8 @@ extern "C" {
 typedef struct TqCtpBridge TqCtpBridge;
 typedef void (*TqCtpEventCallback)(void* user, const char* event_json);
 
+int tq_ctp_abi_version(void);
+
 TqCtpBridge* tq_ctp_create(const char* config_json);
 void tq_ctp_destroy(TqCtpBridge* bridge);
 int tq_ctp_start(TqCtpBridge* bridge);

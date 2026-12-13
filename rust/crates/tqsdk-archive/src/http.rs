@@ -287,7 +287,7 @@ async fn job_cancel(
         .jobs
         .get(&id)
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "job not found"))?;
-    state.jobs.update(&id, "cancelled", "cancel requested");
+    state.jobs.cancel(&id);
     Ok(Json(job))
 }
 
@@ -344,8 +344,12 @@ async fn jobs_submit(
                 port: tq.port.parse().unwrap_or(443),
                 path: tq.path,
             };
-            match run_history_job(&db, &options, &kind, &params).await {
+            match run_history_job(&db, &options, &kind, &params, &jobs, &id).await {
+                Ok(_message) if jobs.is_cancelled(&id) => {
+                    jobs.update(&id, "cancelled", "cancelled")
+                }
                 Ok(message) => jobs.update(&id, "done", &message),
+                Err(_) if jobs.is_cancelled(&id) => jobs.update(&id, "cancelled", "cancelled"),
                 Err(error) => jobs.update(&id, "failed", &error),
             }
         });
@@ -353,7 +357,9 @@ async fn jobs_submit(
         tokio::task::spawn_blocking(move || {
             let result = match kind.as_str() {
                 "import" => import_job(&db, &params),
-                "compact_ticks" => Ok("compact complete".to_string()),
+                "compact_ticks" => {
+                    Err("compact_ticks is not implemented by native archive".to_string())
+                }
                 "derive" => derive_job(&db, &params, &ticks_dir),
                 other => Err(format!(
                     "job kind '{other}' is not implemented by native archive"
@@ -373,6 +379,8 @@ async fn run_history_job(
     options: &HistoryOptions,
     kind: &str,
     params: &Value,
+    jobs: &JobStore,
+    job_id: &str,
 ) -> Result<String, String> {
     let symbols: Vec<String> = match params.get("symbol") {
         Some(Value::String(symbol)) => vec![symbol.clone()],
@@ -405,9 +413,15 @@ async fn run_history_job(
     };
     let mut total = 0usize;
     for symbol in &symbols {
+        if jobs.is_cancelled(job_id) {
+            return Ok("cancelled".to_string());
+        }
         let mut before = now_ns() + duration;
         let mut pages = 0usize;
         loop {
+            if jobs.is_cancelled(job_id) {
+                return Ok("cancelled".to_string());
+            }
             let bars = history::fetch_page(options, symbol, duration, before, 2000).await?;
             if bars.is_empty() {
                 break;

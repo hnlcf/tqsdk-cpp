@@ -14,6 +14,10 @@ void on_event(void*, const char* event) {
 }
 } // namespace
 
+TEST(CtpBridgeAbi, ReportsAbiVersion) {
+    EXPECT_EQ(tq_ctp_abi_version(), 1);
+}
+
 TEST(CtpBridgeAbi, CreateSetCallbackDestroy) {
     const char* config = R"({
         "broker_id":"9999","user_id":"test","password":"test",

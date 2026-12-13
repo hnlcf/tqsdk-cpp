@@ -6,6 +6,7 @@ type CallbackFn = unsafe extern "C" fn(*mut c_void, *const c_char);
 
 #[link(name = "tqsdk_ctp_bridge")]
 unsafe extern "C" {
+    fn tq_ctp_abi_version() -> i32;
     fn tq_ctp_create(config_json: *const c_char) -> *mut c_void;
     fn tq_ctp_set_callback(bridge: *mut c_void, callback: Option<CallbackFn>, user: *mut c_void);
     fn tq_ctp_start(bridge: *mut c_void) -> i32;
@@ -44,6 +45,10 @@ unsafe impl Send for CtpFfiBridge {}
 
 impl CtpFfiBridge {
     pub fn open(config: &str) -> Result<Self, String> {
+        // SAFETY: version check only calls a side-effect-free ABI function.
+        if unsafe { tq_ctp_abi_version() } != 1 {
+            return Err("unsupported CTP bridge ABI version".to_string());
+        }
         let config = CString::new(config).map_err(|error| error.to_string())?;
         let (tx, rx) = mpsc::unbounded_channel();
         let sink = Box::into_raw(Box::new(Sink { tx }));

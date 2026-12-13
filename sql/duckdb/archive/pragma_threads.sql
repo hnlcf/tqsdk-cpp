@@ -1,1 +1,0 @@
-PRAGMA threads=1

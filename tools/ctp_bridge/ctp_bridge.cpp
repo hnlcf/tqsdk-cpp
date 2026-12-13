@@ -11,8 +11,10 @@
 #include <cstring>
 #include <iconv.h>
 #include <string_view>
+#include <chrono>
 #include <map>
 #include <mutex>
+#include <unordered_set>
 #include <set>
 #include <string>
 #include <vector>
@@ -31,6 +33,7 @@ struct Config {
     std::string flow_path = "/tmp/tqsdk_ctp";
     bool enable_md = true;
     bool enable_td = true;
+    int order_interval_ms = 100;
 };
 
 bool valid_utf8(std::string_view value) {
@@ -173,7 +176,7 @@ struct TqCtpBridge {
     Config config;
     TqCtpEventCallback callback = nullptr;
     void* user = nullptr;
-    std::mutex mutex;
+    std::recursive_mutex mutex;
     std::atomic<bool> started{false};
     CThostFtdcMdApi* md_api = nullptr;
     CThostFtdcTraderApi* td_api = nullptr;
@@ -181,7 +184,7 @@ struct TqCtpBridge {
     class TdSpi* td_spi = nullptr;
     std::atomic<bool> md_logged_in{false};
     std::atomic<bool> td_logged_in{false};
-    std::vector<std::string> symbols;
+    std::set<std::string> symbols;
     std::map<std::string, CThostFtdcInputOrderField> cached_inputs;
     std::map<std::string, CThostFtdcOrderField> cached_orders;
     json account = json::object();
@@ -192,9 +195,10 @@ struct TqCtpBridge {
     std::string front_id;
     int session_id = 0;
     int request_id = 0;
+    std::chrono::steady_clock::time_point last_order{};
 
     void emit(const json& value) {
-        std::lock_guard lock(mutex);
+        std::lock_guard<std::recursive_mutex> lock(mutex);
         if (callback == nullptr) {
             return;
         }
@@ -255,6 +259,7 @@ public:
     explicit MdSpi(TqCtpBridge* bridge) : bridge_(bridge) {}
 
     void OnFrontConnected() override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         CThostFtdcReqUserLoginField request{};
         set_field(request.BrokerID, sizeof(request.BrokerID), bridge_->config.broker_id);
         set_field(request.UserID, sizeof(request.UserID), bridge_->config.user_id);
@@ -263,6 +268,7 @@ public:
     }
 
     void OnFrontDisconnected(int reason) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         bridge_->md_logged_in = false;
         bridge_->emit({{"type", "md"}, {"kind", "disconnected"}, {"error", reason}});
     }
@@ -271,12 +277,12 @@ public:
                         CThostFtdcRspInfoField* info,
                         int,
                         bool) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         if (info != nullptr && info->ErrorID != 0) {
             bridge_->emit({{"type", "md"}, {"kind", "error"}, {"error", text(info->ErrorMsg)}});
             return;
         }
         bridge_->md_logged_in = true;
-        std::lock_guard lock(bridge_->mutex);
         for (const auto& symbol : bridge_->symbols) {
             const std::string value = split_instrument(symbol);
             char* values[] = {const_cast<char*>(value.c_str())};
@@ -285,6 +291,7 @@ public:
     }
 
     void OnRtnDepthMarketData(CThostFtdcDepthMarketDataField* depth) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         if (depth == nullptr) {
             return;
         }
@@ -324,6 +331,7 @@ public:
     explicit TdSpi(TqCtpBridge* bridge) : bridge_(bridge) {}
 
     void OnFrontConnected() override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         if (!bridge_->config.auth_code.empty()) {
             CThostFtdcReqAuthenticateField request{};
             set_field(request.BrokerID, sizeof(request.BrokerID), bridge_->config.broker_id);
@@ -337,6 +345,7 @@ public:
     }
 
     void OnFrontDisconnected(int reason) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         bridge_->td_logged_in = false;
         bridge_->emit({{"type", "td"}, {"kind", "disconnected"}, {"error", reason}});
     }
@@ -345,6 +354,7 @@ public:
                            CThostFtdcRspInfoField* info,
                            int,
                            bool) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         if (info != nullptr && info->ErrorID != 0) {
             bridge_->emit({{"type", "td"}, {"kind", "error"}, {"error", text(info->ErrorMsg)}});
             return;
@@ -374,6 +384,7 @@ public:
                                     CThostFtdcRspInfoField* info,
                                     int,
                                     bool) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         if (info != nullptr && info->ErrorID != 0) {
             bridge_->emit({{"type", "td"}, {"kind", "error"}, {"error", text(info->ErrorMsg)}});
             return;
@@ -386,6 +397,7 @@ public:
                                 CThostFtdcRspInfoField*,
                                 int,
                                 bool last) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         if (account != nullptr) {
             bridge_->account = {{"currency", "CNY"},
                                  {"balance", account->Balance},
@@ -403,6 +415,7 @@ public:
                                   CThostFtdcRspInfoField*,
                                   int,
                                   bool last) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         if (position != nullptr) {
             const std::string symbol =
                 full_symbol(text(position->ExchangeID), text(position->InstrumentID));
@@ -430,6 +443,7 @@ public:
                        CThostFtdcRspInfoField*,
                        int,
                        bool last) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         if (order != nullptr) {
             const std::string rid = text(order->OrderRef);
             bridge_->cached_orders[rid] = *order;
@@ -442,6 +456,7 @@ public:
                        CThostFtdcRspInfoField*,
                        int,
                        bool last) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         if (trade != nullptr) {
             bridge_->trades[text(trade->TradeID)] = bridge_->trade_json(*trade);
         }
@@ -449,6 +464,7 @@ public:
     }
 
     void OnRtnOrder(CThostFtdcOrderField* order) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         if (order == nullptr) {
             return;
         }
@@ -461,6 +477,7 @@ public:
     }
 
     void OnRtnTrade(CThostFtdcTradeField* trade) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         if (trade == nullptr) {
             return;
         }
@@ -475,6 +492,7 @@ public:
                           CThostFtdcRspInfoField* info,
                           int,
                           bool) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         const std::string rid = input == nullptr ? std::string{} : text(input->OrderRef);
         bridge_->emit({{"type", "ack"},
                        {"rid", rid},
@@ -485,6 +503,7 @@ public:
 
     void OnErrRtnOrderInsert(CThostFtdcInputOrderField* input,
                              CThostFtdcRspInfoField* info) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         const std::string rid = input == nullptr ? std::string{} : text(input->OrderRef);
         bridge_->emit({{"type", "ack"},
                        {"rid", rid},
@@ -493,18 +512,33 @@ public:
                        {"error_msg", info == nullptr ? std::string{} : text(info->ErrorMsg)}});
     }
 
-    void OnRspOrderAction(CThostFtdcInputOrderActionField*,
+    void OnRspOrderAction(CThostFtdcInputOrderActionField* action,
                           CThostFtdcRspInfoField* info,
                           int,
                           bool) override {
-        bridge_->emit({{"type", "error"},
-                       {"error", info == nullptr ? std::string{} : text(info->ErrorMsg)}});
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        const std::string rid = action == nullptr ? std::string{} : text(action->OrderRef);
+        bridge_->emit({{"type", "ack"},
+                       {"rid", rid},
+                       {"success", info == nullptr || info->ErrorID == 0},
+                       {"order_id", rid},
+                       {"error_msg", info == nullptr ? std::string{} : text(info->ErrorMsg)}});
     }
 
-    void OnErrRtnOrderAction(CThostFtdcOrderActionField*,
+    void OnErrRtnOrderAction(CThostFtdcOrderActionField* action,
                              CThostFtdcRspInfoField* info) override {
-        bridge_->emit({{"type", "error"},
-                       {"error", info == nullptr ? std::string{} : text(info->ErrorMsg)}});
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        const std::string rid = action == nullptr ? std::string{} : text(action->OrderRef);
+        bridge_->emit({{"type", "ack"},
+                       {"rid", rid},
+                       {"success", false},
+                       {"order_id", rid},
+                       {"error_msg", info == nullptr ? std::string{} : text(info->ErrorMsg)}});
+    }
+
+public:
+    void request_snapshot() {
+        query_snapshot();
     }
 
 private:
@@ -569,7 +603,8 @@ extern "C" TqCtpBridge* tq_ctp_create(const char* config_json) {
                           value.value("md_front", ""),
                           value.value("flow_path", "/tmp/tqsdk_ctp"),
                           value.value("enable_md", true),
-                          value.value("enable_td", true)};
+                          value.value("enable_td", true),
+                          value.value("order_interval_ms", 100)};
         return bridge;
     } catch (...) {
         return nullptr;
@@ -653,18 +688,23 @@ extern "C" int tq_ctp_subscribe_quotes(TqCtpBridge* bridge, const char* symbols_
     }
     try {
         const auto value = json::parse(symbols_json);
-        std::vector<std::string> symbols;
+        std::vector<std::string> requested;
         if (value.is_string()) {
-            symbols.push_back(value.get<std::string>());
+            requested.push_back(value.get<std::string>());
         } else if (value.is_array()) {
-            symbols = value.get<std::vector<std::string>>();
+            requested = value.get<std::vector<std::string>>();
         }
+        std::vector<std::string> added;
         {
-            std::lock_guard lock(bridge->mutex);
-            bridge->symbols = symbols;
+            std::lock_guard<std::recursive_mutex> lock(bridge->mutex);
+            for (const auto& symbol : requested) {
+                if (bridge->symbols.insert(symbol).second) {
+                    added.push_back(symbol);
+                }
+            }
         }
         if (bridge->md_logged_in.load() && bridge->md_api != nullptr) {
-            for (const auto& symbol : symbols) {
+            for (const auto& symbol : added) {
                 const std::string instrument = split_instrument(symbol);
                 char* values[] = {const_cast<char*>(instrument.c_str())};
                 bridge->md_api->SubscribeMarketData(values, 1);
@@ -677,15 +717,44 @@ extern "C" int tq_ctp_subscribe_quotes(TqCtpBridge* bridge, const char* symbols_
 }
 
 extern "C" int tq_ctp_release_quotes(TqCtpBridge* bridge, const char* symbols_json) {
-    (void)bridge;
-    (void)symbols_json;
-    return 0;
+    if (bridge == nullptr || symbols_json == nullptr || !bridge->started.load()) {
+        return -1;
+    }
+    try {
+        const auto value = json::parse(symbols_json);
+        std::vector<std::string> requested;
+        if (value.is_string()) {
+            requested.push_back(value.get<std::string>());
+        } else if (value.is_array()) {
+            requested = value.get<std::vector<std::string>>();
+        }
+        std::vector<std::string> removed;
+        {
+            std::lock_guard<std::recursive_mutex> lock(bridge->mutex);
+            for (const auto& symbol : requested) {
+                if (bridge->symbols.erase(symbol) != 0) {
+                    removed.push_back(symbol);
+                }
+            }
+        }
+        if (bridge->md_logged_in.load() && bridge->md_api != nullptr) {
+            for (const auto& symbol : removed) {
+                const std::string instrument = split_instrument(symbol);
+                char* values[] = {const_cast<char*>(instrument.c_str())};
+                bridge->md_api->UnSubscribeMarketData(values, 1);
+            }
+        }
+        return 0;
+    } catch (...) {
+        return -1;
+    }
 }
 
 extern "C" int tq_ctp_insert_order(TqCtpBridge* bridge, const char* request_json) {
     if (bridge == nullptr || request_json == nullptr || !bridge->started.load()) {
         return -1;
     }
+    std::lock_guard<std::recursive_mutex> lock(bridge->mutex);
     try {
         const auto request = json::parse(request_json);
         const auto order = request.at("order");
@@ -707,30 +776,61 @@ extern "C" int tq_ctp_insert_order(TqCtpBridge* bridge, const char* request_json
             : offset_text == "CLOSEYESTERDAY" ? THOST_FTDC_OF_CloseYesterday
             : THOST_FTDC_OF_Open;
         input.CombHedgeFlag[0] = THOST_FTDC_HF_Speculation;
-        input.OrderPriceType = order.value("price_type", "LIMIT") == "LIMIT"
-                                   ? THOST_FTDC_OPT_LimitPrice
-                                   : THOST_FTDC_OPT_AnyPrice;
+        const auto price_type = order.value("price_type", "LIMIT");
+        input.OrderPriceType = price_type == "LIMIT" ? THOST_FTDC_OPT_LimitPrice
+            : price_type == "BEST"                  ? THOST_FTDC_OPT_BestPrice
+            : price_type == "FIVELEVEL"             ? THOST_FTDC_OPT_FiveLevelPrice
+                                                    : THOST_FTDC_OPT_AnyPrice;
         input.LimitPrice = order.value("limit_price", 0.0);
         input.VolumeTotalOriginal = order.value("volume", 0);
-        input.TimeCondition = order.value("time_cond", "GFD") == "IOC" ? THOST_FTDC_TC_IOC
-                                                                     : THOST_FTDC_TC_GFD;
-        input.VolumeCondition = order.value("volume_cond", "ANY") == "ALL" ? THOST_FTDC_VC_CV
-                                                                          : THOST_FTDC_VC_AV;
-        input.MinVolume = 1;
+        const auto time_cond = order.value("time_cond", "GFD");
+        input.TimeCondition = time_cond == "IOC" ? THOST_FTDC_TC_IOC
+            : time_cond == "GFS"                 ? THOST_FTDC_TC_GFS
+            : time_cond == "GTD"                 ? THOST_FTDC_TC_GTD
+            : time_cond == "GTC"                 ? THOST_FTDC_TC_GTC
+            : time_cond == "GFA"                 ? THOST_FTDC_TC_GFA
+            : time_cond == "FOK"                 ? THOST_FTDC_TC_IOC
+                                                 : THOST_FTDC_TC_GFD;
+        const auto volume_cond = order.value("volume_cond", "ANY");
+        input.VolumeCondition = volume_cond == "ALL" ? THOST_FTDC_VC_CV
+            : volume_cond == "MIN"                  ? THOST_FTDC_VC_MV
+                                                    : THOST_FTDC_VC_AV;
+        input.MinVolume = static_cast<int>(order.value("min_volume", 1));
+        if (input.MinVolume <= 0) {
+            input.MinVolume = 1;
+        }
+        const auto advanced = order.value("advanced", "NONE");
+        if (advanced == "FAK") {
+            input.TimeCondition = THOST_FTDC_TC_IOC;
+            input.VolumeCondition = THOST_FTDC_VC_AV;
+        } else if (advanced == "FOK") {
+            input.TimeCondition = THOST_FTDC_TC_IOC;
+            input.VolumeCondition = THOST_FTDC_VC_CV;
+        }
         input.ContingentCondition = THOST_FTDC_CC_Immediately;
         input.ForceCloseReason = THOST_FTDC_FCC_NotForceClose;
         input.RequestID = ++bridge->request_id;
+        const auto now = std::chrono::steady_clock::now();
+        if (bridge->last_order.time_since_epoch().count() != 0 &&
+            now - bridge->last_order <
+                std::chrono::milliseconds(bridge->config.order_interval_ms)) {
+            bridge->emit_error("CTP order rate limit exceeded");
+            return -1;
+        }
+        bridge->last_order = now;
         if (bridge->td_api == nullptr) {
             bridge->emit_error("CTP trader API is disabled");
             return -1;
         }
         bridge->cached_inputs[rid] = input;
         const int result = bridge->td_api->ReqOrderInsert(&input, input.RequestID);
-        bridge->emit({{"type", "ack"},
-                      {"rid", rid},
-                      {"success", result == 0},
-                      {"order_id", rid},
-                      {"error_msg", result == 0 ? std::string{} : "ReqOrderInsert rejected"}});
+        if (result != 0) {
+            bridge->emit({{"type", "ack"},
+                          {"rid", rid},
+                          {"success", false},
+                          {"order_id", rid},
+                          {"error_msg", "ReqOrderInsert rejected"}});
+        }
         return result;
     } catch (...) {
         return -1;
@@ -741,6 +841,7 @@ extern "C" int tq_ctp_cancel_order(TqCtpBridge* bridge, const char* request_json
     if (bridge == nullptr || request_json == nullptr || !bridge->started.load()) {
         return -1;
     }
+    std::lock_guard<std::recursive_mutex> lock(bridge->mutex);
     try {
         const auto request = json::parse(request_json);
         const std::string rid = request.value("order_id", "");
@@ -763,11 +864,13 @@ extern "C" int tq_ctp_cancel_order(TqCtpBridge* bridge, const char* request_json
             return -1;
         }
         const int result = bridge->td_api->ReqOrderAction(&action, ++bridge->request_id);
-        bridge->emit({{"type", "ack"},
-                      {"rid", rid},
-                      {"success", result == 0},
-                      {"order_id", rid},
-                      {"error_msg", result == 0 ? std::string{} : "ReqOrderAction rejected"}});
+        if (result != 0) {
+            bridge->emit({{"type", "ack"},
+                          {"rid", rid},
+                          {"success", false},
+                          {"order_id", rid},
+                          {"error_msg", "ReqOrderAction rejected"}});
+        }
         return result;
     } catch (...) {
         return -1;
@@ -778,6 +881,11 @@ extern "C" int tq_ctp_request_snapshot(TqCtpBridge* bridge) {
     if (bridge == nullptr || !bridge->started.load()) {
         return -1;
     }
+    std::lock_guard<std::recursive_mutex> lock(bridge->mutex);
+    if (bridge->td_logged_in.load() && bridge->td_spi != nullptr) {
+        bridge->td_spi->request_snapshot();
+        return 0;
+    }
     bridge->emit({{"type", "snapshot"},
                   {"data", bridge->trade_payload()},
                   {"ready", bridge->pending_queries.empty()}});
@@ -785,7 +893,13 @@ extern "C" int tq_ctp_request_snapshot(TqCtpBridge* bridge) {
 }
 
 extern "C" int tq_ctp_request_service(TqCtpBridge* bridge, const char* request_json) {
-    (void)bridge;
     (void)request_json;
+    if (bridge != nullptr) {
+        bridge->emit_error("CTP service is not implemented");
+    }
     return -1;
+}
+
+extern "C" int tq_ctp_abi_version(void) {
+    return 1;
 }
