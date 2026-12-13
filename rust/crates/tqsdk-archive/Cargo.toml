@@ -1,0 +1,14 @@
+[package]
+name = "tqsdk-archive"
+version = "0.5.1"
+edition.workspace = true
+license.workspace = true
+description = "Archive control plane and CLI"
+
+[dependencies]
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+ureq = { version = "=2.12.1", default-features = false }
