@@ -477,20 +477,31 @@ fn spawn_source_refresh(catalog: Arc<Catalog>, kind: SourceKind) {
                 SourceKind::Holidays => catalog_for_task.refresh_holidays(),
             })
             .await;
-            match result {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => tracing::warn!(
-                    source = %source.url,
-                    %error,
-                    "catalog source refresh failed"
-                ),
-                Err(error) => tracing::warn!(
-                    source = %source.url,
-                    %error,
-                    "catalog source refresh task failed"
-                ),
-            }
-            tokio::time::sleep(interval.max(Duration::from_secs(60))).await;
+            let success = match result {
+                Ok(Ok(())) => true,
+                Ok(Err(error)) => {
+                    tracing::warn!(
+                        source = %source.url,
+                        %error,
+                        "catalog source refresh failed"
+                    );
+                    false
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        source = %source.url,
+                        %error,
+                        "catalog source refresh task failed"
+                    );
+                    false
+                }
+            };
+            let delay = if success {
+                interval
+            } else {
+                interval.min(Duration::from_secs(300))
+            };
+            tokio::time::sleep(delay.max(Duration::from_secs(60))).await;
         }
     });
 }
@@ -504,8 +515,35 @@ fn agent() -> Result<ureq::Agent, CatalogError> {
 }
 
 fn fetch_json(url: &str) -> Result<Value, CatalogError> {
-    let response = agent()?
-        .get(url)
+    const ATTEMPTS: usize = 4;
+    let mut last_error = None;
+    for attempt in 0..ATTEMPTS {
+        if attempt > 0 {
+            let delay_secs = [2u64, 5, 10][attempt - 1];
+            tracing::warn!(
+                url,
+                attempt,
+                retry_in_secs = delay_secs,
+                "catalog download failed; retrying"
+            );
+            std::thread::sleep(Duration::from_secs(delay_secs));
+        }
+        // The server occasionally returns a truncated gzip stream. On the
+        // final attempt ask for identity encoding so ureq does not decompress.
+        match fetch_json_once(url, attempt + 1 == ATTEMPTS) {
+            Ok(value) => return Ok(value),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| CatalogError::Http(format!("GET {url}: no attempts"))))
+}
+
+fn fetch_json_once(url: &str, identity_encoding: bool) -> Result<Value, CatalogError> {
+    let mut request = agent()?.get(url);
+    if identity_encoding {
+        request = request.set("accept-encoding", "identity");
+    }
+    let response = request
         .call()
         .map_err(|error| CatalogError::Http(format!("GET {url}: {error}")))?;
     let mut text = String::new();
