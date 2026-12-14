@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::io;
+use std::io::{self, Read};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::extract::Request;
@@ -31,6 +31,8 @@ pub struct AppState {
     pub trading: TradingService,
     pub tasks: TaskManager,
     pub catalog: std::sync::Arc<Catalog>,
+    pub archive_url: String,
+    pub archive_token: Option<String>,
 }
 
 type ApiResponse = (StatusCode, Json<Value>);
@@ -155,11 +157,14 @@ pub async fn serve_listener_with_catalog(
 fn app(actor: ActorHandle, catalog: std::sync::Arc<Catalog>) -> Router {
     let trading = TradingService::new(actor.clone());
     let task_manager = TaskManager::spawn(actor.clone(), trading.clone());
+    let settings = actor.settings();
     let state = AppState {
         actor,
         trading,
         tasks: task_manager,
         catalog,
+        archive_url: settings.archive_url.clone(),
+        archive_token: settings.archive_token.clone(),
     };
     let ws_path = state.actor.settings().ws_path.clone();
     let router = Router::new()
@@ -448,12 +453,6 @@ async fn kline(
     Path((symbol, duration_ns)): Path<(String, i64)>,
     Query(query): Query<HashMap<String, String>>,
 ) -> ApiResponse {
-    if query.contains_key("before") {
-        return error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "kline history is not available in phase 1",
-        );
-    }
     let width = query
         .get("width")
         .and_then(|value| value.parse::<usize>().ok())
@@ -464,6 +463,13 @@ async fn kline(
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(width)
         .clamp(1, 5000);
+    if let Some(before) = query.get("before") {
+        let before_ns = match before.parse::<i64>() {
+            Ok(value) if value > 0 => value,
+            _ => return error(StatusCode::BAD_REQUEST, "invalid before"),
+        };
+        return archive_kline(&state, symbol, duration_ns, before_ns, limit).await;
+    }
     read(
         state,
         ReadRequest::Kline {
@@ -474,6 +480,77 @@ async fn kline(
         },
     )
     .await
+}
+
+async fn archive_kline(
+    state: &AppState,
+    symbol: String,
+    duration_ns: i64,
+    before_ns: i64,
+    limit: usize,
+) -> ApiResponse {
+    let base = state.archive_url.trim_end_matches('/').to_string();
+    let url = format!(
+        "{base}/v1/klines?symbol={}&duration_ns={duration_ns}&before_ns={before_ns}&limit={limit}",
+        query_encode(&symbol)
+    );
+    let token = state.archive_token.clone();
+    let result = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(std::time::Duration::from_secs(2))
+            .timeout_read(std::time::Duration::from_secs(15))
+            .build();
+        let mut request = agent.get(&url);
+        if let Some(token) = token.filter(|value| !value.is_empty()) {
+            request = request.set("Authorization", &format!("Bearer {token}"));
+        }
+        let response = match request.call() {
+            Ok(response) => response,
+            Err(ureq::Error::Status(code, response)) => {
+                let mut body = String::new();
+                let _ = response
+                    .into_reader()
+                    .take(64 * 1024)
+                    .read_to_string(&mut body);
+                return Err(format!("archive HTTP {code}: {}", body.trim()));
+            }
+            Err(error) => return Err(format!("archive request failed: {error}")),
+        };
+        let mut text = String::new();
+        response
+            .into_reader()
+            .take(16 * 1024 * 1024)
+            .read_to_string(&mut text)
+            .map_err(|error| format!("archive body: {error}"))?;
+        let value: Value =
+            serde_json::from_str(&text).map_err(|error| format!("archive JSON: {error}"))?;
+        if !value.get("bars").is_some_and(Value::is_array) {
+            return Err("archive response has no bars".to_string());
+        }
+        Ok(value)
+    })
+    .await;
+    match result {
+        Ok(Ok(value)) => ok(value),
+        Ok(Err(message)) => error(StatusCode::BAD_GATEWAY, message),
+        Err(join_error) => error(
+            StatusCode::BAD_GATEWAY,
+            format!("archive task failed: {join_error}"),
+        ),
+    }
+}
+
+fn query_encode(value: &str) -> String {
+    let mut output = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                output.push(byte as char);
+            }
+            _ => output.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    output
 }
 
 async fn insert_order(

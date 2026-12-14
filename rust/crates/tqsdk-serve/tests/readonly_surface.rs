@@ -23,6 +23,8 @@ fn settings(port: u16) -> ServeSettings {
         ws_binary: false,
         auth_token: None,
         account_ids: vec!["default".to_string()],
+        archive_url: "http://127.0.0.1:18093".to_string(),
+        archive_token: None,
     }
 }
 
@@ -249,6 +251,88 @@ async fn rest_readiness_quote_and_trading_snapshot() {
     assert!(body["error"].as_str().unwrap_or("").contains("触发风控"));
     let (status, _body) = http_delete(addr, "/risk/rules").await;
     assert_eq!(status, 200);
+}
+
+#[tokio::test]
+async fn kline_before_is_served_through_archive() {
+    let archive_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("archive bind");
+    let archive_addr = archive_listener.local_addr().expect("archive addr");
+    let archive_task = tokio::spawn(async move {
+        let (mut stream, _) = archive_listener.accept().await.expect("archive accept");
+        let mut request = vec![0u8; 4096];
+        let read = stream.read(&mut request).await.expect("archive request");
+        let request = String::from_utf8_lossy(&request[..read]);
+        assert!(
+            request.starts_with(
+                "GET /v1/klines?symbol=KQ.m%40DCE.m&duration_ns=86400000000000&before_ns=1717430400000000000&limit=300 "
+            ),
+            "{request}"
+        );
+        let body = r#"{"symbol":"KQ.m@DCE.m","duration_ns":86400000000000,"bars":[{"datetime":1,"close":2.0}],"has_more":false,"source":"archive","limit":300}"#;
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        stream
+            .write_all(response.as_bytes())
+            .await
+            .expect("archive response");
+    });
+
+    let (ipc, mut ipc_rx) = tqsdk_ipc::channel();
+    tokio::spawn(async move {
+        while let Some(item) = ipc_rx.recv().await {
+            match item {
+                tqsdk_ipc::IpcOutbound::Command { body, reply } => {
+                    let _ = reply.send(Ok(tqsdk_ipc::CommandAckBody {
+                        success: true,
+                        order_id: body.rid().to_string(),
+                        error_msg: String::new(),
+                    }));
+                }
+                tqsdk_ipc::IpcOutbound::Service { reply, .. } => {
+                    let _ = reply.send(Ok(tqsdk_ipc::ServiceResponse {
+                        rid: 0,
+                        ok: false,
+                        result: json!({}),
+                        error: "not implemented in test".to_string(),
+                    }));
+                }
+                tqsdk_ipc::IpcOutbound::Subscribe(_) => {}
+            }
+        }
+    });
+    let actor = ActorHandle::spawn(
+        ServeSettings {
+            archive_url: format!("http://{archive_addr}"),
+            ..settings(0)
+        },
+        ipc,
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(serve_listener(actor.clone(), listener));
+
+    let (status, body) = http_get(
+        addr,
+        "/kline/KQ.m%40DCE.m/86400000000000?before=1717430400000000000&limit=300",
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["source"], "archive");
+    assert_eq!(body["bars"][0]["close"], 2.0);
+
+    let (status, _) = http_get(
+        addr,
+        "/kline/KQ.m%40DCE.m/86400000000000?before=not-a-number",
+    )
+    .await;
+    assert_eq!(status, 400);
+
+    archive_task.await.expect("archive task");
 }
 
 async fn next_ws_json(ws: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) -> Value {

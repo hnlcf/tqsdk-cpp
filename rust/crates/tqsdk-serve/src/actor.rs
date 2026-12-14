@@ -35,6 +35,8 @@ pub struct ServeSettings {
     pub ws_binary: bool,
     pub auth_token: Option<String>,
     pub account_ids: Vec<String>,
+    pub archive_url: String,
+    pub archive_token: Option<String>,
 }
 
 impl Default for ServeSettings {
@@ -55,6 +57,8 @@ impl Default for ServeSettings {
             ws_binary: false,
             auth_token: None,
             account_ids: Vec::new(),
+            archive_url: "http://127.0.0.1:18093".to_string(),
+            archive_token: None,
         }
     }
 }

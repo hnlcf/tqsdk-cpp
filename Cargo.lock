@@ -1415,6 +1415,7 @@ dependencies = [
  "tqsdk-domain",
  "tqsdk-ipc",
  "tracing",
+ "ureq",
 ]
 
 [[package]]

@@ -142,6 +142,10 @@ struct ServeFile {
     port: Option<u16>,
     #[serde(default)]
     ws: Option<WsFile>,
+    #[serde(default)]
+    archive_url: String,
+    #[serde(default)]
+    archive_token: String,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -262,6 +266,12 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
     }
     if let Some(port) = file.serve.port {
         serve.port = port;
+    }
+    if !file.serve.archive_url.is_empty() {
+        serve.archive_url = file.serve.archive_url;
+    }
+    if !file.serve.archive_token.is_empty() {
+        serve.archive_token = Some(file.serve.archive_token);
     }
     if let Some(ws) = file.serve.ws {
         if let Some(path) = ws.path {

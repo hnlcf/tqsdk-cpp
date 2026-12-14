@@ -168,10 +168,11 @@ Catalog-backed node endpoints:
 
 ### Node does not own DuckDB
 
-The node does not open `archive.duckdb`. Historical K-line/tick queries are
-intended to go through the archive HTTP API; the current node's
-`/kline?before=...` path still returns an explicit unavailable response until
-that client path is wired.
+The node does not open `archive.duckdb`. Historical `/kline?before=...`
+requests are proxied synchronously to the archive HTTP API
+(`/v1/klines?before_ns=...`), using `serve.archive_url` (default
+`http://127.0.0.1:18093`) and optional `serve.archive_token`. The node still
+serves live/no-`before` klines from its in-memory market state.
 
 ## 4. Archive (`tqsdk-archived`)
 
