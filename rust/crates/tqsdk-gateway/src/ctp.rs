@@ -420,6 +420,13 @@ async fn handle_output(
             order_id,
             error_msg,
         } => {
+            tracing::debug!(
+                rid = %rid,
+                success,
+                order_id = %order_id,
+                error = %error_msg,
+                "CTP command ack"
+            );
             if let Some(reply) = acks.remove(&rid) {
                 let _ = reply.send(CommandAckBody {
                     success,
