@@ -8,6 +8,8 @@ use crate::hub::HubHandle;
 use crate::tq_protocol::TqRequest;
 use crate::tq_ws::TqWs;
 
+const TQ_TD_SNAPSHOT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 #[derive(Clone)]
 pub struct TqTdHandle {
     tx: mpsc::Sender<TqTdCommand>,
@@ -68,11 +70,17 @@ impl TqTdHandle {
         if self.tx.send(TqTdCommand::Snapshot { reply }).await.is_err() {
             return (json!({}), false);
         }
-        tokio::time::timeout(std::time::Duration::from_secs(15), rx)
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .unwrap_or((json!({}), false))
+        match tokio::time::timeout(TQ_TD_SNAPSHOT_TIMEOUT, rx).await {
+            Ok(Ok(snapshot)) => snapshot,
+            Ok(Err(_)) => (json!({}), false),
+            Err(_) => {
+                tracing::warn!(
+                    timeout_secs = TQ_TD_SNAPSHOT_TIMEOUT.as_secs(),
+                    "TQ TD snapshot timed out; continuing without blocking IPC"
+                );
+                (json!({}), false)
+            }
+        }
     }
 }
 
@@ -330,5 +338,118 @@ fn _offset_name(offset: Offset) -> &'static str {
         Offset::CLOSE => "CLOSE",
         Offset::CLOSETODAY => "CLOSETODAY",
         Offset::CLOSEYESTERDAY => "CLOSEYESTERDAY",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state() -> TqState {
+        TqState {
+            trading: TradingState::default(),
+            ready: false,
+            pending_snapshots: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn split_instrument_prefers_qualified_symbol_and_explicit_exchange() {
+        assert_eq!(
+            split_instrument("SHFE.rb2701", ""),
+            ("SHFE".to_string(), "rb2701".to_string())
+        );
+        assert_eq!(
+            split_instrument("SHFE.rb2701", "INE"),
+            ("INE".to_string(), "rb2701".to_string())
+        );
+        assert_eq!(
+            split_instrument("rb2701", "SHFE"),
+            ("SHFE".to_string(), "rb2701".to_string())
+        );
+        assert_eq!(
+            split_instrument("rb2701", ""),
+            (String::new(), "rb2701".to_string())
+        );
+    }
+
+    #[test]
+    fn trade_complete_finds_nested_false_flag() {
+        assert!(!trade_complete(&json!({})));
+        assert!(!trade_complete(&json!({"trade_more_data": true})));
+        assert!(trade_complete(&json!({"trade_more_data": false})));
+        assert!(trade_complete(&json!({
+            "data": [{"trade": {"user": {"trade_more_data": false}}}]
+        })));
+    }
+
+    #[test]
+    fn apply_slice_normalizes_legacy_and_wrapped_account_nodes() {
+        let mut state = state();
+        assert!(state.apply_slice(&json!({"quotes": {}}), "acct").is_none());
+        assert!(
+            state
+                .apply_slice(
+                    &json!({"trade": {"source": {"accounts": {"CNY": {"balance": 1000.0}}}}}),
+                    "acct"
+                )
+                .is_none()
+        );
+        assert_eq!(
+            state.snapshot("acct")["trade"]["acct"]["user"]["accounts"]["CNY"]["balance"],
+            1000.0
+        );
+        state.ready = true;
+        let diff = state
+            .apply_slice(
+                &json!({"trade": {"source": {"user": {
+                    "accounts": {"CNY": {"available": 900.0}},
+                    "orders": {"r1": {"status": "ALIVE", "volume_orign": 2}}
+                }}}}),
+                "acct",
+            )
+            .expect("diff");
+        assert_eq!(
+            diff["trade"]["acct"]["user"]["orders"]["r1"]["status"],
+            "ALIVE"
+        );
+        assert_eq!(
+            diff["trade"]["acct"]["user"]["orders"]["r1"]["volume_orign"],
+            2
+        );
+        let snapshot = state.snapshot("acct");
+        assert_eq!(
+            snapshot["trade"]["acct"]["user"]["accounts"]["CNY"]["available"],
+            900.0
+        );
+        assert_eq!(
+            snapshot["trade"]["acct"]["user"]["orders"]["r1"]["status"],
+            "ALIVE"
+        );
+    }
+
+    #[tokio::test]
+    async fn complete_resolves_pending_snapshot_once() {
+        let mut state = state();
+        let (tx, mut rx) = oneshot::channel();
+        state.pending_snapshots.push(tx);
+        let partial = json!({"trade": {"acct": {"trade_more_data": true}}});
+        state.complete(&partial, "acct");
+        assert!(!state.ready);
+        assert!(state.pending_snapshots.len() == 1);
+        let done = json!({
+            "trade": {"acct": {"user": {"orders": {"r1": {"status": "FINISHED"}}}}},
+            "trade_more_data": false
+        });
+        state.apply_slice(&done, "acct");
+        state.complete(&done, "acct");
+        assert!(state.ready);
+        assert!(state.pending_snapshots.is_empty());
+        let (snapshot, ready) = rx.try_recv().expect("snapshot reply");
+        assert!(ready);
+        assert_eq!(
+            snapshot["trade"]["acct"]["user"]["orders"]["r1"]["status"],
+            "FINISHED"
+        );
     }
 }
