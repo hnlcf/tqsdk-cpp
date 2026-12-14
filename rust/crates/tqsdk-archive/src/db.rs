@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -238,6 +239,23 @@ impl ArchiveDb {
                     "last_probe_ns": 0, "status": "missing", "last_error": "", "last_run_ns": 0
                 })
             }))
+    }
+
+    pub fn completed_series(&self) -> Result<BTreeSet<(String, i64)>, String> {
+        let rows = self.query_json(
+            "SELECT symbol, duration_ns FROM series_state WHERE history_complete = TRUE",
+        )?;
+        let mut completed = BTreeSet::new();
+        for row in rows {
+            let Some(symbol) = row.get("symbol").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(duration) = row.get("duration_ns").and_then(Value::as_i64) else {
+                continue;
+            };
+            completed.insert((symbol.to_string(), duration));
+        }
+        Ok(completed)
     }
 
     pub fn bars_upsert_json(&self, rows: &[Value], source: &str) -> Result<usize, String> {

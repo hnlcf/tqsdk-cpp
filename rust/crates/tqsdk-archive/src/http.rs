@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -27,10 +27,11 @@ pub struct AppState {
 }
 
 pub fn router(db: ArchiveDb, config: ArchiveFile) -> Router {
+    let jobs = JobStore::with_path(config.archive.jobs_file.clone());
     let state = Arc::new(AppState {
         db,
         config,
-        jobs: JobStore::default(),
+        jobs,
         tick_service: TickService::default(),
     });
     Router::new()
@@ -520,16 +521,43 @@ async fn run_history_job(
             work.push((symbol.clone(), period.clone(), *duration));
         }
     }
+    let resume = params
+        .get("resume")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mut skipped = 0usize;
+    if resume {
+        let resume_db = db.clone();
+        let completed: BTreeSet<(String, i64)> =
+            tokio::task::spawn_blocking(move || resume_db.completed_series())
+                .await
+                .map_err(|error| format!("archive resume query task: {error}"))??;
+        let before = work.len();
+        work.retain(|(symbol, _, duration)| !completed.contains(&(symbol.clone(), *duration)));
+        skipped = before.saturating_sub(work.len());
+    }
+    if work.is_empty() {
+        jobs.progress(job_id, 0, 0, 0, "");
+        return Ok(format!(
+            "{kind} has no pending series (resume skipped {skipped})"
+        ));
+    }
     tracing::info!(
         job_id = %job_id,
         workers,
         series = work.len(),
+        skipped,
         "archive backfill workers starting"
     );
+    jobs.update(job_id, "running", "archive job running");
 
     let mut tasks: JoinSet<Result<usize, String>> = JoinSet::new();
     let mut next = 0usize;
+    let mut completed_count = 0usize;
+    let mut total = 0usize;
     while next < work.len() && tasks.len() < workers {
+        let current = format!("{}:{}", work[next].0, work[next].1);
+        jobs.progress(job_id, completed_count, work.len(), total, &current);
         spawn_series(
             &mut tasks,
             db,
@@ -542,10 +570,13 @@ async fn run_history_job(
         );
         next += 1;
     }
-    let mut total = 0usize;
     while let Some(result) = tasks.join_next().await {
         match result {
-            Ok(Ok(count)) => total += count,
+            Ok(Ok(count)) => {
+                total += count;
+                completed_count += 1;
+                jobs.progress(job_id, completed_count, work.len(), total, "");
+            }
             Ok(Err(error)) => {
                 tasks.abort_all();
                 return Err(error);
@@ -560,6 +591,8 @@ async fn run_history_job(
             return Ok("cancelled".to_string());
         }
         if next < work.len() {
+            let current = format!("{}:{}", work[next].0, work[next].1);
+            jobs.progress(job_id, completed_count, work.len(), total, &current);
             spawn_series(
                 &mut tasks,
                 db,
@@ -637,6 +670,7 @@ async fn run_series(
     let mut before = now_ns() + duration;
     let mut pages = 0usize;
     let mut total = 0usize;
+    let mut complete = false;
     let mut pending_rows: Vec<Value> = Vec::with_capacity(10_000);
     loop {
         if jobs.is_cancelled(&job_id) {
@@ -648,6 +682,7 @@ async fn run_series(
             return Ok(0);
         };
         if bars.is_empty() {
+            complete = true;
             break;
         }
         let first = bars
@@ -668,7 +703,11 @@ async fn run_series(
         } else {
             break;
         }
-        if pages >= max_pages || bars.len() < 2000 {
+        if bars.len() < 2000 {
+            complete = true;
+            break;
+        }
+        if pages >= max_pages {
             break;
         }
     }
@@ -693,7 +732,7 @@ async fn run_series(
             earliest_ns: earliest,
             latest_ns: latest,
             complete_before_ns: earliest,
-            history_complete: false,
+            history_complete: complete,
             status: "ok",
             last_error: "",
         })

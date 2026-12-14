@@ -39,6 +39,8 @@ pub struct ArchiveSection {
     pub symbols_file: PathBuf,
     #[serde(default)]
     pub ticks_dir: PathBuf,
+    #[serde(default = "default_jobs_file")]
+    pub jobs_file: PathBuf,
     #[serde(default = "default_page_limit")]
     pub page_limit: usize,
     #[serde(default = "default_memory_limit")]
@@ -169,6 +171,9 @@ fn default_port() -> u16 {
 fn default_pid_file() -> PathBuf {
     PathBuf::from("run/archived.pid")
 }
+fn default_jobs_file() -> PathBuf {
+    PathBuf::from("run/jobs.json")
+}
 fn default_page_limit() -> usize {
     1000
 }
@@ -191,6 +196,7 @@ impl Default for ArchiveSection {
             db: PathBuf::new(),
             symbols_file: PathBuf::new(),
             ticks_dir: PathBuf::new(),
+            jobs_file: default_jobs_file(),
             page_limit: default_page_limit(),
             memory_limit: default_memory_limit(),
             temp_directory: default_temp_directory(),
