@@ -33,6 +33,26 @@ impl DesiredSubscriptions {
         }
     }
 
+    pub(crate) fn merge(&mut self, other: &Self) {
+        for symbol in &other.symbols {
+            self.symbols.insert(symbol.clone());
+        }
+        for (key, width) in &other.klines {
+            self.klines
+                .entry(key.clone())
+                .and_modify(|current| {
+                    if *width > *current {
+                        *current = *width;
+                    }
+                })
+                .or_insert(*width);
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.symbols.is_empty() && self.klines.is_empty()
+    }
+
     pub(crate) fn body(&self) -> SubscribeBody {
         SubscribeBody {
             symbols: self.symbols.iter().cloned().collect(),

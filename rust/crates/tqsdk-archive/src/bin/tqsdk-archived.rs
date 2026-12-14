@@ -61,15 +61,37 @@ async fn run(config: ArchiveFile) -> Result<(), String> {
         token_required = !config.archive.http.token.is_empty(),
         "archive HTTP configured"
     );
+    let tls_config = config.archive.http.tls.clone();
     let (router, tick_service) = http::router_with_service(db, config);
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .map_err(|error| format!("bind {addr}: {error}"))?;
-    tracing::info!(%addr, "archive HTTP listening");
-    let result = axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown())
-        .await
-        .map_err(|error| error.to_string());
+    let result = if let Some(tls) = tls_config
+        && tls.enabled
+    {
+        let options = http::tls_options(&tls)?;
+        let server_config = options
+            .server_config()
+            .map_err(|error| format!("archive TLS config: {error}"))?;
+        let acceptor = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(server_config));
+        let tls_listener = http::TlsListener::new(listener, acceptor, addr);
+        tracing::info!(
+            %addr,
+            tls = true,
+            require_client_cert = tls.require_client_cert,
+            "archive HTTPS listening"
+        );
+        axum::serve(tls_listener, router)
+            .with_graceful_shutdown(shutdown())
+            .await
+            .map_err(|error| error.to_string())
+    } else {
+        tracing::info!(%addr, "archive HTTP listening");
+        axum::serve(listener, router)
+            .with_graceful_shutdown(shutdown())
+            .await
+            .map_err(|error| error.to_string())
+    };
     tick_service.stop().await;
     result
 }

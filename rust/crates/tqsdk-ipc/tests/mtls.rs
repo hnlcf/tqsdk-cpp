@@ -79,6 +79,7 @@ async fn spawn_server(
             &HelloAckBody {
                 ok: true,
                 error: String::new(),
+                ..Default::default()
             },
         )
         .await
@@ -117,6 +118,7 @@ async fn mtls_handshake_authenticates_both_peers_and_exchanges_frames() {
                 version: 1,
                 role: "Node".to_string(),
                 name: "mtls-test-node".to_string(),
+                ..Default::default()
             },
         )
         .await
@@ -157,6 +159,7 @@ async fn mtls_server_rejects_client_signed_by_untrusted_ca() {
                     version: 1,
                     role: "Node".to_string(),
                     name: "rogue".to_string(),
+                    ..Default::default()
                 },
             )
             .await;

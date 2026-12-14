@@ -261,6 +261,11 @@ pub async fn run(config: LoadedGatewayConfig) -> Result<(), String> {
         MdRuntimeConfig::Tq(tq) => Some(MdHandle::spawn_tq(tq.clone(), hub.clone())),
         MdRuntimeConfig::Ctp(ctp) => Some(MdHandle::ctp(ctp.clone(), hub.clone())),
     };
+    let td_lease = if td.is_some() {
+        Some(Arc::new(std::sync::Mutex::new(None::<String>)))
+    } else {
+        None
+    };
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let shutdown_future = shutdown_signal();
     tokio::pin!(shutdown_future);
@@ -308,6 +313,7 @@ pub async fn run(config: LoadedGatewayConfig) -> Result<(), String> {
                         let td = td.clone();
                         let md = md.clone();
                         let acceptor = acceptor.clone();
+                        let td_lease = td_lease.clone();
                         let mut shutdown = shutdown_rx.clone();
                         sessions.spawn(async move {
                             tracing::debug!(%peer, "IPC TCP connection accepted");
@@ -321,6 +327,7 @@ pub async fn run(config: LoadedGatewayConfig) -> Result<(), String> {
                                             td,
                                             md,
                                             md_present,
+                                            td_lease,
                                             &mut shutdown,
                                         )
                                         .await
@@ -335,6 +342,7 @@ pub async fn run(config: LoadedGatewayConfig) -> Result<(), String> {
                                         td,
                                         md,
                                         md_present,
+                                        td_lease,
                                         &mut shutdown,
                                     )
                                     .await
@@ -394,6 +402,7 @@ pub async fn run(config: LoadedGatewayConfig) -> Result<(), String> {
                         let hub = hub.clone();
                         let td = td.clone();
                         let md = md.clone();
+                        let td_lease = td_lease.clone();
                         let mut shutdown = shutdown_rx.clone();
                         sessions.spawn(async move {
                             if let Err(error) = serve_session(
@@ -403,6 +412,7 @@ pub async fn run(config: LoadedGatewayConfig) -> Result<(), String> {
                                 td,
                                 md,
                                 md_present,
+                                td_lease,
                                 &mut shutdown,
                             )
                             .await
@@ -451,6 +461,22 @@ async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
+#[derive(Clone)]
+struct TdLeaseGuard {
+    lease: Arc<std::sync::Mutex<Option<String>>>,
+    owner: String,
+}
+
+impl Drop for TdLeaseGuard {
+    fn drop(&mut self) {
+        let mut guard = self.lease.lock().unwrap_or_else(|error| error.into_inner());
+        if guard.as_deref() == Some(self.owner.as_str()) {
+            *guard = None;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn serve_session<S: GatewayStream + 'static>(
     mut stream: S,
     config: Arc<LoadedGatewayConfig>,
@@ -458,6 +484,7 @@ async fn serve_session<S: GatewayStream + 'static>(
     td: Option<TdHandle>,
     md: Option<MdHandle>,
     md_present: bool,
+    td_lease: Option<Arc<std::sync::Mutex<Option<String>>>>,
     shutdown: &mut watch::Receiver<bool>,
 ) -> Result<(), String> {
     if *shutdown.borrow() {
@@ -467,11 +494,16 @@ async fn serve_session<S: GatewayStream + 'static>(
         version: PROTOCOL_VERSION,
         role: ROLE_GATEWAY.to_string(),
         name: config.ipc.name.clone(),
+        gateway_id: config.gateway_id.clone(),
+        controller_id: config.required_controller_id.clone(),
+        md_present: Some(md_present),
+        td_present: Some(td.is_some()),
     };
     send_direct(&mut stream, config.ipc.encoding, FrameType::Hello, &hello).await?;
 
     let handshake_deadline = tokio::time::Instant::now() + config.ipc.handshake_timeout;
     let mut handshake = false;
+    let mut lease_guard: Option<TdLeaseGuard> = None;
     while !handshake {
         let frame = tokio::select! {
             biased;
@@ -485,18 +517,67 @@ async fn serve_session<S: GatewayStream + 'static>(
         match frame.frame_type {
             FrameType::Hello => {
                 let hello: HelloBody = decode_body(&frame).map_err(|error| error.to_string())?;
+                let mut reject: Option<String> = None;
                 if hello.version != PROTOCOL_VERSION || hello.role != ROLE_NODE {
+                    reject = Some("role/version mismatch".to_string());
+                } else if !config.required_controller_id.is_empty()
+                    && hello.controller_id != config.required_controller_id
+                {
+                    reject = Some(format!(
+                        "controller identity mismatch: expected '{}'",
+                        config.required_controller_id
+                    ));
+                } else if hello.md_present == Some(true) && !md_present {
+                    reject = Some("node requested market data on a TD-only gateway".to_string());
+                } else if hello.td_present == Some(true) && td.is_none() {
+                    reject = Some("node requested trading on an MD-only gateway".to_string());
+                }
+                if reject.is_none()
+                    && td.is_some()
+                    && let Some(lease) = &td_lease
+                {
+                    let owner = if hello.controller_id.is_empty() {
+                        hello.name.clone()
+                    } else {
+                        hello.controller_id.clone()
+                    };
+                    let maybe_reject = {
+                        let mut guard = lease.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(existing) = guard.as_deref()
+                            && !existing.is_empty()
+                            && existing != owner
+                        {
+                            Some(format!("trading gateway is leased to '{existing}'"))
+                        } else {
+                            *guard = Some(owner.clone());
+                            None
+                        }
+                    };
+                    if let Some(reason) = maybe_reject {
+                        reject = Some(reason);
+                    } else {
+                        lease_guard = Some(TdLeaseGuard {
+                            lease: lease.clone(),
+                            owner,
+                        });
+                    }
+                }
+                if let Some(error) = reject {
                     send_direct(
                         &mut stream,
                         config.ipc.encoding,
                         FrameType::HelloAck,
                         &HelloAckBody {
                             ok: false,
-                            error: "role/version mismatch".to_string(),
+                            error: error.clone(),
+                            gateway_id: config.gateway_id.clone(),
+                            controller_id: config.required_controller_id.clone(),
+                            md_present: Some(md_present),
+                            td_present: Some(td.is_some()),
                         },
                     )
                     .await?;
-                    return Err("node hello rejected".to_string());
+                    return Err(format!("node hello rejected: {error}"));
                 }
                 send_direct(
                     &mut stream,
@@ -505,11 +586,16 @@ async fn serve_session<S: GatewayStream + 'static>(
                     &HelloAckBody {
                         ok: true,
                         error: String::new(),
+                        gateway_id: config.gateway_id.clone(),
+                        controller_id: config.required_controller_id.clone(),
+                        md_present: Some(md_present),
+                        td_present: Some(td.is_some()),
                     },
                 )
                 .await?;
                 tracing::info!(
                     peer = %hello.name,
+                    controller_id = %hello.controller_id,
                     version = hello.version,
                     encoding = ?config.ipc.encoding,
                     "node handshake ok"
@@ -573,6 +659,7 @@ async fn serve_session<S: GatewayStream + 'static>(
         service_tasks: JoinSet::new(),
     };
     let result = session_loop(&mut session, &mut frame_rx, &mut writer_error_rx, shutdown).await;
+    drop(lease_guard);
 
     reader_task.abort();
     command_task.abort();

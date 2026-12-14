@@ -73,6 +73,13 @@ struct GatewayFile {
 struct GatewaySection {
     #[serde(default)]
     ipc: String,
+    /// Stable identity advertised in IPC Hello/HelloAck frames.
+    #[serde(default)]
+    id: String,
+    /// Optional controller lease owner. When set, only this node identity may
+    /// attach (used for cross-machine TD gateways).
+    #[serde(default)]
+    controller_id: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -387,6 +394,8 @@ pub struct LoadedGatewayConfig {
     pub td: TdRuntimeConfig,
     pub threads: usize,
     pub source: PathBuf,
+    pub gateway_id: String,
+    pub required_controller_id: String,
 }
 
 pub fn load(path: impl AsRef<Path>) -> Result<LoadedGatewayConfig, ConfigError> {
@@ -559,6 +568,12 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedGatewayConfig, ConfigError> 
         td,
         threads: file.runtime.threads.unwrap_or(1).max(1),
         source: path,
+        gateway_id: if file.gateway.id.is_empty() {
+            ipc.name.clone().unwrap_or_else(|| "tqsdk-gw".to_string())
+        } else {
+            file.gateway.id.clone()
+        },
+        required_controller_id: file.gateway.controller_id.clone(),
     })
 }
 

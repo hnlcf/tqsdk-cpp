@@ -163,6 +163,28 @@ impl Default for TqSection {
     }
 }
 
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct HttpTlsSection {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub ca_file: String,
+    #[serde(default)]
+    pub cert_file: String,
+    #[serde(default)]
+    pub key_file: String,
+    #[serde(default)]
+    pub server_name: String,
+    #[serde(default = "default_true")]
+    pub verify_peer: bool,
+    #[serde(default = "default_true")]
+    pub require_client_cert: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Deserialize)]
 pub struct HttpSection {
     #[serde(default = "default_bind")]
@@ -171,6 +193,8 @@ pub struct HttpSection {
     pub port: u16,
     #[serde(default)]
     pub token: String,
+    #[serde(default)]
+    pub tls: Option<HttpTlsSection>,
 }
 
 fn redacted_secret(value: &str) -> &'static str {
@@ -183,6 +207,16 @@ impl fmt::Debug for HttpSection {
             .field("bind", &self.bind)
             .field("port", &self.port)
             .field("token", &redacted_secret(&self.token))
+            .field(
+                "tls",
+                &self.tls.as_ref().map(|tls| {
+                    if tls.enabled {
+                        "<enabled>"
+                    } else {
+                        "<disabled>"
+                    }
+                }),
+            )
             .finish()
     }
 }
@@ -193,6 +227,7 @@ impl Default for HttpSection {
             bind: default_bind(),
             port: default_port(),
             token: String::new(),
+            tls: None,
         }
     }
 }
@@ -334,6 +369,16 @@ impl ArchiveFile {
             .port
             .parse::<u16>()
             .map_err(|_| "archive.tq.port must be a valid UDP/TCP port".to_string())?;
+        if let Some(tls) = &archive.http.tls
+            && tls.enabled
+        {
+            if tls.cert_file.is_empty() || tls.key_file.is_empty() {
+                return Err("archive.http.tls requires cert_file and key_file".to_string());
+            }
+            if tls.require_client_cert && tls.ca_file.is_empty() {
+                return Err("archive.http.tls.require_client_cert requires ca_file".to_string());
+            }
+        }
         Ok(())
     }
 
@@ -365,6 +410,12 @@ impl ArchiveFile {
                     .to_string(),
             );
         }
+        if !loopback && !archive.http.tls.as_ref().is_some_and(|tls| tls.enabled) {
+            return Err(
+                "non-loopback archive HTTP bind requires archive.http.tls.enabled = true"
+                    .to_string(),
+            );
+        }
         Ok(())
     }
 
@@ -384,7 +435,18 @@ impl ArchiveFile {
         } else {
             bind
         };
-        format!("http://{host}:{port}")
+        let scheme = if self
+            .archive
+            .http
+            .tls
+            .as_ref()
+            .is_some_and(|tls| tls.enabled)
+        {
+            "https"
+        } else {
+            "http"
+        };
+        format!("{scheme}://{host}:{port}")
     }
 }
 
@@ -396,6 +458,24 @@ pub struct Client {
 
 impl Client {
     pub fn new(config: &ArchiveFile) -> Self {
+        let mut builder = ureq::AgentBuilder::new()
+            .timeout_connect(std::time::Duration::from_secs(5))
+            .timeout_read(std::time::Duration::from_secs(30))
+            .timeout_write(std::time::Duration::from_secs(10));
+        if let Some(tls) = config.archive.http.tls.as_ref()
+            && tls.enabled
+        {
+            match crate::http::tls_options(tls)
+                .and_then(|options| options.client_config().map_err(|error| error.to_string()))
+            {
+                Ok(tls_config) => {
+                    builder = builder.tls_config(std::sync::Arc::new(tls_config));
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "archive CLI TLS config invalid; using defaults");
+                }
+            }
+        }
         Self {
             base: config.base_url(),
             token: if config.archive.http.token.is_empty() {
@@ -403,11 +483,7 @@ impl Client {
             } else {
                 config.archive.http.token.clone()
             },
-            agent: ureq::AgentBuilder::new()
-                .timeout_connect(std::time::Duration::from_secs(5))
-                .timeout_read(std::time::Duration::from_secs(30))
-                .timeout_write(std::time::Duration::from_secs(10))
-                .build(),
+            agent: builder.build(),
         }
     }
 

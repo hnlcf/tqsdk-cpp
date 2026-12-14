@@ -7,8 +7,11 @@ use serde::Deserialize;
 use thiserror::Error;
 use tqsdk_ipc::{FrameEncoding, TlsOptions, Transport};
 
+use tqsdk_agent::{GatewayEndpoint, GatewayRole};
 use tqsdk_catalog::{CatalogConfig, SourceConfig};
 use tqsdk_serve::ServeSettings;
+
+use crate::registry::{ClientTlsConfig, GatewayOwnership, GatewayRecord, HostRecord};
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -32,6 +35,119 @@ struct NodeFile {
     serve: ServeFile,
     #[serde(default)]
     cache: CacheFile,
+    #[serde(default)]
+    admin: AdminFile,
+    #[serde(default)]
+    manager: ManagerFile,
+    #[serde(default)]
+    hosts: Vec<HostEntryFile>,
+    #[serde(default)]
+    gateways: Vec<GatewayEntryFile>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct AdminFile {
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    bind: Option<String>,
+    #[serde(default)]
+    port: Option<u16>,
+    #[serde(default)]
+    token: String,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct ManagerFile {
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    registry_file: Option<String>,
+    #[serde(default)]
+    shared_md_gateway: String,
+    #[serde(default)]
+    controller_id: String,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct HostEntryFile {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    socket: String,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    token: String,
+    #[serde(default)]
+    agent_tls: Option<ClientTlsConfig>,
+    #[serde(default)]
+    gateway_tls: Option<ClientTlsConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GatewayEntryFile {
+    id: String,
+    role: GatewayRole,
+    #[serde(default)]
+    ownership: String,
+    #[serde(default)]
+    host: String,
+    #[serde(default)]
+    endpoint: String,
+    #[serde(default)]
+    tls: Option<ClientTlsConfig>,
+    #[serde(default)]
+    gateway_kind: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct AdminConfig {
+    pub enabled: bool,
+    pub bind: String,
+    pub port: u16,
+    pub token: String,
+}
+
+impl fmt::Debug for AdminConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AdminConfig")
+            .field("enabled", &self.enabled)
+            .field("bind", &self.bind)
+            .field("port", &self.port)
+            .field("token", &redacted_secret(&self.token))
+            .finish()
+    }
+}
+
+impl Default for AdminConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            bind: "127.0.0.1".to_string(),
+            port: 18084,
+            token: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ManagerConfig {
+    pub enabled: bool,
+    pub registry_file: PathBuf,
+    pub shared_md_gateway: String,
+    pub controller_id: String,
+}
+
+impl Default for ManagerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            registry_file: PathBuf::from("run/registry.json"),
+            shared_md_gateway: String::new(),
+            controller_id: String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -64,6 +180,12 @@ struct AccountEntry {
     id: String,
     #[serde(default)]
     ipc: String,
+    #[serde(default)]
+    td_gateway: String,
+    #[serde(default)]
+    md_gateway: String,
+    #[serde(default)]
+    label: String,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -147,6 +269,8 @@ struct ServeFile {
     archive_url: String,
     #[serde(default)]
     archive_token: String,
+    #[serde(default)]
+    archive_tls: Option<ClientTlsConfig>,
 }
 
 #[derive(Deserialize, Default)]
@@ -180,6 +304,7 @@ impl fmt::Debug for ServeFile {
             .field("ws", &self.ws)
             .field("archive_url", &self.archive_url)
             .field("archive_token", &redacted_secret(&self.archive_token))
+            .field("archive_tls", &self.archive_tls.is_some())
             .finish()
     }
 }
@@ -211,12 +336,21 @@ pub struct IpcRuntimeConfig {
     pub heartbeat_timeout: Duration,
     pub name: String,
     pub tls: Option<TlsOptions>,
+    /// Stable identity of this node, sent in IPC Hello frames. Trading
+    /// gateways use it to enforce a single-controller lease.
+    pub controller_id: String,
+    /// Expected gateway identity for remote/agent-managed links. Empty allows
+    /// legacy gateways that do not advertise an id.
+    pub gateway_id: String,
 }
 
 #[derive(Debug, Clone)]
 pub struct AccountRuntime {
     pub id: String,
     pub ipc: IpcRuntimeConfig,
+    pub td_gateway: String,
+    pub md_gateway: String,
+    pub label: String,
 }
 
 #[derive(Debug)]
@@ -227,6 +361,10 @@ pub struct LoadedConfig {
     pub serve: ServeSettings,
     pub catalog: CatalogConfig,
     pub source: PathBuf,
+    pub admin: AdminConfig,
+    pub manager: ManagerConfig,
+    pub hosts: Vec<HostRecord>,
+    pub gateways: Vec<GatewayRecord>,
 }
 
 pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
@@ -249,41 +387,177 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
         Some(auth) if auth.enabled => Some(auth.token.clone()),
         _ => None,
     };
-    if file.accounts.is_empty() {
+    if file.admin.enabled && file.admin.token.trim().is_empty() {
+        return Err(ConfigError::Invalid(
+            "admin.enabled requires a non-empty admin.token".to_string(),
+        ));
+    }
+    let manager_enabled = file.manager.enabled.unwrap_or_else(|| {
+        file.admin.enabled
+            || !file.hosts.is_empty()
+            || !file.gateways.is_empty()
+            || file
+                .accounts
+                .iter()
+                .any(|account| !account.td_gateway.is_empty())
+    });
+    if file.accounts.is_empty() && !manager_enabled {
         return Err(ConfigError::Invalid(
             "at least one [[accounts]] entry is required".to_string(),
         ));
     }
+    if manager_enabled
+        && file
+            .accounts
+            .iter()
+            .any(|account| account.id.is_empty() || account.td_gateway.is_empty())
+    {
+        return Err(ConfigError::Invalid(
+            "manager mode requires every account to have id and td_gateway".to_string(),
+        ));
+    }
     let primary = if file.primary_account.is_empty() {
-        file.accounts[0].id.clone()
+        file.accounts
+            .first()
+            .map(|account| account.id.clone())
+            .unwrap_or_else(|| "default".to_string())
     } else {
         file.primary_account.clone()
     };
-    let account = file
-        .accounts
-        .iter()
-        .find(|account| account.id == primary)
-        .ok_or_else(|| ConfigError::Invalid(format!("primary_account '{primary}' not found")))?;
-    if account.ipc.is_empty() {
+    if !file.accounts.is_empty() && !file.accounts.iter().any(|account| account.id == primary) {
         return Err(ConfigError::Invalid(format!(
-            "account '{}' requires ipc key",
-            account.id
+            "primary_account '{primary}' not found"
         )));
     }
-    let ipc_file = match file.ipc.get(&account.ipc) {
-        Some(ipc_file) => ipc_file.clone(),
-        None => load_ipc_group(&path, &account.ipc)?,
+    let primary_entry = file.accounts.iter().find(|account| account.id == primary);
+    let ipc_file = match primary_entry {
+        Some(account) if account.ipc.is_empty() => None,
+        Some(account) => Some(match file.ipc.get(&account.ipc) {
+            Some(ipc_file) => ipc_file.clone(),
+            None => load_ipc_group(&path, &account.ipc)?,
+        }),
+        None => None,
     };
-    let ipc = build_ipc_runtime(&ipc_file)?;
+    let ipc = match ipc_file.as_ref() {
+        Some(file) => build_ipc_runtime(file)?,
+        None => dummy_ipc_runtime(),
+    };
+
+    let mut admin = AdminConfig {
+        enabled: file.admin.enabled,
+        bind: file
+            .admin
+            .bind
+            .clone()
+            .unwrap_or_else(|| "127.0.0.1".to_string()),
+        port: file.admin.port.unwrap_or(18084),
+        token: file.admin.token.clone(),
+    };
+    if !admin.enabled {
+        admin.token.clear();
+    }
+    if admin.enabled && !is_loopback_bind(&admin.bind) {
+        return Err(ConfigError::Invalid(
+            "admin.bind must be a loopback address; use an SSH tunnel or a TLS reverse proxy for remote admin access".to_string(),
+        ));
+    }
+    let mut manager = ManagerConfig {
+        enabled: manager_enabled,
+        registry_file: PathBuf::from(
+            file.manager
+                .registry_file
+                .clone()
+                .unwrap_or_else(|| "run/registry.json".to_string()),
+        ),
+        shared_md_gateway: file.manager.shared_md_gateway.clone(),
+        controller_id: file.manager.controller_id.clone(),
+    };
+    let ipc_name = ipc_file
+        .as_ref()
+        .and_then(|file| file.name.clone())
+        .unwrap_or_else(|| "rust-node".to_string());
+    if manager.controller_id.is_empty() {
+        manager.controller_id = ipc_name.clone();
+    }
+
+    let mut hosts = Vec::new();
+    let mut seen_hosts = HashSet::new();
+    for entry in &file.hosts {
+        if entry.id.is_empty() || !seen_hosts.insert(entry.id.clone()) {
+            return Err(ConfigError::Invalid(
+                "each [[hosts]] entry requires a unique non-empty id".to_string(),
+            ));
+        }
+        if entry.socket.is_empty() == entry.url.is_empty() {
+            return Err(ConfigError::Invalid(format!(
+                "host '{}' requires exactly one of socket or url",
+                entry.id
+            )));
+        }
+        if entry.url.starts_with("https://") && entry.agent_tls.is_none() {
+            return Err(ConfigError::Invalid(format!(
+                "host '{}' uses https url and requires agent_tls",
+                entry.id
+            )));
+        }
+        hosts.push(HostRecord {
+            id: entry.id.clone(),
+            socket: entry.socket.clone(),
+            url: entry.url.clone(),
+            token: entry.token.clone(),
+            agent_tls: entry.agent_tls.clone(),
+            gateway_tls: entry.gateway_tls.clone(),
+        });
+    }
+    let mut gateways = Vec::new();
+    let mut seen_gateways = HashSet::new();
+    for entry in &file.gateways {
+        if entry.id.is_empty() || !seen_gateways.insert(entry.id.clone()) {
+            return Err(ConfigError::Invalid(
+                "each [[gateways]] entry requires a unique non-empty id".to_string(),
+            ));
+        }
+        let ownership = match entry.ownership.to_ascii_lowercase().as_str() {
+            "" | "external" => GatewayOwnership::External,
+            "managed" => {
+                return Err(ConfigError::Invalid(format!(
+                    "managed gateway '{}' must be created via admin API or registry file",
+                    entry.id
+                )));
+            }
+            other => {
+                return Err(ConfigError::Invalid(format!(
+                    "gateway '{}' has unsupported ownership '{other}'",
+                    entry.id
+                )));
+            }
+        };
+        if entry.endpoint.trim().is_empty() {
+            return Err(ConfigError::Invalid(format!(
+                "external gateway '{}' requires endpoint",
+                entry.id
+            )));
+        }
+        let mut endpoint = parse_external_endpoint(&entry.endpoint)?;
+        if entry.tls.is_some() {
+            endpoint.tls = true;
+        }
+        gateways.push(GatewayRecord {
+            id: entry.id.clone(),
+            role: entry.role,
+            ownership,
+            host: entry.host.clone(),
+            endpoint: Some(endpoint),
+            data_tls: entry.tls.clone(),
+            gateway_kind: entry.gateway_kind.clone(),
+        });
+    }
 
     let account_ids: Vec<String> = file.accounts.iter().map(|entry| entry.id.clone()).collect();
     let mut serve = ServeSettings {
         primary_account: primary.clone(),
         default_account: primary.clone(),
-        node_name: ipc_file
-            .name
-            .clone()
-            .unwrap_or_else(|| "rust-node".to_string()),
+        node_name: ipc_name.clone(),
         symbols: file.serve.symbols.clone(),
         auth_token,
         account_ids: account_ids.clone(),
@@ -300,6 +574,9 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
     }
     if !file.serve.archive_token.is_empty() {
         serve.archive_token = Some(file.serve.archive_token);
+    }
+    if let Some(tls) = &file.serve.archive_tls {
+        serve.archive_tls = tls.to_tls_options().map_err(ConfigError::Invalid)?;
     }
     if let Some(ws) = file.serve.ws {
         if let Some(path) = ws.path {
@@ -332,6 +609,10 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
         serve,
         catalog: build_catalog(&file.cache),
         source: path,
+        admin,
+        manager,
+        hosts,
+        gateways,
     })
 }
 
@@ -440,6 +721,8 @@ fn build_ipc_runtime(ipc_file: &IpcFile) -> Result<IpcRuntimeConfig, ConfigError
             .clone()
             .unwrap_or_else(|| "rust-node".to_string()),
         tls,
+        controller_id: String::new(),
+        gateway_id: String::new(),
     })
 }
 
@@ -450,10 +733,26 @@ fn build_accounts(
 ) -> Result<Vec<AccountRuntime>, ConfigError> {
     let mut out = Vec::with_capacity(entries.len());
     for entry in entries {
-        if entry.id.is_empty() || entry.ipc.is_empty() {
+        if entry.id.is_empty() {
             return Err(ConfigError::Invalid(
-                "each account requires non-empty id and ipc".to_string(),
+                "each account requires a non-empty id".to_string(),
             ));
+        }
+        if !entry.td_gateway.is_empty() {
+            out.push(AccountRuntime {
+                id: entry.id.clone(),
+                ipc: dummy_ipc_runtime(),
+                td_gateway: entry.td_gateway.clone(),
+                md_gateway: entry.md_gateway.clone(),
+                label: entry.label.clone(),
+            });
+            continue;
+        }
+        if entry.ipc.is_empty() {
+            return Err(ConfigError::Invalid(format!(
+                "account '{}' requires ipc or td_gateway",
+                entry.id
+            )));
         }
         let ipc_file = match ipc.get(&entry.ipc) {
             Some(file) => file.clone(),
@@ -462,6 +761,9 @@ fn build_accounts(
         out.push(AccountRuntime {
             id: entry.id.clone(),
             ipc: build_ipc_runtime(&ipc_file)?,
+            td_gateway: String::new(),
+            md_gateway: String::new(),
+            label: entry.label.clone(),
         });
     }
     Ok(out)
@@ -603,6 +905,75 @@ fn load_ipc_group(config_path: &Path, key: &str) -> Result<IpcFile, ConfigError>
         .map_err(|error| ConfigError::Invalid(format!("invalid ipc group '{key}': {error}")))
 }
 
+fn is_loopback_bind(bind: &str) -> bool {
+    let host = bind.trim_matches(['[', ']']);
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .map(|address| address.is_loopback())
+            .unwrap_or(false)
+}
+
+fn dummy_ipc_runtime() -> IpcRuntimeConfig {
+    IpcRuntimeConfig {
+        transport: tqsdk_ipc::Transport::Uds {
+            socket: PathBuf::from("/tmp/tqsdk-node-unused.sock"),
+        },
+        encoding: FrameEncoding::MessagePack,
+        handshake_timeout: Duration::from_secs(5),
+        heartbeat_interval: Duration::from_secs(5),
+        heartbeat_timeout: Duration::from_secs(15),
+        name: "rust-node".to_string(),
+        tls: None,
+        controller_id: String::new(),
+        gateway_id: String::new(),
+    }
+}
+
+pub(crate) fn parse_external_endpoint(raw: &str) -> Result<GatewayEndpoint, ConfigError> {
+    let value = raw.trim();
+    if let Some(path) = value
+        .strip_prefix("uds://")
+        .or_else(|| value.strip_prefix("unix://"))
+    {
+        if path.is_empty() {
+            return Err(ConfigError::Invalid(
+                "uds endpoint path is empty".to_string(),
+            ));
+        }
+        return Ok(GatewayEndpoint {
+            transport: "uds".to_string(),
+            socket: Some(path.to_string()),
+            host: None,
+            port: None,
+            tls: false,
+        });
+    }
+    if let Some(rest) = value.strip_prefix("tcp://") {
+        let (host, port) = rest
+            .rsplit_once(':')
+            .ok_or_else(|| ConfigError::Invalid(format!("invalid tcp endpoint '{value}'")))?;
+        let port: u16 = port
+            .parse()
+            .map_err(|_| ConfigError::Invalid(format!("invalid tcp endpoint port in '{value}'")))?;
+        if host.is_empty() {
+            return Err(ConfigError::Invalid(format!(
+                "invalid tcp endpoint '{value}'"
+            )));
+        }
+        return Ok(GatewayEndpoint {
+            transport: "tcp".to_string(),
+            socket: None,
+            host: Some(host.trim_matches(['[', ']']).to_string()),
+            port: Some(port),
+            tls: false,
+        });
+    }
+    Err(ConfigError::Invalid(format!(
+        "endpoint '{value}' must start with uds://, unix:// or tcp://"
+    )))
+}
+
 impl LoadedConfig {
     pub fn summary(&self) -> String {
         format!(
@@ -716,6 +1087,74 @@ socket = "/tmp/unused.sock"
             ConfigError::Invalid(_) | ConfigError::Toml(_)
         ));
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn manager_config_parses_and_admin_must_bind_loopback() {
+        let dir = temp_dir("manager-admin");
+        let path = dir.join("node.toml");
+        let write = |bind: &str| {
+            std::fs::write(
+                &path,
+                format!(
+                    r#"
+primary_account = "ctp-a"
+[manager]
+enabled = true
+registry_file = "run/registry.json"
+controller_id = "node-test"
+shared_md_gateway = "md-main"
+[admin]
+enabled = true
+bind = "{bind}"
+port = 18084
+token = "admin-secret"
+[serve]
+bind = "127.0.0.1"
+port = 18081
+[serve.archive_tls]
+ca_file = "ca.pem"
+cert_file = "node.pem"
+key_file = "node.key"
+server_name = "archive.internal"
+[[hosts]]
+id = "local"
+socket = "run/agent.sock"
+token = "agent-secret"
+[[gateways]]
+id = "md-main"
+role = "md"
+ownership = "external"
+endpoint = "uds:///tmp/md.sock"
+[[gateways]]
+id = "td-a"
+role = "td"
+ownership = "external"
+endpoint = "uds:///tmp/td.sock"
+[[accounts]]
+id = "ctp-a"
+td_gateway = "td-a"
+"#
+                ),
+            )
+            .expect("write config");
+        };
+        write("0.0.0.0");
+        let error = load(&path).expect_err("non-loopback admin must fail");
+        assert!(error.to_string().contains("loopback"));
+        write("127.0.0.1");
+        let loaded = load(&path).expect("manager config");
+        assert!(loaded.manager.enabled);
+        assert_eq!(loaded.manager.controller_id, "node-test");
+        assert_eq!(loaded.hosts.len(), 1);
+        assert!(loaded.hosts[0].token == "agent-secret");
+        assert_eq!(loaded.gateways.len(), 2);
+        assert_eq!(loaded.accounts.len(), 1);
+        assert_eq!(loaded.accounts[0].td_gateway, "td-a");
+        assert!(loaded.serve.archive_tls.is_some());
+        let debug = format!("{loaded:?}");
+        assert!(!debug.contains("admin-secret"));
+        assert!(!debug.contains("agent-secret"));
     }
 
     #[test]

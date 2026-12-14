@@ -24,7 +24,8 @@ rust/
   crates/tqsdk-domain/      quotes, klines, ticks, typed deltas, trading state
   crates/tqsdk-catalog/     symbol/continuous/holiday atomic catalog downloader
   crates/tqsdk-gateway/     TQ / Sim / CTP gateway + replay hub + FFI
-  crates/tqsdk-node/        node runtime, per-account IPC, reconnect/resume
+  crates/tqsdk-agent/       local UDS / remote mTLS gateway lifecycle agent
+  crates/tqsdk-node/        node runtime, shared-MD + per-account-TD, dynamic admin/registry
   crates/tqsdk-serve/       REST + WebSocket actor, trading, risk, tasks
   crates/tqsdk-archive/     native archive daemon / DuckDB v3 / jobs / ticks
   crates/tqsdk-contract/    frozen contract inventory checks
@@ -99,7 +100,9 @@ The gateway binary links `libtqsdk_ctp_bridge.so` at build time; there is no
 
 IPC TLS/mTLS is configured under `[ipc.<group>.tls]`; `gateway_cert_file` /
 `gateway_key_file` are used by the gateway and `node_cert_file` /
-`node_key_file` by the node. Non-loopback TCP should use TLS.
+`node_key_file` by the node. Non-loopback TCP should use TLS. Managed and
+remote gateway topology, dynamic account API and archive positioning are
+documented in `docs/REMOTE_GATEWAYS.md`.
 
 ## Run (development)
 
@@ -118,9 +121,11 @@ developer-local and intentionally not tracked as generated state.
 - CTP bridge: raw SPI, GB18030→UTF-8, structured errors, ABI version 1,
   clean stop/join on shutdown
 - Rust: typed domain with incremental deltas, shared TQ crate, resilient
-  gateway/node IPC with replay/resume, per-account actor serve with atomic risk
+  gateway/node IPC with replay/resume/identity/controller leases, shared MD +
+  multiple TD gateway topology, dynamic host/gateway/account admin API, local
+  UDS / remote mTLS gateway agent, per-account actor serve with atomic risk
   reservations and bounded WS backpressure, DuckDB v3 archive with resilient
-  history/tick jobs, real metrics/capabilities endpoints
+  history/tick jobs and HTTPS/mTLS API, real metrics/capabilities endpoints
 - Operational: `/healthz`, `/readyz`, `/metrics`, `/capabilities`, graceful
   SIGTERM/SIGINT, staged deploy script with automatic rollback
 - CTP real-front integration and long-running soak are still external

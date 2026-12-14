@@ -55,7 +55,7 @@ done
 
 SOURCE="$(cd "$SOURCE" && pwd)" || fatal "source directory not found"
 
-for binary in tqsdk-gw tqsdk-node tqsdk-archived tqsdk-archive-cli; do
+for binary in tqsdk-gw tqsdk-agent tqsdk-node tqsdk-archived tqsdk-archive-cli; do
     [[ -x "$SOURCE/bin/$binary" ]] || fatal "missing executable $SOURCE/bin/$binary"
 done
 [[ -d "$SOURCE/lib" ]] || fatal "missing $SOURCE/lib"
@@ -65,7 +65,7 @@ INSTALL_DIR="$(cd "$INSTALL_DIR" && pwd)"
 
 if [[ "$DRY_RUN" == "1" ]]; then
     echo "would deploy $SOURCE -> $INSTALL_DIR"
-    echo "binaries: tqsdk-gw tqsdk-node tqsdk-archived tqsdk-archive-cli"
+    echo "binaries: tqsdk-gw tqsdk-agent tqsdk-node tqsdk-archived tqsdk-archive-cli"
     echo "health: node=$NODE_URL archive=$ARCHIVE_URL timeout=${HEALTH_TIMEOUT}s"
     exit 0
 fi
@@ -86,6 +86,15 @@ seed_config() {
 seed_config node.toml.example node.toml
 seed_config gw.toml.example gw.toml
 seed_config archive.toml.example archive.toml
+seed_config agent.toml.example agent.toml
+# Fresh installs need the non-secret cache include group referenced by
+# node.toml.example. Never copy other shared groups recursively because local
+# developer deployments may contain credentials there.
+if [[ ! -e "$INSTALL_DIR/config/shared/cache.toml" && -f "$ROOT/config/shared/cache.toml" ]]; then
+    mkdir -p "$INSTALL_DIR/config/shared"
+    chmod 0700 "$INSTALL_DIR/config/shared"
+    install -m 0600 "$ROOT/config/shared/cache.toml" "$INSTALL_DIR/config/shared/cache.toml"
+fi
 
 # Never leave secrets world-readable.
 find "$INSTALL_DIR/config" -maxdepth 2 -type f \( -name '*.toml' -o -name '*.env' -o -name '*.json' \) \
@@ -103,10 +112,15 @@ if [[ -f "$INSTALL_DIR/config/gw.toml" ]]; then
         "$SOURCE/bin/tqsdk-gw" -c config/gw.toml --check-config >/dev/null) \
         || fatal "gateway configuration check failed"
 fi
+if [[ -f "$INSTALL_DIR/config/agent.toml" ]]; then
+    (cd "$INSTALL_DIR" && LD_LIBRARY_PATH="$SOURCE/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+        "$SOURCE/bin/tqsdk-agent" -c config/agent.toml --check-config >/dev/null) \
+        || fatal "agent configuration check failed"
+fi
 
 if [[ "$INSTALL_UNITS" == "1" ]]; then
     mkdir -p "$HOME/.config/systemd/user"
-    for unit in tqsdk-gw.service tqsdk-node.service tqsdk-archived.service; do
+    for unit in tqsdk-gw.service tqsdk-agent.service tqsdk-node.service tqsdk-archived.service; do
         src="$ROOT/deploy/systemd/$unit"
         [[ -f "$src" ]] || fatal "missing unit template $src"
         sed "s|@INSTALL_DIR@|$INSTALL_DIR|g" "$src" > "$HOME/.config/systemd/user/$unit"

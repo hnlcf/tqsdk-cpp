@@ -1,0 +1,20 @@
+[Unit]
+Description=TQSDK gateway lifecycle agent (local UDS / remote mTLS)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@INSTALL_DIR@
+Environment=LD_LIBRARY_PATH=@INSTALL_DIR@/lib
+Environment=RUST_LOG=info,tqsdk_agent=debug,tqsdk_ipc=info
+ExecStart=@INSTALL_DIR@/bin/tqsdk-agent -c config/agent.toml
+Restart=on-failure
+RestartSec=2
+LimitNOFILE=65536
+NoNewPrivileges=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

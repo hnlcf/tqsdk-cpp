@@ -64,6 +64,8 @@ fn gateway_config(socket: &Path, name: &str, price: f64, balance: f64) -> Loaded
         }),
         threads: 1,
         source: PathBuf::from(name),
+        gateway_id: name.to_string(),
+        required_controller_id: String::new(),
     }
 }
 
@@ -78,6 +80,8 @@ fn node_ipc(socket: &Path, name: &str) -> IpcRuntimeConfig {
         heartbeat_timeout: Duration::from_secs(3),
         name: name.to_string(),
         tls: None,
+        controller_id: String::new(),
+        gateway_id: String::new(),
     }
 }
 

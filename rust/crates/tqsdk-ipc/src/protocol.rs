@@ -9,18 +9,38 @@ pub const PROTOCOL_VERSION: u32 = 1;
 pub const ROLE_GATEWAY: &str = "Gateway";
 pub const ROLE_NODE: &str = "Node";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HelloBody {
     pub version: u32,
     pub role: String,
     pub name: String,
+    /// Stable gateway identity (configured as `[gateway].id`), used by remote
+    /// nodes to verify they reached the intended adapter.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gateway_id: String,
+    /// Identity of the controlling node (or node-owned market-data link), used
+    /// by trading gateways to enforce a single-controller lease.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub controller_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub md_present: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub td_present: Option<bool>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HelloAckBody {
     pub ok: bool,
     #[serde(default)]
     pub error: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gateway_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub controller_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub md_present: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub td_present: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

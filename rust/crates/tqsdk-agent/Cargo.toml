@@ -1,0 +1,31 @@
+[package]
+name = "tqsdk-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Gateway agent for TQSDK: local/remote gateway lifecycle and mTLS control API"
+
+[lib]
+name = "tqsdk_agent"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tqsdk-agent"
+path = "src/bin/tqsdk-agent.rs"
+
+[dependencies]
+axum.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["process"] }
+toml.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tqsdk-ipc = { path = "../tqsdk-ipc" }
+tokio-rustls.workspace = true
+rustls.workspace = true
+ureq = { version = "=2.12.1", default-features = false, features = ["tls", "gzip"] }

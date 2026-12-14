@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashMap};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -9,14 +10,17 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
+use tokio_rustls::TlsAcceptor;
 use tower_http::trace::TraceLayer;
+use tqsdk_ipc::TlsOptions;
 
 use crate::db::ArchiveDb;
 use crate::history::{HistoryClient, HistoryOptions};
 use crate::jobs::{JobState, JobStore};
 use crate::tick_service::TickService;
-use crate::{ArchiveFile, period_duration};
+use crate::{ArchiveFile, HttpTlsSection, period_duration};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -24,6 +28,66 @@ pub struct AppState {
     pub config: ArchiveFile,
     pub jobs: JobStore,
     pub tick_service: TickService,
+}
+
+pub fn tls_options(section: &HttpTlsSection) -> Result<TlsOptions, String> {
+    Ok(TlsOptions {
+        ca_file: std::path::PathBuf::from(&section.ca_file),
+        cert_file: std::path::PathBuf::from(&section.cert_file),
+        key_file: std::path::PathBuf::from(&section.key_file),
+        server_name: if section.server_name.is_empty() {
+            "localhost".to_string()
+        } else {
+            section.server_name.clone()
+        },
+        verify_peer: section.verify_peer,
+        require_client_cert: section.require_client_cert,
+    })
+}
+
+/// Axum listener that accepts TCP connections and performs a server-side TLS
+/// handshake before handing the stream to the HTTP server.
+pub struct TlsListener {
+    listener: TcpListener,
+    acceptor: TlsAcceptor,
+    local: SocketAddr,
+}
+
+impl TlsListener {
+    pub fn new(listener: TcpListener, acceptor: TlsAcceptor, local: SocketAddr) -> Self {
+        Self {
+            listener,
+            acceptor,
+            local,
+        }
+    }
+}
+
+impl axum::serve::Listener for TlsListener {
+    type Io = tokio_rustls::server::TlsStream<TcpStream>;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            match self.listener.accept().await {
+                Ok((stream, _peer)) => match self.acceptor.accept(stream).await {
+                    Ok(tls) => return (tls, self.local),
+                    Err(error) => {
+                        tracing::warn!(%error, "archive TLS handshake failed");
+                        continue;
+                    }
+                },
+                Err(error) => {
+                    tracing::warn!(%error, "archive TCP accept failed");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        Ok(self.local)
+    }
 }
 
 pub fn router(db: ArchiveDb, config: ArchiveFile) -> Router {

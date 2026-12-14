@@ -4,7 +4,11 @@
 mod connection;
 mod desired;
 mod pending;
+mod split;
 mod tracker;
+
+pub(crate) use desired::DesiredSubscriptions;
+pub use split::{MdRuntimeState, MdRuntimeStatus, run_md_ipc, run_td_ipc};
 
 use std::time::Duration;
 
@@ -13,7 +17,6 @@ use tqsdk_ipc::{IpcError, IpcOutbound};
 use tqsdk_serve::{ActorHandle, StatusUpdate};
 
 use crate::config::IpcRuntimeConfig;
-use desired::DesiredSubscriptions;
 use tracker::StreamTracker;
 
 const INITIAL_BACKOFF: Duration = Duration::from_millis(200);

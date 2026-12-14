@@ -244,11 +244,7 @@ fn app(actor: ActorHandle, catalog: std::sync::Arc<Catalog>) -> Router {
         catalog,
         archive_url: settings.archive_url.clone(),
         archive_token: settings.archive_token.clone(),
-        archive_agent: ureq::AgentBuilder::new()
-            .timeout_connect(std::time::Duration::from_secs(2))
-            .timeout_read(std::time::Duration::from_secs(15))
-            .timeout_write(std::time::Duration::from_secs(5))
-            .build(),
+        archive_agent: build_archive_agent(settings.archive_tls.as_ref()),
         transfers: Arc::new(tokio::sync::Mutex::new(TransferBook::default())),
     };
     let ws_path = state.actor.settings().ws_path.clone();
@@ -325,6 +321,24 @@ fn app(actor: ActorHandle, catalog: std::sync::Arc<Catalog>) -> Router {
         .layer(middleware::from_fn_with_state(state.clone(), route_account))
         .layer(middleware::from_fn_with_state(state.clone(), require_auth))
         .with_state(state)
+}
+
+fn build_archive_agent(tls: Option<&tqsdk_ipc::TlsOptions>) -> ureq::Agent {
+    let mut builder = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(2))
+        .timeout_read(std::time::Duration::from_secs(15))
+        .timeout_write(std::time::Duration::from_secs(5));
+    if let Some(tls) = tls {
+        match tls.client_config() {
+            Ok(config) => {
+                builder = builder.tls_config(Arc::new(config));
+            }
+            Err(error) => {
+                tracing::warn!(%error, "archive TLS client config invalid; using defaults");
+            }
+        }
+    }
+    builder.build()
 }
 
 async fn healthz() -> ApiResponse {

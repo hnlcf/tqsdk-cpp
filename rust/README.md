@@ -11,13 +11,16 @@ Runtime crates:
 - `tqsdk-catalog` — atomic `symbol.json`, continuous table and trading calendar
   refresh with shared HTTP agent and refresh serialization
 - `tqsdk-gateway` — TQ, Sim, and CTP gateway adapters, replay hub, session IPC
-  server and CTP C ABI bridge
-- `tqsdk-node` — node process, per-account IPC runtime, reconnect/resume and
-  graceful shutdown
+  server, gateway identity/controller lease and CTP C ABI bridge
+- `tqsdk-agent` — local UDS / remote mTLS gateway lifecycle agent, generated
+  gateway config, process supervision and secret-safe status API
+- `tqsdk-node` — node process, legacy combined IPC runtime, shared-MD +
+  per-account-TD runtimes, dynamic registry/admin API and graceful shutdown
 - `tqsdk-serve` — REST/WS actor, trading/tasks, atomic risk reservations,
   archive fallback and metrics
 - `tqsdk-archive` — native archive daemon: DuckDB schema v3, Parquet tick
-  partitions, TQ history jobs, job control and history/query HTTP API
+  partitions, TQ history jobs, job control, HTTP/HTTPS/mTLS API and history
+  queries
 
 Contract tooling:
 
@@ -61,7 +64,12 @@ Full build/test/deploy:
 `deploy_backend.sh` validates staged configs, hardens config/run permissions
 (`0600` files / `0700` dirs), keeps backups, restarts user systemd units,
 checks health/readiness and rolls back automatically when health fails.
-Systemd templates live under `deploy/systemd/`.
+Systemd templates live under `deploy/systemd/`; `tqsdk-agent.service` is
+installed for optional agent-managed remote/local gateways.
+
+See `docs/REMOTE_GATEWAYS.md` for the shared-MD + multiple-TD topology,
+dynamic host/gateway/account API, agent mTLS control plane, controller lease
+rules and archive positioning.
 
 ## Coverage
 

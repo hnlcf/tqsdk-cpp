@@ -8,7 +8,7 @@
 #   ./scripts/build_backend.sh --offline
 #
 # Output:
-#   dist/backend/bin/{tqsdk-gw,tqsdk-node,tqsdk-archived,tqsdk-archive-cli}
+#   dist/backend/bin/{tqsdk-gw,tqsdk-agent,tqsdk-node,tqsdk-archived,tqsdk-archive-cli}
 #   dist/backend/lib/libtqsdk_ctp_bridge.so* + CTP runtime libs
 #   dist/backend/include/tqsdk/ctp_bridge.h
 set -Eeuo pipefail
@@ -106,7 +106,7 @@ fi
 
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR/bin" "$OUT_DIR/lib" "$OUT_DIR/include/tqsdk"
-for name in tqsdk-gw tqsdk-node tqsdk-archived tqsdk-archive-cli; do
+for name in tqsdk-gw tqsdk-agent tqsdk-node tqsdk-archived tqsdk-archive-cli; do
     src="$ROOT/target/$PROFILE/$name"
     if [[ ! -x "$src" ]]; then
         echo "missing Rust binary: $src" >&2

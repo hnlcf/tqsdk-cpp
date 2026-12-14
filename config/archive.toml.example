@@ -36,3 +36,13 @@ socket = "run/archived.sock"
 bind = "127.0.0.1"
 port = 18093
 # token = "change-me"
+
+# Optional HTTPS/mTLS for remote archive access. Non-loopback binds require TLS.
+# [archive.http.tls]
+# enabled = true
+# ca_file = "config/tls/ca.pem"
+# cert_file = "config/tls/archive.pem"
+# key_file = "config/tls/archive.key"
+# server_name = "archive.internal"
+# verify_peer = true
+# require_client_cert = true

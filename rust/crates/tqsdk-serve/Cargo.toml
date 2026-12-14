@@ -12,7 +12,7 @@ tokio.workspace = true
 axum.workspace = true
 futures-util.workspace = true
 tower-http.workspace = true
-ureq = { version = "=2.12.1", default-features = false }
+ureq = { version = "=2.12.1", default-features = false, features = ["tls", "gzip"] }
 tracing.workspace = true
 thiserror.workspace = true
 tqsdk-catalog = { path = "../tqsdk-catalog" }

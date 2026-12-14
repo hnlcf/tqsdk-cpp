@@ -13,11 +13,14 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["process"] }
 tqsdk-tq = { path = "../tqsdk-tq" }
+tqsdk-ipc = { path = "../tqsdk-ipc" }
+tokio-rustls.workspace = true
+rustls.workspace = true
 toml.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-ureq = { version = "=2.12.1", default-features = false }
+ureq = { version = "=2.12.1", default-features = false, features = ["tls", "gzip"] }
 
 [dev-dependencies]
 tqsdk-tq = { path = "../tqsdk-tq", features = ["test-support"] }

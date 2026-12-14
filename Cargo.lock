@@ -1298,17 +1298,41 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 
 [[package]]
+name = "tqsdk-agent"
+version = "0.5.1"
+dependencies = [
+ "axum",
+ "clap",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha1",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "toml",
+ "tower-http",
+ "tqsdk-ipc",
+ "tracing",
+ "tracing-subscriber",
+ "ureq",
+]
+
+[[package]]
 name = "tqsdk-archive"
 version = "0.5.1"
 dependencies = [
  "axum",
  "clap",
+ "rustls",
  "serde",
  "serde_json",
  "thiserror",
  "tokio",
+ "tokio-rustls",
  "toml",
  "tower-http",
+ "tqsdk-ipc",
  "tqsdk-tq",
  "tracing",
  "tracing-subscriber",
@@ -1380,12 +1404,15 @@ dependencies = [
 name = "tqsdk-node"
 version = "0.5.1"
 dependencies = [
+ "axum",
  "clap",
  "serde",
  "serde_json",
  "thiserror",
  "tokio",
  "toml",
+ "tower-http",
+ "tqsdk-agent",
  "tqsdk-catalog",
  "tqsdk-domain",
  "tqsdk-gateway",
@@ -1393,6 +1420,7 @@ dependencies = [
  "tqsdk-serve",
  "tracing",
  "tracing-subscriber",
+ "ureq",
 ]
 
 [[package]]

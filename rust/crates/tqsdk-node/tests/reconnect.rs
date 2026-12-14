@@ -35,6 +35,8 @@ fn node_ipc(port: u16) -> IpcRuntimeConfig {
         heartbeat_timeout: Duration::from_secs(2),
         name: "reconnect-node".to_string(),
         tls: None,
+        controller_id: String::new(),
+        gateway_id: String::new(),
     }
 }
 
@@ -63,6 +65,7 @@ async fn gateway_hello(stream: &mut TcpStream) -> Result<(), String> {
             version: 1,
             role: "Gateway".to_string(),
             name: "mock-gateway".to_string(),
+            ..Default::default()
         },
     )
     .await

@@ -7,8 +7,8 @@ pub mod trading;
 pub mod ws;
 
 pub use actor::{
-    ActorError, ActorHandle, CURRENT_ACCOUNT, NodeEvent, ReadRequest, ServeSettings,
-    SnapshotRequest, Status, StatusUpdate, TradingView,
+    AccountSubscription, ActorError, ActorHandle, CURRENT_ACCOUNT, MarketChannel, MarketInbound,
+    NodeEvent, ReadRequest, ServeSettings, SnapshotRequest, Status, StatusUpdate, TradingView,
 };
 pub use http::{
     serve, serve_listener, serve_listener_with_catalog, serve_with_catalog,

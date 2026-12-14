@@ -25,6 +25,7 @@ fn settings(port: u16) -> ServeSettings {
         account_ids: vec!["default".to_string()],
         archive_url: "http://127.0.0.1:18093".to_string(),
         archive_token: None,
+        archive_tls: None,
     }
 }
 

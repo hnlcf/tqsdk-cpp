@@ -1,0 +1,24 @@
+# TQSDK gateway agent example.
+#
+# Local mode: listens on a 0600 Unix socket and manages gateway child
+# processes via [agent].gateway_bin. Use config/agent.toml in deployment or
+# override with --config.
+
+[agent]
+id = "local"
+socket = "run/agent.sock"
+token = "replace-with-a-random-token"
+state_dir = "run/agent"
+gateway_bin = "bin/tqsdk-gw"
+restart_delay_ms = 1000
+
+# Remote mTLS mode (alternative to socket):
+# bind = "0.0.0.0:18443"
+# [agent.tls]
+# enabled = true
+# ca_file = "config/tls/ca.pem"
+# cert_file = "config/tls/agent.pem"
+# key_file = "config/tls/agent.key"
+# server_name = "agent.example.internal"
+# verify_peer = true
+# require_client_cert = true

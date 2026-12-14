@@ -62,6 +62,10 @@ pub(crate) async fn run_connection(
         version: PROTOCOL_VERSION,
         role: ROLE_NODE.to_string(),
         name: config.name.clone(),
+        gateway_id: String::new(),
+        controller_id: config.controller_id.clone(),
+        md_present: None,
+        td_present: None,
     };
     tracing::debug!(name = %hello.name, version = hello.version, "sending IPC hello");
     if let Err(error) = connection.send(FrameType::Hello, &hello).await {
@@ -213,7 +217,11 @@ impl SessionContext<'_> {
             FrameType::Hello => {
                 let hello: HelloBody =
                     decode_body(frame).map_err(|error| format!("decode hello: {error}"))?;
-                let ok = hello.version == PROTOCOL_VERSION && hello.role == ROLE_GATEWAY;
+                let identity_ok = self.config.gateway_id.is_empty()
+                    || hello.gateway_id.is_empty()
+                    || hello.gateway_id == self.config.gateway_id;
+                let ok =
+                    hello.version == PROTOCOL_VERSION && hello.role == ROLE_GATEWAY && identity_ok;
                 self.writer
                     .send(
                         FrameType::HelloAck,
@@ -221,9 +229,15 @@ impl SessionContext<'_> {
                             ok,
                             error: if ok {
                                 String::new()
+                            } else if !identity_ok {
+                                "gateway identity mismatch".to_string()
                             } else {
                                 "role/version mismatch".to_string()
                             },
+                            gateway_id: hello.gateway_id.clone(),
+                            controller_id: self.config.controller_id.clone(),
+                            md_present: None,
+                            td_present: None,
                         },
                     )
                     .await

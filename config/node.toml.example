@@ -63,3 +63,54 @@ max_queue = 1024
 max_queue_bytes = 16777216
 slow_consumer_close_after = 2048
 binary = false
+
+# ---------------------------------------------------------------------------
+# Shared-MD + multiple-TD (manager) mode. Remove/comment the legacy account
+# section above when enabling this mode.
+# ---------------------------------------------------------------------------
+# [manager]
+# enabled = true
+# registry_file = "run/registry.json"
+# controller_id = "node-main"
+# shared_md_gateway = "md-main"
+#
+# [admin]
+# enabled = true
+# bind = "127.0.0.1"   # loopback only; use SSH tunnel/TLS reverse proxy remotely
+# port = 18084
+# token = "change-me"
+#
+# [[hosts]]
+# id = "local"
+# socket = "run/agent.sock"
+# token = "change-me"
+# # Remote agent example:
+# # id = "remote-a"
+# # url = "https://10.0.0.12:18443"
+# # token = "change-me"
+# # [hosts.agent_tls]
+# # ca_file = "config/tls/ca.pem"
+# # cert_file = "config/tls/node.pem"
+# # key_file = "config/tls/node.key"
+# # server_name = "agent-a.internal"
+# # verify_peer = true
+#
+# [[gateways]]
+# id = "md-main"
+# role = "md"
+# ownership = "external"
+# endpoint = "uds:///run/tqsdk/md.sock"
+#
+# [[accounts]]
+# id = "ctp-a"
+# td_gateway = "ctp-a-td"
+# label = "CTP A"
+
+# Optional TLS client for a remote HTTPS archive (history fallback and admin
+# archive status proxy).
+# [serve.archive_tls]
+# ca_file = "config/tls/ca.pem"
+# cert_file = "config/tls/node.pem"
+# key_file = "config/tls/node.key"
+# server_name = "archive.internal"
+# verify_peer = true

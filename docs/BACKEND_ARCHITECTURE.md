@@ -333,7 +333,8 @@ Rules:
 |---|---|---|
 | `config/gw.toml` | gateway | upstream adapters + IPC server |
 | `config/node.toml` | node | accounts, IPC clients, serve, catalog |
-| `config/archive.toml` | archive | DuckDB, ticks, TQ history, HTTP |
+| `config/archive.toml` | archive | DuckDB, ticks, TQ history, HTTP/HTTPS |
+| `config/agent.toml` | gateway agent | UDS/mTLS control endpoint, managed gateway state |
 | `config/shared/cache.toml` | node include | catalog sources |
 | `config/shared/tq*.toml` | gateway/archive | TQ endpoints |
 
@@ -379,10 +380,12 @@ and readiness counters. Token comparisons use constant-time byte comparison.
   `service '...' is not supported`; TQ TD does not implement settlement or
   transfer services.
 - `GET /option/analytics/{underlying}` and `GET /option/surface/{underlying}`
-  return HTTP 501; `POST /accounts` and `DELETE /accounts/{id}` return HTTP 501
-  because accounts are static in `node.toml [[accounts]]`; kline/tick cache
-  status endpoints report `enabled=false` because persistent cache ownership
-  is in the archive/gateway, not the node.
+  return HTTP 501; legacy `POST /accounts` and `DELETE /accounts/{id}` remain
+  read-only (HTTP 501). Dynamic account/gateway management is exposed on the
+  separate loopback admin API under `/admin/*` and requires manager mode; see
+  `docs/REMOTE_GATEWAYS.md`. kline/tick cache status endpoints report
+  `enabled=false` because persistent cache ownership is in the archive/gateway,
+  not the node.
 - Transfer submission is idempotent per node process with configurable
   per-transfer and daily limits (`TQSDK_TRANSFER_MAX_AMOUNT`,
   `TQSDK_TRANSFER_DAILY_LIMIT`); the book resets on node restart.
@@ -392,3 +395,15 @@ and readiness counters. Token comparisons use constant-time byte comparison.
 - Real CTP front/account and multi-gateway broker soak tests are external
   environment tests; local mock two-gateway and mTLS tests cover the routing
   and transport boundaries.
+
+## 11. Remote gateways and dynamic accounts
+
+The backend supports a split topology where one node owns a shared market-data
+link and each CTP trading account has an independent TD gateway. Local and
+remote gateways are managed through a unified Host/Gateway/Account registry
+and optional `tqsdk-agent` processes (UDS locally, mTLS HTTPS remotely).
+Dynamic add/update/remove is exposed on the node loopback admin API, CTP
+credentials are persisted only by the gateway agent (`0600`), TD gateways
+enforce a single-controller lease, and archive remains an independent
+DuckDB/HTTP(S) data plane. Full configuration, API and security details are in
+`docs/REMOTE_GATEWAYS.md`.

@@ -39,6 +39,7 @@ pub struct ServeSettings {
     pub account_ids: Vec<String>,
     pub archive_url: String,
     pub archive_token: Option<String>,
+    pub archive_tls: Option<tqsdk_ipc::TlsOptions>,
 }
 
 fn redacted_option(value: &Option<String>) -> Option<&'static str> {
@@ -67,6 +68,7 @@ impl fmt::Debug for ServeSettings {
             .field("account_ids", &self.account_ids)
             .field("archive_url", &self.archive_url)
             .field("archive_token", &redacted_option(&self.archive_token))
+            .field("archive_tls", &self.archive_tls.is_some())
             .finish()
     }
 }
@@ -91,6 +93,7 @@ impl Default for ServeSettings {
             account_ids: Vec::new(),
             archive_url: "http://127.0.0.1:18093".to_string(),
             archive_token: None,
+            archive_tls: None,
         }
     }
 }
@@ -229,6 +232,41 @@ pub enum StatusUpdate {
         md_epoch_changes: u64,
         td_epoch_changes: u64,
     },
+    MdConnecting,
+    MdResumeAck {
+        epoch: String,
+        md_from_seq: u64,
+        error: String,
+    },
+    MdDisconnected {
+        error: String,
+    },
+    MdState {
+        ready: bool,
+        connected: bool,
+        seq: u64,
+        error: String,
+    },
+    MdStats {
+        duplicates: u64,
+        gaps: u64,
+        epoch_changes: u64,
+    },
+    TdConnecting,
+    TdResumeAck {
+        epoch: String,
+        td_from_seq: u64,
+        td_snapshot_required: bool,
+        error: String,
+    },
+    TdDisconnected {
+        error: String,
+    },
+    TdStats {
+        duplicates: u64,
+        gaps: u64,
+        epoch_changes: u64,
+    },
     Disconnected {
         error: String,
     },
@@ -339,6 +377,8 @@ enum Command {
         reset: bool,
     },
     Status(StatusUpdate),
+    SetAccountIds(Vec<String>),
+    Shutdown,
     WsJoin {
         reply: oneshot::Sender<bool>,
     },
@@ -347,19 +387,60 @@ enum Command {
     WsSlowClose,
 }
 
+/// Subscription message emitted by an account actor when the node uses a
+/// shared market-data connection for multiple accounts.
+#[derive(Debug, Clone)]
+pub struct AccountSubscription {
+    pub account: String,
+    pub body: SubscribeBody,
+}
+
+/// Message sent to a shared market-data runtime.
+#[derive(Debug, Clone)]
+pub enum MarketInbound {
+    Subscribe(AccountSubscription),
+    RemoveAccount { account: String },
+}
+
+/// Where an actor sends upstream market-data subscription changes.
+#[derive(Clone)]
+pub enum MarketChannel {
+    /// Legacy combined gateway connection: subscriptions travel on the same
+    /// IPC channel as commands/services.
+    Ipc(IpcHandle),
+    /// Shared market-data runtime: each actor tags its delta with its account
+    /// id so the runtime can union/reconcile subscriptions globally.
+    Shared(mpsc::UnboundedSender<MarketInbound>),
+}
+
 #[derive(Clone)]
 pub struct ActorHandle {
     tx: mpsc::Sender<Command>,
     events: broadcast::Sender<Arc<NodeEvent>>,
-    settings: Arc<ServeSettings>,
-    ipc: IpcHandle,
-    accounts: Arc<BTreeMap<String, ActorHandle>>,
+    settings: Arc<std::sync::RwLock<Arc<ServeSettings>>>,
+    ipc: Arc<std::sync::RwLock<IpcHandle>>,
+    accounts: Arc<std::sync::RwLock<BTreeMap<String, ActorHandle>>>,
     ws_metrics: Arc<WsMetrics>,
     auth_metrics: Arc<AuthMetrics>,
 }
 
 impl ActorHandle {
     pub fn spawn(settings: ServeSettings, ipc: IpcHandle) -> Self {
+        let market = MarketChannel::Ipc(ipc.clone());
+        Self::spawn_with_market(settings, ipc, market)
+    }
+
+    /// Spawn an actor whose trading IPC and market-data subscription channel
+    /// are separate. Used by the split shared-MD topology.
+    pub fn spawn_split(
+        settings: ServeSettings,
+        td_ipc: IpcHandle,
+        market_tx: mpsc::UnboundedSender<MarketInbound>,
+    ) -> Self {
+        Self::spawn_with_market(settings, td_ipc, MarketChannel::Shared(market_tx))
+    }
+
+    fn spawn_with_market(settings: ServeSettings, ipc: IpcHandle, market: MarketChannel) -> Self {
         let (tx, rx) = mpsc::channel(4096);
         let (events, _) = broadcast::channel(512);
         let settings = Arc::new(settings);
@@ -368,9 +449,9 @@ impl ActorHandle {
         let handle = Self {
             tx,
             events: events.clone(),
-            settings: settings.clone(),
-            ipc: ipc.clone(),
-            accounts: Arc::new(BTreeMap::new()),
+            settings: Arc::new(std::sync::RwLock::new(settings.clone())),
+            ipc: Arc::new(std::sync::RwLock::new(ipc)),
+            accounts: Arc::new(std::sync::RwLock::new(BTreeMap::new())),
             ws_metrics: ws_metrics.clone(),
             auth_metrics: auth_metrics.clone(),
         };
@@ -378,7 +459,7 @@ impl ActorHandle {
             rx,
             events,
             settings,
-            ipc,
+            market,
             ws_metrics,
             auth_metrics,
         ));
@@ -386,67 +467,164 @@ impl ActorHandle {
     }
 
     pub fn ws_metrics(&self) -> Arc<WsMetrics> {
-        self.target().ws_metrics.clone()
+        self.resolve().ws_metrics.clone()
     }
 
     pub fn record_auth(&self, allowed: bool) {
-        self.target().auth_metrics.record(allowed);
+        self.resolve().auth_metrics.record(allowed);
     }
 
-    pub fn with_accounts(mut self, accounts: BTreeMap<String, ActorHandle>) -> Self {
-        self.accounts = Arc::new(accounts);
+    pub fn accounts_registry(&self) -> Arc<std::sync::RwLock<BTreeMap<String, ActorHandle>>> {
+        self.accounts.clone()
+    }
+
+    pub fn with_accounts(self, accounts: BTreeMap<String, ActorHandle>) -> Self {
+        {
+            let mut registry = self.accounts.write().unwrap_or_else(|e| e.into_inner());
+            *registry = accounts;
+        }
+        self.sync_account_ids();
         self
     }
 
+    pub fn register_account(&self, id: String, handle: ActorHandle) {
+        {
+            let mut registry = self.accounts.write().unwrap_or_else(|e| e.into_inner());
+            registry.insert(id, handle);
+        }
+        self.sync_account_ids();
+    }
+
+    pub fn unregister_account(&self, id: &str) -> Option<ActorHandle> {
+        let removed = {
+            let mut registry = self.accounts.write().unwrap_or_else(|e| e.into_inner());
+            registry.remove(id)
+        };
+        self.sync_account_ids();
+        removed
+    }
+
+    /// Ask every actor to refresh its account id list (used by `/accounts`).
+    pub fn sync_account_ids(&self) {
+        let ids = self.account_ids();
+        let handles = self.account_handles();
+        if handles.is_empty() {
+            let _ = self.tx.try_send(Command::SetAccountIds(ids));
+            return;
+        }
+        for (_, handle) in handles {
+            let _ = handle.tx.try_send(Command::SetAccountIds(ids.clone()));
+        }
+    }
+
+    pub fn account_handles(&self) -> Vec<(String, ActorHandle)> {
+        let registry = self.accounts.read().unwrap_or_else(|e| e.into_inner());
+        if registry.is_empty() {
+            return Vec::new();
+        }
+        registry
+            .iter()
+            .map(|(id, handle)| (id.clone(), handle.clone()))
+            .collect()
+    }
+
     pub fn account(&self, account: &str) -> ActorHandle {
-        self.accounts
+        let registry = self.accounts.read().unwrap_or_else(|e| e.into_inner());
+        registry
             .get(account)
             .cloned()
             .unwrap_or_else(|| self.clone())
     }
 
     pub fn account_ids(&self) -> Vec<String> {
-        if self.accounts.is_empty() {
-            vec![self.settings.primary_account.clone()]
+        let registry = self.accounts.read().unwrap_or_else(|e| e.into_inner());
+        if registry.is_empty() {
+            vec![
+                self.settings
+                    .read()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .primary_account
+                    .clone(),
+            ]
         } else {
-            self.accounts.keys().cloned().collect()
+            registry.keys().cloned().collect()
         }
     }
 
     pub fn has_account(&self, account: &str) -> bool {
-        account.is_empty()
-            || if self.accounts.is_empty() {
-                account == self.settings.primary_account
+        account.is_empty() || {
+            let registry = self.accounts.read().unwrap_or_else(|e| e.into_inner());
+            if registry.is_empty() {
+                account
+                    == self
+                        .settings
+                        .read()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .primary_account
             } else {
-                self.accounts.contains_key(account)
+                registry.contains_key(account)
             }
+        }
     }
 
-    fn target(&self) -> &ActorHandle {
-        if self.accounts.is_empty() {
-            return self;
+    fn resolve(&self) -> ActorHandle {
+        let registry = self.accounts.read().unwrap_or_else(|e| e.into_inner());
+        if registry.is_empty() {
+            return self.clone();
         }
         CURRENT_ACCOUNT
-            .try_with(|account| self.accounts.get(account))
+            .try_with(|account| registry.get(account).cloned())
             .ok()
             .flatten()
-            .unwrap_or(self)
+            .unwrap_or_else(|| self.clone())
     }
 
     pub fn ipc(&self) -> IpcHandle {
-        self.target().ipc.clone()
+        self.resolve()
+            .ipc
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
+    /// Swap the trading IPC sender after a dynamic gateway endpoint change.
+    pub fn replace_ipc(&self, handle: IpcHandle) {
+        let target = self.resolve();
+        *target
+            .ipc
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) = handle;
     }
 
     pub fn settings(&self) -> Arc<ServeSettings> {
-        self.target().settings.clone()
+        self.resolve()
+            .settings
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
+    /// Update the default/primary account used for requests without an
+    /// explicit `?account=` selector (used when dynamically removing the old
+    /// primary account).
+    pub fn update_route_defaults(&self, primary: &str) {
+        let target = self.resolve();
+        let mut guard = target
+            .settings
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut next = (**guard).clone();
+        next.primary_account = primary.to_string();
+        next.default_account = primary.to_string();
+        *guard = Arc::new(next);
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<Arc<NodeEvent>> {
-        self.target().events.subscribe()
+        self.resolve().events.subscribe()
     }
 
     async fn send(&self, command: Command) -> Result<(), ActorError> {
-        self.target()
+        self.resolve()
             .tx
             .send(command)
             .await
@@ -508,7 +686,12 @@ impl ActorHandle {
 
     /// Aggregate the portfolio view across every configured account.
     pub async fn portfolio(&self) -> Result<Value, ActorError> {
-        if self.accounts.is_empty() {
+        if self
+            .accounts
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+        {
             return self.read_direct(ReadRequest::Portfolio).await;
         }
         let mut accounts = Map::new();
@@ -521,8 +704,14 @@ impl ActorHandle {
             ("close_profit", 0.0_f64),
             ("commission", 0.0_f64),
         ];
-        let primary = self.settings.primary_account.clone();
-        for (id, handle) in self.accounts.iter() {
+        let primary = self
+            .settings
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .primary_account
+            .clone();
+        let handles = self.account_handles();
+        for (id, handle) in handles.iter() {
             let value = handle.read_direct(ReadRequest::Portfolio).await?;
             if let Some(mut entry) = value
                 .get("accounts")
@@ -622,13 +811,19 @@ impl ActorHandle {
 
     /// Broadcast a status update (typically `Closed`) to every account actor.
     pub async fn shutdown_all(&self) {
-        if self.accounts.is_empty() {
-            let _ = self.tx.send(Command::Status(StatusUpdate::Closed)).await;
+        let handles = self.account_handles();
+        if handles.is_empty() {
+            let _ = self.tx.send(Command::Shutdown).await;
             return;
         }
-        for handle in self.accounts.values() {
-            let _ = handle.tx.send(Command::Status(StatusUpdate::Closed)).await;
+        for (_, handle) in handles {
+            let _ = handle.tx.send(Command::Shutdown).await;
         }
+    }
+
+    /// Stop one account actor after it has been detached from the router.
+    pub async fn shutdown_account(&self) {
+        let _ = self.tx.send(Command::Shutdown).await;
     }
 
     pub async fn ws_join(&self) -> Result<bool, ActorError> {
@@ -787,7 +982,9 @@ struct ActorState {
     market: MarketState,
     status: Status,
     subscriptions: SubscriptionBook,
-    ipc: IpcHandle,
+    market_channel: MarketChannel,
+    account_id: String,
+    account_ids: Vec<String>,
     events: broadcast::Sender<Arc<NodeEvent>>,
     settings: Arc<ServeSettings>,
     started_at: Instant,
@@ -832,7 +1029,17 @@ impl ActorState {
             release = body.release,
             "actor sending IPC subscription"
         );
-        let _ = self.ipc.subscribe(body);
+        match &self.market_channel {
+            MarketChannel::Ipc(ipc) => {
+                let _ = ipc.subscribe(body);
+            }
+            MarketChannel::Shared(tx) => {
+                let _ = tx.send(MarketInbound::Subscribe(AccountSubscription {
+                    account: self.account_id.clone(),
+                    body,
+                }));
+            }
+        }
     }
 
     fn ensure_quote(&mut self, symbol: &str) {
@@ -998,10 +1205,10 @@ impl ActorState {
             }
             ReadRequest::Accounts => {
                 let account = self.market.trading.account_json();
-                let ids = if self.settings.account_ids.is_empty() {
+                let ids = if self.account_ids.is_empty() {
                     vec![self.settings.primary_account.clone()]
                 } else {
-                    self.settings.account_ids.clone()
+                    self.account_ids.clone()
                 };
                 let accounts: Vec<Value> = ids
                     .into_iter()
@@ -1220,6 +1427,104 @@ impl ActorState {
                 self.md_epoch_changes = md_epoch_changes;
                 self.td_epoch_changes = td_epoch_changes;
             }
+            StatusUpdate::MdConnecting => {
+                self.status.md_present = true;
+                self.status.md_connected = false;
+                self.status.md_ready = false;
+            }
+            StatusUpdate::MdResumeAck {
+                epoch,
+                md_from_seq,
+                error,
+            } => {
+                if !epoch.is_empty() {
+                    self.status.epoch = epoch;
+                }
+                self.status.md_seq = md_from_seq;
+                self.status.md_connected = true;
+                self.status.md_ready = true;
+                self.md_resume_requests = self.md_resume_requests.saturating_add(1);
+                if !error.is_empty() {
+                    self.status.gateway_error = error;
+                }
+            }
+            StatusUpdate::MdDisconnected { error } => {
+                self.status.md_connected = false;
+                self.status.md_ready = false;
+                if self.status.gateway_error.is_empty() {
+                    self.status.gateway_error = error;
+                }
+            }
+            StatusUpdate::MdState {
+                ready,
+                connected,
+                seq,
+                error,
+            } => {
+                self.status.md_present = true;
+                self.status.md_ready = ready;
+                self.status.md_connected = connected;
+                self.status.md_seq = seq;
+                if !error.is_empty() {
+                    self.status.gateway_error = error;
+                }
+            }
+            StatusUpdate::MdStats {
+                duplicates,
+                gaps,
+                epoch_changes,
+            } => {
+                self.md_duplicates = duplicates;
+                self.md_gaps = gaps;
+                self.md_epoch_changes = epoch_changes;
+            }
+            StatusUpdate::TdConnecting => {
+                self.status.td_present = true;
+                self.status.td_connected = false;
+                self.status.td_ready = false;
+                self.status.expected_disconnect = false;
+                self.status.phase = "connecting".to_string();
+                self.status.gateway_error.clear();
+            }
+            StatusUpdate::TdResumeAck {
+                epoch,
+                td_from_seq,
+                td_snapshot_required,
+                error,
+            } => {
+                if !epoch.is_empty() {
+                    self.status.epoch = epoch;
+                }
+                self.status.td_seq = td_from_seq;
+                self.status.td_connected = true;
+                self.status.expected_disconnect = false;
+                self.status.phase = if td_snapshot_required {
+                    self.status.td_ready = false;
+                    "login".to_string()
+                } else {
+                    "ready".to_string()
+                };
+                self.td_resume_requests = self.td_resume_requests.saturating_add(1);
+                if !error.is_empty() {
+                    self.status.gateway_error = error;
+                }
+            }
+            StatusUpdate::TdDisconnected { error } => {
+                self.status.td_connected = false;
+                self.status.td_ready = false;
+                self.status.phase = "disconnected".to_string();
+                self.status.expected_disconnect = false;
+                self.status.gateway_error = error;
+            }
+            StatusUpdate::TdStats {
+                duplicates,
+                gaps,
+                epoch_changes,
+            } => {
+                self.td_duplicates = duplicates;
+                self.td_gaps = gaps;
+                self.td_epoch_changes = epoch_changes;
+            }
             StatusUpdate::Disconnected { error } => {
                 self.status.md_connected = false;
                 self.status.md_ready = false;
@@ -1289,15 +1594,23 @@ async fn run_actor(
     mut rx: mpsc::Receiver<Command>,
     events: broadcast::Sender<Arc<NodeEvent>>,
     settings: Arc<ServeSettings>,
-    ipc: IpcHandle,
+    market_channel: MarketChannel,
     ws_metrics: Arc<WsMetrics>,
     auth_metrics: Arc<AuthMetrics>,
 ) {
+    let account_id = settings.primary_account.clone();
+    let account_ids = if settings.account_ids.is_empty() {
+        vec![account_id.clone()]
+    } else {
+        settings.account_ids.clone()
+    };
     let mut actor = ActorState {
         market: MarketState::new(),
         status: Status::default(),
         subscriptions: SubscriptionBook::default(),
-        ipc,
+        market_channel,
+        account_id,
+        account_ids,
         events: events.clone(),
         settings,
         started_at: Instant::now(),
@@ -1411,6 +1724,13 @@ async fn run_actor(
                 }
             }
             Command::Status(update) => actor.apply_status(update),
+            Command::SetAccountIds(ids) => {
+                actor.account_ids = ids;
+            }
+            Command::Shutdown => {
+                actor.status.closed = true;
+                break;
+            }
             Command::WsJoin { reply } => {
                 let accepted = actor.ws_clients < actor.settings.max_clients.max(1);
                 if accepted {
