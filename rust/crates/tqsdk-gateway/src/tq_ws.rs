@@ -528,3 +528,116 @@ fn mask_key() -> [u8; 4] {
         .unwrap_or(0);
     (now as u32).to_be_bytes()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    #[test]
+    fn proxy_authority_parsing_defaults_and_ipv6() {
+        assert_eq!(
+            parse_proxy_authority("127.0.0.1:1080", "http").expect("http"),
+            ("127.0.0.1".to_string(), 1080)
+        );
+        assert_eq!(
+            parse_proxy_authority("proxy.local", "socks5").expect("socks default"),
+            ("proxy.local".to_string(), 1080)
+        );
+        assert_eq!(
+            parse_proxy_authority("[::1]:1090", "socks5").expect("ipv6"),
+            ("::1".to_string(), 1090)
+        );
+        assert!(parse_proxy_authority("", "http").is_err());
+    }
+
+    #[tokio::test]
+    async fn http_connect_tunnel_handshake() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let mut request = vec![0u8; 4096];
+            let read = stream.read(&mut request).await.expect("read connect");
+            let request = String::from_utf8_lossy(&request[..read]);
+            assert!(request.starts_with("CONNECT example.com:443 HTTP/1.1\r\n"));
+            stream
+                .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                .await
+                .expect("write connect response");
+            stream.write_all(b"tunnel").await.expect("write marker");
+        });
+
+        let proxy = format!("http://{addr}");
+        let mut client = open_tcp("example.com", 443, Some(&proxy))
+            .await
+            .expect("open through http proxy");
+        let mut marker = [0u8; 6];
+        client.read_exact(&mut marker).await.expect("read marker");
+        assert_eq!(&marker, b"tunnel");
+        server.await.expect("server");
+    }
+
+    #[tokio::test]
+    async fn http_connect_rejection_is_reported() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let mut request = vec![0u8; 4096];
+            let _ = stream.read(&mut request).await.expect("read connect");
+            stream
+                .write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+                .await
+                .expect("write rejection");
+        });
+
+        let proxy = format!("http://{addr}");
+        let error = open_tcp("example.com", 443, Some(&proxy))
+            .await
+            .expect_err("proxy rejection");
+        assert!(error.contains("HTTP 403"), "{error}");
+        server.await.expect("server");
+    }
+
+    #[tokio::test]
+    async fn socks5_connect_tunnel_handshake() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let mut greeting = [0u8; 3];
+            stream.read_exact(&mut greeting).await.expect("greeting");
+            assert_eq!(greeting, [0x05, 0x01, 0x00]);
+            stream.write_all(&[0x05, 0x00]).await.expect("methods");
+
+            let mut header = [0u8; 5];
+            stream
+                .read_exact(&mut header)
+                .await
+                .expect("request header");
+            assert_eq!(&header[..4], &[0x05, 0x01, 0x00, 0x03]);
+            let host_len = header[4] as usize;
+            assert_eq!(host_len, "example.com".len());
+            let mut host_and_port = vec![0u8; host_len + 2];
+            stream.read_exact(&mut host_and_port).await.expect("target");
+            assert_eq!(&host_and_port[..host_len], b"example.com");
+            assert_eq!(&host_and_port[host_len..], &443u16.to_be_bytes());
+
+            stream
+                .write_all(&[0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0])
+                .await
+                .expect("connect reply");
+            stream.write_all(b"socks").await.expect("write marker");
+        });
+
+        let proxy = format!("socks5://{addr}");
+        let mut client = open_tcp("example.com", 443, Some(&proxy))
+            .await
+            .expect("open through socks proxy");
+        let mut marker = [0u8; 5];
+        client.read_exact(&mut marker).await.expect("read marker");
+        assert_eq!(&marker, b"socks");
+        server.await.expect("server");
+    }
+}

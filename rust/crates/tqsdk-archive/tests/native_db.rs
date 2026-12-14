@@ -125,3 +125,45 @@ fn native_archive_compacts_tick_partitions() {
     std::fs::remove_dir_all(ticks_dir).ok();
     std::fs::remove_file(path).ok();
 }
+
+#[test]
+fn native_archive_large_batch_write_roundtrip() {
+    let (path, db) = temp_db();
+    let rows: Vec<serde_json::Value> = (0..600i64)
+        .map(|index| {
+            json!({
+                "symbol": "SHFE.rb2701",
+                "duration_ns": 60_000_000_000i64,
+                "bar": {
+                    "datetime": index + 1,
+                    "open": 10.0 + index as f64,
+                    "high": 12.0 + index as f64,
+                    "low": 9.0 + index as f64,
+                    "close": 11.0 + index as f64,
+                    "volume": index as u64,
+                    "open_oi": index as u64,
+                    "close_oi": index as u64
+                }
+            })
+        })
+        .collect();
+    let inserted = db
+        .bars_upsert_json(&rows, "test")
+        .expect("insert large batch");
+    assert_eq!(inserted, 600);
+
+    let bars = db
+        .page_range("SHFE.rb2701", 60_000_000_000, 0, i64::MAX, 1000)
+        .expect("page large batch");
+    assert_eq!(bars.len(), 600);
+    assert_eq!(
+        bars.first().and_then(|bar| bar["datetime"].as_i64()),
+        Some(1)
+    );
+    assert_eq!(
+        bars.last().and_then(|bar| bar["datetime"].as_i64()),
+        Some(600)
+    );
+
+    std::fs::remove_file(path).ok();
+}

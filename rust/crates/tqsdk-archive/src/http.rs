@@ -863,3 +863,31 @@ fn now_ns() -> i64 {
         .map(|duration| duration.as_nanos() as i64)
         .unwrap_or(0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proxy_list_prefers_backfill_entries() {
+        assert_eq!(
+            proxy_list(
+                " http://127.0.0.1:10901, ,socks5://127.0.0.1:10902 ",
+                "http://127.0.0.1:10810"
+            ),
+            vec![
+                "http://127.0.0.1:10901".to_string(),
+                "socks5://127.0.0.1:10902".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn proxy_list_falls_back_to_auto_endpoint() {
+        assert_eq!(
+            proxy_list("", "http://127.0.0.1:10810"),
+            vec!["http://127.0.0.1:10810".to_string()]
+        );
+        assert!(proxy_list(" , ", "  ").is_empty());
+    }
+}
