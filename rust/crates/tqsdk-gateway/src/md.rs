@@ -11,6 +11,11 @@ use crate::tq_protocol::TqRequest;
 use crate::tq_ws::TqWs;
 use tqsdk_domain::MarketDataPatch;
 
+#[cfg(test)]
+const RECONNECT_DELAY: Duration = Duration::from_millis(40);
+#[cfg(not(test))]
+const RECONNECT_DELAY: Duration = Duration::from_secs(2);
+
 pub async fn run_mock(config: MockMdFile, hub: HubHandle, td: Option<TdHandle>) {
     let period = Duration::from_millis(config.interval_ms.max(20));
     let mut ticker = tokio::time::interval(period);
@@ -139,7 +144,8 @@ impl TqSubscriptions {
                 continue;
             }
             let key = (symbol.clone(), *duration);
-            if !self.klines.contains_key(&key) {
+            let is_new_kline = !self.klines.contains_key(&key);
+            if is_new_kline {
                 new_klines.push(key.clone());
             }
             let chart_id = self
@@ -152,9 +158,15 @@ impl TqSubscriptions {
                 .entry(key)
                 .or_insert_with(|| (chart_id, (*width).max(200), 0));
             entry.2 += 1;
-            if !self.symbols.contains_key(symbol) {
-                self.symbols.insert(symbol.clone(), 1);
-                new_symbol = true;
+            if is_new_kline {
+                // Each distinct kline keeps one quote reference on its symbol;
+                // direct quote subscriptions and sibling klines share the
+                // symbol entry only through the reference count.
+                let count = self.symbols.entry(symbol.clone()).or_insert(0);
+                if *count == 0 {
+                    new_symbol = true;
+                }
+                *count += 1;
             }
         }
         (new_symbol, new_klines)
@@ -162,18 +174,29 @@ impl TqSubscriptions {
 
     fn release(&mut self, symbols: &[String], klines: &[(String, i64)]) {
         for symbol in symbols {
+            let mut remove = false;
             if let Some(count) = self.symbols.get_mut(symbol) {
                 *count = count.saturating_sub(1);
-                if *count == 0 {
-                    self.symbols.remove(symbol);
-                }
+                remove = *count == 0;
+            }
+            if remove {
+                self.symbols.remove(symbol);
             }
         }
         for key in klines {
+            let mut removed = false;
             if let Some(entry) = self.klines.get_mut(key) {
                 entry.2 = entry.2.saturating_sub(1);
-                if entry.2 == 0 {
-                    self.klines.remove(key);
+                removed = entry.2 == 0;
+            }
+            if removed {
+                self.klines.remove(key);
+                let mut remove_symbol = false;
+                if let Some(count) = self.symbols.get_mut(&key.0) {
+                    *count = count.saturating_sub(1);
+                    remove_symbol = *count == 0;
+                }
+                if remove_symbol {
                     self.symbols.remove(&key.0);
                 }
             }
@@ -196,7 +219,7 @@ async fn run_tq(config: TqMdFile, hub: HubHandle, mut commands: mpsc::Receiver<M
             }
             Err(error) => {
                 tracing::warn!(%error, "TQ MD connect failed");
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(RECONNECT_DELAY).await;
                 continue;
             }
         };
@@ -295,7 +318,7 @@ async fn run_tq(config: TqMdFile, hub: HubHandle, mut commands: mpsc::Receiver<M
             }
         }
         tracing::warn!("TQ MD disconnected; reconnecting");
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::time::sleep(RECONNECT_DELAY).await;
     }
 }
 
@@ -441,4 +464,222 @@ fn drop_level(key: &str) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hub::{HubEvent, HubHandle};
+    use crate::tq_mock::MockTqConnection;
+    use crate::tq_ws::TestPlain;
+    use tokio::net::TcpListener;
+
+    #[test]
+    fn subscriptions_keep_quote_refs_across_klines() {
+        let mut subs = TqSubscriptions::new();
+        let symbol = "SHFE.rb2701".to_string();
+        let (new_symbol, new_klines) =
+            subs.add(std::slice::from_ref(&symbol), &[(symbol.clone(), 60, 200)]);
+        assert!(new_symbol);
+        assert_eq!(new_klines, vec![(symbol.clone(), 60)]);
+        assert_eq!(subs.symbols.get(&symbol), Some(&2));
+        assert_eq!(subs.klines.len(), 1);
+
+        subs.release(&[], &[(symbol.clone(), 60)]);
+        assert_eq!(subs.symbols.get(&symbol), Some(&1));
+        assert!(subs.klines.is_empty());
+        assert_eq!(subs.symbol_list(), symbol);
+
+        let (new_symbol, new_klines) = subs.add(
+            &[],
+            &[(symbol.clone(), 60, 200), (symbol.clone(), 300, 200)],
+        );
+        assert!(!new_symbol);
+        assert_eq!(new_klines.len(), 2);
+        assert_eq!(subs.symbols.get(&symbol), Some(&3));
+        subs.release(&[], &[(symbol.clone(), 60)]);
+        assert_eq!(subs.symbols.get(&symbol), Some(&2));
+        assert_eq!(subs.klines.len(), 1);
+        subs.release(std::slice::from_ref(&symbol), &[(symbol.clone(), 300)]);
+        assert!(!subs.symbols.contains_key(&symbol));
+        assert!(subs.klines.is_empty());
+
+        let (_, new_klines) = subs.add(std::slice::from_ref(&symbol), &[]);
+        assert!(new_klines.is_empty());
+        subs.release(std::slice::from_ref(&symbol), &[]);
+        assert!(subs.symbol_list().is_empty());
+    }
+
+    #[test]
+    fn normalize_rtn_data_filters_maps_and_sorts() {
+        let mut subs = TqSubscriptions::new();
+        subs.add(
+            &["SHFE.rb2701".to_string()],
+            &[("SHFE.rb2701".to_string(), 60, 200)],
+        );
+        let merged = normalize_rtn_data(
+            &json!([
+                {
+                    "quotes": {
+                        "SHFE.rb2701": {
+                            "last_price": 3800.0,
+                            "amount": 12345.0,
+                            "bid_price6": 1.0,
+                            "ask_volume9": 9,
+                            "bid_price1": 3799.0
+                        },
+                        "SHFE.ag2701": {"last_price": 7000.0}
+                    }
+                },
+                {
+                    "klines": {
+                        "SHFE.rb2701": {
+                            "60": {
+                                "data": {
+                                    "2": {"datetime": 2, "close": 12.0},
+                                    "1": {"datetime": 1, "close": 11.0}
+                                }
+                            }
+                        }
+                    }
+                }
+            ]),
+            &subs,
+        );
+        let quote = &merged["quotes"]["SHFE.rb2701"];
+        assert_eq!(quote["last_price"], 3800.0);
+        assert_eq!(quote["turnover"], 12345.0);
+        assert_eq!(quote["bid_price1"], 3799.0);
+        assert!(quote.get("bid_price6").is_none());
+        assert!(quote.get("ask_volume9").is_none());
+        assert!(merged["quotes"].get("SHFE.ag2701").is_none());
+        let bars = merged["klines"]["SHFE.rb2701"]["60"]
+            .as_array()
+            .expect("kline bars");
+        assert_eq!(bars.len(), 2);
+        assert_eq!(bars[0]["datetime"], 1);
+        assert_eq!(bars[1]["datetime"], 2);
+        assert!(merged_has_data(&merged));
+        assert!(!merged_has_data(&json!({})));
+        assert!(drop_level("bid_price6"));
+        assert!(!drop_level("bid_price5"));
+        assert_eq!(chart_id("X", 1), chart_id("X", 1));
+        assert_ne!(chart_id("X", 1), chart_id("X", 2));
+    }
+
+    async fn recv_until(
+        conn: &mut MockTqConnection,
+        mut predicate: impl FnMut(&Value) -> bool,
+    ) -> Value {
+        for _ in 0..16 {
+            let value = tokio::time::timeout(Duration::from_secs(2), conn.recv_json())
+                .await
+                .expect("mock recv timeout")
+                .expect("mock recv");
+            if predicate(&value) {
+                return value;
+            }
+        }
+        panic!("expected TQ request not received");
+    }
+
+    #[tokio::test]
+    async fn md_reconnects_and_resubscribes_after_disconnect() {
+        let _plain = TestPlain::enable();
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let config = TqMdFile {
+            host: "127.0.0.1".to_string(),
+            port: addr.port().to_string(),
+            path: "/t/md/front/mobile".to_string(),
+        };
+        let hub = HubHandle::spawn();
+        let mut events = hub.subscribe();
+        let (command_tx, command_rx) = mpsc::channel(8);
+        let feed = tokio::spawn(run_tq(config, hub, command_rx));
+
+        command_tx
+            .send(MdCommand::Add {
+                symbols: vec!["SHFE.rb2701".to_string()],
+                klines: vec![],
+            })
+            .await
+            .expect("add command");
+
+        let server = tokio::spawn(async move {
+            let mut first = MockTqConnection::accept(&listener)
+                .await
+                .expect("first accept");
+            recv_until(&mut first, |value| {
+                value["aid"] == "subscribe_quote" && value["ins_list"] == "SHFE.rb2701"
+            })
+            .await;
+            recv_until(&mut first, |value| value["aid"] == "peek_message").await;
+            first
+                .send_json(&json!({
+                    "aid": "rtn_data",
+                    "data": [{
+                        "quotes": {
+                            "SHFE.rb2701": {
+                                "last_price": 3800.0,
+                                "amount": 12345.0,
+                                "bid_price6": 999.0
+                            },
+                            "SHFE.ag2701": {"last_price": 7000.0}
+                        }
+                    }]
+                }))
+                .await
+                .expect("first quote");
+            recv_until(&mut first, |value| value["aid"] == "peek_message").await;
+            first.close().await;
+
+            let mut second = MockTqConnection::accept(&listener)
+                .await
+                .expect("second accept");
+            recv_until(&mut second, |value| {
+                value["aid"] == "subscribe_quote" && value["ins_list"] == "SHFE.rb2701"
+            })
+            .await;
+            recv_until(&mut second, |value| value["aid"] == "peek_message").await;
+            second
+                .send_json(&json!({
+                    "aid": "rtn_data",
+                    "data": [{
+                        "quotes": {
+                            "SHFE.rb2701": {"last_price": 3900.0}
+                        }
+                    }]
+                }))
+                .await
+                .expect("second quote");
+            recv_until(&mut second, |value| value["aid"] == "peek_message").await;
+            second.close().await;
+        });
+
+        let first = tokio::time::timeout(Duration::from_secs(2), events.recv())
+            .await
+            .expect("first hub timeout")
+            .expect("first hub event");
+        let HubEvent::Market(body) = first.as_ref() else {
+            panic!("expected market event");
+        };
+        let quote = &body["data"]["quotes"]["SHFE.rb2701"];
+        assert_eq!(quote["last_price"], 3800.0);
+        assert_eq!(quote["turnover"], 12345.0);
+        assert!(quote.get("bid_price6").is_none());
+        assert!(body["data"]["quotes"].get("SHFE.ag2701").is_none());
+
+        let second = tokio::time::timeout(Duration::from_secs(2), events.recv())
+            .await
+            .expect("second hub timeout")
+            .expect("second hub event");
+        let HubEvent::Market(body) = second.as_ref() else {
+            panic!("expected market event");
+        };
+        assert_eq!(body["data"]["quotes"]["SHFE.rb2701"]["last_price"], 3900.0);
+
+        server.await.expect("mock server");
+        feed.abort();
+    }
 }

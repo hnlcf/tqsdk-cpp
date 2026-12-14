@@ -8,3 +8,6 @@ pub mod td;
 pub mod tq_protocol;
 pub mod tq_td;
 pub mod tq_ws;
+
+#[cfg(test)]
+mod tq_mock;

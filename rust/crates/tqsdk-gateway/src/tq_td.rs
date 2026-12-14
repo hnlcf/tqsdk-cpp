@@ -10,6 +10,11 @@ use crate::tq_ws::TqWs;
 
 const TQ_TD_SNAPSHOT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
+#[cfg(test)]
+const RECONNECT_DELAY: std::time::Duration = std::time::Duration::from_millis(40);
+#[cfg(not(test))]
+const RECONNECT_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
+
 #[derive(Clone)]
 pub struct TqTdHandle {
     tx: mpsc::Sender<TqTdCommand>,
@@ -164,12 +169,12 @@ async fn run_tq_td(config: TqTdFile, hub: HubHandle, mut commands: mpsc::Receive
             }
             Err(error) => {
                 tracing::warn!(%error, "TQ TD connect failed");
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                tokio::time::sleep(RECONNECT_DELAY).await;
                 continue;
             }
         };
         if send_login(&mut ws, &config).await.is_err() {
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            tokio::time::sleep(RECONNECT_DELAY).await;
             continue;
         }
         state.ready = false;
@@ -237,7 +242,7 @@ async fn run_tq_td(config: TqTdFile, hub: HubHandle, mut commands: mpsc::Receive
             }
         }
         tracing::warn!("TQ TD disconnected; reconnecting");
-        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        tokio::time::sleep(RECONNECT_DELAY).await;
     }
 }
 
@@ -451,5 +456,212 @@ mod tests {
             snapshot["trade"]["acct"]["user"]["orders"]["r1"]["status"],
             "FINISHED"
         );
+    }
+
+    async fn recv_until(
+        conn: &mut crate::tq_mock::MockTqConnection,
+        mut predicate: impl FnMut(&Value) -> bool,
+    ) -> Value {
+        for _ in 0..16 {
+            let value = tokio::time::timeout(std::time::Duration::from_secs(2), conn.recv_json())
+                .await
+                .expect("mock recv timeout")
+                .expect("mock recv");
+            if predicate(&value) {
+                return value;
+            }
+        }
+        panic!("expected TQ request not received");
+    }
+
+    async fn read_login(conn: &mut crate::tq_mock::MockTqConnection, password: &str) {
+        let login = recv_until(conn, |value| value["aid"] == "req_login").await;
+        assert_eq!(login["bid"], "simnow");
+        assert_eq!(login["user_name"], "acct");
+        assert_eq!(login["password"], password);
+        recv_until(conn, |value| value["aid"] == "confirm_settlement").await;
+        recv_until(conn, |value| value["aid"] == "peek_message").await;
+    }
+
+    #[tokio::test]
+    async fn td_reconnects_relogs_and_resolves_pending_snapshot() {
+        use crate::hub::{HubEvent, HubHandle};
+        use crate::tq_mock::MockTqConnection;
+        use crate::tq_ws::TestPlain;
+        use tokio::net::TcpListener;
+        use tokio::sync::oneshot;
+
+        let _plain = TestPlain::enable();
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let config = TqTdFile {
+            broker_name: "simnow".to_string(),
+            account_id: "acct".to_string(),
+            password: "secret".to_string(),
+            broker_id: String::new(),
+            front_url: String::new(),
+            td_url: format!("wss://127.0.0.1:{}/t/md/front/mobile", addr.port()),
+        };
+        let hub = HubHandle::spawn();
+        let mut events = hub.subscribe();
+        let handle = TqTdHandle::spawn(config, hub);
+        let (closed_tx, closed_rx) = oneshot::channel();
+        let (second_login_tx, second_login_rx) = oneshot::channel();
+        let (snapshot_called_tx, snapshot_called_rx) = oneshot::channel();
+        let (done_tx, done_rx) = oneshot::channel();
+
+        let server = tokio::spawn(async move {
+            let mut first = MockTqConnection::accept(&listener)
+                .await
+                .expect("first accept");
+            read_login(&mut first, "secret").await;
+            first
+                .send_json(&json!({"aid": "rsp_login", "code": 0, "msg": "ok"}))
+                .await
+                .expect("login response");
+            first
+                .send_json(&json!({
+                    "aid": "rtn_data",
+                    "data": [{
+                        "trade": {"leader": {"accounts": {"CNY": {
+                            "currency": "CNY", "balance": 1000.0
+                        }}}},
+                        "trade_more_data": false
+                    }]
+                }))
+                .await
+                .expect("initial snapshot");
+
+            let insert = recv_until(&mut first, |value| value["aid"] == "insert_order").await;
+            assert_eq!(insert["user_id"], "acct");
+            assert_eq!(insert["exchange_id"], "SHFE");
+            assert_eq!(insert["instrument_id"], "rb2701");
+            assert_eq!(insert["direction"], "BUY");
+            assert_eq!(insert["offset"], "OPEN");
+            assert_eq!(insert["volume"], 1);
+            assert_eq!(insert["limit_price"], 3000.0);
+            let cancel = recv_until(&mut first, |value| value["aid"] == "cancel_order").await;
+            assert_eq!(cancel["user_id"], "acct");
+            assert_eq!(cancel["order_id"], "r1");
+
+            first
+                .send_json(&json!({
+                    "aid": "rtn_data",
+                    "data": [{"trade": {"leader": {"user": {
+                        "orders": {"r1": {"status": "FINISHED"}}
+                    }}}}]
+                }))
+                .await
+                .expect("ready trade diff");
+            recv_until(&mut first, |value| value["aid"] == "peek_message").await;
+            first.close().await;
+            let _ = closed_tx.send(());
+
+            let mut second = MockTqConnection::accept(&listener)
+                .await
+                .expect("second accept");
+            read_login(&mut second, "secret").await;
+            second
+                .send_json(&json!({"aid": "rsp_login", "code": 0, "msg": "ok"}))
+                .await
+                .expect("second login response");
+            let _ = second_login_tx.send(());
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), snapshot_called_rx)
+                .await
+                .expect("snapshot request signal");
+            second
+                .send_json(&json!({
+                    "aid": "rtn_data",
+                    "data": [{
+                        "trade": {"leader": {"user": {"accounts": {"CNY": {
+                            "balance": 2000.0
+                        }}}}},
+                        "trade_more_data": false
+                    }]
+                }))
+                .await
+                .expect("second snapshot");
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), done_rx).await;
+            second.close().await;
+        });
+
+        let (initial, ready) =
+            tokio::time::timeout(std::time::Duration::from_secs(2), handle.snapshot())
+                .await
+                .expect("initial snapshot timeout");
+        assert!(ready);
+        assert_eq!(
+            initial["trade"]["acct"]["user"]["accounts"]["CNY"]["balance"],
+            1000.0
+        );
+
+        let ack = handle
+            .insert(
+                "r1".to_string(),
+                InsertOrderBody {
+                    instrument_id: "SHFE.rb2701".to_string(),
+                    exchange_id: String::new(),
+                    direction: Direction::BUY,
+                    offset: Offset::OPEN,
+                    price_type: tqsdk_ipc::PriceType::LIMIT,
+                    limit_price: Some(3000.0),
+                    time_cond: tqsdk_ipc::TimeCondition::GFD,
+                    volume_cond: tqsdk_ipc::VolumeCondition::ANY,
+                    advanced: Default::default(),
+                    offset_leg2: String::new(),
+                    volume: 1,
+                    min_volume: 0,
+                },
+            )
+            .await;
+        assert!(ack.success, "{}", ack.error_msg);
+        let ack = handle
+            .cancel(CancelOrderBody {
+                order_id: "r1".to_string(),
+                exchange_order_id: String::new(),
+            })
+            .await;
+        assert!(ack.success, "{}", ack.error_msg);
+
+        let event = tokio::time::timeout(std::time::Duration::from_secs(2), events.recv())
+            .await
+            .expect("trade event timeout")
+            .expect("trade event");
+        let HubEvent::Trade(body) = event.as_ref() else {
+            panic!("expected trade event");
+        };
+        assert_eq!(
+            body["data"]["trade"]["acct"]["user"]["orders"]["r1"]["status"],
+            "FINISHED"
+        );
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), closed_rx)
+            .await
+            .expect("closed signal")
+            .expect("closed sender");
+        tokio::time::timeout(std::time::Duration::from_secs(2), second_login_rx)
+            .await
+            .expect("second login signal")
+            .expect("second login sender");
+
+        let handle_for_snapshot = handle.clone();
+        let pending = tokio::spawn(async move { handle_for_snapshot.snapshot().await });
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        let _ = snapshot_called_tx.send(());
+        let (reconnected, ready) = tokio::time::timeout(std::time::Duration::from_secs(2), pending)
+            .await
+            .expect("pending snapshot timeout")
+            .expect("snapshot task");
+        assert!(ready);
+        assert_eq!(
+            reconnected["trade"]["acct"]["user"]["accounts"]["CNY"]["balance"],
+            2000.0
+        );
+
+        let _ = done_tx.send(());
+        tokio::time::timeout(std::time::Duration::from_secs(2), server)
+            .await
+            .expect("server timeout")
+            .expect("server task");
     }
 }

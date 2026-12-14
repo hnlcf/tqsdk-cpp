@@ -1393,6 +1393,7 @@ dependencies = [
  "toml",
  "tqsdk-catalog",
  "tqsdk-domain",
+ "tqsdk-gateway",
  "tqsdk-ipc",
  "tqsdk-serve",
  "tracing",

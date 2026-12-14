@@ -6,7 +6,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use http::header::{CONNECTION, HOST, UPGRADE};
 use http::{HeaderMap, HeaderValue};
 use rustls::RootCertStore;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::{ClientConfig, pki_types::ServerName};
@@ -16,13 +16,39 @@ use ws_pmd::{
 
 const MAX_MESSAGE: usize = 16 * 1024 * 1024;
 
+trait TqStream: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> TqStream for T {}
+
+#[cfg(test)]
+static TEST_PLAIN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Keeps plain-TCP test transport enabled while at least one test guard is
+/// alive, so concurrent unit tests cannot disable each other's mock server.
+#[cfg(test)]
+pub(crate) struct TestPlain;
+
+#[cfg(test)]
+impl TestPlain {
+    pub(crate) fn enable() -> Self {
+        TEST_PLAIN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestPlain {
+    fn drop(&mut self) {
+        TEST_PLAIN.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 #[allow(deprecated)]
 fn install_rustls_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
 pub struct TqWs {
-    stream: tokio_rustls::client::TlsStream<TcpStream>,
+    stream: Box<dyn TqStream>,
     decoder: ws_pmd::Decoder,
     encoder: ws_pmd::Encoder,
 }
@@ -44,10 +70,14 @@ impl TqWs {
         authorization: Option<&str>,
         proxy: Option<&str>,
     ) -> Result<Self, String> {
-        install_rustls_provider();
         let tcp = open_tcp(host, port, proxy).await?;
         tcp.set_nodelay(true).ok();
-
+        #[cfg(test)]
+        if TEST_PLAIN.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+            let stream: Box<dyn TqStream> = Box::new(tcp);
+            return Self::handshake_http(stream, host, path, authorization).await;
+        }
+        install_rustls_provider();
         let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         let mut config = ClientConfig::builder()
             .with_root_certificates(roots)
@@ -56,11 +86,20 @@ impl TqWs {
         let connector = TlsConnector::from(Arc::new(config));
         let server_name = ServerName::try_from(host.to_string())
             .map_err(|error| format!("invalid TLS server name: {error}"))?;
-        let mut stream = connector
+        let stream = connector
             .connect(server_name, tcp)
             .await
             .map_err(|error| format!("tls handshake: {error}"))?;
+        let stream: Box<dyn TqStream> = Box::new(stream);
+        Self::handshake_http(stream, host, path, authorization).await
+    }
 
+    async fn handshake_http(
+        mut stream: Box<dyn TqStream>,
+        host: &str,
+        path: &str,
+        authorization: Option<&str>,
+    ) -> Result<Self, String> {
         let key = websocket_key();
         let mut headers = HeaderMap::new();
         headers.insert(
@@ -409,8 +448,8 @@ async fn socks5_connect(stream: &mut TcpStream, host: &str, port: u16) -> Result
     Ok(())
 }
 
-async fn read_http_response(
-    stream: &mut tokio_rustls::client::TlsStream<TcpStream>,
+async fn read_http_response<S: AsyncRead + Unpin>(
+    stream: &mut S,
 ) -> Result<(u16, HeaderMap), String> {
     // Read byte-by-byte so no bytes from the first WebSocket frame are lost
     // when the 101 response and the first frame share a TLS record.
@@ -451,8 +490,8 @@ async fn read_http_response(
     Ok((status, headers))
 }
 
-async fn read_frame(
-    stream: &mut tokio_rustls::client::TlsStream<TcpStream>,
+async fn read_frame<S: AsyncRead + Unpin>(
+    stream: &mut S,
 ) -> Result<(bool, bool, u8, Vec<u8>), String> {
     let mut head = [0u8; 2];
     stream

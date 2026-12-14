@@ -1,18 +1,8 @@
-mod config;
-mod ctp;
-mod ctp_ffi;
-mod hub;
-mod md;
-mod server;
-mod td;
-mod tq_protocol;
-mod tq_td;
-mod tq_ws;
-
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
+use tqsdk_gateway::{config, server};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Debug, Parser)]

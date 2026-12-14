@@ -558,3 +558,80 @@ fn stream_meta(value: &Value) -> StreamMeta {
         seq: meta.get("seq").and_then(Value::as_u64).unwrap_or(0),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tqsdk_ipc::{KlineSub, StreamMeta, SubscribeBody};
+
+    fn kline(symbol: &str, duration_ns: i64, view_width: i32) -> KlineSub {
+        KlineSub {
+            symbol: symbol.to_string(),
+            duration_ns,
+            view_width,
+        }
+    }
+
+    #[test]
+    fn desired_subscriptions_merge_release_and_emit_sorted() {
+        let mut desired = DesiredSubscriptions::default();
+        desired.apply(SubscribeBody {
+            symbols: vec![
+                "SHFE.rb2701".to_string(),
+                String::new(),
+                "SHFE.ag2701".to_string(),
+            ],
+            klines: vec![
+                kline("SHFE.rb2701", 60_000_000_000, 50),
+                kline("", 60_000_000_000, 200),
+            ],
+            release: false,
+        });
+        desired.apply(SubscribeBody {
+            symbols: vec!["SHFE.rb2701".to_string()],
+            klines: vec![kline("SHFE.rb2701", 60_000_000_000, 320)],
+            release: false,
+        });
+        let body = desired.body();
+        assert_eq!(body.symbols, vec!["SHFE.ag2701", "SHFE.rb2701"]);
+        assert_eq!(body.klines.len(), 1);
+        assert_eq!(body.klines[0].view_width, 320);
+        assert!(!body.release);
+
+        desired.apply(SubscribeBody {
+            symbols: vec!["SHFE.ag2701".to_string()],
+            klines: vec![kline("SHFE.rb2701", 60_000_000_000, 200)],
+            release: true,
+        });
+        let body = desired.body();
+        assert_eq!(body.symbols, vec!["SHFE.rb2701"]);
+        assert!(body.klines.is_empty());
+    }
+
+    #[test]
+    fn stream_tracker_ignores_duplicates_and_tracks_reconnects() {
+        let mut tracker = StreamTracker::default();
+        assert!(tracker.observe(&StreamMeta::default()));
+        assert_eq!(tracker.next_seq(), 0);
+
+        let meta = |epoch: &str, seq: u64| StreamMeta {
+            epoch: epoch.to_string(),
+            seq,
+        };
+        assert!(tracker.observe(&meta("epoch-a", 1)));
+        assert_eq!(tracker.next_seq(), 2);
+        assert!(!tracker.observe(&meta("epoch-a", 1)));
+        assert!(tracker.observe(&meta("epoch-a", 0)));
+        assert_eq!(tracker.next_seq(), 2);
+        assert!(tracker.observe(&meta("epoch-a", 2)));
+        assert_eq!(tracker.next_seq(), 3);
+        assert_eq!(tracker.gaps, 0);
+        assert!(tracker.observe(&meta("epoch-a", 4)));
+        assert_eq!(tracker.gaps, 1);
+        assert_eq!(tracker.next_seq(), 5);
+        assert!(tracker.observe(&meta("epoch-b", 10)));
+        assert_eq!(tracker.epoch, "epoch-b");
+        assert_eq!(tracker.next_seq(), 11);
+        assert_eq!(tracker.gaps, 1);
+    }
+}
