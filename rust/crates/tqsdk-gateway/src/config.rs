@@ -459,6 +459,21 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedGatewayConfig, ConfigError> 
         _ => None,
     };
 
+    if let MdRuntimeConfig::Ctp(ctp) = &md
+        && (ctp.md_front.is_empty() || ctp.td_front.is_empty())
+    {
+        return Err(ConfigError::Invalid(
+            "md.kind=ctp requires non-empty [td.ctp].md_front and td_front".to_string(),
+        ));
+    }
+    if let TdRuntimeConfig::Ctp(ctp) = &td
+        && (ctp.md_front.is_empty() || ctp.td_front.is_empty())
+    {
+        return Err(ConfigError::Invalid(
+            "td.kind=ctp requires non-empty [td.ctp].md_front and td_front".to_string(),
+        ));
+    }
+
     Ok(LoadedGatewayConfig {
         ipc: GatewayIpcConfig {
             name: ipc.name.clone().unwrap_or_else(|| format!("gw-{ipc_key}")),

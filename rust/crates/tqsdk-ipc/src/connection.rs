@@ -4,6 +4,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{ReadHalf, WriteHalf};
 use tokio::net::{TcpStream, UnixStream};
 use tokio_rustls::TlsConnector;
 
@@ -28,6 +29,15 @@ pub struct ConnectOptions {
 
 pub struct IpcConnection {
     stream: Box<dyn AsyncStream>,
+    encoding: FrameEncoding,
+}
+
+pub struct IpcReader {
+    stream: ReadHalf<Box<dyn AsyncStream>>,
+}
+
+pub struct IpcWriter {
+    stream: WriteHalf<Box<dyn AsyncStream>>,
     encoding: FrameEncoding,
 }
 
@@ -87,5 +97,34 @@ impl IpcConnection {
         let frame = read_frame(&mut self.stream).await?;
         tracing::trace!(frame_type = ?frame.frame_type, encoding = ?frame.encoding, "receive IPC frame");
         Ok(frame)
+    }
+}
+
+impl IpcConnection {
+    pub fn split(self) -> (IpcReader, IpcWriter) {
+        let (reader, writer) = tokio::io::split(self.stream);
+        (
+            IpcReader { stream: reader },
+            IpcWriter {
+                stream: writer,
+                encoding: self.encoding,
+            },
+        )
+    }
+}
+
+impl IpcReader {
+    pub async fn recv(&mut self) -> Result<Frame> {
+        read_frame(&mut self.stream).await
+    }
+}
+
+impl IpcWriter {
+    pub async fn send<T: Serialize>(&mut self, frame_type: FrameType, body: &T) -> Result<()> {
+        write_body(&mut self.stream, frame_type, self.encoding, body).await
+    }
+
+    pub async fn send_value(&mut self, frame_type: FrameType, body: &Value) -> Result<()> {
+        write_body(&mut self.stream, frame_type, self.encoding, body).await
     }
 }

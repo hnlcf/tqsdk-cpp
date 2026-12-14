@@ -49,18 +49,21 @@ fn downloads_and_persists_catalog_sources() {
             file: dir.join("symbols.json"),
             url: format!("{base}/symbols"),
             refresh_interval: std::time::Duration::from_secs(3600),
+            initial_delay: std::time::Duration::ZERO,
         },
         continuous: SourceConfig {
             enabled: true,
             file: dir.join("continuous.json"),
             url: format!("{base}/continuous"),
             refresh_interval: std::time::Duration::from_secs(3600),
+            initial_delay: std::time::Duration::ZERO,
         },
         holidays: SourceConfig {
             enabled: true,
             file: dir.join("holidays.json"),
             url: format!("{base}/holidays"),
             refresh_interval: std::time::Duration::from_secs(3600),
+            initial_delay: std::time::Duration::ZERO,
         },
     };
     let catalog = Catalog::new(config);

@@ -2,12 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use tokio::sync::{mpsc::UnboundedReceiver, oneshot};
+use tokio::sync::{mpsc, mpsc::UnboundedReceiver, oneshot};
 use tqsdk_domain::{MarketDataPatch, TradePatch};
 use tqsdk_ipc::{
     CommandAckBody, ConnectOptions, Frame, FrameType, GatewayEventBody, GatewayEventKind,
-    HeartbeatBody, HelloAckBody, HelloBody, IpcConnection, IpcError, IpcOutbound, KlineSub,
-    ResumeAckBody, ResumeBody, ServiceResponse, StreamMeta, SubscribeBody, decode_body,
+    HeartbeatBody, HelloAckBody, HelloBody, IpcConnection, IpcError, IpcOutbound, IpcWriter,
+    KlineSub, ResumeAckBody, ResumeBody, ServiceResponse, StreamMeta, SubscribeBody, decode_body,
     protocol::PROTOCOL_VERSION, protocol::ROLE_GATEWAY, protocol::ROLE_NODE,
 };
 use tqsdk_serve::{ActorHandle, StatusUpdate};
@@ -102,6 +102,11 @@ pub async fn run_ipc(
     mut outbound: UnboundedReceiver<IpcOutbound>,
 ) {
     let mut desired = DesiredSubscriptions::default();
+    // Preload subscriptions survive a gateway restart even if the actor's
+    // initial outbound message was drained before the first connection.
+    for symbol in &actor.settings().symbols {
+        desired.symbols.insert(symbol.clone());
+    }
     let mut md_tracker = StreamTracker::default();
     let mut td_tracker = StreamTracker::default();
     let mut backoff = Duration::from_millis(200);
@@ -201,10 +206,32 @@ async fn run_connection(
     );
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
+    // Same cancellation-safety rule as the gateway: a dedicated reader task
+    // owns the read half so select! can never discard a partially-read frame.
+    let (mut reader, mut writer) = connection.split();
+    let (frame_tx, mut frame_rx) = mpsc::channel(32);
+    let _reader_task = tokio::spawn(async move {
+        loop {
+            match reader.recv().await {
+                Ok(frame) => {
+                    if frame_tx.send(frame).await.is_err() {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    tracing::debug!(%error, "node IPC reader stopped");
+                    break;
+                }
+            }
+        }
+    });
+
     loop {
         tokio::select! {
-            frame = connection.recv() => {
-                let frame = frame.map_err(|error| format!("receive: {error}"))?;
+            frame = frame_rx.recv() => {
+                let Some(frame) = frame else {
+                    return Err("IPC reader closed".to_string());
+                };
                 last_rx = Instant::now();
                 let mut context = FrameContext {
                     handshake: &mut handshake,
@@ -213,7 +240,7 @@ async fn run_connection(
                     td_tracker,
                     pending: &mut pending,
                 };
-                if handle_frame(&mut connection, actor, &frame, &mut context).await? {
+                if handle_frame(&mut writer, actor, &frame, &mut context).await? {
                     return Ok(());
                 }
             }
@@ -230,7 +257,7 @@ async fn run_connection(
                             );
                             desired.apply(body.clone());
                             if handshake {
-                                connection.send(FrameType::Subscribe, &body).await
+                                writer.send(FrameType::Subscribe, &body).await
                                     .map_err(|error| format!("send subscribe: {error}"))?;
                             }
                         }
@@ -242,7 +269,7 @@ async fn run_connection(
                                 continue;
                             }
                             pending.commands.insert(body.rid().to_string(), reply);
-                            connection.send(FrameType::Command, &body).await
+                            writer.send(FrameType::Command, &body).await
                                 .map_err(|error| format!("send command: {error}"))?;
                         }
                         IpcOutbound::Service { body, reply } => {
@@ -253,7 +280,7 @@ async fn run_connection(
                                 continue;
                             }
                             pending.services.insert(body.rid, reply);
-                            connection.send(FrameType::ServiceRequest, &body).await
+                            writer.send(FrameType::ServiceRequest, &body).await
                                 .map_err(|error| format!("send service request: {error}"))?;
                         }
                     }
@@ -261,7 +288,7 @@ async fn run_connection(
             }
             _ = heartbeat.tick() => {
                 if handshake {
-                    connection.send(FrameType::Heartbeat, &HeartbeatBody {}).await
+                    writer.send(FrameType::Heartbeat, &HeartbeatBody {}).await
                         .map_err(|error| format!("send heartbeat: {error}"))?;
                 }
                 if !handshake && handshake_started.elapsed() > config.handshake_timeout {
@@ -276,7 +303,7 @@ async fn run_connection(
 }
 
 async fn send_resume(
-    connection: &mut IpcConnection,
+    connection: &mut IpcWriter,
     md_tracker: &StreamTracker,
     td_tracker: &StreamTracker,
 ) -> Result<(), String> {
@@ -305,7 +332,7 @@ struct FrameContext<'a> {
 }
 
 async fn handle_frame(
-    connection: &mut IpcConnection,
+    connection: &mut IpcWriter,
     actor: &ActorHandle,
     frame: &Frame,
     context: &mut FrameContext<'_>,
@@ -390,11 +417,17 @@ async fn handle_frame(
                 .await
                 .ok();
             let body = desired.body();
+            tracing::debug!(
+                symbols = body.symbols.len(),
+                klines = body.klines.len(),
+                "IPC resync subscription"
+            );
             if !body.symbols.is_empty() || !body.klines.is_empty() {
                 connection
                     .send(FrameType::Subscribe, &body)
                     .await
                     .map_err(|error| format!("send resync subscribe: {error}"))?;
+                tracing::debug!("IPC resync subscribe sent");
             }
         }
         FrameType::Heartbeat => {

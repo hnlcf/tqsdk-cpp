@@ -278,6 +278,7 @@ public:
 
     void OnFrontConnected() override {
         std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        bridge_->emit({{"type", "md"}, {"kind", "connected"}, {"data", json::object()}});
         CThostFtdcReqUserLoginField request{};
         set_field(request.BrokerID, sizeof(request.BrokerID), bridge_->config.broker_id);
         set_field(request.UserID, sizeof(request.UserID), bridge_->config.user_id);
@@ -301,6 +302,7 @@ public:
             return;
         }
         bridge_->md_logged_in = true;
+        bridge_->emit({{"type", "md"}, {"kind", "login"}, {"data", json::object()}});
         for (const auto& symbol : bridge_->symbols) {
             const std::string value = split_instrument(symbol);
             char* values[] = {const_cast<char*>(value.c_str())};
@@ -671,6 +673,12 @@ extern "C" void tq_ctp_set_callback(TqCtpBridge* bridge,
 extern "C" int tq_ctp_start(TqCtpBridge* bridge) {
     if (bridge == nullptr || bridge->started.exchange(true)) {
         return bridge == nullptr ? -1 : 0;
+    }
+    if ((bridge->config.enable_md && bridge->config.md_front.empty()) ||
+        (bridge->config.enable_td && bridge->config.td_front.empty())) {
+        bridge->emit_error("CTP front is empty");
+        bridge->started = false;
+        return -1;
     }
     if (bridge->config.enable_md) {
         bridge->md_api = CThostFtdcMdApi::CreateFtdcMdApi(bridge->config.flow_path.c_str());

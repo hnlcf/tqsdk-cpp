@@ -53,6 +53,8 @@ struct SourceFile {
     url: Option<String>,
     #[serde(default)]
     refresh_interval_sec: Option<u64>,
+    #[serde(default)]
+    initial_delay_sec: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -318,6 +320,9 @@ fn apply_source(target: &mut SourceConfig, source: Option<&SourceFile>) {
     }
     if let Some(interval) = source.refresh_interval_sec {
         target.refresh_interval = Duration::from_secs(interval.max(60));
+    }
+    if let Some(delay) = source.initial_delay_sec {
+        target.initial_delay = Duration::from_secs(delay);
     }
 }
 

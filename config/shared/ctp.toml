@@ -1,6 +1,6 @@
 # Shared CTP counter settings (gw only).
 # Replace placeholders locally; never commit real credentials.
-[ctp]
+[td.ctp]
 broker_id = "9999"
 user_id = "your_user"
 password = "your_password"

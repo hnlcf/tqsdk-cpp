@@ -18,6 +18,7 @@ pub struct SourceConfig {
     pub file: PathBuf,
     pub url: String,
     pub refresh_interval: Duration,
+    pub initial_delay: Duration,
 }
 
 impl SourceConfig {
@@ -27,6 +28,7 @@ impl SourceConfig {
             file: PathBuf::from("symbol.json"),
             url: SYMBOLS_URL.to_string(),
             refresh_interval: Duration::from_secs(6 * 3600),
+            initial_delay: Duration::ZERO,
         }
     }
 
@@ -36,6 +38,7 @@ impl SourceConfig {
             file: PathBuf::from("continuous_table.json"),
             url: CONTINUOUS_URL.to_string(),
             refresh_interval: Duration::from_secs(24 * 3600),
+            initial_delay: Duration::ZERO,
         }
     }
 
@@ -45,6 +48,7 @@ impl SourceConfig {
             file: PathBuf::from("shinny_chinese_holiday.json"),
             url: HOLIDAYS_URL.to_string(),
             refresh_interval: Duration::from_secs(12 * 3600),
+            initial_delay: Duration::ZERO,
         }
     }
 }
@@ -279,41 +283,71 @@ impl Catalog {
         Ok(())
     }
 
-    pub fn start_background_refresh(self: &Arc<Self>) {
+    fn refresh_symbols(&self) -> Result<(), CatalogError> {
+        if !self.config.symbols.enabled {
+            return Ok(());
+        }
+        tracing::debug!(url = %self.config.symbols.url, "catalog symbols refresh started");
+        let value = fetch_json(&self.config.symbols.url)?;
+        let instruments = parse_instruments(&value)?;
+        write_atomic(&self.config.symbols.file, value.to_string().as_bytes())?;
+        let mut data = self.data.write().expect("catalog lock");
+        data.instruments = instruments;
+        data.symbol_source = self.config.symbols.url.clone();
         tracing::info!(
-            symbols_interval_sec = self.config.symbols.refresh_interval.as_secs(),
-            "starting catalog background refresh"
+            instruments = data.instruments.len(),
+            "catalog symbols refreshed"
         );
-        let catalog = self.clone();
-        tokio::spawn(async move {
-            if let Err(error) = catalog.load_local() {
-                tracing::warn!(%error, "catalog local load failed");
-            }
-            if let Err(error) = catalog.refresh_blocking() {
-                tracing::warn!(%error, "catalog initial refresh failed");
-            }
-            let interval = catalog
-                .config
-                .symbols
-                .refresh_interval
-                .max(Duration::from_secs(60));
-            let mut ticker = tokio::time::interval(interval);
-            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            ticker.tick().await;
-            loop {
-                ticker.tick().await;
-                match tokio::task::spawn_blocking({
-                    let catalog = catalog.clone();
-                    move || catalog.refresh_blocking()
-                })
-                .await
-                {
-                    Ok(Ok(())) => tracing::info!("catalog refreshed"),
-                    Ok(Err(error)) => tracing::warn!(%error, "catalog refresh failed"),
-                    Err(error) => tracing::warn!(%error, "catalog refresh task failed"),
-                }
-            }
-        });
+        Ok(())
+    }
+
+    fn refresh_continuous(&self) -> Result<(), CatalogError> {
+        if !self.config.continuous.enabled {
+            return Ok(());
+        }
+        tracing::debug!(url = %self.config.continuous.url, "catalog continuous refresh started");
+        let value = fetch_json(&self.config.continuous.url)?;
+        let table = parse_continuous(&value)?;
+        write_atomic(&self.config.continuous.file, value.to_string().as_bytes())?;
+        let mut data = self.data.write().expect("catalog lock");
+        data.continuous = table;
+        data.continuous_source = self.config.continuous.url.clone();
+        tracing::info!(
+            products = data.continuous.len(),
+            "catalog continuous refreshed"
+        );
+        Ok(())
+    }
+
+    fn refresh_holidays(&self) -> Result<(), CatalogError> {
+        if !self.config.holidays.enabled {
+            return Ok(());
+        }
+        tracing::debug!(url = %self.config.holidays.url, "catalog holiday refresh started");
+        let value = fetch_json(&self.config.holidays.url)?;
+        let dates = parse_holidays(&value)?;
+        write_atomic(&self.config.holidays.file, value.to_string().as_bytes())?;
+        let mut data = self.data.write().expect("catalog lock");
+        data.holidays = dates;
+        data.holiday_source = self.config.holidays.url.clone();
+        tracing::info!(dates = data.holidays.len(), "catalog holidays refreshed");
+        Ok(())
+    }
+
+    pub fn start_background_refresh(self: &Arc<Self>) {
+        tracing::info!("starting catalog background refresh");
+        if let Err(error) = self.load_local() {
+            tracing::warn!(%error, "catalog local load failed");
+        }
+        if self.config.symbols.enabled {
+            spawn_source_refresh(self.clone(), SourceKind::Symbols);
+        }
+        if self.config.continuous.enabled {
+            spawn_source_refresh(self.clone(), SourceKind::Continuous);
+        }
+        if self.config.holidays.enabled {
+            spawn_source_refresh(self.clone(), SourceKind::Holidays);
+        }
     }
 
     pub fn status_json(&self) -> Value {
@@ -406,6 +440,59 @@ impl Catalog {
             .holidays
             .contains(date)
     }
+}
+
+#[derive(Clone, Copy)]
+enum SourceKind {
+    Symbols,
+    Continuous,
+    Holidays,
+}
+
+fn spawn_source_refresh(catalog: Arc<Catalog>, kind: SourceKind) {
+    let (source, interval, initial_delay) = match kind {
+        SourceKind::Symbols => (
+            catalog.config.symbols.clone(),
+            catalog.config.symbols.refresh_interval,
+            catalog.config.symbols.initial_delay,
+        ),
+        SourceKind::Continuous => (
+            catalog.config.continuous.clone(),
+            catalog.config.continuous.refresh_interval,
+            catalog.config.continuous.initial_delay,
+        ),
+        SourceKind::Holidays => (
+            catalog.config.holidays.clone(),
+            catalog.config.holidays.refresh_interval,
+            catalog.config.holidays.initial_delay,
+        ),
+    };
+    tokio::spawn(async move {
+        tokio::time::sleep(initial_delay).await;
+        loop {
+            let catalog_for_task = catalog.clone();
+            let result = tokio::task::spawn_blocking(move || match kind {
+                SourceKind::Symbols => catalog_for_task.refresh_symbols(),
+                SourceKind::Continuous => catalog_for_task.refresh_continuous(),
+                SourceKind::Holidays => catalog_for_task.refresh_holidays(),
+            })
+            .await;
+            match result {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => tracing::warn!(
+                    source = %source.url,
+                    %error,
+                    "catalog source refresh failed"
+                ),
+                Err(error) => tracing::warn!(
+                    source = %source.url,
+                    %error,
+                    "catalog source refresh task failed"
+                ),
+            }
+            tokio::time::sleep(interval.max(Duration::from_secs(60))).await;
+        }
+    });
 }
 
 fn agent() -> Result<ureq::Agent, CatalogError> {

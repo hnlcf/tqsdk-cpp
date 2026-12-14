@@ -77,6 +77,8 @@ enum CtpEventKind {
     #[default]
     Diff,
     Snapshot,
+    Connected,
+    Login,
     Disconnected,
     Error,
 }
@@ -385,18 +387,24 @@ async fn handle_output(
     };
     tracing::debug!(event = ?event.kind(), "CTP bridge event");
     match event {
-        CtpEvent::Md { kind, data } => {
-            if matches!(kind, CtpEventKind::Diff) {
+        CtpEvent::Md { kind, data } => match kind {
+            CtpEventKind::Diff => {
                 hub.publish_market_patch(&MarketDataPatch::from_value(&data))
                     .await;
             }
-        }
-        CtpEvent::Td { kind, data } => {
-            if matches!(kind, CtpEventKind::Diff | CtpEventKind::Snapshot) {
+            CtpEventKind::Connected => tracing::info!("CTP MD front connected"),
+            CtpEventKind::Login => tracing::info!("CTP MD login accepted"),
+            other => tracing::warn!(?other, %data, "CTP MD status event"),
+        },
+        CtpEvent::Td { kind, data } => match kind {
+            CtpEventKind::Diff | CtpEventKind::Snapshot => {
                 hub.publish_trade_patch(&TradePatch::from_value(&data))
                     .await;
             }
-        }
+            CtpEventKind::Connected => tracing::info!("CTP TD front connected"),
+            CtpEventKind::Login => tracing::info!("CTP TD login accepted"),
+            other => tracing::warn!(?other, %data, "CTP TD status event"),
+        },
         CtpEvent::Ack {
             rid,
             success,

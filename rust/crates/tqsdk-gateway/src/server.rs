@@ -40,6 +40,24 @@ struct SessionContext<'a> {
 trait GatewayStream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> GatewayStream for T {}
 
+fn md_kind(config: &MdRuntimeConfig) -> &'static str {
+    match config {
+        MdRuntimeConfig::None => "none",
+        MdRuntimeConfig::Mock(_) => "mock",
+        MdRuntimeConfig::Tq(_) => "tq",
+        MdRuntimeConfig::Ctp(_) => "ctp",
+    }
+}
+
+fn td_kind(config: &TdRuntimeConfig) -> &'static str {
+    match config {
+        TdRuntimeConfig::None => "none",
+        TdRuntimeConfig::Sim(_) => "sim",
+        TdRuntimeConfig::Tq(_) => "tq",
+        TdRuntimeConfig::Ctp(_) => "ctp",
+    }
+}
+
 pub async fn run(config: LoadedGatewayConfig) -> Result<(), String> {
     let config = Arc::new(config);
     let hub = HubHandle::spawn();
@@ -51,8 +69,8 @@ pub async fn run(config: LoadedGatewayConfig) -> Result<(), String> {
     };
     let md_present = !matches!(config.md, MdRuntimeConfig::None);
     tracing::info!(
-        md = ?config.md,
-        td = ?config.td,
+        md = md_kind(&config.md),
+        td = td_kind(&config.td),
         transport = ?config.ipc.transport,
         encoding = ?config.ipc.encoding,
         tls = config.ipc.tls.is_some(),
@@ -302,6 +320,11 @@ async fn handle_frame<W: AsyncWrite + Unpin>(
         subscriptions,
         command_cache,
     } = context;
+    tracing::debug!(
+        frame_type = ?frame.frame_type,
+        bytes = frame.payload.len(),
+        "gateway IPC frame received"
+    );
     match frame.frame_type {
         FrameType::Heartbeat => {
             send_body(

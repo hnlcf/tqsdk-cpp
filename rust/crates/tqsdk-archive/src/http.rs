@@ -407,81 +407,126 @@ async fn run_history_job(
     if symbols.is_empty() {
         return Err("backfill/update requires params.symbol".to_string());
     }
-    let period = params
-        .get("period")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "backfill/update requires params.period".to_string())?;
-    let duration = crate::period_duration(period);
-    if duration == 0 {
-        return Err(format!("unknown period {period}"));
+
+    // A backfill without an explicit period covers every native period.
+    // Derived periods are produced by the separate `derive` job.
+    let periods: Vec<String> = match params.get("period").and_then(Value::as_str) {
+        Some(period) => vec![period.to_string()],
+        None => match params.get("periods") {
+            Some(Value::Array(values)) => values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect(),
+            _ => crate::PERIODS
+                .iter()
+                .filter(|(_, _, native)| *native)
+                .map(|(period, _, _)| (*period).to_string())
+                .collect(),
+        },
+    };
+    if periods.is_empty() {
+        return Err("backfill/update has no periods".to_string());
     }
+    let mut durations = Vec::with_capacity(periods.len());
+    for period in &periods {
+        let duration = crate::period_duration(period);
+        if duration == 0 {
+            return Err(format!("unknown period {period}"));
+        }
+        durations.push((period.clone(), duration));
+    }
+
+    let configured_max_pages = params
+        .get("max_pages")
+        .and_then(Value::as_u64)
+        .unwrap_or(200);
     let max_pages = if kind == "update" {
         1
+    } else if configured_max_pages == 0 {
+        usize::MAX
     } else {
-        params
-            .get("max_pages")
-            .and_then(Value::as_u64)
-            .unwrap_or(200)
-            .max(1) as usize
+        configured_max_pages as usize
     };
+
     let mut total = 0usize;
-    for symbol in &symbols {
-        if jobs.is_cancelled(job_id) {
-            return Ok("cancelled".to_string());
-        }
-        let mut before = now_ns() + duration;
-        let mut pages = 0usize;
-        loop {
+    for (period, duration) in &durations {
+        for symbol in &symbols {
             if jobs.is_cancelled(job_id) {
                 return Ok("cancelled".to_string());
             }
-            let bars = history::fetch_page(options, symbol, duration, before, 2000).await?;
-            if bars.is_empty() {
-                break;
+            tracing::info!(
+                job_id = %job_id,
+                %symbol,
+                %period,
+                "archive backfill symbol started"
+            );
+            let mut before = now_ns() + duration;
+            let mut pages = 0usize;
+            loop {
+                if jobs.is_cancelled(job_id) {
+                    return Ok("cancelled".to_string());
+                }
+                let bars = history::fetch_page(options, symbol, *duration, before, 2000).await?;
+                if bars.is_empty() {
+                    break;
+                }
+                let first = bars
+                    .first()
+                    .and_then(|bar| bar.get("datetime"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                let rows: Vec<Value> = bars
+                    .iter()
+                    .map(|bar| json!({"symbol": symbol, "duration_ns": duration, "bar": bar}))
+                    .collect();
+                total += db.bars_upsert_json(&rows, kind)?;
+                pages += 1;
+                if first > 0 {
+                    before = first;
+                } else {
+                    break;
+                }
+                if pages >= max_pages || bars.len() < 2000 {
+                    break;
+                }
             }
-            let first = bars
+            let all = db.all_bars(symbol, *duration)?;
+            let earliest = all
                 .first()
                 .and_then(|bar| bar.get("datetime"))
                 .and_then(Value::as_i64)
                 .unwrap_or(0);
-            let rows: Vec<Value> = bars
-                .iter()
-                .map(|bar| json!({"symbol": symbol, "duration_ns": duration, "bar": bar}))
-                .collect();
-            total += db.bars_upsert_json(&rows, kind)?;
-            pages += 1;
-            if first > 0 {
-                before = first;
-            } else {
-                break;
-            }
-            if pages >= max_pages || bars.len() < 2000 {
-                break;
-            }
+            let latest = all
+                .last()
+                .and_then(|bar| bar.get("datetime"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            db.upsert_series_state(&crate::db::SeriesState {
+                symbol,
+                duration_ns: *duration,
+                earliest_ns: earliest,
+                latest_ns: latest,
+                complete_before_ns: earliest,
+                history_complete: false,
+                status: "ok",
+                last_error: "",
+            })?;
+            tracing::debug!(
+                job_id = %job_id,
+                %symbol,
+                %period,
+                pages,
+                total,
+                "archive backfill symbol finished"
+            );
         }
-        let all = db.all_bars(symbol, duration)?;
-        let earliest = all
-            .first()
-            .and_then(|bar| bar.get("datetime"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        let latest = all
-            .last()
-            .and_then(|bar| bar.get("datetime"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        db.upsert_series_state(&crate::db::SeriesState {
-            symbol,
-            duration_ns: duration,
-            earliest_ns: earliest,
-            latest_ns: latest,
-            complete_before_ns: earliest,
-            history_complete: false,
-            status: "ok",
-            last_error: "",
-        })?;
     }
-    Ok(format!("{kind} {total} bars for {} symbols", symbols.len()))
+    Ok(format!(
+        "{kind} {total} bars for {} symbols x {} periods",
+        symbols.len(),
+        durations.len()
+    ))
 }
 
 fn import_job(db: &ArchiveDb, params: &Value) -> Result<String, String> {
