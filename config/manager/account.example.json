@@ -1,0 +1,5 @@
+{
+  "id": "sim-test",
+  "td_gateway": "sim-test-td",
+  "label": "Local Sim Test"
+}

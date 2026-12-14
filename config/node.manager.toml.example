@@ -1,0 +1,84 @@
+# tqsdk-node manager-mode reference config (local agent + dynamic accounts).
+# Copy to config/node.toml when replacing the legacy single-gateway config.
+# Secrets below are placeholders; use 0600 permissions and unique random tokens.
+primary_account = "default"
+
+[include]
+files = ["shared/cache.toml"]
+
+[manager]
+enabled = true
+registry_file = "run/registry.json"
+controller_id = "node-local"
+# Leave shared_md_gateway empty when seeding a fresh deployment; the first
+# managed MD gateway is selected automatically (or use PUT /admin/market-data).
+# shared_md_gateway = "md-tq"
+
+[admin]
+enabled = true
+bind = "127.0.0.1"   # loopback only; remote admin requires SSH tunnel/TLS proxy
+port = 18084
+token = "replace-with-admin-token"
+
+[serve]
+bind = "127.0.0.1"
+port = 18081
+symbols = []
+# archive_url defaults to http://127.0.0.1:18093
+# archive_token = ""
+# [serve.archive_tls] ... for remote HTTPS archive
+
+[serve.ws]
+path = "/stream"
+heartbeat_interval_ms = 30000
+max_clients = 256
+max_queue = 1024
+max_queue_bytes = 16777216
+slow_consumer_close_after = 2048
+binary = false
+
+# Local gateway agent over a private UDS socket. Managed gateways are created
+# through the admin API and persisted by the agent; node does not store CTP
+# credentials. See config/agent.toml.example and config/manager/README.md.
+[[hosts]]
+id = "local"
+socket = "run/agent.sock"
+token = "replace-with-agent-token"
+
+# Optional remote agent host (mTLS):
+# [[hosts]]
+# id = "remote-a"
+# url = "https://10.0.0.12:18443"
+# token = "replace-with-agent-token"
+# [hosts.agent_tls]
+# ca_file = "config/tls/ca.pem"
+# cert_file = "config/tls/node.pem"
+# key_file = "config/tls/node.key"
+# server_name = "agent-a.internal"
+# verify_peer = true
+# [hosts.gateway_tls]
+# ca_file = "config/tls/ca.pem"
+# cert_file = "config/tls/node.pem"
+# key_file = "config/tls/node.key"
+# server_name = "gateway-a.internal"
+# verify_peer = true
+
+# External gateways can be declared statically here; managed gateways are
+# created through POST /admin/gateways and stored in registry_file.
+# [[gateways]]
+# id = "md-main"
+# role = "md"
+# ownership = "external"
+# endpoint = "tcp://10.0.0.10:14330"
+# [gateways.tls]
+# ca_file = "config/tls/ca.pem"
+# cert_file = "config/tls/node.pem"
+# key_file = "config/tls/node.key"
+# server_name = "gateway-a.internal"
+# verify_peer = true
+
+# Accounts are managed via POST /admin/accounts in manager mode. Example:
+# [[accounts]]
+# id = "default"
+# td_gateway = "ctp-simnow-td"
+# label = "SimNow CTP"

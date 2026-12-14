@@ -102,7 +102,9 @@ IPC TLS/mTLS is configured under `[ipc.<group>.tls]`; `gateway_cert_file` /
 `gateway_key_file` are used by the gateway and `node_cert_file` /
 `node_key_file` by the node. Non-loopback TCP should use TLS. Managed and
 remote gateway topology, dynamic account API and archive positioning are
-documented in `docs/REMOTE_GATEWAYS.md`.
+documented in `docs/REMOTE_GATEWAYS.md`; the Chinese deployment/operations
+guide and local config set are in `docs/REMOTE_GATEWAYS_GUIDE.md` and
+`config/manager/`.
 
 ## Run (development)
 

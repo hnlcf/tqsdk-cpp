@@ -69,7 +69,9 @@ installed for optional agent-managed remote/local gateways.
 
 See `docs/REMOTE_GATEWAYS.md` for the shared-MD + multiple-TD topology,
 dynamic host/gateway/account API, agent mTLS control plane, controller lease
-rules and archive positioning.
+rules and archive positioning. The Chinese deployment/usage guide and new
+local config set are in `docs/REMOTE_GATEWAYS_GUIDE.md`, `config/node.manager.toml.example`
+and `config/manager/`.
 
 ## Coverage
 

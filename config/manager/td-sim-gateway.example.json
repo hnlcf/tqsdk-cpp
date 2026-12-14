@@ -1,0 +1,23 @@
+{
+  "mode": "managed",
+  "host": "local",
+  "spec": {
+    "id": "sim-test-td",
+    "role": "td",
+    "md_kind": "none",
+    "td_kind": "sim",
+    "sim_td": {
+      "initial_balance": 1000000.0,
+      "specs": {
+        "SHFE.rb2701": {
+          "volume_multiple": 10.0,
+          "price_tick": 1.0,
+          "margin_rate": 0.1
+        }
+      },
+      "last_prices": {
+        "SHFE.rb2701": 3800.0
+      }
+    }
+  }
+}

@@ -2,6 +2,8 @@
 
 This document describes the split MD/TD topology, cross-machine gateway
 management and the archive data-plane boundary added to the Rust backend.
+For a Chinese deployment/operations guide, config file set and local
+multi-gateway bring-up procedure, see `docs/REMOTE_GATEWAYS_GUIDE.md`.
 
 ## 1. Topology
 

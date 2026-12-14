@@ -1,0 +1,15 @@
+{
+  "mode": "managed",
+  "host": "local",
+  "spec": {
+    "id": "md-tq",
+    "role": "md",
+    "md_kind": "tq",
+    "td_kind": "none",
+    "tq_md": {
+      "host": "openmd.shinnytech.com",
+      "port": "443",
+      "path": "/t/md/front/mobile"
+    }
+  }
+}

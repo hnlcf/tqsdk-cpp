@@ -1,0 +1,12 @@
+{
+  "id": "remote-a",
+  "url": "https://10.0.0.12:18443",
+  "token": "replace-with-agent-token",
+  "agent_tls": {
+    "ca_file": "config/tls/ca.pem",
+    "cert_file": "config/tls/node.pem",
+    "key_file": "config/tls/node.key",
+    "server_name": "agent-a.internal",
+    "verify_peer": true
+  }
+}

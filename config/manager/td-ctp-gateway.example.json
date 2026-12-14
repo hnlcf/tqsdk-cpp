@@ -1,0 +1,20 @@
+{
+  "mode": "managed",
+  "host": "local",
+  "spec": {
+    "id": "ctp-simnow-td",
+    "role": "td",
+    "md_kind": "none",
+    "td_kind": "ctp",
+    "ctp": {
+      "md_front": "tcp://182.254.243.31:30012",
+      "td_front": "tcp://182.254.243.31:30001",
+      "broker_id": "9999",
+      "user_id": "your_user_id",
+      "password": "replace-with-ctp-password",
+      "auth_code": "replace-with-auth-code",
+      "app_id": "simnow_client_test",
+      "order_interval_ms": 100
+    }
+  }
+}
