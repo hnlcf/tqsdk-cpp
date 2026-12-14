@@ -208,6 +208,12 @@ pub enum StatusUpdate {
         seq: u64,
         ready: bool,
     },
+    TradeState {
+        seq: u64,
+        ready: bool,
+        phase: String,
+        expected_disconnect: bool,
+    },
     ResumeAck {
         epoch: String,
         md_from_seq: u64,
@@ -1149,15 +1155,28 @@ impl ActorState {
                 self.md_frames = self.md_frames.saturating_add(1);
             }
             StatusUpdate::TradeFrame { seq, ready } => {
-                self.status.td_connected = true;
+                self.status.td_connected = ready;
                 self.status.td_ready = ready;
                 self.status.td_seq = seq;
                 self.status.phase = if ready {
+                    self.status.expected_disconnect = false;
                     "ready".to_string()
                 } else {
                     "login".to_string()
                 };
                 self.td_frames = self.td_frames.saturating_add(1);
+            }
+            StatusUpdate::TradeState {
+                seq,
+                ready,
+                phase,
+                expected_disconnect,
+            } => {
+                self.status.td_connected = ready;
+                self.status.td_ready = ready;
+                self.status.td_seq = seq;
+                self.status.phase = phase;
+                self.status.expected_disconnect = expected_disconnect;
             }
             StatusUpdate::ResumeAck {
                 epoch,
@@ -1171,6 +1190,7 @@ impl ActorState {
                 self.status.td_seq = td_from_seq;
                 self.status.md_connected = true;
                 self.status.md_ready = true;
+                self.status.expected_disconnect = false;
                 self.status.phase = if td_snapshot_required {
                     "login".to_string()
                 } else {
@@ -1206,6 +1226,7 @@ impl ActorState {
                 self.status.td_connected = false;
                 self.status.td_ready = false;
                 self.status.phase = "disconnected".to_string();
+                self.status.expected_disconnect = false;
                 self.status.gateway_error = error;
             }
             StatusUpdate::Closed => self.status.closed = true,

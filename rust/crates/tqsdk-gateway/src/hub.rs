@@ -42,6 +42,9 @@ enum HubCommand {
         data: Value,
         ready: bool,
     },
+    PublishTradeStatus {
+        status: String,
+    },
     Resume {
         epoch: String,
         md_next_seq: u64,
@@ -103,6 +106,16 @@ impl HubHandle {
         let _ = self
             .tx
             .send(HubCommand::PublishTradeSnapshot { data, ready })
+            .await;
+    }
+
+    /// Publish a status-only trade snapshot (no state reset on the node).
+    pub async fn publish_trade_status(&self, status: &str) {
+        let _ = self
+            .tx
+            .send(HubCommand::PublishTradeStatus {
+                status: status.to_string(),
+            })
             .await;
     }
 
@@ -184,6 +197,18 @@ async fn run_hub(mut rx: mpsc::Receiver<HubCommand>, events: broadcast::Sender<A
                     "meta": {"epoch": hub.epoch, "seq": hub.td_seq},
                     "ready": ready,
                     "data": data,
+                }));
+                push_td_history(&mut hub.td_history, hub.td_seq, body.clone(), true);
+                let _ = hub.events.send(Arc::new(HubEvent::TradeSnapshot(body)));
+            }
+            HubCommand::PublishTradeStatus { status } => {
+                hub.td_seq = hub.td_seq.saturating_add(1);
+                let body = Arc::new(json!({
+                    "kind": "Snapshot",
+                    "meta": {"epoch": hub.epoch, "seq": hub.td_seq},
+                    "ready": false,
+                    "status": status,
+                    "data": {},
                 }));
                 push_td_history(&mut hub.td_history, hub.td_seq, body.clone(), true);
                 let _ = hub.events.send(Arc::new(HubEvent::TradeSnapshot(body)));

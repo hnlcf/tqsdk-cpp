@@ -391,17 +391,37 @@ impl SessionContext<'_> {
                 }
                 let ready = value.get("ready").and_then(Value::as_bool).unwrap_or(true);
                 tracing::debug!(seq = meta.seq, ready, "IPC trade snapshot");
-                self.actor
-                    .apply_trade(TradePatch::from_value(&value["data"]), true)
-                    .await
-                    .map_err(|_| "node actor unavailable".to_string())?;
-                self.actor
-                    .status(StatusUpdate::TradeFrame {
-                        seq: meta.seq,
-                        ready,
-                    })
-                    .await
-                    .ok();
+                if ready {
+                    self.actor
+                        .apply_trade(TradePatch::from_value(&value["data"]), true)
+                        .await
+                        .map_err(|_| "node actor unavailable".to_string())?;
+                    self.actor
+                        .status(StatusUpdate::TradeFrame {
+                            seq: meta.seq,
+                            ready: true,
+                        })
+                        .await
+                        .ok();
+                } else {
+                    // Status-only snapshots carry no state to apply. Keep the
+                    // last known account/positions while marking TD not ready.
+                    let phase = value
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .unwrap_or("login");
+                    let expected_disconnect =
+                        phase == "disconnected" && ctp_expected_disconnect_now();
+                    self.actor
+                        .status(StatusUpdate::TradeState {
+                            seq: meta.seq,
+                            ready: false,
+                            phase: phase.to_string(),
+                            expected_disconnect,
+                        })
+                        .await
+                        .ok();
+                }
             }
             FrameType::GatewayEvent => {
                 let event: GatewayEventBody =
@@ -550,6 +570,34 @@ impl SessionContext<'_> {
         }
         Ok(())
     }
+}
+
+/// Approximate whether the current China Standard Time falls outside futures
+/// trading sessions, where a CTP front disconnect is expected (nightly close,
+/// settlement window, weekend/holiday). This only affects the reported
+/// `expected_disconnect` hint; it never suppresses recovery attempts.
+fn ctp_expected_disconnect_now() -> bool {
+    const CST_OFFSET_SECS: i64 = 8 * 3600;
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0)
+        + CST_OFFSET_SECS;
+    let days = secs.div_euclid(86_400);
+    let minutes = secs.rem_euclid(86_400) / 60;
+    // 1970-01-01 was Thursday; 0=Monday .. 6=Sunday.
+    let weekday = (days + 3).rem_euclid(7);
+    let in_session = match weekday {
+        5 => minutes < 2 * 60 + 30, // Saturday early hours belong to Friday night
+        6 => false,                 // Sunday
+        _ => {
+            (9 * 60..=11 * 60 + 30).contains(&minutes)
+                || (13 * 60 + 30..=15 * 60).contains(&minutes)
+                || minutes >= 21 * 60
+                || minutes <= 2 * 60 + 30
+        }
+    };
+    !in_session
 }
 
 fn stream_meta(value: &Value) -> StreamMeta {

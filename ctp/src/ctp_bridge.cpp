@@ -429,6 +429,7 @@ public:
             bridge_->front_id = std::to_string(login->FrontID);
             bridge_->session_id = login->SessionID;
         }
+        bridge_->settlement_confirmed = false;
         CThostFtdcSettlementInfoConfirmField request{};
         set_field(request.BrokerID, sizeof(request.BrokerID), bridge_->config.broker_id);
         set_field(request.InvestorID, sizeof(request.InvestorID), bridge_->config.user_id);
@@ -437,14 +438,30 @@ public:
 
     void OnRspSettlementInfoConfirm(CThostFtdcSettlementInfoConfirmField*,
                                     CThostFtdcRspInfoField* info,
-                                    int,
+                                    int request_id,
                                     bool) override {
         std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
-        if (info != nullptr && info->ErrorID != 0) {
+        const bool ok = info == nullptr || info->ErrorID == 0;
+        // Explicit `settlement.confirm` RPCs carry a service request id and
+        // must complete that waiter instead of re-running login/snapshot.
+        if (bridge_->service_requests.count(request_id) != 0) {
+            if (ok) {
+                bridge_->settlement_confirmed = true;
+            }
+            bridge_->finish_service(request_id, info, {{"confirmed", ok}});
+            return;
+        }
+        if (!ok) {
             bridge_->emit({{"type", "td"}, {"kind", "error"}, {"error", text(info->ErrorMsg)}});
             return;
         }
-        bridge_->td_logged_in = true;
+        // Every CTP login (including overnight reconnect) automatically
+        // confirms the current day's settlement statement, then marks TD
+        // logged in and refreshes the full account/order/position snapshot.
+        bridge_->settlement_confirmed = true;
+        if (bridge_->td_logged_in.exchange(true)) {
+            return;
+        }
         bridge_->emit({{"type", "td"}, {"kind", "login"}, {"data", json::object()}});
         query_snapshot();
     }

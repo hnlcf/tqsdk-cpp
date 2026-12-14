@@ -129,6 +129,14 @@ cp -a "$SOURCE/lib" "$STAGE/lib"
 if [[ -f "$SOURCE/build-info.txt" ]]; then
     install -m 0644 "$SOURCE/build-info.txt" "$STAGE/bin/build-info.txt"
 fi
+# Keep operational/soak helpers available beside the deployed binaries;
+# the systemd smoke unit invokes bin/full_chain_smoke.sh.
+for helper in full_chain_smoke.sh live_healthcheck.sh simnow_acceptance.py \
+    ctp_session_soak.py ctp_daily_reconcile.py ctp_daily_reconcile_loop.sh; do
+    if [[ -f "$ROOT/scripts/$helper" ]]; then
+        install -m 0755 "$ROOT/scripts/$helper" "$STAGE/bin/$helper"
+    fi
+done
 chmod 0755 "$STAGE/bin"/*
 
 # Keep old directories until verification succeeds so rollback is instant.

@@ -443,6 +443,9 @@ async fn handle_output(
             }
             CtpEventKind::Connected => tracing::info!("CTP MD front connected"),
             CtpEventKind::Login => tracing::info!("CTP MD login accepted"),
+            CtpEventKind::Disconnected => {
+                tracing::warn!(%data, "CTP MD front disconnected; SDK will reconnect");
+            }
             other => tracing::warn!(?other, %data, "CTP MD status event"),
         },
         CtpEvent::Td { kind, data } => match kind {
@@ -450,9 +453,21 @@ async fn handle_output(
                 hub.publish_trade_patch(&TradePatch::from_value(&data))
                     .await;
             }
-            CtpEventKind::Connected => tracing::info!("CTP TD front connected"),
-            CtpEventKind::Login => tracing::info!("CTP TD login accepted"),
-            other => tracing::warn!(?other, %data, "CTP TD status event"),
+            CtpEventKind::Connected => {
+                tracing::info!("CTP TD front connected; authenticating/login");
+                hub.publish_trade_status("connecting").await;
+            }
+            CtpEventKind::Login => {
+                tracing::info!("CTP TD login accepted");
+            }
+            CtpEventKind::Disconnected => {
+                tracing::warn!(%data, "CTP TD front disconnected; marking not ready and waiting for auto-reconnect");
+                hub.publish_trade_status("disconnected").await;
+            }
+            other => {
+                tracing::warn!(?other, %data, "CTP TD status event");
+                hub.publish_trade_status("login").await;
+            }
         },
         CtpEvent::Ack {
             rid,
@@ -476,6 +491,13 @@ async fn handle_output(
             }
         }
         CtpEvent::Snapshot { data, ready } => {
+            // When no IPC caller is waiting (for example during an automatic
+            // overnight CTP reconnect), publish the fresh snapshot directly so
+            // connected nodes refresh account/orders/positions and readiness.
+            let has_waiter = !snapshots.is_empty();
+            if ready && !has_waiter {
+                hub.publish_trade_snapshot(data.clone(), true).await;
+            }
             for reply in snapshots.drain(..) {
                 let _ = reply.send((data.clone(), ready));
             }
