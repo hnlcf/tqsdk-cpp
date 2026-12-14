@@ -71,10 +71,15 @@ async fn collect_loop(
     batch_size: usize,
 ) {
     let port = tq.port.parse::<u16>().unwrap_or(443);
+    let proxy = if tq.proxy.is_empty() {
+        None
+    } else {
+        Some(tq.proxy.as_str())
+    };
     let mut quotes: BTreeMap<String, Value> = BTreeMap::new();
     let mut buffer: Vec<Value> = Vec::new();
     while running.load(Ordering::Relaxed) {
-        let mut ws = match TqWs::connect(&tq.host, port, &tq.path, None).await {
+        let mut ws = match TqWs::connect_with_proxy(&tq.host, port, &tq.path, None, proxy).await {
             Ok(ws) => ws,
             Err(error) => {
                 tracing::warn!(%error, "tick collector connect failed");

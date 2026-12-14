@@ -7,6 +7,7 @@ pub struct HistoryOptions {
     pub host: String,
     pub port: u16,
     pub path: String,
+    pub proxy: String,
 }
 
 impl Default for HistoryOptions {
@@ -15,6 +16,7 @@ impl Default for HistoryOptions {
             host: "free-openmd.shinnytech.com".to_string(),
             port: 443,
             path: "/t/md/front/mobile".to_string(),
+            proxy: String::new(),
         }
     }
 }
@@ -29,7 +31,13 @@ pub async fn fetch_page(
     if symbol.is_empty() || duration_ns <= 0 || before_ns <= 0 || limit == 0 {
         return Err("invalid kline history request".to_string());
     }
-    let mut ws = TqWs::connect(&options.host, options.port, &options.path, None).await?;
+    let proxy = if options.proxy.is_empty() {
+        None
+    } else {
+        Some(options.proxy.as_str())
+    };
+    let mut ws =
+        TqWs::connect_with_proxy(&options.host, options.port, &options.path, None, proxy).await?;
     let chart_id = format!("{:032x}", now_ns() as u128);
     ws.send_request(&TqRequest::SetChart {
         chart_id,

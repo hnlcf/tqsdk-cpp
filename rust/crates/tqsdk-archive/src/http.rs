@@ -350,6 +350,7 @@ async fn jobs_submit(
                 host: tq.host,
                 port: tq.port.parse().unwrap_or(443),
                 path: tq.path,
+                proxy: tq.proxy,
             };
             match run_history_job(&db, &options, &kind, &params, &jobs, &id).await {
                 Ok(_message) if jobs.is_cancelled(&id) => {

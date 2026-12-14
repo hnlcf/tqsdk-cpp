@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Generate a sing-box anytls proxy pool from the V2RayN profile database.
+
+The output contains credentials and must be kept private (mode 0600).  It is
+intended for a local-only mixed inbound that archive backfills can point at.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sqlite3
+import sys
+from pathlib import Path
+
+DEFAULT_DB = Path.home() / ".local/share/v2rayN/guiConfigs/guiNDB.db"
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--db", type=Path, default=DEFAULT_DB)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--listen", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=10810)
+    parser.add_argument(
+        "--allow-empty",
+        action="store_true",
+        help="write a config even when no anytls profiles are found",
+    )
+    return parser.parse_args()
+
+
+def bool_value(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def tls_for(row: sqlite3.Row) -> dict[str, object]:
+    server_name = (row["Sni"] or "").strip() or row["Address"]
+    tls: dict[str, object] = {
+        "enabled": True,
+        "server_name": server_name,
+        "insecure": bool_value(row["AllowInsecure"]),
+    }
+    alpn = [item.strip() for item in (row["Alpn"] or "").split(",") if item.strip()]
+    if alpn:
+        tls["alpn"] = alpn
+    fingerprint = (row["Fingerprint"] or "").strip()
+    if fingerprint:
+        tls["utls"] = {"enabled": True, "fingerprint": fingerprint}
+    return tls
+
+
+def main() -> int:
+    args = parse_args()
+    if not args.db.is_file():
+        print(f"V2RayN database not found: {args.db}", file=sys.stderr)
+        return 1
+
+    connection = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
+    connection.row_factory = sqlite3.Row
+    rows = connection.execute(
+        """
+        SELECT Address, Port, Password, Sni, AllowInsecure, Alpn, Fingerprint
+        FROM ProfileItem
+        WHERE ConfigType = 11 AND CoreType = 24
+          AND Address <> '' AND Port > 0 AND Password <> ''
+        ORDER BY Address, Port
+        """
+    ).fetchall()
+    connection.close()
+
+    if not rows:
+        print("no usable anytls profiles found", file=sys.stderr)
+        if not args.allow_empty:
+            return 1
+
+    nodes: list[dict[str, object]] = []
+    tags: list[str] = []
+    for index, row in enumerate(rows, start=1):
+        tag = f"node-{index:02d}"
+        tags.append(tag)
+        nodes.append(
+            {
+                "type": "anytls",
+                "tag": tag,
+                "server": row["Address"],
+                "server_port": int(row["Port"]),
+                "password": row["Password"],
+                "tls": tls_for(row),
+            }
+        )
+
+    outbounds: list[dict[str, object]] = []
+    if tags:
+        outbounds.append(
+            {
+                "type": "urltest",
+                "tag": "auto",
+                "outbounds": tags,
+                "url": "https://www.gstatic.com/generate_204",
+                "interval": "3m",
+                "tolerance": 50,
+            }
+        )
+        outbounds.append(
+            {
+                "type": "selector",
+                "tag": "pool",
+                "outbounds": ["auto", *tags],
+                "default": "auto",
+            }
+        )
+        outbounds.extend(nodes)
+        final = "pool"
+    else:
+        outbounds.append({"type": "direct", "tag": "direct"})
+        final = "direct"
+
+    config = {
+        "log": {"level": "warn", "timestamp": True},
+        "inbounds": [
+            {
+                "type": "mixed",
+                "tag": "mixed-in",
+                "listen": args.listen,
+                "listen_port": args.port,
+            }
+        ],
+        "outbounds": outbounds,
+        "route": {"final": final},
+    }
+
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    temporary = args.out.with_name(f".{args.out.name}.tmp")
+    temporary.write_text(json.dumps(config, indent=2) + "\n")
+    os.chmod(temporary, 0o600)
+    temporary.replace(args.out)
+    print(f"wrote {len(tags)} anytls outbounds to {args.out}")
+    print(f"mixed inbound: {args.listen}:{args.port}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

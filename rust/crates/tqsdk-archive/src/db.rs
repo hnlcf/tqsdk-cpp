@@ -1,5 +1,8 @@
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
@@ -45,6 +48,7 @@ pub struct SeriesState<'a> {
 pub struct ArchiveDb {
     path: PathBuf,
     bin: String,
+    lock: Arc<Mutex<()>>,
 }
 
 impl ArchiveDb {
@@ -55,6 +59,7 @@ impl ArchiveDb {
                 .filter(|value| !value.is_empty())
                 .or_else(|| std::env::var("TQSDK_DUCKDB_BIN").ok())
                 .unwrap_or_else(|| "duckdb".to_string()),
+            lock: Arc::new(Mutex::new(())),
         }
     }
 
@@ -63,18 +68,37 @@ impl ArchiveDb {
     }
 
     fn run(&self, sql: &str) -> Result<String, String> {
+        let _guard = self
+            .lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(parent) = self.path.parent()
             && !parent.as_os_str().is_empty()
         {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
-        let output = Command::new(&self.bin)
+        let mut child = Command::new(&self.bin)
             .arg("-json")
             .arg("-no-agent")
             .arg(&self.path)
-            .arg("-c")
-            .arg(sql)
-            .output()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("duckdb {}: {error}", self.bin))?;
+        let write_error = child.stdin.take().and_then(|mut stdin| {
+            stdin
+                .write_all(sql.as_bytes())
+                .err()
+                .map(|error| format!("duckdb stdin: {error}"))
+        });
+        if let Some(error) = write_error {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
+        let output = child
+            .wait_with_output()
             .map_err(|error| format!("duckdb {}: {error}", self.bin))?;
         if !output.status.success() {
             return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());

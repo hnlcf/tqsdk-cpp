@@ -34,10 +34,18 @@ impl TqWs {
         path: &str,
         authorization: Option<&str>,
     ) -> Result<Self, String> {
+        Self::connect_with_proxy(host, port, path, authorization, None).await
+    }
+
+    pub async fn connect_with_proxy(
+        host: &str,
+        port: u16,
+        path: &str,
+        authorization: Option<&str>,
+        proxy: Option<&str>,
+    ) -> Result<Self, String> {
         install_rustls_provider();
-        let tcp = TcpStream::connect((host, port))
-            .await
-            .map_err(|error| format!("tcp connect {host}:{port}: {error}"))?;
+        let tcp = open_tcp(host, port, proxy).await?;
         tcp.set_nodelay(true).ok();
 
         let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -256,6 +264,149 @@ impl TqWs {
     async fn send_control_frame(&mut self, opcode: u8, payload: &[u8]) -> Result<(), String> {
         self.send_frame(opcode, payload, false).await
     }
+}
+
+async fn open_tcp(host: &str, port: u16, proxy: Option<&str>) -> Result<TcpStream, String> {
+    let Some(proxy) = proxy.map(str::trim).filter(|value| !value.is_empty()) else {
+        return TcpStream::connect((host, port))
+            .await
+            .map_err(|error| format!("tcp connect {host}:{port}: {error}"));
+    };
+    let (scheme, authority) = proxy.split_once("://").unwrap_or(("http", proxy));
+    let (proxy_host, proxy_port) = parse_proxy_authority(authority, scheme)?;
+    let mut stream = TcpStream::connect((proxy_host.as_str(), proxy_port))
+        .await
+        .map_err(|error| format!("proxy connect {proxy_host}:{proxy_port}: {error}"))?;
+    match scheme.to_ascii_lowercase().as_str() {
+        "http" => http_connect(&mut stream, host, port).await?,
+        "socks5" | "socks5h" => socks5_connect(&mut stream, host, port).await?,
+        other => return Err(format!("unsupported proxy scheme: {other}")),
+    }
+    Ok(stream)
+}
+
+fn parse_proxy_authority(authority: &str, scheme: &str) -> Result<(String, u16), String> {
+    let default_port = if scheme.eq_ignore_ascii_case("http") {
+        8080
+    } else {
+        1080
+    };
+    if let Some(rest) = authority.strip_prefix('[') {
+        let (host, rest) = rest
+            .split_once(']')
+            .ok_or_else(|| "invalid IPv6 proxy authority".to_string())?;
+        let port = rest
+            .strip_prefix(':')
+            .map(|value| value.parse::<u16>())
+            .transpose()
+            .map_err(|error| format!("invalid proxy port: {error}"))?
+            .unwrap_or(default_port);
+        return Ok((host.to_string(), port));
+    }
+    match authority.rsplit_once(':') {
+        Some((host, port)) if !host.is_empty() && !port.is_empty() => {
+            let port = port
+                .parse::<u16>()
+                .map_err(|error| format!("invalid proxy port: {error}"))?;
+            Ok((host.to_string(), port))
+        }
+        _ if !authority.is_empty() => Ok((authority.to_string(), default_port)),
+        _ => Err("proxy authority is empty".to_string()),
+    }
+}
+
+async fn http_connect(stream: &mut TcpStream, host: &str, port: u16) -> Result<(), String> {
+    let authority = format!("{host}:{port}");
+    let request = format!(
+        "CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\nProxy-Connection: keep-alive\r\n\r\n"
+    );
+    stream
+        .write_all(request.as_bytes())
+        .await
+        .map_err(|error| format!("proxy CONNECT write: {error}"))?;
+    let mut response = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        let read = stream
+            .read(&mut byte)
+            .await
+            .map_err(|error| format!("proxy CONNECT read: {error}"))?;
+        if read == 0 {
+            return Err("proxy CONNECT response truncated".to_string());
+        }
+        response.push(byte[0]);
+        if response.ends_with(b"\r\n\r\n") {
+            break;
+        }
+        if response.len() > 32 * 1024 {
+            return Err("proxy CONNECT response too large".to_string());
+        }
+    }
+    let text = String::from_utf8_lossy(&response);
+    let status = text
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|value| value.parse::<u16>().ok())
+        .ok_or_else(|| "proxy CONNECT response missing status".to_string())?;
+    if status != 200 {
+        return Err(format!("proxy CONNECT rejected with HTTP {status}"));
+    }
+    Ok(())
+}
+
+async fn socks5_connect(stream: &mut TcpStream, host: &str, port: u16) -> Result<(), String> {
+    stream
+        .write_all(&[0x05, 0x01, 0x00])
+        .await
+        .map_err(|error| format!("socks5 greeting write: {error}"))?;
+    let mut greeting = [0u8; 2];
+    stream
+        .read_exact(&mut greeting)
+        .await
+        .map_err(|error| format!("socks5 greeting read: {error}"))?;
+    if greeting != [0x05, 0x00] {
+        return Err(format!("socks5 proxy rejected methods: {greeting:?}"));
+    }
+    let host_bytes = host.as_bytes();
+    if host_bytes.len() > u8::MAX as usize {
+        return Err("socks5 target host is too long".to_string());
+    }
+    let mut request = Vec::with_capacity(7 + host_bytes.len());
+    request.extend_from_slice(&[0x05, 0x01, 0x00, 0x03, host_bytes.len() as u8]);
+    request.extend_from_slice(host_bytes);
+    request.extend_from_slice(&port.to_be_bytes());
+    stream
+        .write_all(&request)
+        .await
+        .map_err(|error| format!("socks5 connect write: {error}"))?;
+    let mut reply = [0u8; 4];
+    stream
+        .read_exact(&mut reply)
+        .await
+        .map_err(|error| format!("socks5 connect read: {error}"))?;
+    if reply[0] != 0x05 || reply[1] != 0x00 {
+        return Err(format!("socks5 connect rejected: {reply:?}"));
+    }
+    let address_len = match reply[3] {
+        0x01 => 4,
+        0x03 => {
+            let mut len = [0u8; 1];
+            stream
+                .read_exact(&mut len)
+                .await
+                .map_err(|error| format!("socks5 address length read: {error}"))?;
+            len[0] as usize
+        }
+        0x04 => 16,
+        other => return Err(format!("socks5 unknown address type: {other}")),
+    };
+    let mut address = vec![0u8; address_len + 2];
+    stream
+        .read_exact(&mut address)
+        .await
+        .map_err(|error| format!("socks5 address read: {error}"))?;
+    Ok(())
 }
 
 async fn read_http_response(
