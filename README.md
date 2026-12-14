@@ -72,6 +72,11 @@ cargo clippy --offline --all-targets -- -D warnings
 cargo fmt --all -- --check
 ```
 
+Integration tests cover multi-account routing, IPC mTLS certificates, mock TQ
+reconnect/resubscribe, and mock gateway reconnect. Archive native tests require
+the `duckdb` CLI (`TQSDK_DUCKDB_BIN` can override it). Coverage is available via
+`./scripts/coverage.sh` after installing `cargo-llvm-cov`.
+
 The gateway binary links `libtqsdk_ctp_bridge.so` at build time; there is no
 `dlopen`/`libloading` fallback. A missing bridge library fails the Rust build.
 

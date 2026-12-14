@@ -181,7 +181,9 @@ Responsibilities:
 - Be the single DuckDB writer.
 - Maintain K-line tables and series coverage state.
 - Maintain tick data as partitioned Parquet.
-- Run history backfill/update jobs against TQ.
+- Run history backfill/update jobs against TQ, with persisted job state
+  (`archive.jobs_file`), progress, restart `interrupted` marking, and resume
+  filtering by completed series (`series_state.history_complete`).
 - Run the tick collector against TQ.
 - Expose archive HTTP endpoints.
 - Read catalog `symbol.json` for universe resolution; it does not download it.
@@ -260,17 +262,24 @@ HTTP /stream?account=account-b
 Rules:
 
 - No `account` -> primary account.
-- Known account -> its Actor/IPC.
+- Known account -> its Actor/IPC/TradingService/TaskManager.
 - Unknown account -> HTTP 404.
 - WebSocket upgrade selects the Actor before handing off the socket; task-local
   request state is not relied on after the HTTP response returns.
+- Orders are issued with process-unique ids because the gateway deduplicates
+  commands by `rid`, including across per-account task managers.
 
 ## 7. Failure boundaries
 
 - Gateway IPC disconnect:
   - node marks that account disconnected
   - pending commands/services fail
-  - reconnect uses backoff
+  - reconnect uses backoff, resumes the last epoch/sequence, and resubscribes
+    all desired symbols/klines
+- TQ MD/TD disconnect:
+  - adapters reconnect with the saved subscriptions/state
+  - CTP snapshots and TQ TD snapshots return promptly instead of blocking
+    gateway IPC heartbeats
 - Catalog download failure:
   - old file and old in-memory snapshot remain
   - node catalog endpoints remain available with old data
@@ -294,10 +303,20 @@ Local secrets and deployment-specific files (`config/archive.toml`,
 
 ## 9. Current intentional limitations
 
-- CTP bank-transfer service RPCs are not implemented; settlement
-  query/confirm/status are implemented.
-- Archive K-line/tick HTTP is separate; node's historical kline client path is
-  not yet wired.
-- Real CTP front/account and multi-gateway soak tests are external environment
-  tests.
-EOF
+- CTP settlement `settlement.query` / `settlement.confirm` /
+  `settlement.confirm_status` RPCs are implemented; bank-transfer RPCs
+  (`transfer.*`) are not implemented and return an explicit service error
+  (HTTP 502 through the node).
+- Non-CTP trading adapters reject service RPCs with
+  `service '...' is not supported`; TQ TD does not implement settlement or
+  transfer services.
+- `GET /option/analytics/{underlying}` and `GET /option/surface/{underlying}`
+  return HTTP 501; `POST /accounts` and `DELETE /accounts/{id}` return HTTP 501
+  because accounts are static in `node.toml [[accounts]]`; kline/tick cache
+  status endpoints report disabled.
+- Historical `/kline/{symbol}/{duration_ns}?before=...` is proxied to the
+  archive API; live/no-`before` klines remain in node memory. There is no
+  separate node-side historical cache.
+- Real CTP front/account and multi-gateway broker soak tests are external
+  environment tests; local mock two-gateway and mTLS tests cover the routing
+  and transport boundaries.

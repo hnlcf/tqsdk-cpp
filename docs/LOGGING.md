@@ -57,3 +57,14 @@ Do not log:
 - full gateway/TQ URLs containing credentials
 
 CTP order logs include rid/instrument/volume, but not account password.
+
+Rust configuration `Debug` implementations redact secret values (`<redacted>`)
+and tests assert this for `CtpTdFile`, `TqTdFile`, `ServeSettings`,
+`ArchiveSection`/`HttpSection`, and node `ServeFile`/`AuthFile`. If a new
+config struct can hold credentials, implement `Debug` explicitly rather than
+deriving it. HTTP request logging records method/path/status/latency only and
+does not dump request bodies (which may include `bank_password`).
+
+Deployment config files containing passwords/tokens must be mode `0600`
+(config directories `0700`). If a credential was ever written to logs or
+journals, rotate it at the source and purge the exposed log copies.

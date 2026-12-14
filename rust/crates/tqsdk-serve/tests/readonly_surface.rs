@@ -433,3 +433,58 @@ async fn websocket_msgpack_negotiation() {
     }
     let _ = ws.close(None).await;
 }
+
+#[tokio::test]
+async fn intentional_unsupported_endpoints_return_explicit_errors() {
+    let (_actor, addr) = spawn().await;
+
+    let (status, body) = http_post(addr, "/accounts", "{}").await;
+    assert_eq!(status, 501, "{body}");
+    assert_eq!(body["error"], "phase 1 node is read-only");
+
+    let (status, body) = http_delete(addr, "/accounts/other").await;
+    assert_eq!(status, 501, "{body}");
+    assert_eq!(body["error"], "phase 1 node is read-only");
+
+    let (status, body) = http_get(addr, "/option/analytics/SHFE.rb2701").await;
+    assert_eq!(status, 501, "{body}");
+    assert_eq!(body["error"], "option analytics is not implemented");
+
+    let (status, body) = http_get(addr, "/option/surface/SHFE.rb2701").await;
+    assert_eq!(status, 501, "{body}");
+    assert_eq!(body["error"], "option surface is not implemented");
+
+    let (status, body) = http_get(addr, "/kline-cache/status").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["enabled"], false);
+
+    let (status, body) = http_get(addr, "/tick-cache/status").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["enabled"], false);
+    assert_eq!(body["ready"], false);
+
+    let (status, body) = http_get(addr, "/settlement?trading_day=20261214").await;
+    assert_eq!(status, 502, "{body}");
+    assert_eq!(body["error"], "not implemented in test");
+
+    let (status, body) = http_get(addr, "/transfer/banks").await;
+    assert_eq!(status, 502, "{body}");
+    assert_eq!(body["error"], "not implemented in test");
+
+    let (status, body) = http_post(
+        addr,
+        "/transfer",
+        r#"{"direction":"bank_to_future","bank_id":"B","bank_account":"A","bank_password":"p","amount":1.0,"idempotency_key":"k"}"#,
+    )
+    .await;
+    assert_eq!(status, 502, "{body}");
+    assert_eq!(body["error"], "not implemented in test");
+
+    let (status, body) = http_post(addr, "/unknown-write", "{}").await;
+    assert_eq!(status, 501, "{body}");
+    assert_eq!(body["error"], "phase 1 node is read-only");
+
+    let (status, body) = http_get(addr, "/unknown-read").await;
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(body["error"], "not found");
+}
