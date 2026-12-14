@@ -105,9 +105,13 @@ async fn node_manages_remote_agent_gateway_over_mtls_without_storing_secrets() {
     let agent_config = AgentConfig {
         id: "remote-1".to_string(),
         token: "agent-token".to_string(),
+        token_file: None,
         state_dir: agent_state.clone(),
         gateway_bin: fake_gateway_script(&root),
         restart_delay: Duration::from_millis(100),
+        log_max_bytes: 1024 * 1024,
+        log_keep_files: 2,
+        supervision: Default::default(),
         transport: AgentTransport::Tcp(format!("127.0.0.1:{agent_port}")),
         tls: Some(server_tls),
     };

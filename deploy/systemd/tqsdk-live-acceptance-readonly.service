@@ -1,0 +1,13 @@
+[Unit]
+Description=TQSDK read-only account/WebSocket/metrics acceptance probe
+After=tqsdk-node.service
+Wants=tqsdk-node.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=@INSTALL_DIR@
+Environment=TQSDK_HOME=@INSTALL_DIR@
+Environment=TQSDK_ACCEPTANCE_ACCOUNT=default
+ExecStart=@INSTALL_DIR@/bin/run_live_acceptance.sh
+StandardOutput=journal
+StandardError=journal

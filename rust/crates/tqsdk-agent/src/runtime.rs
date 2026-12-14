@@ -13,7 +13,7 @@ use tokio::process::Command;
 use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 
-use crate::config::{AgentConfig, valid_id};
+use crate::config::{AgentConfig, AgentSupervision, valid_id};
 use crate::configgen::{render_gateway_config, validate_spec};
 use crate::model::{
     AgentGatewayState, AgentGatewayStatus, AgentInfo, DeleteGatewayResponse, GatewayEndpoint,
@@ -54,6 +54,7 @@ impl AgentRuntime {
         ensure_private_dir(&config.state_dir.join("logs"))?;
         ensure_private_dir(&config.state_dir.join("run"))?;
         ensure_private_dir(&config.state_dir.join("flows"))?;
+        cleanup_stale_processes(&config.state_dir).await;
 
         let persisted = load_persisted(&config.state_dir)?;
         let runtime = Arc::new(Self {
@@ -262,6 +263,7 @@ impl AgentRuntime {
             .unwrap_or_else(|error| error.into_inner())
             .remove(id);
         let _ = std::fs::remove_file(self.config.state_dir.join("run").join(format!("{id}.sock")));
+        let _ = std::fs::remove_file(pid_file_path(&self.config.state_dir, id));
         Ok(DeleteGatewayResponse {
             ok: true,
             id: id.to_string(),
@@ -355,9 +357,23 @@ async fn run_supervisor(
     config_hash: String,
     mut stop: watch::Receiver<bool>,
 ) {
+    if runtime.config.supervision == AgentSupervision::Systemd {
+        run_systemd_supervisor(
+            runtime,
+            id,
+            generation,
+            config_path,
+            endpoint,
+            config_hash,
+            stop,
+        )
+        .await;
+        return;
+    }
     let mut restarts = 0u64;
     loop {
         if *stop.borrow() {
+            remove_pid_file(&runtime.config.state_dir, &id);
             runtime.set_status_if_current(
                 &id,
                 generation,
@@ -375,11 +391,19 @@ async fn run_supervisor(
             );
             return;
         }
+        remove_stale_socket(&runtime.config.state_dir, &id, &endpoint);
         let log_path = runtime
             .config
             .state_dir
             .join("logs")
             .join(format!("{id}.log"));
+        if let Err(error) = rotate_log_if_needed(
+            &log_path,
+            runtime.config.log_max_bytes,
+            runtime.config.log_keep_files,
+        ) {
+            tracing::warn!(%id, %error, "rotate gateway log failed");
+        }
         let log = match open_private_append(&log_path) {
             Ok(file) => file,
             Err(error) => {
@@ -426,6 +450,12 @@ async fn run_supervisor(
         match command.spawn() {
             Ok(mut child) => {
                 let pid = child.id();
+                if let Some(pid) = pid {
+                    let _ = write_private_file(
+                        &pid_file_path(&runtime.config.state_dir, &id),
+                        format!("{pid}\n").as_bytes(),
+                    );
+                }
                 runtime.set_status_if_current(
                     &id,
                     generation,
@@ -447,6 +477,7 @@ async fn run_supervisor(
                     changed = stop.changed() => {
                         let _ = changed;
                         terminate_child(&mut child).await;
+                        remove_pid_file(&runtime.config.state_dir, &id);
                         runtime.set_status_if_current(
                             &id,
                             generation,
@@ -472,6 +503,7 @@ async fn run_supervisor(
                         };
                     }
                 }
+                remove_pid_file(&runtime.config.state_dir, &id);
                 if *stop.borrow() {
                     runtime.set_status_if_current(
                         &id,
@@ -584,6 +616,419 @@ async fn terminate_child(child: &mut tokio::process::Child) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn run_systemd_supervisor(
+    runtime: Arc<AgentRuntime>,
+    id: String,
+    generation: u64,
+    config_path: PathBuf,
+    endpoint: GatewayEndpoint,
+    config_hash: String,
+    mut stop: watch::Receiver<bool>,
+) {
+    let unit = systemd_unit_name(&id);
+    let log_path = runtime
+        .config
+        .state_dir
+        .join("logs")
+        .join(format!("{id}.log"));
+    let mut restarts = 0u64;
+    loop {
+        if *stop.borrow() {
+            stop_systemd_unit(&unit).await;
+            remove_pid_file(&runtime.config.state_dir, &id);
+            runtime.set_status_if_current(
+                &id,
+                generation,
+                AgentGatewayStatus {
+                    id: id.clone(),
+                    state: AgentGatewayState::Stopped,
+                    pid: None,
+                    config_version: generation,
+                    config_hash: config_hash.clone(),
+                    endpoint: Some(endpoint.clone()),
+                    message: String::new(),
+                    restarts,
+                    updated_at_ms: now_ms(),
+                },
+            );
+            return;
+        }
+        if let Err(error) = rotate_log_if_needed(
+            &log_path,
+            runtime.config.log_max_bytes,
+            runtime.config.log_keep_files,
+        ) {
+            tracing::warn!(%id, %error, "rotate gateway log failed");
+        }
+        let _ = systemctl_output(&["reset-failed", &unit]).await;
+        runtime.set_status_if_current(
+            &id,
+            generation,
+            AgentGatewayStatus {
+                id: id.clone(),
+                state: AgentGatewayState::Starting,
+                pid: None,
+                config_version: generation,
+                config_hash: config_hash.clone(),
+                endpoint: Some(endpoint.clone()),
+                message: String::new(),
+                restarts,
+                updated_at_ms: now_ms(),
+            },
+        );
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut command = Command::new("systemd-run");
+        command
+            .arg("--user")
+            .arg("--quiet")
+            .arg("--collect")
+            .arg(format!("--unit={unit}"))
+            .arg(format!("--property=WorkingDirectory={}", cwd.display()))
+            .arg(format!(
+                "--property=StandardOutput=append:{}",
+                log_path.display()
+            ))
+            .arg(format!(
+                "--property=StandardError=append:{}",
+                log_path.display()
+            ));
+        if let Ok(value) = std::env::var("LD_LIBRARY_PATH")
+            && !value.is_empty()
+        {
+            command.arg(format!("--setenv=LD_LIBRARY_PATH={value}"));
+        }
+        if let Ok(value) = std::env::var("RUST_LOG")
+            && !value.is_empty()
+        {
+            command.arg(format!("--setenv=RUST_LOG={value}"));
+        }
+        let output = command
+            .arg("--")
+            .arg(&runtime.config.gateway_bin)
+            .arg("-c")
+            .arg(&config_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .await;
+        let start_error = match output {
+            Ok(output) if output.status.success() => None,
+            Ok(output) => Some(format!(
+                "systemd-run failed: {} {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            )),
+            Err(error) => Some(format!("systemd-run unavailable: {error}")),
+        };
+        if let Some(message) = start_error {
+            restarts = restarts.saturating_add(1);
+            tracing::error!(%id, message = %message, "systemd gateway start failed");
+            runtime.set_status_if_current(
+                &id,
+                generation,
+                AgentGatewayStatus {
+                    id: id.clone(),
+                    state: AgentGatewayState::Failed,
+                    pid: None,
+                    config_version: generation,
+                    config_hash: config_hash.clone(),
+                    endpoint: Some(endpoint.clone()),
+                    message,
+                    restarts,
+                    updated_at_ms: now_ms(),
+                },
+            );
+            if wait_restart(&mut stop, runtime.config.restart_delay).await {
+                stop_systemd_unit(&unit).await;
+                remove_pid_file(&runtime.config.state_dir, &id);
+                runtime.set_status_if_current(
+                    &id,
+                    generation,
+                    AgentGatewayStatus {
+                        id: id.clone(),
+                        state: AgentGatewayState::Stopped,
+                        pid: None,
+                        config_version: generation,
+                        config_hash: config_hash.clone(),
+                        endpoint: Some(endpoint.clone()),
+                        message: String::new(),
+                        restarts,
+                        updated_at_ms: now_ms(),
+                    },
+                );
+                return;
+            }
+            continue;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let pid = systemd_main_pid(&unit).await;
+        if let Some(pid) = pid {
+            let _ = write_private_file(
+                &pid_file_path(&runtime.config.state_dir, &id),
+                format!("{pid}\n").as_bytes(),
+            );
+        }
+        runtime.set_status_if_current(
+            &id,
+            generation,
+            AgentGatewayStatus {
+                id: id.clone(),
+                state: AgentGatewayState::Running,
+                pid,
+                config_version: generation,
+                config_hash: config_hash.clone(),
+                endpoint: Some(endpoint.clone()),
+                message: String::new(),
+                restarts,
+                updated_at_ms: now_ms(),
+            },
+        );
+        tracing::info!(%id, unit = %unit, pid = ?pid, version = generation, "managed gateway started via systemd");
+        loop {
+            tokio::select! {
+                changed = stop.changed() => {
+                    let _ = changed;
+                    stop_systemd_unit(&unit).await;
+                    remove_pid_file(&runtime.config.state_dir, &id);
+                    runtime.set_status_if_current(
+                        &id,
+                        generation,
+                        AgentGatewayStatus {
+                            id: id.clone(),
+                            state: AgentGatewayState::Stopped,
+                            pid: None,
+                            config_version: generation,
+                            config_hash: config_hash.clone(),
+                            endpoint: Some(endpoint.clone()),
+                            message: String::new(),
+                            restarts,
+                            updated_at_ms: now_ms(),
+                        },
+                    );
+                    tracing::info!(%id, unit = %unit, "systemd managed gateway stopped");
+                    return;
+                }
+                _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+            }
+            if !systemd_unit_active(&unit).await {
+                break;
+            }
+        }
+        remove_pid_file(&runtime.config.state_dir, &id);
+        restarts = restarts.saturating_add(1);
+        runtime.set_status_if_current(
+            &id,
+            generation,
+            AgentGatewayStatus {
+                id: id.clone(),
+                state: AgentGatewayState::Restarting,
+                pid: None,
+                config_version: generation,
+                config_hash: config_hash.clone(),
+                endpoint: Some(endpoint.clone()),
+                message: "systemd unit exited; restarting".to_string(),
+                restarts,
+                updated_at_ms: now_ms(),
+            },
+        );
+        if wait_restart(&mut stop, runtime.config.restart_delay).await {
+            stop_systemd_unit(&unit).await;
+            remove_pid_file(&runtime.config.state_dir, &id);
+            runtime.set_status_if_current(
+                &id,
+                generation,
+                AgentGatewayStatus {
+                    id: id.clone(),
+                    state: AgentGatewayState::Stopped,
+                    pid: None,
+                    config_version: generation,
+                    config_hash: config_hash.clone(),
+                    endpoint: Some(endpoint.clone()),
+                    message: String::new(),
+                    restarts,
+                    updated_at_ms: now_ms(),
+                },
+            );
+            return;
+        }
+    }
+}
+
+fn systemd_unit_name(id: &str) -> String {
+    let safe: String = id
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    format!("tqsdk-gw-{safe}")
+}
+
+async fn systemctl_output(args: &[&str]) -> Option<String> {
+    let output = Command::new("systemctl")
+        .arg("--user")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+async fn systemd_unit_active(unit: &str) -> bool {
+    Command::new("systemctl")
+        .args(["--user", "is-active", "--quiet", unit])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+async fn systemd_main_pid(unit: &str) -> Option<u32> {
+    systemctl_output(&["show", "-p", "MainPID", "--value", unit])
+        .await
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .filter(|pid| *pid > 0)
+}
+
+async fn stop_systemd_unit(unit: &str) {
+    let _ = Command::new("systemctl")
+        .args(["--user", "stop", unit])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
+    let _ = Command::new("systemctl")
+        .args(["--user", "reset-failed", unit])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
+}
+
+fn pid_file_path(state_dir: &Path, id: &str) -> PathBuf {
+    state_dir.join("run").join(format!("{id}.pid"))
+}
+
+fn remove_pid_file(state_dir: &Path, id: &str) {
+    let _ = std::fs::remove_file(pid_file_path(state_dir, id));
+}
+
+fn remove_stale_socket(state_dir: &Path, id: &str, endpoint: &GatewayEndpoint) {
+    if endpoint.transport == "uds" {
+        if let Some(socket) = &endpoint.socket {
+            let _ = std::fs::remove_file(socket);
+        }
+        let _ = std::fs::remove_file(state_dir.join("run").join(format!("{id}.sock")));
+    }
+}
+
+async fn cleanup_stale_processes(state_dir: &Path) {
+    let run_dir = state_dir.join("run");
+    let Ok(entries) = std::fs::read_dir(&run_dir) else {
+        return;
+    };
+    let paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    for path in &paths {
+        if path.extension().and_then(|value| value.to_str()) != Some("pid") {
+            continue;
+        }
+        let Some(id) = path.file_stem().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        if let Ok(text) = std::fs::read_to_string(path)
+            && let Ok(pid) = text.trim().parse::<u32>()
+        {
+            let expected = state_dir
+                .join("gateways")
+                .join(format!("{id}.toml"))
+                .display()
+                .to_string();
+            let cmdline = std::fs::read(format!("/proc/{pid}/cmdline"))
+                .map(|bytes| String::from_utf8_lossy(&bytes).replace('\0', " "))
+                .unwrap_or_default();
+            if !expected.is_empty() && cmdline.contains(&expected) {
+                tracing::warn!(%id, pid, "terminating stale gateway process from previous agent run");
+                let _ = Command::new("kill")
+                    .args(["-TERM", &pid.to_string()])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .await;
+                for _ in 0..30 {
+                    if !Path::new(&format!("/proc/{pid}")).exists() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                if Path::new(&format!("/proc/{pid}")).exists() {
+                    let _ = Command::new("kill")
+                        .args(["-KILL", &pid.to_string()])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status()
+                        .await;
+                }
+            }
+        }
+        let _ = std::fs::remove_file(path);
+    }
+    for path in &paths {
+        if path.extension().and_then(|value| value.to_str()) == Some("sock") {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+fn rotate_log_if_needed(path: &Path, max_bytes: u64, keep_files: usize) -> std::io::Result<()> {
+    if max_bytes == 0 || !path.exists() {
+        return Ok(());
+    }
+    let size = std::fs::metadata(path)?.len();
+    if size < max_bytes {
+        return Ok(());
+    }
+    if keep_files == 0 {
+        let _ = std::fs::remove_file(path);
+        return Ok(());
+    }
+    for index in (1..=keep_files).rev() {
+        let target = rotated_log_path(path, index);
+        let source = if index == 1 {
+            path.to_path_buf()
+        } else {
+            rotated_log_path(path, index - 1)
+        };
+        if source.exists() {
+            let _ = std::fs::remove_file(&target);
+            std::fs::rename(&source, &target)?;
+        }
+    }
+    Ok(())
+}
+
+fn rotated_log_path(path: &Path, index: usize) -> PathBuf {
+    let mut value = path.as_os_str().to_os_string();
+    value.push(format!(".{index}"));
+    PathBuf::from(value)
+}
+
 fn load_persisted(state_dir: &Path) -> Result<PersistedState, String> {
     let path = state_dir.join("state.json");
     if !path.exists() {
@@ -678,5 +1123,44 @@ pub fn validate_gateway_id(id: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("invalid gateway id '{id}'"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotates_gateway_logs_and_keeps_requested_generations() {
+        let dir = std::env::temp_dir().join(format!(
+            "tqsdk-agent-rotate-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let log = dir.join("gw.log");
+        std::fs::write(&log, b"first-generation").expect("write log");
+        rotate_log_if_needed(&log, 4, 2).expect("rotate");
+        assert!(!log.exists());
+        assert_eq!(
+            std::fs::read(dir.join("gw.log.1")).expect("gen1"),
+            b"first-generation"
+        );
+        std::fs::write(&log, b"second-generation").expect("write log2");
+        rotate_log_if_needed(&log, 4, 2).expect("rotate2");
+        assert_eq!(
+            std::fs::read(dir.join("gw.log.1")).expect("gen1"),
+            b"second-generation"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("gw.log.2")).expect("gen2"),
+            b"first-generation"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn systemd_unit_names_are_sanitized() {
+        assert_eq!(systemd_unit_name("ctp.a-td_1"), "tqsdk-gw-ctp-a-td_1");
     }
 }

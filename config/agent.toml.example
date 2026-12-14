@@ -8,9 +8,16 @@
 id = "local"
 socket = "run/agent.sock"
 token = "replace-with-a-random-token"
+# token_file = "run/agent.token"   # re-read per request (hot token rotation)
 state_dir = "run/agent"
 gateway_bin = "bin/tqsdk-gw"
 restart_delay_ms = 1000
+# Rotate <id>.log when it reaches log_max_bytes, keeping N archived copies.
+log_max_bytes = 10485760
+log_keep_files = 3
+# process (default): agent supervises child processes directly.
+# systemd: launch transient `systemd-run --user --unit=tqsdk-gw-<id>` units.
+supervision = "process"
 
 # Remote mTLS mode (alternative to socket):
 # bind = "0.0.0.0:18443"

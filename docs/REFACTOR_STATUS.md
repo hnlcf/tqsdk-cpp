@@ -21,11 +21,23 @@
   outbound queues, per-session refcounted subscriptions with exact filtering,
   lazy command dedup cache (`4096` entries / 300s TTL), non-blocking service
   requests and heartbeat deadlines.
-- Node runtime has explicit handshake/resume/ready phases, cancellation-safe
-  reader task, desired-subscription buffering and delta reconciliation,
-  idempotent subscription state, sequence gap/duplicate/epoch tracking, IPC
-  stats reporting to serve metrics, reconnect backoff and graceful SIGTERM/SIGINT
-  shutdown.
+- Node runtime is manager-only: one shared market-data IPC runtime plus one
+  TD-only IPC runtime per account, explicit handshake/resume/ready phases,
+  desired-subscription union/reconciliation across accounts, sequence
+  gap/duplicate/epoch tracking, reconnect/replay and graceful shutdown. The
+  legacy combined connection runtime and `[ipc.*]` config were removed.
+- Dynamic Host/Gateway/Account registry/admin API supports managed local/remote
+  agents, external gateways, controller leases, rollback-safe changes, token
+  file hot rotation, audit log, admin Prometheus metrics and admin HTTPS/mTLS.
+- `tqsdk-agent` supports UDS/mTLS control API, generated gateway configs,
+  process/systemd supervision, restart/recovery, log rotation, stale orphan
+  cleanup, token_file and Prometheus metrics.
+- Archive adds Prometheus metrics, DuckDB `EXPORT DATABASE` backups
+  (`backup_dir`, `/v1/backup`), daemon single-writer pid guard and optional
+  `tick.source="node"` shared-MD WebSocket consumption, plus HTTPS/mTLS.
+- Live tooling includes `tqsdk_admin.py` CLI, idempotent provisioning script,
+  multi-account soak/reconcile/read-only acceptance, manager smoke timer,
+  manager-mode full-chain smoke and transition alerts/webhook.
 - Domain state uses typed scalar/quote/order/position/account merge with
   lightweight `MarketDelta` (`QuoteChange`/`KlineChange`) and incremental kline
   hot path without full-state JSON round trips.
@@ -72,18 +84,22 @@
 
 - `GET /option/analytics/{underlying}` and
   `GET /option/surface/{underlying}` return HTTP 501 with explicit errors.
-- Dynamic account creation/deletion is not implemented (`POST /accounts` and
-  `DELETE /accounts/{id}` return 501); accounts are static `node.toml
-  [[accounts]]` entries.
+- Dynamic account/gateway management is implemented through `/admin/*` and
+  `scripts/tqsdk_admin.py`; the old public HTTP `POST /accounts` /
+  `DELETE /accounts/{id}` routes remain unsupported (501) for compatibility.
+- Legacy single-gateway combined node mode, `gw.toml`, `[ipc.*]` and
+  `tqsdk-gw.service` were removed; rollback requires deployment backups/old git
+  commit.
 - Node kline/tick cache status endpoints report `enabled=false` because
   persistent cache ownership belongs to the archive/gateway; historical klines
   are proxied to the archive API.
 - Non-CTP trading adapters reject account service RPCs explicitly; TQ TD does
   not implement settlement/transfer services. Transfer idempotency and limits
   are process-local (reset on node restart).
-- Offline backend tests cover mock/mTLS/two-gateway boundaries; real CTP
-  front/account connectivity and long-running broker soaks remain external
-  environment checks.
+- Offline backend tests cover manager/split topology, admin security, agent
+  hardening, remote mTLS, archive backups/metrics/node tick feed and mock
+  boundaries; real CTP front/account connectivity and long-running broker soaks
+  remain external environment checks (currently running against SimNow).
 
 ## Operational notes
 

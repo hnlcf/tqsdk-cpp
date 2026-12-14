@@ -9,6 +9,7 @@
 #   ./scripts/deploy_backend.sh --dry-run
 #   ./scripts/deploy_backend.sh --no-health --no-restart
 #   ./scripts/deploy_backend.sh --install-units
+# Manager-mode deployment only (agent + shared MD + dynamic TD gateways).
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,7 +25,7 @@ ROLLBACK=1
 INSTALL_UNITS=0
 REQUIRE_READY=0
 DRY_RUN=0
-UNITS="${TQSDK_UNITS:-tqsdk-gw.service tqsdk-node.service tqsdk-archived.service}"
+UNITS="${TQSDK_UNITS:-tqsdk-agent.service tqsdk-node.service tqsdk-archived.service}"
 
 fatal() {
     echo "deploy failed: $*" >&2
@@ -46,7 +47,7 @@ while [[ $# -gt 0 ]]; do
         --require-ready) REQUIRE_READY=1; shift ;;
         --dry-run) DRY_RUN=1; shift ;;
         -h|--help)
-            sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+            sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -64,7 +65,8 @@ mkdir -p "$INSTALL_DIR"
 INSTALL_DIR="$(cd "$INSTALL_DIR" && pwd)"
 
 if [[ "$DRY_RUN" == "1" ]]; then
-    echo "would deploy $SOURCE -> $INSTALL_DIR"
+    echo "would deploy $SOURCE -> $INSTALL_DIR (manager mode)"
+    echo "units: $UNITS"
     echo "binaries: tqsdk-gw tqsdk-agent tqsdk-node tqsdk-archived tqsdk-archive-cli"
     echo "health: node=$NODE_URL archive=$ARCHIVE_URL timeout=${HEALTH_TIMEOUT}s"
     exit 0
@@ -83,13 +85,12 @@ seed_config() {
         echo "seeded $INSTALL_DIR/config/$target"
     fi
 }
-seed_config node.toml.example node.toml
-seed_config gw.toml.example gw.toml
-seed_config archive.toml.example archive.toml
+seed_config node.manager.toml.example node.toml
 seed_config agent.toml.example agent.toml
+seed_config archive.toml.example archive.toml
 # Fresh installs need the non-secret cache include group referenced by
-# node.toml.example. Never copy other shared groups recursively because local
-# developer deployments may contain credentials there.
+# node.manager.toml.example. Never copy other shared groups recursively because
+# local developer deployments may contain credentials there.
 if [[ ! -e "$INSTALL_DIR/config/shared/cache.toml" && -f "$ROOT/config/shared/cache.toml" ]]; then
     mkdir -p "$INSTALL_DIR/config/shared"
     chmod 0700 "$INSTALL_DIR/config/shared"
@@ -107,11 +108,6 @@ if [[ -f "$INSTALL_DIR/config/node.toml" ]]; then
         "$SOURCE/bin/tqsdk-node" -c config/node.toml --check-config >/dev/null) \
         || fatal "node configuration check failed"
 fi
-if [[ -f "$INSTALL_DIR/config/gw.toml" ]]; then
-    (cd "$INSTALL_DIR" && LD_LIBRARY_PATH="$SOURCE/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-        "$SOURCE/bin/tqsdk-gw" -c config/gw.toml --check-config >/dev/null) \
-        || fatal "gateway configuration check failed"
-fi
 if [[ -f "$INSTALL_DIR/config/agent.toml" ]]; then
     (cd "$INSTALL_DIR" && LD_LIBRARY_PATH="$SOURCE/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
         "$SOURCE/bin/tqsdk-agent" -c config/agent.toml --check-config >/dev/null) \
@@ -120,9 +116,12 @@ fi
 
 if [[ "$INSTALL_UNITS" == "1" ]]; then
     mkdir -p "$HOME/.config/systemd/user"
-    for unit in tqsdk-gw.service tqsdk-agent.service tqsdk-node.service tqsdk-archived.service; do
+    for unit in tqsdk-agent.service tqsdk-node.service tqsdk-archived.service \
+        tqsdk-alert-failed.service tqsdk-live-manager-smoke.service tqsdk-live-manager-smoke.timer \
+        tqsdk-live-soak.service tqsdk-live-reconcile.service tqsdk-live-infra.service \
+        tqsdk-live-acceptance-readonly.service tqsdk-live-acceptance-readonly.timer; do
         src="$ROOT/deploy/systemd/$unit"
-        [[ -f "$src" ]] || fatal "missing unit template $src"
+        [[ -f "$src" ]] || continue
         sed "s|@INSTALL_DIR@|$INSTALL_DIR|g" "$src" > "$HOME/.config/systemd/user/$unit"
         chmod 0644 "$HOME/.config/systemd/user/$unit"
     done
@@ -146,7 +145,9 @@ fi
 # Keep operational/soak helpers available beside the deployed binaries;
 # the systemd smoke unit invokes bin/full_chain_smoke.sh.
 for helper in full_chain_smoke.sh live_healthcheck.sh simnow_acceptance.py \
-    ctp_session_soak.py ctp_daily_reconcile.py ctp_daily_reconcile_loop.sh; do
+    ctp_session_soak.py ctp_daily_reconcile.py ctp_daily_reconcile_loop.sh \
+    manager_local_smoke.py tqsdk_admin.py provision_manager_local.py tqsdk_alert.py \
+    run_live_acceptance.sh run_live_soak.sh run_live_reconcile.sh run_live_infra_monitor.sh; do
     if [[ -f "$ROOT/scripts/$helper" ]]; then
         install -m 0755 "$ROOT/scripts/$helper" "$STAGE/bin/$helper"
     fi
@@ -198,6 +199,11 @@ health_check() {
         fi
         if [[ "$REQUIRE_READY" == "1" ]]; then
             if ! curl -fsS --max-time 2 "$NODE_URL/readyz" >/dev/null 2>&1; then
+                ok=0
+            fi
+        fi
+        if [[ "$RESTART" == "1" ]] && systemctl --user list-unit-files --no-legend tqsdk-agent.service 2>/dev/null | grep -q '^tqsdk-agent.service[[:space:]]'; then
+            if ! systemctl --user is-active --quiet tqsdk-agent.service 2>/dev/null; then
                 ok=0
             fi
         fi

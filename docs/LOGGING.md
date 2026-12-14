@@ -14,9 +14,11 @@ The Rust backend uses `tracing` with module targets.
 Override with `RUST_LOG`:
 
 ```bash
-RUST_LOG=tqsdk_gateway=trace,tqsdk_tq=trace ./dist/backend/bin/tqsdk-gw -c config/gw.toml
+RUST_LOG=tqsdk_agent=trace,tqsdk_gateway=trace ./dist/backend/bin/tqsdk-agent -c config/agent.toml
 RUST_LOG=tqsdk_node=trace,tqsdk_serve=trace ./dist/backend/bin/tqsdk-node -c config/node.toml
 RUST_LOG=tqsdk_archive=trace,tower_http=info ./dist/backend/bin/tqsdk-archived -c config/archive.toml
+# Managed gateway child logs (rotated):
+tail -f run/agent/logs/md-tq.log
 ```
 
 ## Key events
@@ -49,11 +51,16 @@ Archive:
 ## Observability endpoints
 
 - Node `GET /healthz`: liveness, package version.
-- Node `GET /readyz`: readiness (`md.ready` + `td.ready`).
-- Node `GET /metrics`: real IPC frame/dup/gap/epoch counters, WS client/queue
+- Node `GET /readyz`: readiness (`md.ready` + `td.ready`) / account-selected via `?account=`.
+- Node `GET /metrics`: JSON IPC frame/dup/gap/epoch counters, WS client/queue
   peaks/drops/auth counters, tick fanout and readiness.
 - Node `GET /capabilities`: explicit supported/proxied/unsupported matrix.
-- Archive `GET /healthz`, `GET /v1/status`.
+- Admin `GET /admin/status`, `GET /admin/audit`, `GET /admin/metrics`
+  (Prometheus: manager/md/accounts/gateways/hosts).
+- Agent `GET /metrics` (Prometheus, token required): gateway states/restarts.
+- Archive `GET /healthz`, `GET /v1/status`, `GET /metrics` (Prometheus).
+- Alerts: `logs/alerts.jsonl` + optional webhook; systemd `OnFailure` records
+  unit failures.
 
 ## Security
 

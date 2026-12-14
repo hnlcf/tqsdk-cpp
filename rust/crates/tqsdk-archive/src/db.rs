@@ -232,6 +232,32 @@ impl ArchiveDb {
         })
     }
 
+    pub fn export_database(&self, destination: &Path) -> Result<(), String> {
+        if destination.exists() {
+            let entries = std::fs::read_dir(destination).map_err(|error| {
+                format!("inspect backup dir {}: {error}", destination.display())
+            })?;
+            let count = entries.count();
+            if count > 0 {
+                return Err(format!(
+                    "backup destination {} already exists and is not empty",
+                    destination.display()
+                ));
+            }
+            std::fs::remove_dir(destination)
+                .map_err(|error| format!("remove empty backup dir: {error}"))?;
+        }
+        if let Some(parent) = destination.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("create backup parent: {error}"))?;
+        }
+        let escaped = destination.display().to_string().replace('\'', "''");
+        self.run(&format!("EXPORT DATABASE '{escaped}' (FORMAT PARQUET);"))?;
+        Ok(())
+    }
+
     pub fn page_before(
         &self,
         symbol: &str,

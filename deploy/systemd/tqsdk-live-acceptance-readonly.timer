@@ -1,0 +1,12 @@
+[Unit]
+Description=Run TQSDK read-only acceptance at session opens
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09:05:00
+OnCalendar=Mon..Fri *-*-* 21:05:00
+AccuracySec=1s
+Persistent=false
+Unit=tqsdk-live-acceptance-readonly.service
+
+[Install]
+WantedBy=timers.target

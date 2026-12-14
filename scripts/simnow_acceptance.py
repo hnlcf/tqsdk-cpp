@@ -6,12 +6,11 @@ The script deliberately treats order placement as opt-in:
     python3 scripts/simnow_acceptance.py                 # read-only checks
     python3 scripts/simnow_acceptance.py --orders --yes  # write checks
 
-It does not start tqsdk-gw/node. Start them first, for example:
+It does not start any services; run it against an already deployed node:
 
-    ./scripts/run_live.sh --no-ui
     python3 scripts/simnow_acceptance.py \
         --node-url http://127.0.0.1:18081 \
-        --symbol SHFE.rb2701 --orders --yes
+        --account default --symbol SHFE.rb2701 --orders --yes
 
 Order checks use a far-from-market buy limit price and cancel it immediately.
 The optional market-order check is never enabled by --orders; it requires
@@ -28,6 +27,7 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -67,6 +67,7 @@ class AcceptanceReport:
     symbol: str
     mode: str
     started_at: str
+    account: str = ""
     finished_at: str = ""
     checks: list[CheckResult] = field(default_factory=list)
     order_results: list[dict[str, Any]] = field(default_factory=list)
@@ -89,6 +90,7 @@ class AcceptanceReport:
             "node_url": self.node_url,
             "symbol": self.symbol,
             "mode": self.mode,
+            "account": self.account,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
             "summary": self.counts(),
@@ -102,6 +104,7 @@ class AcceptanceReport:
             "# SimNow / CTP acceptance report",
             "",
             f"- Node: `{self.node_url}`",
+            f"- Account: `{self.account or 'default'}`",
             f"- Symbol: `{self.symbol}`",
             f"- Mode: `{self.mode}`",
             f"- Started: {self.started_at}",
@@ -128,9 +131,16 @@ class AcceptanceReport:
 
 
 class NodeHttp:
-    def __init__(self, base_url: str, timeout: float) -> None:
+    def __init__(self, base_url: str, timeout: float, account: str = "") -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.account = account.strip()
+
+    def scoped_path(self, path: str) -> str:
+        if not self.account or path == "/healthz" or "account=" in path:
+            return path
+        separator = "&" if "?" in path else "?"
+        return f"{path}{separator}account={urllib.parse.quote(self.account)}"
 
     def request(self, method: str, path: str, body: Any = None) -> Response:
         data = None
@@ -139,7 +149,7 @@ class NodeHttp:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
         request = urllib.request.Request(
-            self.base_url + path, data=data, headers=headers, method=method
+            self.base_url + self.scoped_path(path), data=data, headers=headers, method=method
         )
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
@@ -206,11 +216,12 @@ def depth_levels(quote: dict[str, Any]) -> int:
 class Acceptance:
     def __init__(self, args: argparse.Namespace) -> None:
         self.args = args
-        self.http = NodeHttp(args.node_url, args.timeout)
+        self.http = NodeHttp(args.node_url, args.timeout, args.account)
         self.report = AcceptanceReport(
             node_url=args.node_url,
             symbol=args.symbol,
             mode=args.mode,
+            account=args.account,
             started_at=utc_now(),
         )
         self.quote: dict[str, Any] = {}
@@ -352,6 +363,8 @@ class Acceptance:
             url = self.args.node_url.rstrip("/").replace("http://", "ws://").replace(
                 "https://", "wss://"
             ) + "/stream"
+            if self.args.account:
+                url += "?account=" + urllib.parse.quote(self.args.account)
             messages: list[dict[str, Any]] = []
             async with websockets.connect(url, open_timeout=self.args.timeout) as socket:
                 await socket.send(
@@ -699,6 +712,11 @@ class Acceptance:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="SimNow/CTP acceptance probe")
     parser.add_argument("--node-url", default=os.environ.get("TQSDK_NODE_URL", "http://127.0.0.1:18081"))
+    parser.add_argument(
+        "--account",
+        default=os.environ.get("TQSDK_ACCEPTANCE_ACCOUNT", ""),
+        help="optional node account id (adds ?account= to API/WS requests)",
+    )
     parser.add_argument(
         "--symbol",
         default=first_symbol(os.environ.get("SYMBOLS", "SHFE.rb2701")),

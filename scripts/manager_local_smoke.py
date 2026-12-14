@@ -93,7 +93,17 @@ class NodeConfig:
         serve = data.get("serve", {})
         self.admin_bind = str(admin.get("bind", "127.0.0.1"))
         self.admin_port = int(admin.get("port", 18084))
-        self.admin_token = str(admin.get("token", ""))
+        token = str(admin.get("token", ""))
+        token_file = str(admin.get("token_file", "")).strip()
+        if token_file:
+            token_path = Path(token_file)
+            if not token_path.is_absolute():
+                token_path = path.parent / token_path
+            try:
+                token = token_path.read_text(encoding="utf-8").strip()
+            except OSError:
+                token = ""
+        self.admin_token = token
         self.node_bind = str(serve.get("bind", "127.0.0.1"))
         self.node_port = int(serve.get("port", 18081))
 

@@ -5,7 +5,10 @@ These JSON files are request bodies for the node admin API
 not real credentials.
 
 Local bring-up order (with `tqsdk-agent` running and `tqsdk-node` in manager
-mode using `config/node.manager.toml.example`):
+mode using `config/node.manager.toml.example`). You can also drive these calls
+with `scripts/tqsdk_admin.py -c config/node.toml ...` or automatically with
+`scripts/provision_manager_local.py`; the example JSON files remain useful as
+payload templates.
 
 1. Create the shared market-data gateway (first MD gateway is auto-selected as
    `shared_md_gateway`):

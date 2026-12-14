@@ -1,11 +1,13 @@
 use std::collections::{BTreeSet, HashMap};
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -112,7 +114,9 @@ pub fn router_with_service(db: ArchiveDb, config: ArchiveFile) -> (Router, TickS
     }
     let router = Router::new()
         .route("/healthz", get(health))
+        .route("/metrics", get(metrics))
         .route("/v1/status", get(status))
+        .route("/v1/backup", post(backup))
         .route("/v1/klines", get(klines))
         .route("/v1/coverage", get(coverage))
         .route("/v1/ticks", get(ticks))
@@ -150,6 +154,150 @@ async fn status(
     })
     .await?;
     Ok(Json(value))
+}
+
+async fn metrics(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    authorize(&state, &headers)?;
+    let config = state.config.archive.clone();
+    let db = state.db.clone();
+    let status = task(move || {
+        Ok(db.status(
+            &config.memory_limit,
+            &config.temp_directory.display().to_string(),
+            &config.max_temp_directory_size,
+        ))
+    })
+    .await?;
+    let mut out = String::new();
+    out.push_str("# HELP tqsdk_archive_up Archive HTTP daemon availability\n");
+    out.push_str("# TYPE tqsdk_archive_up gauge\n");
+    out.push_str("tqsdk_archive_up 1\n");
+    out.push_str("# HELP tqsdk_archive_schema_version DuckDB schema version\n");
+    out.push_str("# TYPE tqsdk_archive_schema_version gauge\n");
+    out.push_str(&format!(
+        "tqsdk_archive_schema_version {}\n",
+        status
+            .get("schema_version")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+    ));
+    for (metric, help, field) in [
+        (
+            "tqsdk_archive_kline_rows",
+            "Rows in kline_bars table",
+            "kline_rows",
+        ),
+        (
+            "tqsdk_archive_kline_series",
+            "Distinct series in series_state table",
+            "kline_series",
+        ),
+    ] {
+        out.push_str(&format!("# HELP {metric} {help}\n# TYPE {metric} gauge\n"));
+        out.push_str(&format!(
+            "{metric} {}\n",
+            status.get(field).and_then(Value::as_u64).unwrap_or(0)
+        ));
+    }
+    out.push_str("# HELP tqsdk_archive_tick_enabled Tick collector configured\n");
+    out.push_str("# HELP tqsdk_archive_tick_running Tick collector running\n");
+    out.push_str("# HELP tqsdk_archive_tick_symbols Tick collector symbol count\n");
+    out.push_str("# TYPE tqsdk_archive_tick_enabled gauge\n");
+    out.push_str("# TYPE tqsdk_archive_tick_running gauge\n");
+    out.push_str("# TYPE tqsdk_archive_tick_symbols gauge\n");
+    out.push_str(&format!(
+        "tqsdk_archive_tick_enabled {}\n",
+        u8::from(state.config.archive.tick.enabled)
+    ));
+    out.push_str(&format!(
+        "tqsdk_archive_tick_running {}\n",
+        u8::from(state.tick_service.running())
+    ));
+    out.push_str(&format!(
+        "tqsdk_archive_tick_symbols {}\n",
+        state.tick_service.symbols()
+    ));
+    let job_list = state.jobs.list();
+    let states = [
+        "queued",
+        "running",
+        "cancelled",
+        "done",
+        "failed",
+        "interrupted",
+    ];
+    out.push_str("# HELP tqsdk_archive_jobs Jobs by state\n");
+    out.push_str("# TYPE tqsdk_archive_jobs gauge\n");
+    for state_name in states {
+        let count = job_list
+            .iter()
+            .filter(|job| job.get("state").and_then(Value::as_str) == Some(state_name))
+            .count();
+        out.push_str(&format!(
+            "tqsdk_archive_jobs{{state=\"{state_name}\"}} {count}\n"
+        ));
+    }
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(
+            header::CONTENT_TYPE,
+            "text/plain; version=0.0.4; charset=utf-8",
+        )
+        .body(Body::from(out))
+        .map_err(|error| ApiError::internal(error.to_string()))
+}
+
+async fn backup(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    authorize(&state, &headers)?;
+    let base = if state.config.archive.backup_dir.as_os_str().is_empty() {
+        PathBuf::from("archive/backups")
+    } else {
+        state.config.archive.backup_dir.clone()
+    };
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0);
+    let destination = base.join(format!("backup_{stamp}"));
+    let db = state.db.clone();
+    let target = destination.clone();
+    task(move || db.export_database(&target)).await?;
+    let (files, bytes) = summarize_directory(&destination).map_err(ApiError::internal)?;
+    Ok(Json(json!({
+        "ok": true,
+        "path": destination.display().to_string(),
+        "files": files,
+        "bytes": bytes,
+        "format": "duckdb_export_parquet",
+    })))
+}
+
+fn summarize_directory(root: &std::path::Path) -> Result<(usize, u64), String> {
+    fn visit(path: &std::path::Path, files: &mut usize, bytes: &mut u64) -> Result<(), String> {
+        let entries = std::fs::read_dir(path)
+            .map_err(|error| format!("read backup dir {}: {error}", path.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let metadata = entry.metadata().map_err(|error| error.to_string())?;
+            if metadata.is_dir() {
+                visit(&entry.path(), files, bytes)?;
+            } else if metadata.is_file() {
+                *files += 1;
+                *bytes += metadata.len();
+            }
+        }
+        Ok(())
+    }
+    let mut files = 0usize;
+    let mut bytes = 0u64;
+    visit(root, &mut files, &mut bytes)?;
+    Ok((files, bytes))
 }
 
 async fn klines(

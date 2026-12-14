@@ -58,11 +58,14 @@ local locations; set `VCPKG_TOOLCHAIN_FILE` to override.
 ./scripts/deploy_backend.sh --install-units
 ```
 
-The deploy script validates staged configs (`--check-config`), seeds missing
-profiles from examples at `0600`, hardens `config/` (`0700`) and `run/` (`0700`),
-backs up current `bin/` and `lib/`, restarts user systemd units, checks
-node/archive health and automatically rolls back if health verification fails.
-All three services handle SIGTERM/SIGINT gracefully.
+The deploy script is manager-mode only: it validates staged configs
+(`--check-config`), seeds missing `node.toml`/`agent.toml`/`archive.toml` from
+examples at `0600`, hardens `config/` (`0700`) and `run/` (`0700`), backs up
+current `bin/` and `lib/`, installs/updates user systemd templates, restarts
+`tqsdk-agent`/`tqsdk-node`/`tqsdk-archived`, verifies node/archive health and
+agent activity, and automatically rolls back binaries if verification fails.
+The legacy single-gateway `gw.toml`/`tqsdk-gw.service` deployment and combined
+node runtime have been removed.
 
 ## Build
 
@@ -87,36 +90,39 @@ cargo clippy --offline --all-targets -- -D warnings
 cargo fmt --all -- --check
 ```
 
-Integration tests cover multi-account routing, IPC mTLS certificates, shared TQ
-WebSocket/proxy/history semantics, mock TQ reconnect/resubscribe, mock gateway
-reconnect, atomic risk reservations, transfer idempotency/limits, archive
-DuckDB v3 upsert/migration/compaction/jobs/cancellation and tick service.
-Archive native tests require the `duckdb` CLI (`TQSDK_DUCKDB_BIN` can override
-it). Coverage is available via `./scripts/coverage.sh` after installing
-`cargo-llvm-cov`.
+Integration tests cover split shared-MD/multi-TD routing, dynamic host/
+gateway/account admin API, IPC mTLS identity/controller leases, local agent
+supervision (token_file, log rotation, orphan cleanup, metrics), remote mTLS
+agent control, admin token rotation/audit/metrics/HTTPS mTLS, archive DuckDB
+v3 history/jobs/tick service, archive metrics/DuckDB export backup, archive
+node-shared-MD tick feed, atomic risk reservations, tasks and transfer
+idempotency/limits. Archive native tests require the `duckdb` CLI
+(`TQSDK_DUCKDB_BIN` can override it). Coverage is available via
+`./scripts/coverage.sh` after installing `cargo-llvm-cov`.
 
 The gateway binary links `libtqsdk_ctp_bridge.so` at build time; there is no
 `dlopen`/`libloading` fallback. A missing bridge library fails the Rust build.
 
-IPC TLS/mTLS is configured under `[ipc.<group>.tls]`; `gateway_cert_file` /
-`gateway_key_file` are used by the gateway and `node_cert_file` /
-`node_key_file` by the node. Non-loopback TCP should use TLS. Managed and
-remote gateway topology, dynamic account API and archive positioning are
-documented in `docs/REMOTE_GATEWAYS.md`; the Chinese deployment/operations
-guide and local config set are in `docs/REMOTE_GATEWAYS_GUIDE.md` and
-`config/manager/`.
+Manager-mode gateways are created through the node admin API and managed by
+`tqsdk-agent`; CTP credentials live only in agent `0600` state/config files.
+Remote agents and gateways use mTLS; `scripts/gen_mtls_certs.sh` generates or
+rotates a local static PKI. Managed and remote gateway topology, dynamic
+account API, admin security and archive positioning are documented in
+`docs/REMOTE_GATEWAYS.md`; the Chinese deployment/operations guide and config
+set are in `docs/REMOTE_GATEWAYS_GUIDE.md`, `config/node.manager.toml.example`
+and `config/manager/`.
 
 ## Run (development)
 
 ```bash
 export TQSDK_CTP_BRIDGE_LIB_DIR="$PWD/build-ctp2"
-cargo run --offline -p tqsdk-node --bin tqsdk-node -- -c config
-cargo run --offline -p tqsdk-gateway --bin tqsdk-gw -- -c config
+cargo run --offline -p tqsdk-node --bin tqsdk-node -- -c config/node.manager.toml.example --check-config
+cargo run --offline -p tqsdk-agent --bin tqsdk-agent -- -c config/agent.toml.example --check-config
 ```
 
-The exact config files and CTP front/account values are deployment-specific;
-`config/archive.toml`, `config/node.toml`, and `scripts/run_live.sh` are
-developer-local and intentionally not tracked as generated state.
+Deployment configurations are created under the deployment directory (default
+`/home/hnlcf/Applications/tqsdk`) and are intentionally untracked. Do not commit
+real tokens or credentials; see the example configuration set under `config/`.
 
 ## Current status
 
@@ -124,12 +130,16 @@ developer-local and intentionally not tracked as generated state.
   clean stop/join on shutdown
 - Rust: typed domain with incremental deltas, shared TQ crate, resilient
   gateway/node IPC with replay/resume/identity/controller leases, shared MD +
-  multiple TD gateway topology, dynamic host/gateway/account admin API, local
-  UDS / remote mTLS gateway agent, per-account actor serve with atomic risk
-  reservations and bounded WS backpressure, DuckDB v3 archive with resilient
-  history/tick jobs and HTTPS/mTLS API, real metrics/capabilities endpoints
-- Operational: `/healthz`, `/readyz`, `/metrics`, `/capabilities`, graceful
-  SIGTERM/SIGINT, staged deploy script with automatic rollback
+  multiple TD gateway topology, dynamic host/gateway/account admin API with
+  token_file hot rotation/audit log/Prometheus metrics/HTTPS mTLS, hardened
+  local UDS / remote mTLS gateway agent (log rotation, orphan cleanup,
+  metrics, systemd supervision option), per-account actor serve with atomic
+  risk reservations and bounded WS backpressure, archive DuckDB v3 jobs/ticks
+  with HTTPS/mTLS, Prometheus metrics, DuckDB export backups, single-writer
+  guard and node-shared-MD tick source
+- Operational: `/healthz`, `/readyz`, `/metrics`, `/capabilities`, admin CLI
+  (`scripts/tqsdk_admin.py`), alert journal/webhook, multi-account soak/
+  reconcile/infra/acceptance tests, staged manager-only deploy with rollback
 - CTP real-front integration and long-running soak are still external
   environment tests; run them against the real account before production.
   See `docs/REFACTOR_STATUS.md` for the complete status and explicit

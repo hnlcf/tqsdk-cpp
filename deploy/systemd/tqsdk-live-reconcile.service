@@ -1,0 +1,19 @@
+[Unit]
+Description=TQSDK periodic account/position/order/trade reconciliation snapshots
+After=tqsdk-node.service
+Wants=tqsdk-node.service
+
+[Service]
+Type=simple
+WorkingDirectory=@INSTALL_DIR@
+Environment=TQSDK_HOME=@INSTALL_DIR@
+Environment=TQSDK_RECONCILE_INTERVAL=900
+Environment=TQSDK_RECONCILE_ACCOUNTS=default,sim-test
+ExecStart=@INSTALL_DIR@/bin/run_live_reconcile.sh
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

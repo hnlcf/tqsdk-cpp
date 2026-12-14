@@ -1,0 +1,12 @@
+[Unit]
+Description=Run TQSDK local manager smoke test at session opens
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09:10:30
+OnCalendar=Mon..Fri *-*-* 21:10:30
+AccuracySec=1s
+Persistent=false
+Unit=tqsdk-live-manager-smoke.service
+
+[Install]
+WantedBy=timers.target

@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
 use tqsdk_agent::config::{AgentConfig, AgentTransport};
 use tqsdk_agent::model::{AgentGatewayState, CtpSpec, GatewayRole, ManagedGatewaySpec};
 use tqsdk_agent::{AgentClient, AgentRuntime, server};
@@ -97,9 +99,13 @@ async fn agent_supervises_gateway_persists_state_and_redacts_secrets() {
     let config = AgentConfig {
         id: "local".to_string(),
         token: "agent-secret".to_string(),
+        token_file: None,
         state_dir: state_dir.clone(),
         gateway_bin,
         restart_delay: Duration::from_millis(100),
+        log_max_bytes: 1024 * 1024,
+        log_keep_files: 2,
+        supervision: Default::default(),
         transport: AgentTransport::Uds(socket.clone()),
         tls: None,
     };
@@ -214,9 +220,13 @@ async fn agent_delete_removes_config_and_stops_process() {
     let config = AgentConfig {
         id: "local".to_string(),
         token: "token".to_string(),
+        token_file: None,
         state_dir: state_dir.clone(),
         gateway_bin,
         restart_delay: Duration::from_millis(50),
+        log_max_bytes: 1024 * 1024,
+        log_keep_files: 2,
+        supervision: Default::default(),
         transport: AgentTransport::Uds(socket.clone()),
         tls: None,
     };
@@ -287,9 +297,13 @@ async fn remote_agent_requires_mutual_tls_and_token() {
     let config = AgentConfig {
         id: "remote".to_string(),
         token: "remote-secret".to_string(),
+        token_file: None,
         state_dir,
         gateway_bin: fake_gateway_script(&root),
         restart_delay: Duration::from_millis(100),
+        log_max_bytes: 1024 * 1024,
+        log_keep_files: 2,
+        supervision: Default::default(),
         transport: AgentTransport::Tcp(format!("127.0.0.1:{port}")),
         tls: Some(server_tls),
     };
@@ -380,4 +394,143 @@ gateway_bin = "/bin/true"
     )
     .expect("config");
     assert!(AgentConfig::load(&path).is_err(), "tcp requires token");
+}
+
+async fn raw_uds_http(socket: &Path, path: &str, token: Option<&str>) -> (u16, String) {
+    let mut stream = tokio::net::UnixStream::connect(socket)
+        .await
+        .expect("connect uds");
+    let mut request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
+    if let Some(token) = token {
+        request.push_str(&format!("x-tqsdk-agent-token: {token}\r\n"));
+    }
+    request.push_str("\r\n");
+    stream.write_all(request.as_bytes()).await.expect("write");
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).await.expect("read");
+    let text = String::from_utf8_lossy(&response).to_string();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or(("", ""));
+    let status = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    (status, body.to_string())
+}
+
+#[tokio::test]
+async fn agent_token_file_metrics_and_orphan_cleanup() {
+    let root = temp_root("hardening");
+    let socket = root.join("agent.sock");
+    let state_dir = root.join("agent-state");
+    let gateways_dir = state_dir.join("gateways");
+    let run_dir = state_dir.join("run");
+    std::fs::create_dir_all(&gateways_dir).expect("gateways dir");
+    std::fs::create_dir_all(&run_dir).expect("run dir");
+    let stale_config = gateways_dir.join("stale-td.toml");
+    std::fs::write(&stale_config, "# stale").expect("stale config");
+    let mut stale_child = std::process::Command::new("sh")
+        .arg("-c")
+        .arg("while :; do sleep 1; done")
+        .arg("--")
+        .arg(&stale_config)
+        .spawn()
+        .expect("spawn stale process");
+    let stale_pid = stale_child.id();
+    std::fs::write(run_dir.join("stale-td.pid"), format!("{stale_pid}\n")).expect("pid file");
+    std::fs::write(run_dir.join("stale-td.sock"), b"").expect("stale sock");
+
+    let token_file = root.join("agent.token");
+    std::fs::write(&token_file, "token-one\n").expect("token file");
+    let config_path = root.join("agent.toml");
+    std::fs::write(
+        &config_path,
+        format!(
+            r#"
+[agent]
+id = "local"
+socket = "{}"
+token_file = "{}"
+state_dir = "{}"
+gateway_bin = "{}"
+restart_delay_ms = 100
+log_max_bytes = 4096
+log_keep_files = 2
+supervision = "process"
+"#,
+            socket.display(),
+            token_file.display(),
+            state_dir.display(),
+            fake_gateway_script(&root).display()
+        ),
+    )
+    .expect("agent config");
+    let config = AgentConfig::load(&config_path).expect("load agent config");
+    assert_eq!(config.token, "token-one");
+    assert_eq!(config.log_max_bytes, 4096);
+    assert_eq!(config.log_keep_files, 2);
+    let runtime = AgentRuntime::start(config.clone()).await.expect("runtime");
+    for _ in 0..100 {
+        if stale_child.try_wait().expect("wait stale").is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    if stale_child.try_wait().expect("wait stale").is_none() {
+        let _ = stale_child.kill();
+    }
+    assert!(
+        stale_child.try_wait().expect("wait stale").is_some(),
+        "stale gateway process must be terminated"
+    );
+    assert!(!run_dir.join("stale-td.pid").exists());
+    assert!(!run_dir.join("stale-td.sock").exists());
+
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let server_runtime = runtime.clone();
+    let server_task = tokio::spawn(async move {
+        server::serve_agent(server_runtime, async move {
+            let _ = shutdown_rx.await;
+        })
+        .await
+    });
+    for _ in 0..200 {
+        if socket.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let client = AgentClient::new_uds(socket.clone(), "token-one");
+    client
+        .put_gateway(&ctp_spec("ctp-metrics"))
+        .await
+        .expect("put");
+    let mut running = None;
+    for _ in 0..200 {
+        if let Ok(status) = client.gateway("ctp-metrics").await
+            && status.state == AgentGatewayState::Running
+        {
+            running = Some(status);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(running.is_some(), "gateway must start");
+
+    let (status, body) = raw_uds_http(&socket, "/metrics", Some("token-one")).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("tqsdk_agent_up 1"));
+    assert!(body.contains("tqsdk_agent_gateways 1"));
+    assert!(body.contains("state=\"running\""));
+
+    std::fs::write(&token_file, "token-two\n").expect("rotate token");
+    let (status, _) = raw_uds_http(&socket, "/v1/info", Some("token-one")).await;
+    assert_eq!(status, 401);
+    let client2 = AgentClient::new_uds(socket.clone(), "token-two");
+    client2.info().await.expect("new token works");
+
+    let _ = client2.delete_gateway("ctp-metrics").await;
+    let _ = shutdown_tx.send(());
+    let _ = server_task.await;
+    runtime.shutdown().await;
 }

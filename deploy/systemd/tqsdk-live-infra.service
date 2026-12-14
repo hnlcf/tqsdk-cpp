@@ -1,0 +1,18 @@
+[Unit]
+Description=TQSDK per-minute node/archive/agent health and metrics snapshot
+After=tqsdk-agent.service tqsdk-node.service tqsdk-archived.service
+Wants=tqsdk-node.service tqsdk-archived.service
+
+[Service]
+Type=simple
+WorkingDirectory=@INSTALL_DIR@
+Environment=TQSDK_HOME=@INSTALL_DIR@
+Environment=TQSDK_INFRA_INTERVAL=60
+ExecStart=@INSTALL_DIR@/bin/run_live_infra_monitor.sh
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

@@ -8,6 +8,8 @@
 db = "archive/archive.duckdb"
 symbols_file = "run/symbol.json"
 ticks_dir = "archive/ticks"
+jobs_file = "run/jobs.json"
+backup_dir = "archive/backups"
 page_limit = 1000
 memory_limit = "4GB"
 temp_directory = "run/archived-tmp"
@@ -22,6 +24,12 @@ priority = false
 enabled = true
 batch_size = 2000
 flush_interval_ms = 5000
+# "tq" = archive opens its own TQ WebSocket (default).
+# "node" = consume node's shared MD stream over WebSocket (no duplicate TQ MD).
+source = "tq"
+# node_url = "ws://127.0.0.1:18081/stream"
+# node_account = "default"
+# node_token = ""
 
 [archive.tq]
 host = "free-openmd.shinnytech.com"

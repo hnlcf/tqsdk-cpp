@@ -1,5 +1,5 @@
 # tqsdk-node manager-mode reference config (local agent + dynamic accounts).
-# Copy to config/node.toml when replacing the legacy single-gateway config.
+# Copy to config/node.toml. Manager mode is the only supported mode.
 # Secrets below are placeholders; use 0600 permissions and unique random tokens.
 primary_account = "default"
 
@@ -16,9 +16,22 @@ controller_id = "node-local"
 
 [admin]
 enabled = true
-bind = "127.0.0.1"   # loopback only; remote admin requires SSH tunnel/TLS proxy
+bind = "127.0.0.1"   # non-loopback requires admin.tls with require_client_cert=true
 port = 18084
+# Use either a static token or token_file (token_file is re-read per request so
+# rotation does not require a node restart; rotate by atomic replacement).
 token = "replace-with-admin-token"
+# token_file = "run/admin.token"
+audit_log = "run/admin_audit.jsonl"
+
+# Optional admin HTTPS/mTLS (required for non-loopback bind):
+# [admin.tls]
+# ca_file = "config/tls/ca.pem"
+# cert_file = "config/tls/node-admin.pem"
+# key_file = "config/tls/node-admin.key"
+# server_name = "node-admin.internal"
+# verify_peer = true
+# require_client_cert = true
 
 [serve]
 bind = "127.0.0.1"

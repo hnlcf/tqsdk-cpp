@@ -1,14 +1,14 @@
-# TQSDK 跨机多网关说明与使用文档
+# TQSDK Manager 多网关说明与使用文档
 
-本文档对应 Rust 重写版本中的“共享行情 + 多交易网关 + 动态账户 + 本地/远端 Agent”架构，面向部署、运维和日常使用。英文接口/协议参考见 `docs/REMOTE_GATEWAYS.md`。
+本文档对应 Rust 后端的最终 manager 多网关架构（一个共享行情网关 + 每账户独立交易网关 + 本地/远端 agent）。旧的单网关组合模式、`gw.toml`、`[ipc.*]`、`tqsdk-gw.service` 和旧测试脚本已经清理，仅保留 `.backups/` 备份用于回滚。
 
-## 1. 架构说明
+英文协议/接口参考见 `docs/REMOTE_GATEWAYS.md`。
 
-### 1.1 拓扑
+## 1. 架构
 
 ```text
-                   管理端（本机或 SSH 隧道）
-                           │  HTTP + admin token
+                   管理端（本机 CLI/API 或 SSH 隧道）
+                           │
                            ▼
                  ┌────────────────────┐
                  │     tqsdk-node     │
@@ -19,7 +19,7 @@
                  │ 每账户 TradingCore   │
                  └──────┬────────┬────┘
                         │        │
-           UDS（本机） / mTLS TCP  │ HTTP(S) + token
+           UDS（本机） / mTLS TCP  │ HTTP(S) + token/mTLS
                         │        │
                         ▼        ▼
                  tqsdk-agent    tqsdk-archived
@@ -27,36 +27,25 @@
                    ├── tqsdk-gw (md-tq)         共享行情
                    ├── tqsdk-gw (ctp-simnow-td) 真实 CTP 交易
                    ├── tqsdk-gw (sim-test-td)   本地模拟交易
-                   └── ... 动态创建的其他网关
+                   └── ... 动态管理的其他网关
 ```
 
-核心原则：
+原则：
 
-- 一个 node 只建立 **一条共享行情连接**；所有账户共享该行情网关。
-- 每个交易账户绑定 **一个独立的 TD 网关**，一个 TD 网关同一时刻只服务一个账户。
-- 网关可以在本机，也可以在其他机器；node 通过统一的 Host/Gateway/Account 注册表管理。
-- `tqsdk-agent` 只负责网关进程生命周期、配置生成、状态持久化和重启恢复；CTP 密码/auth_code 只保存在 agent 的私有目录（`0600`/`0700`），node 注册表不保存 CTP 凭证。
-- `tqsdk-archived` 是独立数据面进程，不随账户/网关增删改而启停；node 通过 `archive_url` 访问它。
-- 旧的单网关 MD+TD 配置仍然兼容；新部署建议使用 manager 模式。
+- **一个 node 只有一条共享行情连接**，所有账户共享 `shared_md_gateway`。
+- **一个 TD 网关同一时刻只绑定一个账户**；每个账户有独立 TD IPC/TLS 连接。
+- Host/Gateway/Account 统一注册表管理，支持本机 UDS agent 和远端 mTLS agent。
+- node 注册表不保存 CTP 密码/auth_code；凭证只在 agent 私有 `state_dir`（`0600`/`0700`）。
+- agent 负责网关进程生命周期、配置生成、日志轮转、崩溃拉起/孤儿清理。
+- archive 是独立数据面进程，不随账户/网关增删启停；支持 HTTPS/mTLS、指标、备份，以及可选的 node 共享行情 tick 源。
 
-### 1.2 资源关系
-
-- **Host**：agent 控制端点，本机为 Unix Socket，远端为 HTTPS+mTLS。
-- **Gateway**：
-  - `managed`：由 agent 托管子进程，创建/更新/重启/删除通过 node admin API 下发到 agent。
-  - `external`：网关进程由外部管理，node 只保存连接端点和 TLS 客户端配置。
-- **Account**：绑定一个 `td_gateway`；共享行情通过 `[manager].shared_md_gateway` 指定，或由第一个 MD 网关自动选中。
-- TD 网关启动时 node 会向 Hello 写入 `controller_id`、MD/TD 能力；gateway 校验身份、能力以及单控制器租约。managed TD 网关如果未显式提供 `controller_id`，node 自动填入自身 `controller_id`。
-
-### 1.3 当前本机多网关部署
-
-当前机器只有本机多网关条件，因此使用“1 个本机 agent + 1 个共享 MD 网关 + 多个本机 TD 网关”：
+### 1.1 当前本机部署
 
 | 组件 | 值 |
 |---|---|
 | node 业务 API | `http://127.0.0.1:18081` |
-| node Admin API | `http://127.0.0.1:18084`（仅 loopback，token 认证） |
-| archive HTTP | `http://127.0.0.1:18093`（独立进程，未改动） |
+| node Admin API | `http://127.0.0.1:18084`（token 认证，审计日志 `run/admin_audit.jsonl`） |
+| archive HTTP | `http://127.0.0.1:18093` |
 | agent | `run/agent.sock`（Unix Socket），状态目录 `run/agent` |
 | 共享 MD 网关 | `md-tq`（managed，TQ 行情） |
 | 真实 CTP TD 网关 | `ctp-simnow-td`（managed，SimNow CTP） |
@@ -64,69 +53,51 @@
 | 主账户 | `default` → `ctp-simnow-td` |
 | 测试账户 | `sim-test` → `sim-test-td` |
 | systemd 用户服务 | `tqsdk-agent.service`、`tqsdk-node.service`、`tqsdk-archived.service` |
-| 旧单网关服务 | `tqsdk-gw.service` 停止并禁用（保留配置/单元以便回滚） |
+| 持续测试服务 | `tqsdk-live-soak.service`、`tqsdk-live-reconcile.service`、`tqsdk-live-infra.service` |
+| 定时测试 | `tqsdk-live-manager-smoke.timer`、`tqsdk-live-acceptance-readonly.timer` |
+| 告警 | `tqsdk-alert-failed.service` + `logs/alerts.jsonl`（可选 webhook） |
 
-部署路径：`/home/hnlcf/Applications/tqsdk`
+部署根目录：`/home/hnlcf/Applications/tqsdk`
 
 ```text
 config/
-  node.toml                 # 新 manager 模式配置（0600）
+  node.toml                 # manager 模式配置（0600，本机含 token_file/audit_log）
   agent.toml                # 本机 UDS agent 配置（0600）
-  archive.toml              # archive 原配置（0600）
-  gw.toml                   # 旧单网关配置，保留作回滚
-  shared/                   # cache/tq/tq_md/ctp/sim 等共享配置
+  archive.toml              # archive 配置（0600）
+  shared/cache.toml         # catalog include
 run/
-  agent.sock                # agent UDS
-  agent/                    # agent state/config/log/flows（0700）
-    state.json              # agent desired state（0600，含 CTP 凭证）
+  registry.json             # node 注册表（0600，不含 CTP 凭证）
+  admin.token               # 可选 admin token 文件（0600，热轮换）
+  admin_audit.jsonl         # admin 审计日志（0600）
+  agent.sock                # agent UDS（0600）
+  agent/                    # agent state/config/log/run/flows（0700）
+    state.json              # agent desired state（0600）
     gateways/*.toml         # 生成的网关配置（0600）
-    logs/*.log              # 网关日志（0600）
-    flows/                  # CTP flow 私有目录（0700）
-  registry.json             # node 注册表（0600，不含 CTP 密码）
+    logs/*.log[.N]          # 网关日志及轮转归档（0600）
+    run/*.pid, *.sock       # 进程/socket 临时文件
 logs/
-  manager_local_smoke/      # manager 模式本地综合测试报告
-  live_soak/ ...            # 原有持续测试输出目录
+  alerts.jsonl              # 过渡告警 JSONL
+  manager_local_smoke/      # 本地多网关综合测试报告
+  full-chain-*.json|log     # 全链路 smoke 报告
+  live_soak/ live_reconcile/ live_infra/ live_acceptance/
 ```
 
-
-### 1.4 本次本机部署与验证结果（2026-12-14）
-
-已完成从旧单网关到本机多网关的切换并验证：
-
-- 部署二进制 build-info：`2ab4a6c`（release，包含 `tqsdk-agent`）。
-- 生效服务：`tqsdk-agent.service`、`tqsdk-node.service`、`tqsdk-archived.service` 全部 active。
-- 旧 `tqsdk-gw.service` 已停止并禁用；旧单网关进程未运行，避免与 managed CTP 网关重复登录。
-- 已创建并运行：`md-tq`（shared MD）、`ctp-simnow-td`（真实 SimNow CTP）、`sim-test-td`（本地 Sim TD）；账户 `default`、`sim-test` 均 ready。
-- `scripts/manager_local_smoke.py`：`PASS=39 FAIL=0 WARN=0`，覆盖 admin 认证、共享行情、真实账户只读与结算单、Sim 账户下单/撤单/拒单、WebSocket、archive 状态以及临时 Sim 网关/账户动态创建、重启、删除。报告位于 `logs/manager_local_smoke/manager_local_smoke_20261214_231712.md`。
-- 旧只读验收脚本在新 node 上兼容运行：`PASS=9 FAIL=0 WARN=0`，报告位于 `logs/live_acceptance/simnow_acceptance_20261214_231518.md`。
-- 已实测重启恢复：
-  - 重启 `tqsdk-node.service` 后从 `run/registry.json` 恢复两个账户与三个网关连接，约 2 秒内重新 ready，旧 `tqsdk-gw.service` 保持 inactive。
-  - 重启 `tqsdk-agent.service` 后根据 `run/agent/state.json` 恢复三个 managed 网关子进程，node 自动重连并重新 ready。
-- 权限与凭证隔离：`config/node.toml`、`config/agent.toml`、`run/registry.json`、`run/agent/state.json`、生成的网关配置/日志均为 `0600`；`run/agent`、`run/agent/gateways`、`run/agent/flows` 为 `0700`；检查确认 node 注册表不包含 CTP `password`/`auth_code`。
-- 持续测试已在新架构上运行：`tqsdk-live-soak`（新文件 `ctp_session_20261214_231516.jsonl`，持续采样 ready=true）、`tqsdk-live-reconcile`、`tqsdk-live-infra`、`tqsdk-live-acceptance-readonly.timer`。旧日志文件保留未删除。
-- 旧 `tqsdk-live-acceptance-orders.timer` 保持禁用（默认真实 SimNow 账户可用资金偏低，写路径改由 `sim-test` 的 manager smoke 覆盖）。
-
-## 2. 新配置文件
-
-仓库中提供了一整套可直接复制修改的示例：
+## 2. 配置文件
 
 | 仓库文件 | 用途 |
 |---|---|
-| `config/node.manager.toml.example` | manager 模式 node 配置：`[manager]`、`[admin]`、`[serve]`、本机 `[[hosts]]` |
-| `config/agent.toml.example` | 本机 UDS agent 配置（文件内注释含远端 mTLS 示例） |
-| `config/archive.toml.example` | archive 配置（含可选 `[archive.http.tls]`） |
-| `config/manager/README.md` | admin API 本地创建顺序说明 |
-| `config/manager/md-gateway.example.json` | managed TQ MD 网关请求体 |
-| `config/manager/td-ctp-gateway.example.json` | managed CTP TD 网关请求体（占位符） |
-| `config/manager/td-sim-gateway.example.json` | managed Sim TD 网关请求体 |
-| `config/manager/account.example.json` | 绑定账户请求体 |
-| `config/manager/host-remote-agent.example.json` | 添加远端 mTLS agent host 请求体 |
-| `deploy/systemd/tqsdk-agent.service` | agent systemd 用户单元模板 |
-| `deploy/systemd/tqsdk-node.service` | node 用户单元（不强制拉起 legacy `tqsdk-gw`；manager 模式仅需 agent/node/archived） |
+| `config/node.manager.toml.example` | node manager 配置模板（admin token_file/TLS/audit_log、serve、hosts、external gateways） |
+| `config/agent.toml.example` | agent 配置模板（token_file、日志轮转、process/systemd supervision、远端 mTLS） |
+| `config/archive.toml.example` | archive 配置模板（HTTP/TLS、backup_dir、tick source） |
+| `config/manager/md-gateway.example.json` | managed TQ MD 网关请求 |
+| `config/manager/td-ctp-gateway.example.json` | managed CTP TD 网关请求（占位符） |
+| `config/manager/td-sim-gateway.example.json` | managed Sim TD 网关请求 |
+| `config/manager/account.example.json` | 账户绑定请求 |
+| `config/manager/host-remote-agent.example.json` | 远端 mTLS agent host 请求 |
+| `config/manager/README.md` | 创建顺序与 curl 示例 |
+| `config/README.md` | 配置地图与规则 |
 
-### 2.1 本机 node 配置要点
-
-见 `config/node.manager.toml.example`。关键项：
+### 2.1 node 关键配置
 
 ```toml
 primary_account = "default"
@@ -138,19 +109,18 @@ files = ["shared/cache.toml"]
 enabled = true
 registry_file = "run/registry.json"
 controller_id = "node-local"
-# 新部署可先留空，创建第一个 MD 网关后自动选为 shared_md_gateway
-# shared_md_gateway = "md-tq"
 
 [admin]
 enabled = true
-bind = "127.0.0.1"   # 必须 loopback；远程管理请用 SSH 隧道或 TLS 反向代理
+bind = "127.0.0.1"          # 非 loopback 必须 admin.tls + require_client_cert = true
 port = 18084
-token = "replace-with-admin-token"
+token_file = "run/admin.token"   # 每请求重新读取，支持热轮换；也可用静态 token
+audit_log = "run/admin_audit.jsonl"
 
 [serve]
 bind = "127.0.0.1"
 port = 18081
-# archive_url 默认 http://127.0.0.1:18093
+symbols = []
 
 [[hosts]]
 id = "local"
@@ -160,389 +130,303 @@ token = "replace-with-agent-token"
 
 说明：
 
-- `bind` 必须使用 loopback 地址；非 loopback admin bind 会在配置检查阶段报错。
-- `admin.token` 与 agent `token` 必须不同，使用随机值并保持配置文件 `0600`。
-- 新部署时 `registry_file` 尚不存在是正常的；node 启动后通过 admin API 创建网关和账户，注册表会自动持久化。
-- 如果已有注册表，重启 node 会恢复 host/gateway/account，并探测 managed gateway 状态和端点。
-- 旧的 `[[accounts]] id/ipc` 配置在 manager 模式下会报错，必须改为 `td_gateway` 或迁移到注册表。
+- 旧 `[ipc.*]`、`[[accounts]] ipc` 配置已移除；manager 配置中每个账户必须有 `id` 和 `td_gateway`。空账户启动用于动态 bootstrap 是允许的。
+- `[manager].enabled = false` 会报错（旧兼容模式已删除）。
+- admin token 支持 `token` 或 `token_file`；`token_file` 在每次请求时读取，使用原子替换文件即可轮换，无需重启。
+- audit 日志只记录时间、方法、路径、状态码、是否认证成功，不记录请求体/token。
+- 非 loopback admin 必须配置 `[admin.tls]`（证书/私钥 + CA）且 `require_client_cert = true`。
 
-### 2.2 本机 agent 配置要点
-
-见 `config/agent.toml.example`：
+### 2.2 agent 关键配置
 
 ```toml
 [agent]
 id = "local"
 socket = "run/agent.sock"
-token = "replace-with-agent-token"
+token_file = "run/agent.token"   # 或 token = "..."
 state_dir = "run/agent"
-gateway_bin = "bin/tqsdk-gw"
-restart_delay_ms = 1000
-```
-
-生产部署建议使用绝对路径，避免不同进程工作目录不一致：
-
-```toml
-[agent]
-id = "local"
-socket = "/home/hnlcf/Applications/tqsdk/run/agent.sock"
-token = "<随机 token>"
-state_dir = "/home/hnlcf/Applications/tqsdk/run/agent"
 gateway_bin = "/home/hnlcf/Applications/tqsdk/bin/tqsdk-gw"
 restart_delay_ms = 1000
+
+# 网关日志轮转（启动/重启网关时检查大小）
+log_max_bytes = 10485760
+log_keep_files = 3
+
+# process（默认）：agent 直接监督子进程
+# systemd：通过 systemd-run --user 创建 tqsdk-gw-<id> 临时单元
+supervision = "process"
 ```
 
-agent 行为：
+agent 加固行为：
 
-- 启动时创建 `state_dir`（`0700`）并恢复 `state.json` 中记录的网关进程。
-- 收到创建/更新网关请求时生成 `gateways/<id>.toml`（`0600`）、创建私有 flow 目录并启动 `tqsdk-gw`。
-- 子进程异常退出时按 `restart_delay_ms` 自动重启，并累计 `restarts`。
-- `DELETE /v1/gateways/{id}` 会停止子进程并删除生成配置（`state.json` 同步更新）。
-- 状态、日志和 API 响应不会回显 CTP 密码/auth_code。
+- 启动前清理 `state_dir/run/*.pid`：若对应 PID 的命令行仍指向本 agent 的网关配置（上一次 agent 异常退出遗留的孤儿网关），发送 TERM/KILL 后清理 pid/socket 文件。
+- 每次拉起网关前检查并轮转 `<id>.log` 为 `.1`、`.2`、...，保留 `log_keep_files` 份。
+- 写入 `run/<id>.pid`；停止/退出/删除网关时清理。
+- `/metrics`（需要 token）输出 Prometheus 指标：agent uptime、gateway 数、各网关 state/restarts/config_version。
+- `agent.token_file` 同样每请求读取，支持热轮换；node 的 host token 需要同步更新才能继续控制。
+- 远端模式：`bind = "0.0.0.0:18443"` + `[agent.tls]`（CA/服务端证书/私钥、`require_client_cert=true`）。
 
-### 2.3 Archive 配置
-
-原 `config/archive.toml` 可继续使用。跨机/HTTPS 场景参考 `config/archive.toml.example` 的 `[archive.http.tls]`；node 侧客户端 TLS 使用 `[serve.archive_tls]`：
+### 2.3 archive 配置
 
 ```toml
-[serve]
-archive_url = "https://archive.internal:18093"
-archive_token = "replace-with-archive-token"
+[archive]
+db = "archive/archive.duckdb"
+jobs_file = "run/jobs.json"
+backup_dir = "archive/backups"
+ticks_dir = "archive/ticks"
 
-[serve.archive_tls]
-ca_file = "config/tls/ca.pem"
-cert_file = "config/tls/node.pem"
-key_file = "config/tls/node.key"
-server_name = "archive.internal"
-verify_peer = true
+[archive.tick]
+enabled = true
+batch_size = 2000
+flush_interval_ms = 5000
+source = "tq"   # "tq" 自己连 TQ；"node" 消费 node 共享 MD WebSocket，避免重复 TQ 连接
+# node_url = "ws://127.0.0.1:18081/stream"
+# node_account = "default"
+# node_token = ""
+
+[archive.http]
+bind = "127.0.0.1"
+port = 18093
+token = ""
+
+# [archive.http.tls] 非 loopback 必需 HTTPS/mTLS
 ```
+
+- daemon 启动时通过 `control.pid_file` 做单写者检查，阻止同一部署/DB 启动第二个 `tqsdk-archived`。
+- `POST /v1/backup` / `tqsdk-archive-cli backup`：通过 DuckDB `EXPORT DATABASE ... (FORMAT PARQUET)` 导出到 `backup_dir/backup_<ms>/`，返回文件数和总字节数。
+- `GET /metrics`（需要 token）：schema 版本、kline 行/序列数、tick 状态、各状态 job 数。
+- `tick.source = "node"` 时连接 node `/stream`，订阅 node 共享 MD 中的行情，将 snapshot/diff 中的 quotes 合并后按与 TQ tick collector 相同的格式写入 Parquet。node 的 serve auth 开启时通过 `archive.tick.node_token` 传入 token。
 
 ## 3. 部署与启动
 
-### 3.1 构建与预检
+### 3.1 构建与部署（manager-only）
 
 ```bash
 cd /home/hnlcf/dev/tqsdk_cpp
 ./scripts/build_backend.sh --release --test --offline --jobs "$(nproc)"
 ./scripts/deploy_backend.sh --dry-run
+./scripts/deploy_backend.sh --install-units
 ```
 
-产物在 `dist/backend/`，包含：`tqsdk-gw`、`tqsdk-agent`、`tqsdk-node`、`tqsdk-archived`、`tqsdk-archive-cli`。
+`deploy_backend.sh` 已改为 manager-only：
 
-### 3.2 从旧单网关迁移到本机多网关
+- 默认重启单元：`tqsdk-agent.service`、`tqsdk-node.service`、`tqsdk-archived.service`。
+- 不再安装/校验/启动 `tqsdk-gw.service` 或 `gw.toml`。
+- 新装配置从 `node.manager.toml.example`、`agent.toml.example`、`archive.toml.example` 以及非敏感 `shared/cache.toml` 复制。
+- 安装并更新 agent/node/archive、告警、manager smoke、soak/reconcile/infra/read-only acceptance 的 systemd 单元模板。
+- 重启后校验 node/archive `/healthz` 以及 agent 单元 active；失败自动回滚二进制。
 
-以下步骤在部署机上执行，配置文件权限保持 `0600`、目录 `0700`：
+首次全新部署后需要编辑 `config/node.toml`（admin/agent token）、`config/agent.toml`，然后启用：
 
-1. 备份当前配置和运行状态：
-   ```bash
-   cd /home/hnlcf/Applications/tqsdk
-   STAMP=$(date +%Y%m%d_%H%M%S)
-   mkdir -p ".backups/config-$STAMP"
-   chmod 700 ".backups/config-$STAMP"
-   cp -a config/. ".backups/config-$STAMP/"
-   ```
-2. 停止旧的实时测试和旧单网关，避免两个进程同时登录同一个 CTP 账户：
-   ```bash
-   systemctl --user disable --now \
-     tqsdk-live-soak.service tqsdk-live-reconcile.service tqsdk-live-infra.service
-   systemctl --user disable --now \
-     tqsdk-live-acceptance-readonly.timer tqsdk-live-acceptance-orders.timer \
-     tqsdk-live-acceptance-orders.service tqsdk-live-acceptance-readonly.service 2>/dev/null || true
-   systemctl --user stop tqsdk-gw.service
-   systemctl --user disable tqsdk-gw.service
-   ```
-3. 写入新配置：
-   - `config/agent.toml`：本机 UDS agent，使用绝对路径，生成随机 token。
-   - `config/node.toml`：manager 模式；保留 `[include] files=["shared/cache.toml"]` 和 `[serve.ws]` 参数；填写随机 `[admin].token` 与 `[[hosts]] token`；`shared_md_gateway` 可先留空。
-   - `config/archive.toml` 保持不变。
-   - 检查所有新文件权限为 `0600`。
-   - 注意：新 node systemd 单元不再通过 `Wants=tqsdk-gw.service` 拉起旧网关；legacy 部署需要单独 enable/start `tqsdk-gw.service`。
-4. 部署二进制并安装 systemd 单元（不启动旧 `tqsdk-gw`）：
-   ```bash
-   cd /home/hnlcf/dev/tqsdk_cpp
-   TQSDK_UNITS="tqsdk-agent.service tqsdk-node.service tqsdk-archived.service" \
-     ./scripts/deploy_backend.sh --install-units
-   ```
-   `deploy_backend.sh` 会校验 node/agent/gateway 配置、备份当前 `bin/`/`lib/`、替换二进制、安装单元并重启上述三个服务；如果健康检查失败会自动回滚二进制。
-5. 确认服务：
-   ```bash
-   systemctl --user enable --now tqsdk-agent.service
-   systemctl --user is-active tqsdk-agent.service tqsdk-node.service tqsdk-archived.service
-   ```
-   此时 node 还没有账户，`/readyz` 暂时为 503 是正常的；继续下一步创建网关和账户。
-6. 通过 admin API 创建共享 MD 网关、CTP TD 网关、Sim TD 网关和账户。CTP 凭证从部署机原 `config/shared/ctp.toml` 读取后通过 admin API 发给本机 agent；不要把密码写入 node 配置或注册表。
-7. 等待账户 ready：
-   ```bash
-   curl -sS 'http://127.0.0.1:18081/readyz?account=default' | jq .
-   curl -sS 'http://127.0.0.1:18081/readyz?account=sim-test' | jq .
-   ```
-8. 启动新的持续测试与 smoke 测试（见第 6 节）。
+```bash
+systemctl --user enable --now tqsdk-agent.service tqsdk-node.service tqsdk-archived.service
+```
 
-### 3.3 回滚到旧单网关
+### 3.2 初始化网关和账户
 
-1. 停止新服务：`systemctl --user disable --now tqsdk-agent.service tqsdk-node.service`（archive 可保持运行或按需重启）。
-2. 从 `.backups/config-<stamp>/` 恢复 `node.toml`、`gw.toml`、`agent.toml` 等配置。
-3. 恢复旧二进制：使用部署脚本生成的 `.backups/<timestamp>/bin`、`lib`，或 checkout 旧提交重新构建。
-4. 显式启动并启用 `tqsdk-gw.service`、`tqsdk-node.service`（legacy 模式下两个单元独立启用），确认 `/readyz`。
-5. 注意：旧版本 node 使用 legacy 配置，不需要 `tqsdk-agent`；停止新 node 后再启动旧 CTP 网关，避免 CTP 重复登录。
+推荐使用 CLI 或 provisioning 脚本：
+
+```bash
+# 查看状态
+python3 /home/hnlcf/dev/tqsdk_cpp/scripts/tqsdk_admin.py -c config/node.toml status
+
+# 只创建 md-tq、sim-test-td 和 sim-test 账户（无 CTP JSON 时跳过 CTP）
+python3 /home/hnlcf/dev/tqsdk_cpp/scripts/provision_manager_local.py \
+  --node-config config/node.toml
+
+# 真实 CTP 网关：先复制示例并填写凭证（仅在部署机本地保存，0600）
+cp config/manager/td-ctp-gateway.example.json config/manager/td-ctp.local.json
+chmod 600 config/manager/td-ctp.local.json
+python3 /home/hnlcf/dev/tqsdk_cpp/scripts/provision_manager_local.py \
+  --node-config config/node.toml \
+  --ctp-json config/manager/td-ctp.local.json
+```
+
+或使用 `scripts/tqsdk_admin.py gateways create --file ...` / `accounts add --file ...` 手动创建。脚本幂等：已存在的网关/账户默认跳过，`--update-existing` 才更新（更新 managed 网关会重启该网关进程）。
+
+### 3.3 从旧单网关迁移
+
+旧配置/旧单元/旧脚本已从仓库移除，部署目录中的旧配置也已备份到 `.backups/config-*` 并清理。迁移流程：
+
+1. 备份旧部署配置与旧二进制（部署脚本备份 `.backups/<stamp>/bin|lib`，配置备份 `.backups/config-<stamp>`）。
+2. 停止旧测试与旧单网关，确保同一 CTP 账户不会被两个进程同时登录。
+3. 按第 3.1 节部署新版本并写 manager 配置。
+4. 用旧配置中的 CTP/TQ 参数填写 `td-ctp.local.json`（或临时提供 `--shared-dir` 让 provisioning 脚本读取旧 shared 配置），通过 admin API 创建 managed 网关/账户。
+5. 验证 `default`/`sim-test` ready 后重新启用新版本测试服务。
+6. 确认稳定后删除临时旧配置副本；`.backups/` 中的旧配置保留用于审计/回滚。
+
+### 3.4 回滚说明
+
+旧版组合模式代码已在仓库中删除，不能用当前二进制读取旧 `gw.toml`/`node.toml`。回滚需要：
+
+1. 停止 `tqsdk-agent`、`tqsdk-node`。
+2. 恢复 `.backups/<stamp>/bin`、`lib` 旧二进制（或检出旧 git 提交重新构建）。
+3. 恢复 `.backups/config-<stamp>/` 中的旧 `node.toml`/`gw.toml`/旧 shared 配置。
+4. 旧 `tqsdk-gw.service` 模板已不再由 deploy 安装；如仍保留旧用户单元则显式启动，否则按旧版本说明重新创建 unit。启动前确保新 managed CTP 网关已停止。
 
 ## 4. 日常使用
 
-### 4.1 认证与基础查询
+### 4.1 管理 CLI（`scripts/tqsdk_admin.py`）
 
-```bash
-export ADMIN_TOKEN=$(python3 -c 'import tomllib;print(tomllib.load(open("config/node.toml","rb"))["admin"]["token"])')
-ADMIN=http://127.0.0.1:18084
-NODE=http://127.0.0.1:18081
-
-curl -fsS -H "x-tqsdk-admin-token: $ADMIN_TOKEN" $ADMIN/admin/status | jq .
-curl -fsS -H "x-tqsdk-admin-token: $ADMIN_TOKEN" $ADMIN/admin/hosts | jq .
-curl -fsS -H "x-tqsdk-admin-token: $ADMIN_TOKEN" $ADMIN/admin/gateways | jq .
-curl -fsS -H "x-tqsdk-admin-token: $ADMIN_TOKEN" $ADMIN/admin/accounts | jq .
-curl -fsS -H "x-tqsdk-admin-token: $ADMIN_TOKEN" $ADMIN/admin/archive/status | jq .
-```
-
-缺失或错误 admin token 返回 401；`/admin/healthz` 仅用于存活探测，不暴露业务状态。
-
-### 4.2 查看单个账户
-
-```bash
-curl -fsS "$NODE/readyz?account=default" | jq .
-curl -fsS "$NODE/account?account=default" | jq .
-curl -fsS "$NODE/positions?account=default" | jq .
-curl -fsS "$NODE/orders?account=default" | jq .
-curl -fsS "$NODE/trades?account=default" | jq .
-curl -fsS "$NODE/quote/SHFE.rb2701?account=default" | jq '{last_price,bid_price1,ask_price1}'
-```
-
-不传 `?account=` 时使用 `primary_account`（当前为 `default`），兼容旧调用。
-
-### 4.3 新增/更新 CTP 交易网关和账户
-
-1. 创建 managed CTP TD 网关（请求体参考 `config/manager/td-ctp-gateway.example.json`，真实密码只在部署机填写或由脚本注入）：
-
-```bash
-curl -fsS -H "x-tqsdk-admin-token: $ADMIN_TOKEN" \
-  -H 'content-type: application/json' \
-  -X POST $ADMIN/admin/gateways \
-  -d '{
-    "mode":"managed",
-    "host":"local",
-    "spec":{
-      "id":"ctp-acct-b-td",
-      "role":"td",
-      "md_kind":"none",
-      "td_kind":"ctp",
-      "ctp":{
-        "md_front":"tcp://...",
-        "td_front":"tcp://...",
-        "broker_id":"9999",
-        "user_id":"<user_id>",
-        "password":"<password>",
-        "auth_code":"<auth_code>",
-        "app_id":"simnow_client_test",
-        "order_interval_ms":100
-      }
-    }
-  }' | jq .
-```
-
-   - 省略 `controller_id` 时 node 自动填入自身 `controller_id`。
-   - `flow_path` 省略时 agent 在私有 `state_dir/flows/<gateway-id>` 下自动创建。
-   - 创建后可用 `GET $ADMIN/admin/gateways/ctp-acct-b-td` 查看 `state/pid/endpoint`。
-
-2. 绑定账户：
-
-```bash
-curl -fsS -H "x-tqsdk-admin-token: $ADMIN_TOKEN" \
-  -H 'content-type: application/json' \
-  -X POST $ADMIN/admin/accounts \
-  -d '{"id":"acct-b","td_gateway":"ctp-acct-b-td","label":"CTP B"}' | jq .
-```
-
-3. 等待并验证：
-
-```bash
-curl -fsS "$NODE/readyz?account=acct-b" | jq .
-curl -fsS "$NODE/account?account=acct-b" | jq .
-```
-
-4. 更新已有 managed 网关配置：使用 `PUT /admin/gateways/{id}`（body 同上，spec.id 必须一致），node 会通知 agent 重写配置并重启子进程；连接会短暂断开后自动恢复。
-5. 重启单个网关：`POST /admin/gateways/{id}/restart`。
-6. 删除账户：`DELETE /admin/accounts/{id}?force=true`。有未成交委托或持仓时会拒绝，除非 `force=true`。
-7. 删除网关：`DELETE /admin/gateways/{id}`。有账户引用时拒绝；共享 MD 网关需 `force=true`。删除 managed 网关会同时停止 agent 子进程并清理生成配置。
-
-### 4.4 共享行情网关管理
-
-- 首次创建 MD 网关时，如果注册表 `shared_md_gateway` 为空，会自动选中该网关并启动共享行情 runtime。
-- 切换共享行情网关：
-
-```bash
-curl -fsS -H "x-tqsdk-admin-token: $ADMIN_TOKEN" \
-  -H 'content-type: application/json' \
-  -X PUT $ADMIN/admin/market-data \
-  -d '{"gateway":"md-tq"}' | jq .
-```
-
-- 不支持的配置：每个账户单独覆盖 MD 网关（`md_gateway` 与 `shared_md_gateway` 不同会被拒绝）。
-- managed MD 网关也是普通 agent 托管进程；共享 MD 网关不可在仍有引用时随意删除，需先切换或 `force=true`。
-
-### 4.5 外部网关（不由 agent 托管）
-
-外部网关适合已经有独立进程/服务管理的场景。网关配置中设置 `[gateway] id`（或让 `ipc.name` 与注册表 id 一致），并在 node 注册表中声明：
-
-```bash
-curl -fsS -H "x-tqsdk-admin-token: $ADMIN_TOKEN" \
-  -H 'content-type: application/json' \
-  -X POST $ADMIN/admin/gateways \
-  -d '{
-    "mode":"external",
-    "id":"md-external",
-    "role":"md",
-    "endpoint":"tcp://127.0.0.1:14330",
-    "data_tls":{"ca_file":"config/tls/ca.pem","cert_file":"config/tls/node.pem","key_file":"config/tls/node.key","server_name":"gateway.internal","verify_peer":true}
-  }' | jq .
-```
-
-本机 UDS 外部网关使用 `"endpoint":"uds:///path/to/gateway.sock"`。非 loopback TCP 必须提供 TLS。
-
-### 4.6 远端主机/Agent（后续具备跨机条件时）
-
-1. 远端部署 `tqsdk-agent` 和 `tqsdk-gw`，配置 `[agent] bind="0.0.0.0:18443"` 与 `[agent.tls]`（CA、服务端证书、私钥、`require_client_cert=true`），启动 systemd 服务。
-2. 在 node 上添加 Host（本机用 UDS；远端用 HTTPS+mTLS）：
-
-```bash
-curl -fsS -H "x-tqsdk-admin-token: $ADMIN_TOKEN" \
-  -H 'content-type: application/json' \
-  -X POST $ADMIN/admin/hosts \
-  -d @config/manager/host-remote-agent.example.json | jq .
-```
-
-3. 远端 managed 网关的 `ipc` 使用 TCP+TLS（`advertise_host` 指向远端可达地址），node 的 Host 配置提供 `gateway_tls` 客户端证书。
-4. 远端 CTP 密码只保存在远端 agent；node 只持有 `agent_tls`/`gateway_tls` 证书路径。
-5. TLS 校验证书 SAN/`server_name`；错误网关 id、错误 controller id、第二台 node 抢占同一 TD 网关租约都会被拒绝。
-
-### 4.7 结算单与查询
-
-`default` 为真实 CTP 账户时：
-
-```bash
-curl -fsS "$NODE/settlement/confirm-status?account=default" | jq .
-curl -fsS "$NODE/settlement?account=default&trading_day=20261214" | jq '{trading_day,broker_id,investor_id,content_len:(.content|length)}'
-```
-
-`sim-test` 等 Sim/TQ TD 网关不支持结算/转账服务，会返回明确错误，这是预期行为。
-
-### 4.8 日志与状态文件
-
-```bash
-# 服务状态与日志
-systemctl --user status tqsdk-agent tqsdk-node tqsdk-archived --no-pager
-journalctl --user -u tqsdk-agent -n 100 --no-pager
-journalctl --user -u tqsdk-node -n 100 --no-pager
-
-# agent 状态/生成配置/子进程日志（注意：这些文件含敏感配置或日志，保持 0600）
-ls -la run/agent
-jq '{gateways: (.gateways|keys)}' run/agent/state.json
-ls -la run/agent/gateways run/agent/logs
-tail -n 100 run/agent/logs/md-tq.log
-tail -n 100 run/agent/logs/ctp-simnow-td.log
-
-# node 注册表（不含 CTP 密码）
-jq '{shared_md_gateway,hosts:(.hosts|keys),gateways:(.gateways|keys),accounts:(.accounts|keys)}' run/registry.json
-```
-
-## 5. 安全与运维注意事项
-
-- `config/node.toml`、`config/agent.toml`、`run/agent/` 必须保持 `0600`/`0700`；`run/agent/state.json` 和生成的网关配置包含 CTP 凭证。
-- 不要把真实密码、auth_code、admin token、agent token 提交到仓库或写进文档/日志。
-- admin API 仅监听 loopback；远程管理请使用 SSH 端口转发，或在前方加 TLS 反向代理和额外认证。
-- 非 loopback 的远端 agent 必须启用 mTLS 并 `require_client_cert=true`；非 loopback 网关必须使用 TLS；非 loopback archive 必须 TLS+token。
-- TD 网关同一时刻只允许一个 controller 持有租约；不要在 node 运行时让旧单网关再登录同一 CTP 账户。
-- 修改 agent 配置或 `controller_id` 后需同步更新 node 配置并重启对应 node/agent；controller 不匹配时 TD 连接会被拒绝。
-- 删除/更新网关前先确认账户和持仓；managed 网关删除会停止进程。
-- agent 进程异常退出时其子网关进程可能被系统回收；恢复 agent 后会根据 `state.json` 自动拉起。如果出现孤儿进程，可先停止 agent 并清理该网关对应 pid，再启动 agent。
-- 当前限制：无自动 CSR/ACME 证书签发；无反向 NAT 网关模式；无 per-account MD 覆盖；archive 仍保持独立 TQ tick collector，尚未消费 node 共享 MD 流。
-
-## 6. 验证与测试
-
-### 6.1 本地 manager 综合 smoke
-
-部署并创建 `md-tq`、`ctp-simnow-td`、`sim-test-td` 及 `default`/`sim-test` 账户后运行：
+自动从 `node.toml` 读取 admin URL、token（支持 token_file 和 admin TLS）：
 
 ```bash
 cd /home/hnlcf/Applications/tqsdk
+ADMIN_PY=/home/hnlcf/dev/tqsdk_cpp/scripts/tqsdk_admin.py
+python3 $ADMIN_PY -c config/node.toml status
+python3 $ADMIN_PY -c config/node.toml audit --limit 50
+python3 $ADMIN_PY -c config/node.toml metrics
+python3 $ADMIN_PY -c config/node.toml hosts list
+python3 $ADMIN_PY -c config/node.toml gateways list
+python3 $ADMIN_PY -c config/node.toml gateways get md-tq
+python3 $ADMIN_PY -c config/node.toml gateways create --file config/manager/md-gateway.example.json
+python3 $ADMIN_PY -c config/node.toml gateways update md-tq --file new-md.json
+python3 $ADMIN_PY -c config/node.toml gateways restart md-tq
+python3 $ADMIN_PY -c config/node.toml gateways delete md-tq --force
+python3 $ADMIN_PY -c config/node.toml accounts list
+python3 $ADMIN_PY -c config/node.toml accounts add --file config/manager/account.example.json
+python3 $ADMIN_PY -c config/node.toml accounts delete sim-test --force
+python3 $ADMIN_PY -c config/node.toml market-data set md-tq
+python3 $ADMIN_PY -c config/node.toml archive status
+```
+
+也可继续使用 curl + `x-tqsdk-admin-token`/Bearer；所有 admin GET 返回脱敏信息，注册表不含 CTP 凭证。
+
+### 4.2 Admin API 安全与指标
+
+- `GET /admin/audit?limit=100`：最近管理操作（内存环形缓冲 500 条 + `audit_log` JSONL 文件）。
+- `GET /admin/metrics`：Prometheus 文本格式（node up、MD connected/ready、账户数、网关数、host 数、每账户 ready/md_ready/td_ready、每网关 state/restarts）。
+- admin TLS：`[admin.tls]` 支持 HTTPS，非 loopback 强制 `require_client_cert = true`；`scripts/tqsdk_admin.py` 支持读取节点配置中的 admin TLS 证书/CA。
+- token 轮换：
+  ```bash
+  NEW=$(openssl rand -hex 24)
+  printf '%s\n' "$NEW" > /home/hnlcf/Applications/tqsdk/run/admin.token.new
+  chmod 600 /home/hnlcf/Applications/tqsdk/run/admin.token.new
+  mv /home/hnlcf/Applications/tqsdk/run/admin.token.new /home/hnlcf/Applications/tqsdk/run/admin.token
+  ```
+  `token_file` 路径每请求重读，旧 token 立即失效，无需重启 node（CLI 和 smoke 脚本也会读取最新文件）。
+
+### 4.3 账户、网关、共享行情
+
+- 首次创建 MD 网关会自动成为 `shared_md_gateway`；切换用 `PUT /admin/market-data` 或 CLI `market-data set`。
+- 不支持每账户独立 MD 覆盖（`md_gateway` 与 shared 不同会被拒绝）。
+- 删除账户检查未成交委托/持仓，默认拒绝，`force=true` 强制删除；删除主账户提升下一账户。
+- 删除网关检查账户引用；shared MD 需 `--force`；删除 managed 网关会通知 agent 停进程并清理生成配置。
+- 创建 managed 网关时若 TD 省略 `controller_id`，node 自动写入自己的 controller；TD 网关单控制器租约防止第二 node 抢占。
+- 外部网关通过 `mode=external` 注册；非 loopback TCP 必须提供 `data_tls`。
+
+### 4.4 远端主机与证书
+
+生成/轮换静态 PKI：
+
+```bash
+./scripts/gen_mtls_certs.sh --out-dir config/tls \
+  --dns agent-a.internal --dns gateway-a.internal --ip 10.0.0.12
+# 轮换 leaf（保留 CA）：
+./scripts/gen_mtls_certs.sh --out-dir config/tls --reuse-ca --force
+```
+
+输出 `ca.pem/key`、`agent.pem/key`、`node.pem/key`、`gateway.pem/key`、`archive.pem/key`；SAN 自动包含 `localhost`、`127.0.0.1`、`::1` 及传入的 DNS/IP；私钥/证书 `0600`，目录 `0700`。更新 leaf 后重启对应 agent/node/archive 服务。
+
+添加远端 agent host 使用 `config/manager/host-remote-agent.example.json`（HTTPS+mTLS）；远端 managed TD 网关 `ipc` 使用 `tcp` + TLS + `advertise_host`。NAT 无入站场景当前需要 VPN/WireGuard，未实现反向 gateway 模式。
+
+### 4.5 日志、告警与指标
+
+- 网关日志：`run/agent/logs/<id>.log`，达到 `log_max_bytes` 轮转为 `.1`...`.N`；权限 `0600`。
+- node/agent/archive 日志走 journald。
+- infra monitor 每分钟写入 `logs/live_infra/infra_<date>.jsonl`，包含 readyz、metrics、archive、archive_status、tick、agent 状态、最新 manager smoke 摘要；状态从正常变为异常时调用 `scripts/tqsdk_alert.py` 写 `logs/alerts.jsonl`，恢复时记录 info 级恢复告警。
+- 设置 `TQSDK_ALERT_WEBHOOK_URL` 可把告警 JSON POST 到 webhook（失败不影响主流程）；systemd 服务失败时 `OnFailure=tqsdk-alert-failed.service` 也会记录告警。
+- 指标端点汇总：node public `/metrics`（原有 JSON 指标）、`GET /admin/metrics`（Prometheus）、agent `/metrics`（Prometheus，需 agent token）、archive `/metrics`（Prometheus，需 archive token）。
+
+## 5. 测试体系
+
+### 5.1 本地多网关综合测试
+
+```bash
 python3 /home/hnlcf/dev/tqsdk_cpp/scripts/manager_local_smoke.py \
   --node-config config/node.toml \
-  --required-gateway md-tq \
-  --required-gateway ctp-simnow-td \
-  --required-gateway sim-test-td \
   --report-dir logs/manager_local_smoke
 ```
 
-检查项：
+覆盖：admin 认证、hosts/gateways/accounts、两账户 ready、共享 MD 行情、账户隔离、真实账户只读+结算单、Sim 下单/撤单/拒单、指定账户 WebSocket、archive 状态、临时 Sim 网关/账户动态创建/重启/删除。FAIL 时退出码非 0，并由 systemd OnFailure 写告警。
 
-- admin 无 token 401、有 token 可读状态/主机/网关/账户；
-- `default` 和 `sim-test` 均 ready；
-- 共享 MD 行情从两个账户都能查询到最新价；
-- 两个账户余额隔离；
-- `default` 真实账户只读检查：positions/orders/trades、结算单查询、结算确认状态；
-- `sim-test` 本地 Sim 账户：远价限价单下单、订单存活、撤单、零数量拒单；
-- WebSocket 通过 `?account=sim-test` 订阅并收到响应；
-- `/admin/archive/status` 可访问 archive；
-- 动态创建一个临时 Sim TD 网关和账户：等待 running/ready、校验余额、重启网关并恢复 ready、删除账户/网关并确认清理。默认账户从不用于下单。
+`tqsdk-live-manager-smoke.timer` 在每个交易日 09:10:30 / 21:10:30 自动运行。
 
-报告输出到 `logs/manager_local_smoke/manager_local_smoke_<时间>.json|md`，有 FAIL 时脚本退出码非 0。
-
-### 6.2 原有持续测试复用
-
-新 node 的 API 与旧版本在 `default` 账户和默认端口上保持兼容，原有持续测试可重新启用：
+### 5.2 全链路 smoke
 
 ```bash
-systemctl --user enable --now tqsdk-live-soak.service tqsdk-live-reconcile.service tqsdk-live-infra.service
-systemctl --user enable --now tqsdk-live-acceptance-readonly.timer
+./scripts/full_chain_smoke.sh
+# 可选冷重启：
+TQSDK_SMOKE_RESTART=1 ./scripts/full_chain_smoke.sh
 ```
 
-- `tqsdk-live-soak`：持续检查 `/readyz`、账户余额、持仓、订单，写入 `logs/live_soak/`。
-- `tqsdk-live-reconcile`：定时 CTP 对账/快照。
-- `tqsdk-live-infra`：node/archive/进程/磁盘巡检。
-- `tqsdk-live-acceptance-readonly.timer`：交易日 09:05/21:05 只读验收（health/ready/account/positions/orders/trades/quote/WS/metrics）。
-- 旧 `tqsdk-live-acceptance-orders.timer`：对默认真实 SimNow 账户下单，当前账户可用资金偏低会触发 `CTP:资金不足`；本地写路径测试改由 `sim-test` 账户的 manager smoke 承担，新部署中该 timer 保持禁用。
-- 旧 `tqsdk-full-chain-smoke.timer` 会针对 legacy `gw.toml`/`tqsdk-gw.service`，在 manager 模式下保持禁用。
+manager-only 只读检查：agent active、旧 gw 不存在、readyz、catalog、quote、accounts、admin manager status、archive health/status/tick；默认不改配置、不重启服务。
 
-### 6.3 可选的定时 manager smoke
+### 5.3 多账户持续测试
 
-如希望每日开盘后自动跑一次本地多网关综合测试，可用单独用户单元调用
+- `tqsdk-live-soak.service`：`ctp_session_soak.py --accounts default,sim-test`，5 秒采样两个账户，按账户统计 expected/unexpected gap，顶层 `accounts` 字段包含每账户快照；`ready` 表示所有账户均 ready。
+- `tqsdk-live-reconcile.service`：每 15 分钟对 `default,sim-test` 做对账快照，输出顶层兼容字段 + 每账户 `accounts`。
+- `tqsdk-live-infra.service`：每分钟健康/指标/agent/smoke 摘要 + 告警。
+- `tqsdk-live-acceptance-readonly.timer`：09:05/21:05 运行只读验收，`TQSDK_ACCEPTANCE_ACCOUNT=default`（脚本已支持 `--account`，可在需要时对 sim-test 等账户单独运行）。
+- 旧真实账户下单验收 timer 已移除：默认真实 SimNow 可用资金偏低，旧限价单会得到 `CTP:资金不足` 拒绝；写路径由 `sim-test` 的 manager smoke 覆盖，真实 CTP 写验收需补充资金后手动运行 `simnow_acceptance.py --orders --yes --account default`。
+
+### 5.4 单元/集成测试
 
 ```bash
-python3 /home/hnlcf/dev/tqsdk_cpp/scripts/manager_local_smoke.py \
-  --node-config /home/hnlcf/Applications/tqsdk/config/node.toml \
-  --report-dir /home/hnlcf/Applications/tqsdk/logs/manager_local_smoke
+cd /home/hnlcf/dev/tqsdk_cpp
+cargo fmt --all -- --check
+cargo clippy --offline --workspace --all-targets -- -D warnings
+cargo test --offline --workspace
+./scripts/coverage.sh --offline
 ```
 
-注意：脚本会创建并删除一个临时 `sim-dynamic-*` 本地 Sim 网关/账户，不会操作真实 CTP 账户下单。
+新增覆盖：admin token_file 热轮换/audit/metrics/HTTPS mTLS、agent token_file/log rotation/orphan cleanup/metrics、archive metrics/DuckDB export backup/node shared-MD tick feed、以及原有 manager/split/mTLS 测试。
 
-## 7. 常见问题排查
+## 6. 旧版清理清单
+
+仓库已删除：
+
+- node 旧组合单网关运行时代码（`runtime/connection.rs`、`run_ipc`）、旧 `[ipc.*]`/`ipc` 账户配置解析与旧测试
+- `config/gw.toml`、`config/node.toml`、`config/node.toml.example`、`config/ipc/*`、`config/live.local.env.example`、旧 `config/archive.toml`、旧 `config/shared/{ctp,sim,tq,tq_md}.toml`
+- `deploy/systemd/tqsdk-gw.service`
+- `scripts/run_live.sh`、`scripts/ctp_recovery_test.sh`、`scripts/ctp_week_*`；`ctp_session_soak.py` 中旧进程管理代码
+- 文档中旧 `gw.toml`/单网关部署说明已更新为本文件和 manager 流程
+
+部署目录已清理（备份保留于 `.backups/`）：
+
+- 旧 `tqsdk-gw.service`、旧 `tqsdk-live-acceptance-orders.*`、旧 `tqsdk-full-chain-smoke.*` 等旧单元
+- `config/gw.toml`、旧 `config/shared/{ctp,sim,tq,tq_md}.toml`（仅保留 `shared/cache.toml`）
+- 旧测试 service 已替换为仓库模板渲染的 manager 多账户版本；旧日志保留
+
+## 7. 常见问题
 
 | 现象 | 排查方向 |
 |---|---|
-| `/readyz` 503 且 `td` 未 ready | 检查 registry 账户绑定、`admin/gateways/{id}` 的 `state` 与 `last_error`、agent 日志、CTP 网关日志；确认旧 CTP 网关已停止，避免重复登录 |
-| admin API 返回 401 | 请求头 `x-tqsdk-admin-token` 或 `Authorization: Bearer` 是否与 `config/node.toml` 一致；确认 `[admin].enabled=true` |
-| admin API 无法启动（配置报错 loopback） | `[admin].bind` 必须是 `127.0.0.1`/`::1`/`localhost`；远程使用 SSH 隧道 |
-| 创建 managed 网关报 agent 不可达 | `systemctl --user is-active tqsdk-agent`，确认 `run/agent.sock` 权限/路径与 node `[[hosts]] socket` 一致、token 相同 |
-| 网关 `state=unreachable` | agent 进程未运行或 UDS/TLS 不通；先检查 agent 服务，再看 node 日志 |
-| TD 连接被拒/租约冲突 | 另一个 node 或旧网关仍占用同 controller/网关；检查 `controller_id` 和旧 `tqsdk-gw` 进程；确认 `ps -ef | grep 'tqsdk-gw -c config/gw.toml'` 无旧单网关且 `systemctl --user is-active tqsdk-gw.service` 为 inactive |
-| 共享行情无数据 | `GET /admin/status` 查看 `shared_md_gateway` 与 `md.connected/ready`；检查 MD 网关 `state`、TQ 网络/代理；调用 `/quote/<symbol>` 触发订阅 |
-| CTP 网关循环重启 | 查看 `run/agent/logs/ctp-simnow-td.log`；常见为 front 地址、broker/user/password/auth_code、流文件目录权限、交易时段/结算确认 |
-| 删除账户被拒 409 | 账户有挂单/持仓，先撤单平仓或明确使用 `?force=true`（仅确认风险后） |
-| 删除网关被拒 409 | 仍有账户绑定或为共享 MD；先解绑/切换共享 MD，或必要时 `force=true` |
-| 账户余额/行情错乱 | 核对 `/admin/accounts` 每个账户绑定的 `td_gateway`；确保一个账户一个 TD 网关，行情全部共享同一 MD |
-| 配置校验失败 | 在部署目录运行 `bin/tqsdk-node -c config/node.toml --check-config`、`bin/tqsdk-agent -c config/agent.toml --check-config`、`bin/tqsdk-gw -c config/gw.toml --check-config` |
-| 需要回滚 | 见 3.3 节；配置在 `.backups/config-*`，二进制在 `.backups/<stamp>/`，旧配置文件 `gw.toml` 保留 |
+| node 配置报 legacy/manager 错误 | 旧 `[ipc.*]`/`ipc` 账户已不支持；使用 manager 配置 `td_gateway` |
+| admin 401 | 检查 token 或 token_file 内容；token_file 每请求重读，确认权限 0600 |
+| admin 无法远程访问 | 非 loopback 必须 `[admin.tls]` + `require_client_cert=true`；或使用 SSH 隧道 |
+| agent 不可达 | `systemctl --user is-active tqsdk-agent`；检查 `run/agent.sock` 与 token 文件 |
+| 网关反复重启 | 查看 `run/agent/logs/<id>.log` 及 `.1` 归档；检查生成的 `run/agent/gateways/<id>.toml` |
+| TD 租约/身份拒绝 | 确认 `controller_id` 一致、旧网关进程未残留、没有第二个 node 使用同一 TD 网关 |
+| 账户删除 409 | 有挂单/持仓，先撤单平仓或确认后 `--force` |
+| archive 备份失败 | 检查 `backup_dir` 可写、目标目录不存在非空冲突；备份是 DuckDB EXPORT 目录，不是单文件 |
+| archive 启动报 single writer | 同一 pid_file 已有存活 `tqsdk-archived`；先停止旧进程 |
+| tick source=node 无数据 | 检查 `node_url`、`node_account`、serve auth token；node `/stream` 订阅事件是否有行情 |
+| 告警未推送 | 检查 `logs/alerts.jsonl`；如配置了 `TQSDK_ALERT_WEBHOOK_URL`，看 infra journal 中 webhook 报错 |
+| 服务失败记录 | `journalctl --user -u tqsdk-alert-failed.service` / `logs/alerts.jsonl` |
+| 回滚 | 见 3.4；仓库旧模式代码已删除，需恢复备份二进制/配置或旧提交 |
 
-## 8. 相关文档
+## 8. 当前限制
 
-- `docs/REMOTE_GATEWAYS.md`：架构、协议、API 和限制的英文参考。
-- `docs/BACKEND_ARCHITECTURE.md`：整体后端架构、部署、健康检查和限制。
-- `config/manager/README.md`：admin API 创建示例。
-- `scripts/manager_local_smoke.py`：本地 manager 模式综合测试脚本。
+- 证书为静态 PKI；提供 `gen_mtls_certs.sh` 生成/轮换，未实现 agent 自动 CSR/ACME 注册。
+- 无反向 gateway（NAT 后主动建连）模式，跨机需直连 TLS 或 VPN/WireGuard。
+- 管理界面为 CLI + admin API/Web 监测页；没有独立的图形化管理控制台。
+- 不支持每账户独立 MD 网关覆盖。
+- option analytics/surface 仍返回 HTTP 501；银行转账 RPC 未在 CTP bridge 实现，非 CTP 适配器会返回明确 unsupported。
+- 旧单网关模式已删除，不能再用新二进制加载旧 `gw.toml`/`[ipc.*]` 配置。
+
+## 9. 相关文档
+
+- `docs/REMOTE_GATEWAYS.md`：英文架构/API/限制参考。
+- `docs/BACKEND_ARCHITECTURE.md`：后端整体架构、部署和限制。
+- `config/README.md`、`config/manager/README.md`：配置与 API 示例。
+- `scripts/manager_local_smoke.py`、`scripts/tqsdk_admin.py`、`scripts/provision_manager_local.py`、`scripts/tqsdk_alert.py`。

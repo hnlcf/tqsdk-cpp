@@ -1,0 +1,21 @@
+[Unit]
+Description=TQSDK continuous CTP session soak (7 days, multi-account)
+After=tqsdk-node.service tqsdk-archived.service
+Wants=tqsdk-node.service tqsdk-archived.service
+
+[Service]
+Type=simple
+WorkingDirectory=@INSTALL_DIR@
+Environment=TQSDK_HOME=@INSTALL_DIR@
+Environment=TQSDK_SOAK_DURATION=604800
+Environment=TQSDK_SOAK_INTERVAL=5
+Environment=TQSDK_SOAK_STARTUP_TIMEOUT=900
+Environment=TQSDK_SOAK_ACCOUNTS=default,sim-test
+ExecStart=@INSTALL_DIR@/bin/run_live_soak.sh
+Restart=on-failure
+RestartSec=15
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

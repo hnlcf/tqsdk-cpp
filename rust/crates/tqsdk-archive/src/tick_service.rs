@@ -3,9 +3,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tqsdk_tq::normalize::drop_level;
 use tqsdk_tq::protocol::{TqMessage, TqRequest};
 use tqsdk_tq::ws::TqWs;
@@ -95,6 +99,8 @@ impl TickService {
         let interval = Duration::from_millis(config.archive.tick.flush_interval_ms.max(100));
         let batch_size = config.archive.tick.batch_size.max(1);
         let tq = config.archive.tq.clone();
+        let tick = config.archive.tick.clone();
+        let source = tick.source.trim().to_ascii_lowercase();
         let running = self.running.clone();
         self.symbols.store(symbols.len(), Ordering::Relaxed);
         self.running.store(true, Ordering::Relaxed);
@@ -102,11 +108,27 @@ impl TickService {
             generation,
             symbols = symbols.len(),
             ticks_dir = %ticks_dir.display(),
+            source = %source,
             "tick collector starting"
         );
-        let join = tokio::spawn(collect_loop(
-            running, generation, symbols, tq, db, ticks_dir, interval, batch_size, stop_rx,
-        ));
+        let join = if source == "node" {
+            tokio::spawn(collect_node_loop(
+                generation,
+                symbols,
+                tick.node_url.clone(),
+                tick.node_account.clone(),
+                tick.node_token.clone(),
+                db,
+                ticks_dir,
+                interval,
+                batch_size,
+                stop_rx,
+            ))
+        } else {
+            tokio::spawn(collect_loop(
+                running, generation, symbols, tq, db, ticks_dir, interval, batch_size, stop_rx,
+            ))
+        };
         runtime.stop = Some(stop_tx);
         runtime.join = Some(join);
         Ok(())
@@ -271,6 +293,205 @@ async fn collect_loop(
     }
     flush_buffer(&db, &ticks_dir, &mut buffer, generation).await;
     tracing::info!(generation, "tick collector task exited");
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn collect_node_loop(
+    generation: u64,
+    symbols: Vec<String>,
+    node_url: String,
+    node_account: String,
+    node_token: String,
+    db: ArchiveDb,
+    ticks_dir: std::path::PathBuf,
+    flush_interval: Duration,
+    batch_size: usize,
+    mut stop_rx: watch::Receiver<bool>,
+) {
+    let mut url = node_url;
+    let separator = if url.contains('?') { '&' } else { '?' };
+    if !node_account.trim().is_empty() {
+        url.push(separator);
+        url.push_str("account=");
+        url.push_str(node_account.trim());
+        if !url.contains("encoding=") {
+            url.push_str("&encoding=json");
+        }
+    } else if !url.contains("encoding=") {
+        url.push(separator);
+        url.push_str("encoding=json");
+    }
+    let mut quotes: BTreeMap<String, Value> = BTreeMap::new();
+    let mut buffer: Vec<Value> = Vec::new();
+    loop {
+        if *stop_rx.borrow() {
+            break;
+        }
+        let mut request = match url.as_str().into_client_request() {
+            Ok(request) => request,
+            Err(error) => {
+                tracing::warn!(generation, %error, "node tick feed URL invalid");
+                let stopping = tokio::select! {
+                    biased;
+                    _ = stop_rx.changed() => true,
+                    _ = tokio::time::sleep(Duration::from_secs(2)) => false,
+                };
+                if stopping {
+                    break;
+                }
+                continue;
+            }
+        };
+        if !node_token.trim().is_empty()
+            && let Ok(value) = HeaderValue::from_str(&format!("Bearer {}", node_token.trim()))
+        {
+            request.headers_mut().insert("Authorization", value);
+        }
+        let connected = tokio::select! {
+            biased;
+            _ = stop_rx.changed() => None,
+            result = tokio_tungstenite::connect_async(request) => Some(result),
+        };
+        let mut ws = match connected {
+            None => break,
+            Some(Ok((ws, _response))) => ws,
+            Some(Err(error)) => {
+                tracing::warn!(generation, %error, url = %url, "node tick feed connect failed");
+                let stopping = tokio::select! {
+                    biased;
+                    _ = stop_rx.changed() => true,
+                    _ = tokio::time::sleep(Duration::from_secs(2)) => false,
+                };
+                if stopping {
+                    break;
+                }
+                continue;
+            }
+        };
+        tracing::info!(
+            generation,
+            url = %url,
+            symbols = symbols.len(),
+            "tick collector connected to node shared market feed"
+        );
+        let subscribe = json!({
+            "op": "subscribe",
+            "symbols": symbols,
+            "klines": [],
+            "topics": [],
+        });
+        if let Err(error) = ws.send(Message::Text(subscribe.to_string().into())).await {
+            tracing::warn!(generation, %error, "node tick feed subscribe failed");
+            continue;
+        }
+        let mut flush_tick = tokio::time::interval(flush_interval);
+        flush_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut reconnect = false;
+        loop {
+            if *stop_rx.borrow() {
+                break;
+            }
+            tokio::select! {
+                biased;
+                _ = stop_rx.changed() => break,
+                message = tokio::time::timeout(TICK_IDLE_TIMEOUT, ws.next()) => {
+                    let message = match message {
+                        Ok(Some(Ok(message))) => message,
+                        Ok(Some(Err(error))) => {
+                            tracing::warn!(generation, %error, "node tick feed disconnected");
+                            reconnect = true;
+                            break;
+                        }
+                        Ok(None) => {
+                            reconnect = true;
+                            break;
+                        }
+                        Err(_) => {
+                            tracing::warn!(
+                                generation,
+                                timeout_secs = TICK_IDLE_TIMEOUT.as_secs(),
+                                "node tick feed idle timeout; reconnecting"
+                            );
+                            reconnect = true;
+                            break;
+                        }
+                    };
+                    match message {
+                        Message::Text(text) => {
+                            if let Ok(value) = serde_json::from_str::<Value>(&text) {
+                                absorb_node_quote_message(&value, &mut quotes, &mut buffer);
+                            }
+                        }
+                        Message::Binary(bytes) => {
+                            if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
+                                absorb_node_quote_message(&value, &mut quotes, &mut buffer);
+                            }
+                        }
+                        Message::Ping(payload) => {
+                            let _ = ws.send(Message::Pong(payload)).await;
+                        }
+                        Message::Close(_) => {
+                            reconnect = true;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                _ = flush_tick.tick() => {
+                    flush_buffer(&db, &ticks_dir, &mut buffer, generation).await;
+                }
+            }
+            if buffer.len() >= batch_size {
+                flush_buffer(&db, &ticks_dir, &mut buffer, generation).await;
+            }
+        }
+        flush_buffer(&db, &ticks_dir, &mut buffer, generation).await;
+        if *stop_rx.borrow() {
+            break;
+        }
+        if reconnect {
+            let stopping = tokio::select! {
+                biased;
+                _ = stop_rx.changed() => true,
+                _ = tokio::time::sleep(Duration::from_secs(1)) => false,
+            };
+            if stopping {
+                break;
+            }
+        }
+    }
+    flush_buffer(&db, &ticks_dir, &mut buffer, generation).await;
+    tracing::info!(generation, "node tick collector task exited");
+}
+
+fn absorb_node_quote_message(
+    value: &Value,
+    quotes: &mut BTreeMap<String, Value>,
+    buffer: &mut Vec<Value>,
+) {
+    let kind = value.get("type").and_then(Value::as_str);
+    if kind != Some("snapshot") && kind != Some("diff") {
+        return;
+    }
+    let Some(quote_map) = value.pointer("/data/quotes").and_then(Value::as_object) else {
+        return;
+    };
+    for (symbol, fields) in quote_map {
+        let Some(fields) = fields.as_object() else {
+            continue;
+        };
+        let quote = quotes.entry(symbol.clone()).or_insert_with(|| json!({}));
+        if let Value::Object(quote) = quote {
+            for (key, value) in fields {
+                if !drop_level(key) {
+                    quote.insert(key.clone(), value.clone());
+                }
+            }
+            if quote.get("last_price").is_some() {
+                buffer.push(quote_to_tick(symbol, quote));
+            }
+        }
+    }
 }
 
 async fn flush_buffer(

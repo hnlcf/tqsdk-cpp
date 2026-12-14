@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 检查 live gw/node 的 HTTP 健康、ready 和交易阶段。
+# 检查 live node 的 HTTP 健康、ready 和交易阶段。
 #
 # 用法:
 #   ./scripts/live_healthcheck.sh

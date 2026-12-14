@@ -40,10 +40,6 @@ impl StreamTracker {
     pub(crate) fn next_seq(&self) -> u64 {
         if self.initialized { self.next } else { 0 }
     }
-
-    pub(crate) fn is_initialized(&self) -> bool {
-        self.initialized
-    }
 }
 
 #[cfg(test)]

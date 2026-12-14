@@ -1,8 +1,14 @@
-use std::collections::HashMap;
+use std::collections::VecDeque;
+use std::fs::{File, OpenOptions};
 use std::future::Future;
-use std::sync::Arc;
-use std::time::Duration;
+use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
@@ -11,6 +17,8 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_rustls::TlsAcceptor;
 use tower_http::trace::TraceLayer;
 use tqsdk_catalog::Catalog;
 
@@ -20,11 +28,118 @@ use crate::manager::{
     SharedMdRequest,
 };
 
+const AUDIT_RING_LIMIT: usize = 500;
+
+struct AuditLog {
+    inner: Mutex<AuditInner>,
+}
+
+struct AuditInner {
+    file: Option<File>,
+    recent: VecDeque<Value>,
+}
+
+impl AuditLog {
+    fn new(path: Option<&PathBuf>) -> Result<Self, String> {
+        let file = match path {
+            Some(path) => {
+                if let Some(parent) = path.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    std::fs::create_dir_all(parent).map_err(|error| {
+                        format!("create admin audit dir {}: {error}", parent.display())
+                    })?;
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ = std::fs::set_permissions(
+                            parent,
+                            std::fs::Permissions::from_mode(0o700),
+                        );
+                    }
+                }
+                let mut options = OpenOptions::new();
+                options.create(true).append(true);
+                #[cfg(unix)]
+                options.mode(0o600);
+                let file = options
+                    .open(path)
+                    .map_err(|error| format!("open admin audit log {}: {error}", path.display()))?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+                }
+                Some(file)
+            }
+            None => None,
+        };
+        Ok(Self {
+            inner: Mutex::new(AuditInner {
+                file,
+                recent: VecDeque::new(),
+            }),
+        })
+    }
+
+    fn record(&self, entry: Value) {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        inner.recent.push_back(entry.clone());
+        while inner.recent.len() > AUDIT_RING_LIMIT {
+            inner.recent.pop_front();
+        }
+        if let Some(file) = inner.file.as_mut()
+            && let Ok(line) = serde_json::to_string(&entry)
+        {
+            let _ = file.write_all(line.as_bytes());
+            let _ = file.write_all(b"\n");
+            let _ = file.flush();
+        }
+    }
+
+    fn recent(&self, limit: usize) -> Vec<Value> {
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let take = limit.min(inner.recent.len());
+        inner
+            .recent
+            .iter()
+            .skip(inner.recent.len() - take)
+            .cloned()
+            .collect()
+    }
+}
+
 #[derive(Clone)]
 struct AdminState {
     manager: NodeManager,
     token: String,
+    token_file: Option<PathBuf>,
+    audit: Arc<AuditLog>,
     catalog: Arc<Catalog>,
+}
+
+impl AdminState {
+    fn expected_token(&self) -> Result<String, String> {
+        if let Some(path) = &self.token_file {
+            let text = std::fs::read_to_string(path)
+                .map_err(|error| format!("read admin token file {}: {error}", path.display()))?;
+            let token = text.trim().to_string();
+            if token.is_empty() {
+                return Err(format!("admin token file {} is empty", path.display()));
+            }
+            Ok(token)
+        } else if self.token.is_empty() {
+            Err("admin token is not configured".to_string())
+        } else {
+            Ok(self.token.clone())
+        }
+    }
 }
 
 type ApiResponse = (StatusCode, Json<Value>);
@@ -38,14 +153,19 @@ pub async fn serve_admin<F>(
 where
     F: Future<Output = ()> + Send + 'static,
 {
+    let audit = Arc::new(AuditLog::new(config.audit_log.as_ref())?);
     let state = AdminState {
         manager,
         token: config.token.clone(),
+        token_file: config.token_file.clone(),
+        audit,
         catalog,
     };
     let router = Router::new()
         .route("/healthz", get(healthz))
         .route("/admin/status", get(status))
+        .route("/admin/audit", get(audit_log))
+        .route("/admin/metrics", get(admin_metrics))
         .route("/admin/hosts", get(list_hosts).post(add_host))
         .route("/admin/hosts/{id}", axum::routing::delete(delete_host))
         .route("/admin/gateways", get(list_gateways).post(upsert_gateway))
@@ -66,18 +186,66 @@ where
         .layer(TraceLayer::new_for_http())
         .layer(middleware::from_fn_with_state(state.clone(), require_admin))
         .with_state(state);
-    let listener = tokio::net::TcpListener::bind((config.bind.as_str(), config.port))
+    let listener = TcpListener::bind((config.bind.as_str(), config.port))
         .await
         .map_err(|error| format!("bind admin {}:{}: {error}", config.bind, config.port))?;
     let local = listener
         .local_addr()
         .map_err(|error| format!("admin local_addr: {error}"))?;
-    tracing::info!(%local, bind = %config.bind, "node admin API listening");
-    axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown)
-        .await
-        .map_err(|error| format!("admin server: {error}"))?;
+    if let Some(tls) = &config.tls {
+        let server_config = tls.server_config().map_err(|error| error.to_string())?;
+        let acceptor = TlsAcceptor::from(Arc::new(server_config));
+        let tls_listener = AdminTlsListener {
+            listener,
+            acceptor,
+            local,
+        };
+        tracing::info!(%local, bind = %config.bind, "node admin API listening (TLS)");
+        axum::serve(tls_listener, router)
+            .with_graceful_shutdown(shutdown)
+            .await
+            .map_err(|error| format!("admin TLS server: {error}"))?;
+    } else {
+        tracing::info!(%local, bind = %config.bind, "node admin API listening");
+        axum::serve(listener, router)
+            .with_graceful_shutdown(shutdown)
+            .await
+            .map_err(|error| format!("admin server: {error}"))?;
+    }
     Ok(())
+}
+
+struct AdminTlsListener {
+    listener: TcpListener,
+    acceptor: TlsAcceptor,
+    local: std::net::SocketAddr,
+}
+
+impl axum::serve::Listener for AdminTlsListener {
+    type Io = tokio_rustls::server::TlsStream<TcpStream>;
+    type Addr = std::net::SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            match self.listener.accept().await {
+                Ok((stream, _peer)) => match self.acceptor.accept(stream).await {
+                    Ok(tls) => return (tls, self.local),
+                    Err(error) => {
+                        tracing::warn!(%error, "admin TLS handshake failed");
+                        continue;
+                    }
+                },
+                Err(error) => {
+                    tracing::warn!(%error, "admin TCP accept failed");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        Ok(self.local)
+    }
 }
 
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
@@ -95,10 +263,8 @@ async fn require_admin(State(state): State<AdminState>, request: Request, next: 
     if request.uri().path() == "/healthz" {
         return next.run(request).await;
     }
-    if state.token.is_empty() {
-        return api_error(StatusCode::UNAUTHORIZED, "admin token is not configured")
-            .into_response();
-    }
+    let method = request.method().as_str().to_string();
+    let path = request.uri().path().to_string();
     let supplied = request
         .headers()
         .get("x-tqsdk-admin-token")
@@ -109,15 +275,193 @@ async fn require_admin(State(state): State<AdminState>, request: Request, next: 
                 .get(header::AUTHORIZATION)
                 .and_then(|value| value.to_str().ok())
                 .and_then(|value| value.strip_prefix("Bearer "))
-        });
-    let allowed =
-        supplied.is_some_and(|token| constant_time_eq(token.as_bytes(), state.token.as_bytes()));
-    if allowed {
+        })
+        .map(str::to_string);
+    let expected = match state.expected_token() {
+        Ok(token) => Some(token),
+        Err(error) => {
+            tracing::error!(%error, "admin token unavailable");
+            None
+        }
+    };
+    let allowed = match (supplied.as_deref(), expected.as_deref()) {
+        (Some(supplied), Some(expected)) => {
+            constant_time_eq(supplied.as_bytes(), expected.as_bytes())
+        }
+        _ => false,
+    };
+    let response = if allowed {
         next.run(request).await
     } else {
-        tracing::warn!(path = %request.uri().path(), "admin auth rejected");
+        tracing::warn!(path = %path, method = %method, "admin auth rejected");
         api_error(StatusCode::UNAUTHORIZED, "unauthorized").into_response()
+    };
+    state.audit.record(json!({
+        "ts_ms": now_ms(),
+        "method": method,
+        "path": path,
+        "status": response.status().as_u16(),
+        "auth": allowed,
+    }));
+    response
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct AuditQuery {
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+async fn audit_log(
+    State(state): State<AdminState>,
+    Query(query): Query<AuditQuery>,
+) -> ApiResponse {
+    let limit = query.limit.unwrap_or(100).clamp(1, 1000);
+    ok(json!({ "entries": state.audit.recent(limit) }))
+}
+
+async fn admin_metrics(State(state): State<AdminState>) -> Response {
+    let status = match state.manager.admin_status_json().await {
+        Ok(value) => value,
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
+        }
+    };
+    let accounts = match state.manager.list_accounts_json().await {
+        Ok(value) => value,
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
+        }
+    };
+    let gateways = match state.manager.list_gateways_json().await {
+        Ok(value) => value,
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
+        }
+    };
+    let mut out = String::new();
+    out.push_str("# HELP tqsdk_node_up Node manager availability\n");
+    out.push_str("# TYPE tqsdk_node_up gauge\n");
+    out.push_str("tqsdk_node_up 1\n");
+    out.push_str("# HELP tqsdk_node_md_connected Shared market-data connection state\n");
+    out.push_str("# TYPE tqsdk_node_md_connected gauge\n");
+    out.push_str(&format!(
+        "tqsdk_node_md_connected {}\n",
+        bool_metric(status.pointer("/md/connected").and_then(Value::as_bool))
+    ));
+    out.push_str("# HELP tqsdk_node_md_ready Shared market-data readiness\n");
+    out.push_str("# TYPE tqsdk_node_md_ready gauge\n");
+    out.push_str(&format!(
+        "tqsdk_node_md_ready {}\n",
+        bool_metric(status.pointer("/md/ready").and_then(Value::as_bool))
+    ));
+    out.push_str("# HELP tqsdk_node_accounts Configured account count\n");
+    out.push_str("# TYPE tqsdk_node_accounts gauge\n");
+    out.push_str(&format!(
+        "tqsdk_node_accounts {}\n",
+        accounts
+            .get("accounts")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0)
+    ));
+    out.push_str("# HELP tqsdk_node_gateways Configured gateway count\n");
+    out.push_str("# TYPE tqsdk_node_gateways gauge\n");
+    out.push_str(&format!(
+        "tqsdk_node_gateways {}\n",
+        gateways
+            .get("gateways")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0)
+    ));
+    out.push_str("# HELP tqsdk_node_hosts Configured agent host count\n");
+    out.push_str("# TYPE tqsdk_node_hosts gauge\n");
+    out.push_str(&format!(
+        "tqsdk_node_hosts {}\n",
+        status.get("hosts").and_then(Value::as_u64).unwrap_or(0)
+    ));
+    if let Some(list) = accounts.get("accounts").and_then(Value::as_array) {
+        for account in list {
+            let id = account.get("id").and_then(Value::as_str).unwrap_or("");
+            if id.is_empty() {
+                continue;
+            }
+            for (metric, key) in [
+                ("tqsdk_node_account_ready", "ready"),
+                ("tqsdk_node_account_md_ready", "md_ready"),
+                ("tqsdk_node_account_td_ready", "td_ready"),
+            ] {
+                out.push_str(&format!(
+                    "{}{{account=\"{}\"}} {}\n",
+                    metric,
+                    prom_escape(id),
+                    bool_metric(account.get(key).and_then(Value::as_bool))
+                ));
+            }
+        }
     }
+    if let Some(list) = gateways.get("gateways").and_then(Value::as_array) {
+        for gateway in list {
+            let id = gateway.get("id").and_then(Value::as_str).unwrap_or("");
+            if id.is_empty() {
+                continue;
+            }
+            let role = gateway.get("role").and_then(Value::as_str).unwrap_or("");
+            let ownership = gateway
+                .get("ownership")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let host = gateway.get("host").and_then(Value::as_str).unwrap_or("");
+            let state_name = gateway.get("state").and_then(Value::as_str).unwrap_or("");
+            let shared = gateway
+                .pointer("/md/shared")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            out.push_str(&format!(
+                "tqsdk_node_gateway_state{{gateway=\"{}\",role=\"{}\",ownership=\"{}\",host=\"{}\",state=\"{}\",shared_md=\"{}\"}} 1\n",
+                prom_escape(id),
+                prom_escape(role),
+                prom_escape(ownership),
+                prom_escape(host),
+                prom_escape(state_name),
+                shared
+            ));
+            if let Some(restarts) = gateway.get("restarts").and_then(Value::as_u64) {
+                out.push_str(&format!(
+                    "tqsdk_node_gateway_restarts{{gateway=\"{}\"}} {}\n",
+                    prom_escape(id),
+                    restarts
+                ));
+            }
+        }
+    }
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(
+            header::CONTENT_TYPE,
+            "text/plain; version=0.0.4; charset=utf-8",
+        )
+        .body(Body::from(out))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+fn bool_metric(value: Option<bool>) -> u8 {
+    if value.unwrap_or(false) { 1 } else { 0 }
+}
+
+fn prom_escape(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
 }
 
 async fn healthz(State(state): State<AdminState>) -> ApiResponse {
@@ -352,6 +696,3 @@ fn manager_error(error: ManagerError) -> ApiResponse {
         StatusCode::from_u16(error.status_code()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     api_error(status, error.to_string())
 }
-
-#[allow(dead_code)]
-fn _keep_query_type(_: HashMap<String, String>) {}

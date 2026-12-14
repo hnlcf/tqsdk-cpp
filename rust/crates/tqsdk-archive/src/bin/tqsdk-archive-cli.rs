@@ -29,6 +29,8 @@ enum Commands {
         wait_seconds: u64,
     },
     Status,
+    Metrics,
+    Backup,
     Coverage {
         #[arg(long)]
         symbol: String,
@@ -185,6 +187,12 @@ fn run(cli: &Cli) -> Result<(), String> {
                 .print(method, &target, body.as_deref())
                 .map_err(|e| e.to_string())
         }
+        Commands::Metrics => client
+            .print("GET", "/metrics", None)
+            .map_err(|e| e.to_string()),
+        Commands::Backup => client
+            .print("POST", "/v1/backup", None)
+            .map_err(|e| e.to_string()),
         Commands::Backfill(args) => submit_job(&client, "backfill", args),
         Commands::Update(args) => submit_job(&client, "update", args),
         Commands::Derive(args) => submit_job(&client, "derive", args),

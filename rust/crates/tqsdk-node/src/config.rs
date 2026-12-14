@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -30,8 +30,6 @@ struct NodeFile {
     #[serde(default)]
     accounts: Vec<AccountEntry>,
     #[serde(default)]
-    ipc: BTreeMap<String, IpcFile>,
-    #[serde(default)]
     serve: ServeFile,
     #[serde(default)]
     cache: CacheFile,
@@ -55,6 +53,12 @@ struct AdminFile {
     port: Option<u16>,
     #[serde(default)]
     token: String,
+    #[serde(default)]
+    token_file: String,
+    #[serde(default)]
+    audit_log: String,
+    #[serde(default)]
+    tls: Option<ClientTlsConfig>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -107,6 +111,11 @@ pub struct AdminConfig {
     pub bind: String,
     pub port: u16,
     pub token: String,
+    /// Optional token file; when set the admin server re-reads it on each
+    /// request, allowing token rotation without restarting the node.
+    pub token_file: Option<PathBuf>,
+    pub audit_log: Option<PathBuf>,
+    pub tls: Option<TlsOptions>,
 }
 
 impl fmt::Debug for AdminConfig {
@@ -116,6 +125,9 @@ impl fmt::Debug for AdminConfig {
             .field("bind", &self.bind)
             .field("port", &self.port)
             .field("token", &redacted_secret(&self.token))
+            .field("token_file", &self.token_file)
+            .field("audit_log", &self.audit_log)
+            .field("tls", &self.tls.is_some())
             .finish()
     }
 }
@@ -127,6 +139,9 @@ impl Default for AdminConfig {
             bind: "127.0.0.1".to_string(),
             port: 18084,
             token: String::new(),
+            token_file: None,
+            audit_log: None,
+            tls: None,
         }
     }
 }
@@ -179,78 +194,11 @@ struct AccountEntry {
     #[serde(default)]
     id: String,
     #[serde(default)]
-    ipc: String,
-    #[serde(default)]
     td_gateway: String,
     #[serde(default)]
     md_gateway: String,
     #[serde(default)]
     label: String,
-}
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum TransportKind {
-    Uds,
-    Tcp,
-}
-
-#[derive(Debug, Clone, Copy, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-enum EncodingKind {
-    Json,
-    #[default]
-    Msgpack,
-}
-
-#[derive(Debug, Clone, Deserialize, Default)]
-struct IpcFile {
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    transport: Option<TransportKind>,
-    #[serde(default)]
-    socket: Option<String>,
-    #[serde(default)]
-    tcp_host: Option<String>,
-    #[serde(default)]
-    tcp_port: Option<u16>,
-    #[serde(default)]
-    encoding: EncodingKind,
-    #[serde(default)]
-    handshake_timeout_ms: Option<u64>,
-    #[serde(default)]
-    heartbeat_interval_ms: Option<u64>,
-    #[serde(default)]
-    heartbeat_timeout_ms: Option<u64>,
-    #[serde(default)]
-    tls: Option<TlsFile>,
-}
-
-#[derive(Debug, Clone, Deserialize, Default)]
-struct TlsFile {
-    #[serde(default)]
-    enabled: bool,
-    #[serde(default)]
-    ca_file: String,
-    #[serde(default)]
-    cert_file: String,
-    #[serde(default)]
-    key_file: String,
-    #[serde(default)]
-    node_cert_file: String,
-    #[serde(default)]
-    node_key_file: String,
-    #[serde(default)]
-    server_name: String,
-    #[serde(default = "default_true")]
-    verify_peer: bool,
-    #[serde(default = "default_true")]
-    require_client_cert: bool,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 #[derive(Deserialize, Default)]
@@ -347,7 +295,6 @@ pub struct IpcRuntimeConfig {
 #[derive(Debug, Clone)]
 pub struct AccountRuntime {
     pub id: String,
-    pub ipc: IpcRuntimeConfig,
     pub td_gateway: String,
     pub md_gateway: String,
     pub label: String,
@@ -356,7 +303,6 @@ pub struct AccountRuntime {
 #[derive(Debug)]
 pub struct LoadedConfig {
     pub primary_account: String,
-    pub ipc: IpcRuntimeConfig,
     pub accounts: Vec<AccountRuntime>,
     pub serve: ServeSettings,
     pub catalog: CatalogConfig,
@@ -387,30 +333,17 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
         Some(auth) if auth.enabled => Some(auth.token.clone()),
         _ => None,
     };
-    if file.admin.enabled && file.admin.token.trim().is_empty() {
+    if file.manager.enabled == Some(false) {
         return Err(ConfigError::Invalid(
-            "admin.enabled requires a non-empty admin.token".to_string(),
+            "legacy combined single-gateway mode has been removed; manager mode is required"
+                .to_string(),
         ));
     }
-    let manager_enabled = file.manager.enabled.unwrap_or_else(|| {
-        file.admin.enabled
-            || !file.hosts.is_empty()
-            || !file.gateways.is_empty()
-            || file
-                .accounts
-                .iter()
-                .any(|account| !account.td_gateway.is_empty())
-    });
-    if file.accounts.is_empty() && !manager_enabled {
-        return Err(ConfigError::Invalid(
-            "at least one [[accounts]] entry is required".to_string(),
-        ));
-    }
-    if manager_enabled
-        && file
-            .accounts
-            .iter()
-            .any(|account| account.id.is_empty() || account.td_gateway.is_empty())
+    let manager_enabled = true;
+    if file
+        .accounts
+        .iter()
+        .any(|account| account.id.is_empty() || account.td_gateway.is_empty())
     {
         return Err(ConfigError::Invalid(
             "manager mode requires every account to have id and td_gateway".to_string(),
@@ -429,20 +362,30 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
             "primary_account '{primary}' not found"
         )));
     }
-    let primary_entry = file.accounts.iter().find(|account| account.id == primary);
-    let ipc_file = match primary_entry {
-        Some(account) if account.ipc.is_empty() => None,
-        Some(account) => Some(match file.ipc.get(&account.ipc) {
-            Some(ipc_file) => ipc_file.clone(),
-            None => load_ipc_group(&path, &account.ipc)?,
-        }),
+    let mut admin_token = file.admin.token.clone();
+    let mut admin_token_file = None;
+    if !file.admin.token_file.trim().is_empty() {
+        let token_path = PathBuf::from(file.admin.token_file.trim());
+        let content = std::fs::read_to_string(&token_path).map_err(|error| {
+            ConfigError::Invalid(format!(
+                "read admin.token_file '{}': {error}",
+                token_path.display()
+            ))
+        })?;
+        let content = content.trim().to_string();
+        if content.is_empty() {
+            return Err(ConfigError::Invalid(format!(
+                "admin.token_file '{}' is empty",
+                token_path.display()
+            )));
+        }
+        admin_token = content;
+        admin_token_file = Some(token_path);
+    }
+    let admin_tls = match &file.admin.tls {
+        Some(tls) => build_admin_tls(tls)?,
         None => None,
     };
-    let ipc = match ipc_file.as_ref() {
-        Some(file) => build_ipc_runtime(file)?,
-        None => dummy_ipc_runtime(),
-    };
-
     let mut admin = AdminConfig {
         enabled: file.admin.enabled,
         bind: file
@@ -451,15 +394,37 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
             .clone()
             .unwrap_or_else(|| "127.0.0.1".to_string()),
         port: file.admin.port.unwrap_or(18084),
-        token: file.admin.token.clone(),
+        token: admin_token,
+        token_file: admin_token_file,
+        audit_log: if file.admin.audit_log.trim().is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(file.admin.audit_log.trim()))
+        },
+        tls: admin_tls,
     };
     if !admin.enabled {
         admin.token.clear();
+        admin.token_file = None;
+        admin.audit_log = None;
+        admin.tls = None;
+    }
+    if admin.enabled && admin.token.trim().is_empty() && admin.token_file.is_none() {
+        return Err(ConfigError::Invalid(
+            "admin.enabled requires a non-empty admin.token or admin.token_file".to_string(),
+        ));
     }
     if admin.enabled && !is_loopback_bind(&admin.bind) {
-        return Err(ConfigError::Invalid(
-            "admin.bind must be a loopback address; use an SSH tunnel or a TLS reverse proxy for remote admin access".to_string(),
-        ));
+        let tls = admin.tls.as_ref().ok_or_else(|| {
+            ConfigError::Invalid(
+                "admin.bind non-loopback requires admin.tls with certificate/key and require_client_cert = true".to_string(),
+            )
+        })?;
+        if !tls.require_client_cert {
+            return Err(ConfigError::Invalid(
+                "admin.bind non-loopback requires admin.tls.require_client_cert = true".to_string(),
+            ));
+        }
     }
     let mut manager = ManagerConfig {
         enabled: manager_enabled,
@@ -472,12 +437,9 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
         shared_md_gateway: file.manager.shared_md_gateway.clone(),
         controller_id: file.manager.controller_id.clone(),
     };
-    let ipc_name = ipc_file
-        .as_ref()
-        .and_then(|file| file.name.clone())
-        .unwrap_or_else(|| "rust-node".to_string());
+    let ipc_name = "rust-node".to_string();
     if manager.controller_id.is_empty() {
-        manager.controller_id = ipc_name.clone();
+        manager.controller_id = "node-local".to_string();
     }
 
     let mut hosts = Vec::new();
@@ -604,8 +566,7 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
 
     Ok(LoadedConfig {
         primary_account: primary,
-        ipc,
-        accounts: build_accounts(&path, &file.accounts, &file.ipc)?,
+        accounts: build_accounts(&file.accounts)?,
         serve,
         catalog: build_catalog(&file.cache),
         source: path,
@@ -645,92 +606,7 @@ fn apply_source(target: &mut SourceConfig, source: Option<&SourceFile>) {
     }
 }
 
-fn build_ipc_runtime(ipc_file: &IpcFile) -> Result<IpcRuntimeConfig, ConfigError> {
-    let transport_kind = ipc_file.transport.unwrap_or_else(|| {
-        if ipc_file.tcp_port.unwrap_or(0) > 0 {
-            TransportKind::Tcp
-        } else {
-            TransportKind::Uds
-        }
-    });
-    let transport =
-        match transport_kind {
-            TransportKind::Tcp => Transport::Tcp {
-                host: ipc_file
-                    .tcp_host
-                    .clone()
-                    .unwrap_or_else(|| "127.0.0.1".to_string()),
-                port: ipc_file
-                    .tcp_port
-                    .ok_or_else(|| ConfigError::Invalid("tcp_port is required".to_string()))?,
-            },
-            TransportKind::Uds => Transport::Uds {
-                socket: PathBuf::from(ipc_file.socket.clone().ok_or_else(|| {
-                    ConfigError::Invalid("socket is required for uds".to_string())
-                })?),
-            },
-        };
-    let encoding = match ipc_file.encoding {
-        EncodingKind::Json => FrameEncoding::Json,
-        EncodingKind::Msgpack => FrameEncoding::MessagePack,
-    };
-    let tls = match ipc_file.tls.as_ref() {
-        Some(tls) if tls.enabled => {
-            let cert_file = if tls.node_cert_file.is_empty() {
-                &tls.cert_file
-            } else {
-                &tls.node_cert_file
-            };
-            let key_file = if tls.node_key_file.is_empty() {
-                &tls.key_file
-            } else {
-                &tls.node_key_file
-            };
-            if tls.ca_file.is_empty() || cert_file.is_empty() || key_file.is_empty() {
-                return Err(ConfigError::Invalid(
-                    "ipc.tls requires ca_file, cert_file/key_file or node_cert_file/node_key_file"
-                        .to_string(),
-                ));
-            }
-            Some(TlsOptions {
-                ca_file: PathBuf::from(&tls.ca_file),
-                cert_file: PathBuf::from(cert_file),
-                key_file: PathBuf::from(key_file),
-                server_name: if tls.server_name.is_empty() {
-                    match &transport {
-                        Transport::Tcp { host, .. } => host.clone(),
-                        Transport::Uds { .. } => "localhost".to_string(),
-                    }
-                } else {
-                    tls.server_name.clone()
-                },
-                verify_peer: tls.verify_peer,
-                require_client_cert: tls.require_client_cert,
-            })
-        }
-        _ => None,
-    };
-    Ok(IpcRuntimeConfig {
-        transport,
-        encoding,
-        handshake_timeout: Duration::from_millis(ipc_file.handshake_timeout_ms.unwrap_or(5000)),
-        heartbeat_interval: Duration::from_millis(ipc_file.heartbeat_interval_ms.unwrap_or(5000)),
-        heartbeat_timeout: Duration::from_millis(ipc_file.heartbeat_timeout_ms.unwrap_or(15000)),
-        name: ipc_file
-            .name
-            .clone()
-            .unwrap_or_else(|| "rust-node".to_string()),
-        tls,
-        controller_id: String::new(),
-        gateway_id: String::new(),
-    })
-}
-
-fn build_accounts(
-    path: &Path,
-    entries: &[AccountEntry],
-    ipc: &BTreeMap<String, IpcFile>,
-) -> Result<Vec<AccountRuntime>, ConfigError> {
+fn build_accounts(entries: &[AccountEntry]) -> Result<Vec<AccountRuntime>, ConfigError> {
     let mut out = Vec::with_capacity(entries.len());
     for entry in entries {
         if entry.id.is_empty() {
@@ -738,31 +614,16 @@ fn build_accounts(
                 "each account requires a non-empty id".to_string(),
             ));
         }
-        if !entry.td_gateway.is_empty() {
-            out.push(AccountRuntime {
-                id: entry.id.clone(),
-                ipc: dummy_ipc_runtime(),
-                td_gateway: entry.td_gateway.clone(),
-                md_gateway: entry.md_gateway.clone(),
-                label: entry.label.clone(),
-            });
-            continue;
-        }
-        if entry.ipc.is_empty() {
+        if entry.td_gateway.is_empty() {
             return Err(ConfigError::Invalid(format!(
-                "account '{}' requires ipc or td_gateway",
+                "account '{}' requires td_gateway; legacy ipc accounts are no longer supported",
                 entry.id
             )));
         }
-        let ipc_file = match ipc.get(&entry.ipc) {
-            Some(file) => file.clone(),
-            None => load_ipc_group(path, &entry.ipc)?,
-        };
         out.push(AccountRuntime {
             id: entry.id.clone(),
-            ipc: build_ipc_runtime(&ipc_file)?,
-            td_gateway: String::new(),
-            md_gateway: String::new(),
+            td_gateway: entry.td_gateway.clone(),
+            md_gateway: entry.md_gateway.clone(),
             label: entry.label.clone(),
         });
     }
@@ -873,38 +734,6 @@ fn merge_toml(base: &mut toml::Value, overlay: toml::Value) {
     }
 }
 
-fn load_ipc_group(config_path: &Path, key: &str) -> Result<IpcFile, ConfigError> {
-    let mut name = key.to_string();
-    if !name.ends_with(".toml") {
-        name.push_str(".toml");
-    }
-    let group_path = config_path
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join("ipc")
-        .join(name);
-    if !group_path.is_file() {
-        return Err(ConfigError::Invalid(format!(
-            "ipc group '{key}' not found (looked for {})",
-            group_path.display()
-        )));
-    }
-    let root = load_document(&group_path)?;
-    let group = root
-        .get("ipc")
-        .and_then(|ipc| ipc.get(key))
-        .ok_or_else(|| {
-            ConfigError::Invalid(format!(
-                "ipc group '{key}' not found in {}",
-                group_path.display()
-            ))
-        })?;
-    group
-        .clone()
-        .try_into()
-        .map_err(|error| ConfigError::Invalid(format!("invalid ipc group '{key}': {error}")))
-}
-
 fn is_loopback_bind(bind: &str) -> bool {
     let host = bind.trim_matches(['[', ']']);
     host.eq_ignore_ascii_case("localhost")
@@ -914,20 +743,33 @@ fn is_loopback_bind(bind: &str) -> bool {
             .unwrap_or(false)
 }
 
-fn dummy_ipc_runtime() -> IpcRuntimeConfig {
-    IpcRuntimeConfig {
-        transport: tqsdk_ipc::Transport::Uds {
-            socket: PathBuf::from("/tmp/tqsdk-node-unused.sock"),
-        },
-        encoding: FrameEncoding::MessagePack,
-        handshake_timeout: Duration::from_secs(5),
-        heartbeat_interval: Duration::from_secs(5),
-        heartbeat_timeout: Duration::from_secs(15),
-        name: "rust-node".to_string(),
-        tls: None,
-        controller_id: String::new(),
-        gateway_id: String::new(),
+fn build_admin_tls(tls: &ClientTlsConfig) -> Result<Option<TlsOptions>, ConfigError> {
+    if !tls.is_configured() {
+        return Ok(None);
     }
+    if tls.cert_file.is_empty() || tls.key_file.is_empty() {
+        return Err(ConfigError::Invalid(
+            "admin.tls requires cert_file and key_file".to_string(),
+        ));
+    }
+    let require_client_cert = tls.require_client_cert.unwrap_or(false);
+    if require_client_cert && tls.ca_file.is_empty() {
+        return Err(ConfigError::Invalid(
+            "admin.tls.require_client_cert requires ca_file".to_string(),
+        ));
+    }
+    Ok(Some(TlsOptions {
+        ca_file: PathBuf::from(&tls.ca_file),
+        cert_file: PathBuf::from(&tls.cert_file),
+        key_file: PathBuf::from(&tls.key_file),
+        server_name: if tls.server_name.is_empty() {
+            "localhost".to_string()
+        } else {
+            tls.server_name.clone()
+        },
+        verify_peer: tls.verify_peer.unwrap_or(true),
+        require_client_cert,
+    }))
 }
 
 pub(crate) fn parse_external_endpoint(raw: &str) -> Result<GatewayEndpoint, ConfigError> {
@@ -977,13 +819,14 @@ pub(crate) fn parse_external_endpoint(raw: &str) -> Result<GatewayEndpoint, Conf
 impl LoadedConfig {
     pub fn summary(&self) -> String {
         format!(
-            "source={} account={} serve={}:{} ws={} transport={:?}",
+            "source={} primary={} serve={}:{} ws={} controller={} accounts={}",
             self.source.display(),
             self.primary_account,
             self.serve.bind,
             self.serve.port,
             self.serve.ws_path,
-            self.ipc.transport
+            self.manager.controller_id,
+            self.accounts.len()
         )
     }
 }
@@ -1007,25 +850,15 @@ mod tests {
     }
 
     #[test]
-    fn loads_typed_transport_encoding_and_serve_options() {
-        let dir = temp_dir("valid");
+    fn loads_manager_accounts_and_serve_options() {
+        let dir = temp_dir("manager");
         let path = dir.join("node.toml");
         std::fs::write(
             &path,
             r#"
 primary_account = "main"
-[[accounts]]
-id = "main"
-ipc = "gw-a"
-[ipc.gw-a]
-name = "gw-a"
-transport = "tcp"
-tcp_host = "127.0.0.1"
-tcp_port = 4321
-encoding = "json"
-handshake_timeout_ms = 1000
-heartbeat_interval_ms = 2000
-heartbeat_timeout_ms = 3000
+[manager]
+registry_file = "run/registry.json"
 [serve]
 bind = "127.0.0.1"
 port = 19001
@@ -1038,11 +871,22 @@ max_queue = 34
 max_queue_bytes = 5678
 slow_consumer_close_after = 9
 binary = true
+[[gateways]]
+id = "td-a"
+role = "td"
+ownership = "external"
+endpoint = "uds:///tmp/td-a.sock"
+[[accounts]]
+id = "main"
+td_gateway = "td-a"
+label = "Main"
 "#,
         )
         .expect("write config");
 
         let loaded = load(&dir).expect("load directory");
+        assert!(loaded.manager.enabled);
+        assert_eq!(loaded.manager.controller_id, "node-local");
         assert_eq!(loaded.primary_account, "main");
         assert_eq!(loaded.serve.port, 19001);
         assert_eq!(loaded.serve.ws_path, "/socket");
@@ -1056,18 +900,42 @@ binary = true
             loaded.serve.symbols,
             vec!["SHFE.rb2701".to_string(), "DCE.i2701".to_string()]
         );
-        assert!(matches!(
-            loaded.ipc.transport,
-            Transport::Tcp { ref host, port } if host == "127.0.0.1" && port == 4321
-        ));
-        assert!(matches!(loaded.ipc.encoding, FrameEncoding::Json));
-        assert_eq!(loaded.ipc.handshake_timeout, Duration::from_millis(1000));
+        assert_eq!(loaded.accounts.len(), 1);
+        assert_eq!(loaded.accounts[0].td_gateway, "td-a");
+        assert_eq!(loaded.accounts[0].label, "Main");
+        assert!(loaded.summary().contains("controller=node-local"));
         std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
-    fn rejects_unknown_transport_via_serde() {
-        let dir = temp_dir("invalid-transport");
+    fn manager_allows_empty_accounts_for_dynamic_bootstrap() {
+        let dir = temp_dir("empty-accounts");
+        let path = dir.join("node.toml");
+        std::fs::write(
+            &path,
+            r#"
+[admin]
+enabled = true
+bind = "127.0.0.1"
+port = 18084
+token = "secret"
+[[hosts]]
+id = "local"
+socket = "run/agent.sock"
+token = "agent-token"
+"#,
+        )
+        .expect("write config");
+        let loaded = load(&path).expect("manager bootstrap config");
+        assert!(loaded.manager.enabled);
+        assert!(loaded.accounts.is_empty());
+        assert_eq!(loaded.primary_account, "default");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn rejects_legacy_combined_config_and_disabled_manager() {
+        let dir = temp_dir("legacy");
         let path = dir.join("node.toml");
         std::fs::write(
             &path,
@@ -1076,16 +944,67 @@ binary = true
 id = "main"
 ipc = "gw-a"
 [ipc.gw-a]
-transport = "carrier-pigeon"
-socket = "/tmp/unused.sock"
+transport = "tcp"
+tcp_port = 4321
 "#,
         )
         .expect("write config");
-        let error = load(&path).expect_err("must reject unknown transport");
-        assert!(matches!(
-            error,
-            ConfigError::Invalid(_) | ConfigError::Toml(_)
-        ));
+        let error = load(&path).expect_err("legacy accounts must fail");
+        assert!(error.to_string().contains("td_gateway"));
+        std::fs::write(
+            &path,
+            r#"
+[manager]
+enabled = false
+[[accounts]]
+id = "main"
+td_gateway = "td-a"
+"#,
+        )
+        .expect("write config");
+        let error = load(&path).expect_err("disabled manager must fail");
+        assert!(error.to_string().contains("legacy"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn merges_included_cache_table() {
+        let dir = temp_dir("include-cache");
+        std::fs::create_dir_all(dir.join("shared")).expect("shared");
+        std::fs::write(
+            dir.join("node.toml"),
+            r#"
+include = { files = ["shared/cache.toml"] }
+[manager]
+registry_file = "run/registry.json"
+[serve]
+port = 19002
+[[accounts]]
+id = "main"
+td_gateway = "td-a"
+"#,
+        )
+        .expect("main");
+        std::fs::write(
+            dir.join("shared/cache.toml"),
+            r#"
+[cache.instruments]
+enabled = true
+file = "run/custom-symbols.json"
+refresh_interval_sec = 120
+"#,
+        )
+        .expect("include");
+        let loaded = load(&dir).expect("load with include");
+        assert_eq!(loaded.serve.port, 19002);
+        assert_eq!(
+            loaded.catalog.symbols.file,
+            PathBuf::from("run/custom-symbols.json")
+        );
+        assert_eq!(
+            loaded.catalog.symbols.refresh_interval,
+            Duration::from_secs(120)
+        );
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -1155,162 +1074,6 @@ td_gateway = "td-a"
         let debug = format!("{loaded:?}");
         assert!(!debug.contains("admin-secret"));
         assert!(!debug.contains("agent-secret"));
-    }
-
-    #[test]
-    fn rejects_missing_primary_account() {
-        let dir = temp_dir("missing-primary");
-        let path = dir.join("node.toml");
-        std::fs::write(
-            &path,
-            r#"
-primary_account = "missing"
-[[accounts]]
-id = "main"
-ipc = "gw-a"
-[ipc.gw-a]
-transport = "uds"
-socket = "/tmp/gw.sock"
-"#,
-        )
-        .expect("write config");
-        let error = load(&path).expect_err("must reject missing primary");
-        assert!(matches!(error, ConfigError::Invalid(_)));
-        std::fs::remove_dir_all(dir).ok();
-    }
-    #[test]
-    fn merges_included_ipc_table() {
-        let dir = temp_dir("include");
-        std::fs::create_dir_all(dir.join("shared")).expect("shared");
-        std::fs::write(
-            dir.join("node.toml"),
-            r#"
-include = { files = ["shared/ipc.toml"] }
-primary_account = "main"
-[[accounts]]
-id = "main"
-ipc = "gw-a"
-[serve]
-port = 19002
-"#,
-        )
-        .expect("main");
-        std::fs::write(
-            dir.join("shared/ipc.toml"),
-            r#"
-[ipc.gw-a]
-transport = "tcp"
-tcp_host = "127.0.0.1"
-tcp_port = 4321
-encoding = "msgpack"
-"#,
-        )
-        .expect("include");
-        let loaded = load(&dir).expect("load with include");
-        assert_eq!(loaded.serve.port, 19002);
-        assert!(matches!(
-            loaded.ipc.transport,
-            Transport::Tcp { ref host, port } if host == "127.0.0.1" && port == 4321
-        ));
-        std::fs::remove_dir_all(dir).ok();
-    }
-
-    #[test]
-    fn loads_external_ipc_group_file() {
-        let dir = temp_dir("group-file");
-        std::fs::create_dir_all(dir.join("ipc")).expect("ipc dir");
-        std::fs::write(
-            dir.join("node.toml"),
-            r#"
-primary_account = "main"
-[[accounts]]
-id = "main"
-ipc = "gw-a"
-"#,
-        )
-        .expect("main");
-        std::fs::write(
-            dir.join("ipc/gw-a.toml"),
-            r#"
-[ipc.gw-a]
-transport = "uds"
-socket = "/tmp/fixture-gw.sock"
-encoding = "json"
-"#,
-        )
-        .expect("group");
-        let loaded = load(&dir).expect("load group file");
-        assert!(matches!(
-            loaded.ipc.transport,
-            Transport::Uds { ref socket } if socket == Path::new("/tmp/fixture-gw.sock")
-        ));
-        assert!(matches!(loaded.ipc.encoding, FrameEncoding::Json));
-        std::fs::remove_dir_all(dir).ok();
-    }
-    #[test]
-    fn loads_ipc_tls_options() {
-        let dir = temp_dir("tls");
-        let path = dir.join("node.toml");
-        std::fs::write(
-            &path,
-            r#"
-[[accounts]]
-id = "main"
-ipc = "gw-a"
-[ipc.gw-a]
-transport = "tcp"
-tcp_host = "127.0.0.1"
-tcp_port = 4321
-[ipc.gw-a.tls]
-enabled = true
-ca_file = "/tmp/ca.pem"
-cert_file = "/tmp/node.pem"
-key_file = "/tmp/node.key"
-server_name = "gw.test"
-verify_peer = true
-require_client_cert = true
-"#,
-        )
-        .expect("write config");
-        let loaded = load(&path).expect("load TLS config");
-        let tls = loaded.ipc.tls.expect("tls options");
-        assert_eq!(tls.server_name, "gw.test");
-        assert!(tls.verify_peer);
-        assert!(tls.require_client_cert);
-        std::fs::remove_dir_all(dir).ok();
-    }
-    #[test]
-    fn loads_multiple_account_runtimes() {
-        let dir = temp_dir("multi-account");
-        let path = dir.join("node.toml");
-        std::fs::write(
-            &path,
-            r#"
-primary_account = "a"
-[[accounts]]
-id = "a"
-ipc = "gw-a"
-[[accounts]]
-id = "b"
-ipc = "gw-b"
-[ipc.gw-a]
-transport = "tcp"
-tcp_port = 4001
-[ipc.gw-b]
-transport = "tcp"
-tcp_port = 4002
-"#,
-        )
-        .expect("write config");
-        let loaded = load(&path).expect("load multi account");
-        assert_eq!(loaded.primary_account, "a");
-        assert_eq!(loaded.accounts.len(), 2);
-        assert_eq!(loaded.accounts[1].id, "b");
-        assert!(matches!(
-            loaded.accounts[1].ipc.transport,
-            Transport::Tcp { port: 4002, .. }
-        ));
-        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

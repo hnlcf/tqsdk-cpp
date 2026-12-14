@@ -1,0 +1,8 @@
+[Unit]
+Description=Record a TQSDK systemd unit failure alert
+
+[Service]
+Type=oneshot
+WorkingDirectory=@INSTALL_DIR@
+Environment=TQSDK_HOME=@INSTALL_DIR@
+ExecStart=/usr/bin/env python3 @INSTALL_DIR@/bin/tqsdk_alert.py --source systemd-failure --severity error --message "A TQSDK systemd unit failed; inspect journalctl --user"

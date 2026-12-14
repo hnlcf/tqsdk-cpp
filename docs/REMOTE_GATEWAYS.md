@@ -30,8 +30,8 @@ One node supports:
 - one shared market-data gateway (`md` role: TQ or CTP)
 - multiple trading gateways (`td` role), each bound to at most one account
 - local and remote gateway hosts registered in the same registry
-- legacy combined MD+TD single-gateway configs remain supported when manager
-  mode is disabled
+- manager mode is mandatory; the legacy combined MD+TD node runtime and
+  `[ipc.*]`/`gw.toml` configuration were removed
 
 ## 2. Resource model
 
@@ -58,11 +58,7 @@ desired state and is restored on agent restart.
 
 ## 3. Node configuration
 
-Legacy configuration (`[[accounts]] id/ipc` + `[ipc.*]`) continues to work when
-neither `[admin]`, `[manager]`, `[[hosts]]`, `[[gateways]]` nor any
-`td_gateway` account is configured.
-
-New topology example:
+Manager-mode configuration example:
 
 ```toml
 primary_account = "ctp-a"
@@ -75,9 +71,11 @@ shared_md_gateway = "md-main"
 
 [admin]
 enabled = true
-bind = "127.0.0.1"       # admin bind must be loopback; use SSH tunnel/reverse proxy for remote access
+bind = "127.0.0.1"       # non-loopback requires admin.tls + require_client_cert=true
 port = 18084
-token = "replace-with-admin-token"
+token_file = "run/admin.token"   # re-read per request (hot rotation); or token = "..."
+audit_log = "run/admin_audit.jsonl"
+# [admin.tls] ca_file/cert_file/key_file/server_name + require_client_cert = true
 
 [serve]
 bind = "127.0.0.1"
@@ -131,8 +129,8 @@ Notes:
 
 - `[manager].controller_id` is sent in IPC Hello frames and should be stable;
   trading gateways enforce single-controller identity/lease.
-- In manager mode every `[[accounts]]` entry must have `td_gateway`; legacy
-  `ipc` accounts are rejected in that mode.
+- Every `[[accounts]]` entry must have `td_gateway`; legacy `ipc` accounts and
+  `[manager].enabled=false` are rejected.
 - Non-loopback gateway endpoints must use TLS; non-loopback agent binds require
   TLS and client certificates.
 
@@ -149,6 +147,10 @@ token = "replace-with-agent-token"
 state_dir = "run/agent"
 gateway_bin = "bin/tqsdk-gw"
 restart_delay_ms = 1000
+token_file = "run/agent.token"    # optional hot-rotated token file
+log_max_bytes = 10485760
+log_keep_files = 3
+supervision = "process"           # or "systemd" (systemd-run --user units)
 
 [agent.tls]
 enabled = true
@@ -160,10 +162,11 @@ verify_peer = true
 require_client_cert = true
 ```
 
-Agent HTTP API (all `/v1/*` routes require `x-tqsdk-agent-token` or
+Agent HTTP API (all routes except `/healthz` require `x-tqsdk-agent-token` or
 `Authorization: Bearer <token>`, plus mTLS when configured):
 
 - `GET /healthz`
+- `GET /metrics` (Prometheus: uptime/gateways/gateway state/restarts)
 - `GET /v1/info`
 - `GET /v1/gateways`
 - `GET /v1/gateways/{id}`
@@ -171,13 +174,25 @@ Agent HTTP API (all `/v1/*` routes require `x-tqsdk-agent-token` or
 - `POST /v1/gateways/{id}/restart`
 - `DELETE /v1/gateways/{id}`
 
-The agent writes gateway config (`gateways/<id>.toml`, `0600`), process logs
-(`logs/<id>.log`, `0600`), CTP flow directories (`flows/`, `0700`), and
-supervises the gateway child with restart backoff. Deleting a gateway stops the
-child and removes its config. Process output never includes CTP credentials in
-API responses or status objects.
+The agent writes gateway config (`gateways/<id>.toml`, `0600`), rotating process
+logs (`logs/<id>.log`, `0600`), PID/socket files (`run/`, `0600`), CTP flow
+directories (`flows/`, `0700`), and supervises the gateway child with restart
+backoff. On startup it terminates stale gateway processes whose cmdline still
+matches a managed config, then recovers desired state. `supervision="systemd"`
+uses transient `systemd-run --user --unit=tqsdk-gw-<id>` units instead of direct
+child processes. Deleting a gateway stops the child and removes its config.
+Process output never includes CTP credentials in API responses or status
+objects.
 
 ## 5. Node admin API
+
+All routes except `/healthz` require `x-tqsdk-admin-token` or
+`Authorization: Bearer <token>`. `admin.token_file` is re-read on every request
+for hot rotation; `audit_log` records redacted method/path/status/auth entries
+(also exposed at `GET /admin/audit`). `GET /admin/metrics` exposes Prometheus
+metrics. Non-loopback admin binds require `[admin.tls]` with
+`require_client_cert=true`. `scripts/tqsdk_admin.py` wraps this API and reads
+node config directly.
 
 The admin API listens on a separate loopback port (`[admin]`) and requires
 `x-tqsdk-admin-token` or `Authorization: Bearer <admin-token>` on all routes
@@ -311,37 +326,40 @@ verify_peer = true
 require_client_cert = true
 ```
 
-Optional future work: archive may consume the node's shared MD stream instead
-of opening its own TQ connection; this is intentionally not coupled to the
-current account lifecycle.
+Archive also provides `GET /metrics`, `POST /v1/backup` (DuckDB
+`EXPORT DATABASE` under `backup_dir`), a single-writer daemon pid guard, and
+`archive.tick.source = "node"` to consume node's shared-MD WebSocket stream
+(`node_url`/`node_account`/`node_token`) instead of opening a duplicate TQ
+connection. The default remains `source = "tq"`.
 
 ## 8. Deployment and tests
 
 - `scripts/build_backend.sh` builds and ships `tqsdk-agent` beside the other
   binaries.
-- `deploy/systemd/tqsdk-agent.service` is installed by
-  `deploy_backend.sh --install-units`; enable it explicitly when using agent
-  managed gateways. The legacy single-gateway deployment does not require it.
+- `deploy_backend.sh` is manager-mode only; it installs/restarts
+  `tqsdk-agent`, `tqsdk-node`, `tqsdk-archived` plus alert and live-test unit
+  templates, and seeds examples only when absent.
 - `config/agent.toml.example` is seeded as `config/agent.toml` only when absent.
 - Tests cover:
   - shared MD + multiple TD gateways, account isolation, dynamic admin add/delete
   - remote TLS gateway identity/lease enforcement
-  - agent UDS lifecycle, process restart/recovery, secret redaction, file modes
+  - agent UDS lifecycle, token_file rotation, log rotation, orphan cleanup,
+    metrics, process restart/recovery, secret redaction, file modes
   - remote mTLS agent control and node managed-gateway flow without storing
     credentials in node registry
-  - archive TLS validation and HTTPS/mTLS API
+  - admin token_file hot rotation/audit/metrics/HTTPS mTLS
+  - archive TLS, metrics, DuckDB export backups and node shared-MD tick feed
 
 ## 9. Known limitations / next steps
 
-- Certificate issuance/enrollment is static PKI (operator-provided CA and leaf
-  certificates); there is no built-in CSR/ACME enrollment endpoint yet.
+- Certificate issuance/enrollment is static PKI; `scripts/gen_mtls_certs.sh`
+  generates/rotates CA/leaf certs, but there is no automated CSR/ACME enrollment
+  endpoint yet.
 - Remote gateway data links use node → gateway direct TLS. NAT-only sites
   should use VPN/WireGuard (reverse gateway mode is not implemented).
-- Admin API is loopback-only; remote admin should use an SSH tunnel or TLS
-  reverse proxy.
+- Admin API supports loopback HTTP or TLS/mTLS bind; no graphical management
+  console, use `scripts/tqsdk_admin.py` / API.
 - Per-account MD gateway override is not implemented; all accounts share the
   configured MD gateway.
-- Agent supervises child processes directly; systemd template supervision mode
-  remains optional future work (agent itself runs under systemd).
-- Archive shared-MD feed consumption is optional future work; current archive
-  keeps its independent TQ tick collector.
+- Legacy combined node mode and static `gw.toml` were removed; old deployments
+  must migrate through admin API/provisioning and keep backups for rollback.

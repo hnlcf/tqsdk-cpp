@@ -23,13 +23,24 @@ pub enum AgentTransport {
     Tcp(String),
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AgentSupervision {
+    #[default]
+    Process,
+    Systemd,
+}
+
 #[derive(Clone)]
 pub struct AgentConfig {
     pub id: String,
     pub token: String,
+    pub token_file: Option<PathBuf>,
     pub state_dir: PathBuf,
     pub gateway_bin: PathBuf,
     pub restart_delay: Duration,
+    pub log_max_bytes: u64,
+    pub log_keep_files: usize,
+    pub supervision: AgentSupervision,
     pub transport: AgentTransport,
     pub tls: Option<TlsOptions>,
 }
@@ -46,9 +57,13 @@ impl fmt::Debug for AgentConfig {
                     "<redacted>"
                 },
             )
+            .field("token_file", &self.token_file)
             .field("state_dir", &self.state_dir)
             .field("gateway_bin", &self.gateway_bin)
             .field("restart_delay", &self.restart_delay)
+            .field("log_max_bytes", &self.log_max_bytes)
+            .field("log_keep_files", &self.log_keep_files)
+            .field("supervision", &self.supervision)
             .field("transport", &self.transport)
             .field("tls", &self.tls.is_some())
             .finish()
@@ -72,11 +87,19 @@ struct AgentSection {
     #[serde(default)]
     token: String,
     #[serde(default)]
+    token_file: String,
+    #[serde(default)]
     state_dir: String,
     #[serde(default)]
     gateway_bin: String,
     #[serde(default)]
     restart_delay_ms: Option<u64>,
+    #[serde(default)]
+    log_max_bytes: Option<u64>,
+    #[serde(default)]
+    log_keep_files: Option<usize>,
+    #[serde(default)]
+    supervision: Option<String>,
     #[serde(default)]
     tls: Option<TlsSection>,
 }
@@ -137,6 +160,37 @@ impl AgentConfig {
             PathBuf::from(section.gateway_bin)
         };
         let restart_delay = Duration::from_millis(section.restart_delay_ms.unwrap_or(1000).max(50));
+        let mut token = section.token;
+        let mut token_file = None;
+        if !section.token_file.trim().is_empty() {
+            let path = PathBuf::from(section.token_file.trim());
+            let text = std::fs::read_to_string(&path).map_err(|error| {
+                AgentConfigError::Invalid(format!(
+                    "read agent.token_file '{}': {error}",
+                    path.display()
+                ))
+            })?;
+            let value = text.trim().to_string();
+            if value.is_empty() {
+                return Err(AgentConfigError::Invalid(format!(
+                    "agent.token_file '{}' is empty",
+                    path.display()
+                )));
+            }
+            token = value;
+            token_file = Some(path);
+        }
+        let log_max_bytes = section.log_max_bytes.unwrap_or(10 * 1024 * 1024);
+        let log_keep_files = section.log_keep_files.unwrap_or(3).min(20);
+        let supervision = match section.supervision.as_deref().unwrap_or("process") {
+            "process" | "" => AgentSupervision::Process,
+            "systemd" => AgentSupervision::Systemd,
+            other => {
+                return Err(AgentConfigError::Invalid(format!(
+                    "agent.supervision '{other}' is not supported (use process or systemd)"
+                )));
+            }
+        };
         let (transport, loopback) = if !section.socket.is_empty() && !section.bind.is_empty() {
             return Err(AgentConfigError::Invalid(
                 "set only one of agent.socket or agent.bind".to_string(),
@@ -180,9 +234,9 @@ impl AgentConfig {
             }
             _ => None,
         };
-        if matches!(transport, AgentTransport::Tcp(_)) && section.token.trim().is_empty() {
+        if matches!(transport, AgentTransport::Tcp(_)) && token.trim().is_empty() {
             return Err(AgentConfigError::Invalid(
-                "agent.token is required for TCP agent transport".to_string(),
+                "agent.token or agent.token_file is required for TCP agent transport".to_string(),
             ));
         }
         if !loopback && tls.is_none() {
@@ -192,10 +246,14 @@ impl AgentConfig {
         }
         Ok(Self {
             id,
-            token: section.token,
+            token,
+            token_file,
             state_dir,
             gateway_bin,
             restart_delay,
+            log_max_bytes,
+            log_keep_files,
+            supervision,
             transport,
             tls,
         })

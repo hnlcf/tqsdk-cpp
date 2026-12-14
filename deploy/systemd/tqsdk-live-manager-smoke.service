@@ -1,0 +1,14 @@
+[Unit]
+Description=TQSDK local manager multi-gateway smoke test
+After=tqsdk-agent.service tqsdk-node.service tqsdk-archived.service
+Wants=tqsdk-agent.service tqsdk-node.service tqsdk-archived.service
+OnFailure=tqsdk-alert-failed.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=@INSTALL_DIR@
+Environment=TQSDK_HOME=@INSTALL_DIR@
+ExecStart=/usr/bin/env python3 @INSTALL_DIR@/bin/manager_local_smoke.py --node-config @INSTALL_DIR@/config/node.toml --report-dir @INSTALL_DIR@/logs/manager_local_smoke
+TimeoutStartSec=300
+StandardOutput=journal
+StandardError=journal

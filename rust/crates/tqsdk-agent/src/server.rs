@@ -2,6 +2,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
@@ -32,6 +33,7 @@ where
     let state = ServerState { runtime };
     let router = Router::new()
         .route("/healthz", get(healthz))
+        .route("/metrics", get(metrics))
         .route("/v1/info", get(info))
         .route("/v1/gateways", get(list_gateways))
         .route(
@@ -155,8 +157,14 @@ async fn require_token(State(state): State<ServerState>, request: Request, next:
     if request.uri().path() == "/healthz" {
         return next.run(request).await;
     }
-    let expected = state.runtime.config.token.clone();
-    if expected.is_empty() {
+    let expected = if let Some(path) = &state.runtime.config.token_file {
+        std::fs::read_to_string(path)
+            .map(|text| text.trim().to_string())
+            .unwrap_or_default()
+    } else {
+        state.runtime.config.token.clone()
+    };
+    if state.runtime.config.token_file.is_none() && expected.is_empty() {
         return next.run(request).await;
     }
     let supplied = request
@@ -182,6 +190,56 @@ async fn require_token(State(state): State<ServerState>, request: Request, next:
         )
             .into_response()
     }
+}
+
+async fn metrics(State(state): State<ServerState>) -> Response {
+    let info = state.runtime.info();
+    let statuses = state.runtime.statuses();
+    let mut out = String::new();
+    out.push_str("# HELP tqsdk_agent_up Agent process availability\n");
+    out.push_str("# TYPE tqsdk_agent_up gauge\n");
+    out.push_str("tqsdk_agent_up 1\n");
+    out.push_str("# HELP tqsdk_agent_uptime_seconds Agent uptime in seconds\n");
+    out.push_str("# TYPE tqsdk_agent_uptime_seconds gauge\n");
+    out.push_str(&format!(
+        "tqsdk_agent_uptime_seconds {}\n",
+        info.uptime_ms as f64 / 1000.0
+    ));
+    out.push_str("# HELP tqsdk_agent_gateways Managed gateway count\n");
+    out.push_str("# TYPE tqsdk_agent_gateways gauge\n");
+    out.push_str(&format!("tqsdk_agent_gateways {}\n", info.gateways));
+    for status in &statuses {
+        out.push_str(&format!(
+            "tqsdk_agent_gateway_state{{gateway=\"{}\",state=\"{}\"}} 1\n",
+            prom_escape(&status.id),
+            status.state.as_str()
+        ));
+        out.push_str(&format!(
+            "tqsdk_agent_gateway_restarts{{gateway=\"{}\"}} {}\n",
+            prom_escape(&status.id),
+            status.restarts
+        ));
+        out.push_str(&format!(
+            "tqsdk_agent_gateway_config_version{{gateway=\"{}\"}} {}\n",
+            prom_escape(&status.id),
+            status.config_version
+        ));
+    }
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(
+            header::CONTENT_TYPE,
+            "text/plain; version=0.0.4; charset=utf-8",
+        )
+        .body(Body::from(out))
+        .unwrap_or_else(|_| (StatusCode::INTERNAL_SERVER_ERROR, "metrics error").into_response())
+}
+
+fn prom_escape(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
 }
 
 async fn healthz(State(state): State<ServerState>) -> ApiResponse {

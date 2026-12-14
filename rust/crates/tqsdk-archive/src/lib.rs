@@ -44,6 +44,8 @@ pub struct ArchiveSection {
     pub ticks_dir: PathBuf,
     #[serde(default = "default_jobs_file")]
     pub jobs_file: PathBuf,
+    #[serde(default = "default_backup_dir")]
+    pub backup_dir: PathBuf,
     #[serde(default = "default_page_limit")]
     pub page_limit: usize,
     #[serde(default = "default_memory_limit")]
@@ -74,7 +76,7 @@ pub struct UniverseSection {
     pub priority: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct TickSection {
     #[serde(default)]
     pub enabled: bool,
@@ -82,6 +84,30 @@ pub struct TickSection {
     pub batch_size: usize,
     #[serde(default = "default_flush_interval_ms")]
     pub flush_interval_ms: u64,
+    /// Upstream tick source: "tq" (own TQ WebSocket, default) or "node"
+    /// (consume the node's shared market-data WebSocket stream).
+    #[serde(default = "default_tick_source")]
+    pub source: String,
+    #[serde(default = "default_node_ws_url")]
+    pub node_url: String,
+    #[serde(default = "default_node_account")]
+    pub node_account: String,
+    #[serde(default)]
+    pub node_token: String,
+}
+
+impl fmt::Debug for TickSection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TickSection")
+            .field("enabled", &self.enabled)
+            .field("batch_size", &self.batch_size)
+            .field("flush_interval_ms", &self.flush_interval_ms)
+            .field("source", &self.source)
+            .field("node_url", &self.node_url)
+            .field("node_account", &self.node_account)
+            .field("node_token", &redacted_secret(&self.node_token))
+            .finish()
+    }
 }
 
 fn default_batch_size() -> usize {
@@ -90,6 +116,15 @@ fn default_batch_size() -> usize {
 fn default_flush_interval_ms() -> u64 {
     5000
 }
+fn default_tick_source() -> String {
+    "tq".to_string()
+}
+fn default_node_ws_url() -> String {
+    "ws://127.0.0.1:18081/stream".to_string()
+}
+fn default_node_account() -> String {
+    "default".to_string()
+}
 
 impl Default for TickSection {
     fn default() -> Self {
@@ -97,6 +132,10 @@ impl Default for TickSection {
             enabled: false,
             batch_size: default_batch_size(),
             flush_interval_ms: default_flush_interval_ms(),
+            source: default_tick_source(),
+            node_url: default_node_ws_url(),
+            node_account: default_node_account(),
+            node_token: String::new(),
         }
     }
 }
@@ -252,6 +291,9 @@ fn default_pid_file() -> PathBuf {
 fn default_jobs_file() -> PathBuf {
     PathBuf::from("run/jobs.json")
 }
+fn default_backup_dir() -> PathBuf {
+    PathBuf::from("archive/backups")
+}
 fn default_page_limit() -> usize {
     1000
 }
@@ -275,6 +317,7 @@ impl Default for ArchiveSection {
             symbols_file: PathBuf::new(),
             ticks_dir: PathBuf::new(),
             jobs_file: default_jobs_file(),
+            backup_dir: default_backup_dir(),
             page_limit: default_page_limit(),
             memory_limit: default_memory_limit(),
             temp_directory: default_temp_directory(),
@@ -298,6 +341,7 @@ impl fmt::Debug for ArchiveSection {
             .field("symbols_file", &self.symbols_file)
             .field("ticks_dir", &self.ticks_dir)
             .field("jobs_file", &self.jobs_file)
+            .field("backup_dir", &self.backup_dir)
             .field("page_limit", &self.page_limit)
             .field("memory_limit", &self.memory_limit)
             .field("temp_directory", &self.temp_directory)
@@ -350,6 +394,13 @@ impl ArchiveFile {
         if archive.tick.flush_interval_ms == 0 {
             return Err("archive.tick.flush_interval_ms must be positive".to_string());
         }
+        let tick_source = archive.tick.source.trim().to_ascii_lowercase();
+        if tick_source != "tq" && tick_source != "node" {
+            return Err("archive.tick.source must be 'tq' or 'node'".to_string());
+        }
+        if tick_source == "node" && archive.tick.node_url.trim().is_empty() {
+            return Err("archive.tick.node_url is required when tick.source = 'node'".to_string());
+        }
         if archive.memory_limit.trim().is_empty()
             || archive.max_temp_directory_size.trim().is_empty()
         {
@@ -357,6 +408,9 @@ impl ArchiveFile {
         }
         if archive.temp_directory.as_os_str().is_empty() {
             return Err("archive.temp_directory must not be empty".to_string());
+        }
+        if archive.backup_dir.as_os_str().is_empty() {
+            return Err("archive.backup_dir must not be empty".to_string());
         }
         if archive.tq.host.trim().is_empty()
             || archive.tq.path.trim().is_empty()

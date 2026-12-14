@@ -1,9 +1,56 @@
+use std::io::Write;
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 
 use clap::Parser;
 use tqsdk_archive::db::ArchiveDb;
 use tqsdk_archive::http;
 use tqsdk_archive::{ArchiveFile, load};
+
+struct PidGuard {
+    path: PathBuf,
+}
+
+impl Drop for PidGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+fn acquire_pid_guard(path: &Path) -> Result<PidGuard, String> {
+    if path.exists() {
+        if let Ok(text) = std::fs::read_to_string(path)
+            && let Ok(pid) = text.trim().parse::<u32>()
+            && pid != std::process::id()
+            && Path::new(&format!("/proc/{pid}")).exists()
+        {
+            return Err(format!(
+                "another tqsdk-archived process is already running (pid {pid}); single writer required"
+            ));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.create_new(true).write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|error| format!("create archive pid file {}: {error}", path.display()))?;
+    writeln!(file, "{}", std::process::id()).map_err(|error| error.to_string())?;
+    file.sync_all().map_err(|error| error.to_string())?;
+    Ok(PidGuard {
+        path: path.to_path_buf(),
+    })
+}
 
 #[derive(Parser)]
 #[command(name = "tqsdk-archived", about = "Native Rust archive query daemon")]
@@ -36,6 +83,7 @@ async fn main() {
 
 async fn run(config: ArchiveFile) -> Result<(), String> {
     config.validate_for_daemon()?;
+    let _pid_guard = acquire_pid_guard(&config.archive.control.pid_file)?;
     let db = ArchiveDb::new(config.archive.db.clone(), None);
     db.initialize()?;
     tracing::info!(

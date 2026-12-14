@@ -262,6 +262,18 @@ pub enum AgentGatewayState {
     Failed,
 }
 
+impl AgentGatewayState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Starting => "starting",
+            Self::Running => "running",
+            Self::Restarting => "restarting",
+            Self::Stopped => "stopped",
+            Self::Failed => "failed",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentGatewayStatus {
     pub id: String,
