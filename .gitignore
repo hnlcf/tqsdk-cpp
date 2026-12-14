@@ -111,3 +111,6 @@ logs/
 board/native/.vs/
 board/native/**/*.user
 board/native/**/TestResults/
+
+# Local coverage artifacts
+coverage/
