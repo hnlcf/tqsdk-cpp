@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
@@ -8,6 +9,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
+use tokio::task::JoinSet;
 use tower_http::trace::TraceLayer;
 
 use crate::db::ArchiveDb;
@@ -346,11 +348,12 @@ async fn jobs_submit(
         let db = db.clone();
         let kind = kind.clone();
         tokio::spawn(async move {
+            let proxies = proxy_list(&tq.backfill_proxies, &tq.proxy);
             let options = HistoryOptions {
                 host: tq.host,
                 port: tq.port.parse().unwrap_or(443),
                 path: tq.path,
-                proxy: tq.proxy,
+                proxies,
             };
             match run_history_job(&db, &options, &kind, &params, &jobs, &id).await {
                 Ok(_message) if jobs.is_cancelled(&id) => {
@@ -389,6 +392,21 @@ async fn jobs_submit(
     Ok(Json(job))
 }
 
+fn proxy_list(backfill: &str, fallback: &str) -> Vec<String> {
+    let mut proxies: Vec<String> = backfill
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .collect();
+    if proxies.is_empty() && !fallback.trim().is_empty() {
+        proxies.push(fallback.trim().to_string());
+    }
+    proxies
+}
+
+static PROXY_CURSOR: AtomicUsize = AtomicUsize::new(0);
+
 async fn fetch_history_page(
     options: &HistoryOptions,
     jobs: &JobStore,
@@ -402,7 +420,13 @@ async fn fetch_history_page(
         if jobs.is_cancelled(job_id) {
             return Ok(None);
         }
-        match history::fetch_page(options, symbol, duration_ns, before_ns, 2000).await {
+        let proxy = if options.proxies.is_empty() {
+            None
+        } else {
+            let index = PROXY_CURSOR.fetch_add(1, Ordering::Relaxed) % options.proxies.len();
+            Some(options.proxies[index].as_str())
+        };
+        match history::fetch_page(options, proxy, symbol, duration_ns, before_ns, 2000).await {
             Ok(bars) => return Ok(Some(bars)),
             Err(error) => {
                 attempt = attempt.saturating_add(1);
@@ -412,6 +436,7 @@ async fn fetch_history_page(
                     %symbol,
                     duration_ns,
                     attempt,
+                    proxy = proxy.unwrap_or("direct"),
                     %error,
                     retry_in_secs = delay.as_secs(),
                     "archive history page failed; retrying"
@@ -484,88 +509,194 @@ async fn run_history_job(
         configured_max_pages as usize
     };
 
-    let mut total = 0usize;
+    let workers = params
+        .get("workers")
+        .and_then(Value::as_u64)
+        .unwrap_or(8)
+        .clamp(1, 32) as usize;
+    let mut work = Vec::with_capacity(symbols.len() * durations.len());
     for (period, duration) in &durations {
         for symbol in &symbols {
-            if jobs.is_cancelled(job_id) {
-                return Ok("cancelled".to_string());
+            work.push((symbol.clone(), period.clone(), *duration));
+        }
+    }
+    tracing::info!(
+        job_id = %job_id,
+        workers,
+        series = work.len(),
+        "archive backfill workers starting"
+    );
+
+    let mut tasks: JoinSet<Result<usize, String>> = JoinSet::new();
+    let mut next = 0usize;
+    while next < work.len() && tasks.len() < workers {
+        spawn_series(
+            &mut tasks,
+            db,
+            options,
+            jobs,
+            job_id,
+            &work[next],
+            max_pages,
+            kind,
+        );
+        next += 1;
+    }
+    let mut total = 0usize;
+    while let Some(result) = tasks.join_next().await {
+        match result {
+            Ok(Ok(count)) => total += count,
+            Ok(Err(error)) => {
+                tasks.abort_all();
+                return Err(error);
             }
-            tracing::info!(
-                job_id = %job_id,
-                %symbol,
-                %period,
-                "archive backfill symbol started"
-            );
-            let mut before = now_ns() + duration;
-            let mut pages = 0usize;
-            loop {
-                if jobs.is_cancelled(job_id) {
-                    return Ok("cancelled".to_string());
-                }
-                let Some(bars) =
-                    fetch_history_page(options, jobs, job_id, symbol, *duration, before).await?
-                else {
-                    return Ok("cancelled".to_string());
-                };
-                if bars.is_empty() {
-                    break;
-                }
-                let first = bars
-                    .first()
-                    .and_then(|bar| bar.get("datetime"))
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
-                let rows: Vec<Value> = bars
-                    .iter()
-                    .map(|bar| json!({"symbol": symbol, "duration_ns": duration, "bar": bar}))
-                    .collect();
-                total += db.bars_upsert_json(&rows, kind)?;
-                pages += 1;
-                if first > 0 {
-                    before = first;
-                } else {
-                    break;
-                }
-                if pages >= max_pages || bars.len() < 2000 {
-                    break;
-                }
+            Err(error) => {
+                tasks.abort_all();
+                return Err(format!("archive worker join: {error}"));
             }
-            let all = db.all_bars(symbol, *duration)?;
-            let earliest = all
-                .first()
-                .and_then(|bar| bar.get("datetime"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            let latest = all
-                .last()
-                .and_then(|bar| bar.get("datetime"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            db.upsert_series_state(&crate::db::SeriesState {
-                symbol,
-                duration_ns: *duration,
-                earliest_ns: earliest,
-                latest_ns: latest,
-                complete_before_ns: earliest,
-                history_complete: false,
-                status: "ok",
-                last_error: "",
-            })?;
-            tracing::debug!(
-                job_id = %job_id,
-                %symbol,
-                %period,
-                pages,
-                total,
-                "archive backfill symbol finished"
+        }
+        if jobs.is_cancelled(job_id) {
+            tasks.abort_all();
+            return Ok("cancelled".to_string());
+        }
+        if next < work.len() {
+            spawn_series(
+                &mut tasks,
+                db,
+                options,
+                jobs,
+                job_id,
+                &work[next],
+                max_pages,
+                kind,
             );
+            next += 1;
         }
     }
     Ok(format!(
-        "{kind} {total} bars for {} symbols x {} periods",
+        "{kind} {total} bars for {} symbols x {} periods ({workers} workers)",
         symbols.len(),
         durations.len()
     ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_series(
+    tasks: &mut JoinSet<Result<usize, String>>,
+    db: &ArchiveDb,
+    options: &HistoryOptions,
+    jobs: &JobStore,
+    job_id: &str,
+    work: &(String, String, i64),
+    max_pages: usize,
+    kind: &str,
+) {
+    tasks.spawn(run_series(
+        db.clone(),
+        options.clone(),
+        jobs.clone(),
+        job_id.to_string(),
+        work.0.clone(),
+        work.1.clone(),
+        work.2,
+        max_pages,
+        kind.to_string(),
+    ));
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_series(
+    db: ArchiveDb,
+    options: HistoryOptions,
+    jobs: JobStore,
+    job_id: String,
+    symbol: String,
+    period: String,
+    duration: i64,
+    max_pages: usize,
+    kind: String,
+) -> Result<usize, String> {
+    tracing::info!(
+        job_id = %job_id,
+        %symbol,
+        %period,
+        "archive backfill symbol started"
+    );
+    let mut before = now_ns() + duration;
+    let mut pages = 0usize;
+    let mut total = 0usize;
+    loop {
+        if jobs.is_cancelled(&job_id) {
+            return Ok(0);
+        }
+        let Some(bars) =
+            fetch_history_page(&options, &jobs, &job_id, &symbol, duration, before).await?
+        else {
+            return Ok(0);
+        };
+        if bars.is_empty() {
+            break;
+        }
+        let first = bars
+            .first()
+            .and_then(|bar| bar.get("datetime"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let rows: Vec<Value> = bars
+            .iter()
+            .map(|bar| json!({"symbol": symbol, "duration_ns": duration, "bar": bar}))
+            .collect();
+        let write_db = db.clone();
+        let write_kind = kind.clone();
+        total += tokio::task::spawn_blocking(move || write_db.bars_upsert_json(&rows, &write_kind))
+            .await
+            .map_err(|error| format!("archive db write task: {error}"))??;
+        pages += 1;
+        if first > 0 {
+            before = first;
+        } else {
+            break;
+        }
+        if pages >= max_pages || bars.len() < 2000 {
+            break;
+        }
+    }
+    let state_db = db.clone();
+    let state_symbol = symbol.clone();
+    tokio::task::spawn_blocking(move || {
+        let all = state_db.all_bars(&state_symbol, duration)?;
+        let earliest = all
+            .first()
+            .and_then(|bar| bar.get("datetime"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let latest = all
+            .last()
+            .and_then(|bar| bar.get("datetime"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        state_db.upsert_series_state(&crate::db::SeriesState {
+            symbol: &state_symbol,
+            duration_ns: duration,
+            earliest_ns: earliest,
+            latest_ns: latest,
+            complete_before_ns: earliest,
+            history_complete: false,
+            status: "ok",
+            last_error: "",
+        })
+    })
+    .await
+    .map_err(|error| format!("archive db state task: {error}"))??;
+    tracing::debug!(
+        job_id = %job_id,
+        %symbol,
+        %period,
+        pages,
+        total,
+        "archive backfill symbol finished"
+    );
+    Ok(total)
 }
 
 fn import_job(db: &ArchiveDb, params: &Value) -> Result<String, String> {

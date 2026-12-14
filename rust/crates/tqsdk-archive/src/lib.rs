@@ -106,6 +106,8 @@ pub struct TqSection {
     pub path: String,
     #[serde(default)]
     pub proxy: String,
+    #[serde(default)]
+    pub backfill_proxies: String,
 }
 
 fn default_tq_host() -> String {
@@ -125,6 +127,7 @@ impl Default for TqSection {
             port: default_tq_port(),
             path: default_tq_path(),
             proxy: String::new(),
+            backfill_proxies: String::new(),
         }
     }
 }

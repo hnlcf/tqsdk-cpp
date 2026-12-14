@@ -24,6 +24,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--listen", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=10810)
     parser.add_argument(
+        "--inbound-base",
+        type=int,
+        default=10901,
+        help="first local port for per-node mixed inbounds (default 10901)",
+    )
+    parser.add_argument(
         "--allow-empty",
         action="store_true",
         help="write a config even when no anytls profiles are found",
@@ -79,6 +85,16 @@ def main() -> int:
 
     nodes: list[dict[str, object]] = []
     tags: list[str] = []
+    inbounds: list[dict[str, object]] = [
+        {
+            "type": "mixed",
+            "tag": "mixed-in",
+            "listen": args.listen,
+            "listen_port": args.port,
+        }
+    ]
+    route_rules: list[dict[str, object]] = []
+    proxy_urls: list[str] = []
     for index, row in enumerate(rows, start=1):
         tag = f"node-{index:02d}"
         tags.append(tag)
@@ -92,6 +108,18 @@ def main() -> int:
                 "tls": tls_for(row),
             }
         )
+        inbound_tag = f"in-{index:02d}"
+        inbound_port = args.inbound_base + index - 1
+        inbounds.append(
+            {
+                "type": "mixed",
+                "tag": inbound_tag,
+                "listen": args.listen,
+                "listen_port": inbound_port,
+            }
+        )
+        route_rules.append({"inbound": [inbound_tag], "outbound": tag})
+        proxy_urls.append(f"http://{args.listen}:{inbound_port}")
 
     outbounds: list[dict[str, object]] = []
     if tags:
@@ -121,16 +149,9 @@ def main() -> int:
 
     config = {
         "log": {"level": "warn", "timestamp": True},
-        "inbounds": [
-            {
-                "type": "mixed",
-                "tag": "mixed-in",
-                "listen": args.listen,
-                "listen_port": args.port,
-            }
-        ],
+        "inbounds": inbounds,
         "outbounds": outbounds,
-        "route": {"final": final},
+        "route": {"rules": route_rules, "final": final},
     }
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -139,7 +160,9 @@ def main() -> int:
     os.chmod(temporary, 0o600)
     temporary.replace(args.out)
     print(f"wrote {len(tags)} anytls outbounds to {args.out}")
-    print(f"mixed inbound: {args.listen}:{args.port}")
+    print(f"auto mixed inbound: {args.listen}:{args.port}")
+    if proxy_urls:
+        print("backfill_proxies=" + ",".join(proxy_urls))
     return 0
 
 
