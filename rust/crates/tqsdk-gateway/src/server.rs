@@ -277,8 +277,19 @@ async fn serve_session<S: GatewayStream + 'static>(
                 match event {
                     Ok(event) => {
                         match event.as_ref() {
-                            HubEvent::Market(body) if md_matches(body, &subscriptions) => {
-                                send_value(&mut writer, config.ipc.encoding, FrameType::MarketDataPush, body).await?;
+                            HubEvent::Market(body) => {
+                                if md_matches(body, &subscriptions) {
+                                    send_value(&mut writer, config.ipc.encoding, FrameType::MarketDataPush, body).await?;
+                                } else {
+                                    tracing::debug!(
+                                        symbols = ?body
+                                            .get("data")
+                                            .and_then(|data| data.get("quotes"))
+                                            .and_then(serde_json::Value::as_object)
+                                            .map(|quotes| quotes.keys().cloned().collect::<Vec<_>>()),
+                                        "market event does not match session subscriptions"
+                                    );
+                                }
                             }
                             HubEvent::Trade(body) => {
                                 send_value(&mut writer, config.ipc.encoding, FrameType::TradePush, body).await?;
@@ -530,14 +541,14 @@ fn md_matches(body: &Value, subscriptions: &SessionSubscriptions) -> bool {
     let Some(data) = body.get("data") else {
         return false;
     };
-    if let Some(quotes) = data.get("quotes").and_then(Value::as_object)
+    if let Some(quotes) = data.get("quotes").and_then(serde_json::Value::as_object)
         && quotes
             .keys()
             .any(|symbol| subscriptions.symbols.contains(symbol))
     {
         return true;
     }
-    if let Some(klines) = data.get("klines").and_then(Value::as_object) {
+    if let Some(klines) = data.get("klines").and_then(serde_json::Value::as_object) {
         for (symbol, durations) in klines {
             let Some(durations) = durations.as_object() else {
                 continue;
