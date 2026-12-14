@@ -17,6 +17,8 @@
 #include <unordered_set>
 #include <set>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 using json = nlohmann::json;
@@ -201,6 +203,8 @@ struct TqCtpBridge {
     class TdSpi* td_spi = nullptr;
     std::atomic<bool> md_logged_in{false};
     std::atomic<bool> td_logged_in{false};
+    std::atomic<bool> snapshot_retry{false};
+    std::thread retry_thread;
     std::set<std::string> symbols;
     std::map<std::string, CThostFtdcInputOrderField> cached_inputs;
     std::map<std::string, CThostFtdcOrderField> cached_orders;
@@ -370,6 +374,7 @@ public:
 
     void OnFrontConnected() override {
         std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        bridge_->emit({{"type", "td"}, {"kind", "connected"}, {"data", json::object()}});
         if (!bridge_->config.auth_code.empty()) {
             CThostFtdcReqAuthenticateField request{};
             set_field(request.BrokerID, sizeof(request.BrokerID), bridge_->config.broker_id);
@@ -400,6 +405,16 @@ public:
         login();
     }
 
+    void OnRspError(CThostFtdcRspInfoField* info, int request_id, bool) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        bridge_->emit({{"type", "td"},
+                       {"kind", "error"},
+                       {"data",
+                        {{"error", info == nullptr ? "unknown CTP error" : text(info->ErrorMsg)},
+                         {"error_id", info == nullptr ? 0 : info->ErrorID},
+                         {"request_id", request_id}}}});
+    }
+
     void OnRspUserLogin(CThostFtdcRspUserLoginField* login,
                         CThostFtdcRspInfoField* info,
                         int,
@@ -428,6 +443,7 @@ public:
             return;
         }
         bridge_->td_logged_in = true;
+        bridge_->emit({{"type", "td"}, {"kind", "login"}, {"data", json::object()}});
         query_snapshot();
     }
 
@@ -622,22 +638,58 @@ private:
         bridge_->positions = json::object();
         bridge_->orders = json::object();
         bridge_->trades = json::object();
-        CThostFtdcQryTradingAccountField account{};
-        set_field(account.BrokerID, sizeof(account.BrokerID), bridge_->config.broker_id);
-        set_field(account.InvestorID, sizeof(account.InvestorID), bridge_->config.user_id);
-        bridge_->td_api->ReqQryTradingAccount(&account, ++bridge_->request_id);
-        CThostFtdcQryInvestorPositionField position{};
-        set_field(position.BrokerID, sizeof(position.BrokerID), bridge_->config.broker_id);
-        set_field(position.InvestorID, sizeof(position.InvestorID), bridge_->config.user_id);
-        bridge_->td_api->ReqQryInvestorPosition(&position, ++bridge_->request_id);
-        CThostFtdcQryOrderField order{};
-        set_field(order.BrokerID, sizeof(order.BrokerID), bridge_->config.broker_id);
-        set_field(order.InvestorID, sizeof(order.InvestorID), bridge_->config.user_id);
-        bridge_->td_api->ReqQryOrder(&order, ++bridge_->request_id);
-        CThostFtdcQryTradeField trade{};
-        set_field(trade.BrokerID, sizeof(trade.BrokerID), bridge_->config.broker_id);
-        set_field(trade.InvestorID, sizeof(trade.InvestorID), bridge_->config.user_id);
-        bridge_->td_api->ReqQryTrade(&trade, ++bridge_->request_id);
+        send_next_query();
+    }
+
+    void report_query(const char* kind, int request, int result) {
+        if (result == 0) {
+            return;
+        }
+        if (result == -2) {
+            bridge_->snapshot_retry = true;
+        }
+        bridge_->emit({{"type", "td"},
+                       {"kind", "error"},
+                       {"data",
+                        {{"error", "ReqQry" + std::string(kind) + " rejected"},
+                         {"request_id", request},
+                         {"error_id", result}}}});
+    }
+
+    void send_next_query() {
+        if (bridge_->pending_queries.count("account") != 0) {
+            CThostFtdcQryTradingAccountField account{};
+            set_field(account.BrokerID, sizeof(account.BrokerID), bridge_->config.broker_id);
+            set_field(account.InvestorID, sizeof(account.InvestorID), bridge_->config.user_id);
+            const int request = ++bridge_->request_id;
+            report_query("TradingAccount", request,
+                         bridge_->td_api->ReqQryTradingAccount(&account, request));
+            return;
+        }
+        if (bridge_->pending_queries.count("positions") != 0) {
+            CThostFtdcQryInvestorPositionField position{};
+            set_field(position.BrokerID, sizeof(position.BrokerID), bridge_->config.broker_id);
+            set_field(position.InvestorID, sizeof(position.InvestorID), bridge_->config.user_id);
+            const int request = ++bridge_->request_id;
+            report_query("InvestorPosition", request,
+                         bridge_->td_api->ReqQryInvestorPosition(&position, request));
+            return;
+        }
+        if (bridge_->pending_queries.count("orders") != 0) {
+            CThostFtdcQryOrderField order{};
+            set_field(order.BrokerID, sizeof(order.BrokerID), bridge_->config.broker_id);
+            set_field(order.InvestorID, sizeof(order.InvestorID), bridge_->config.user_id);
+            const int request = ++bridge_->request_id;
+            report_query("Order", request, bridge_->td_api->ReqQryOrder(&order, request));
+            return;
+        }
+        if (bridge_->pending_queries.count("trades") != 0) {
+            CThostFtdcQryTradeField trade{};
+            set_field(trade.BrokerID, sizeof(trade.BrokerID), bridge_->config.broker_id);
+            set_field(trade.InvestorID, sizeof(trade.InvestorID), bridge_->config.user_id);
+            const int request = ++bridge_->request_id;
+            report_query("Trade", request, bridge_->td_api->ReqQryTrade(&trade, request));
+        }
     }
 
     void finish(const char* kind, bool last) {
@@ -650,6 +702,8 @@ private:
                            {"kind", "snapshot"},
                            {"ready", true},
                            {"data", bridge_->trade_payload()}});
+        } else {
+            send_next_query();
         }
     }
 
@@ -728,12 +782,32 @@ extern "C" int tq_ctp_start(TqCtpBridge* bridge) {
         bridge->td_api->SubscribePrivateTopic(THOST_TERT_QUICK);
         bridge->td_api->RegisterFront(const_cast<char*>(bridge->config.td_front.c_str()));
         bridge->td_api->Init();
+        bridge->retry_thread = std::thread([bridge]() {
+            while (bridge->started.load()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(750));
+                if (!bridge->started.load() || !bridge->td_logged_in.load() ||
+                    !bridge->snapshot_retry.exchange(false)) {
+                    continue;
+                }
+                std::lock_guard<std::recursive_mutex> lock(bridge->mutex);
+                if (bridge->td_spi != nullptr && bridge->td_logged_in.load()) {
+                    bridge->td_spi->request_snapshot();
+                }
+            }
+        });
     }
     return 0;
 }
 
 extern "C" void tq_ctp_stop(TqCtpBridge* bridge) {
-    if (bridge == nullptr || !bridge->started.exchange(false)) {
+    if (bridge == nullptr) {
+        return;
+    }
+    const bool was_started = bridge->started.exchange(false);
+    if (bridge->retry_thread.joinable()) {
+        bridge->retry_thread.join();
+    }
+    if (!was_started) {
         return;
     }
     if (bridge->md_api != nullptr) {
@@ -960,7 +1034,7 @@ extern "C" int tq_ctp_request_snapshot(TqCtpBridge* bridge) {
     }
     bridge->emit({{"type", "snapshot"},
                   {"data", bridge->trade_payload()},
-                  {"ready", bridge->pending_queries.empty()}});
+                  {"ready", false}});
     return 0;
 }
 

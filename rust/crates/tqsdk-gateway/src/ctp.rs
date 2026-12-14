@@ -121,7 +121,16 @@ impl CtpHandle {
         Self::spawn(config, hub, false, true)
     }
 
-    fn spawn(config: CtpTdFile, hub: HubHandle, enable_md: bool, enable_td: bool) -> Self {
+    fn spawn(mut config: CtpTdFile, hub: HubHandle, enable_md: bool, enable_td: bool) -> Self {
+        // CTP MD and TD keep flow files with the same names for a given flow
+        // path. Give each API instance a distinct prefix so they cannot
+        // truncate each other's session files.
+        let suffix = if enable_md { "md" } else { "td" };
+        config.flow_path = if config.flow_path.is_empty() {
+            format!("/tmp/tqsdk_ctp-{suffix}")
+        } else {
+            format!("{}-{suffix}", config.flow_path)
+        };
         let (tx, rx) = mpsc::channel(512);
         tokio::spawn(run(config, hub, rx, enable_md, enable_td));
         Self { tx }
