@@ -44,9 +44,10 @@ jobs:
       - name: Install DuckDB CLI
         run: |
           mkdir -p "$HOME/.local/bin"
-          curl -fsSL https://github.com/duckdb/duckdb/releases/latest/download/duckdb_cli-linux-amd64.zip -o /tmp/duckdb_cli.zip
-          unzip -o /tmp/duckdb_cli.zip -d "$HOME/.local/bin"
+          curl -fsSL https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz -o /tmp/duckdb_cli.tar.gz
+          tar -xzf /tmp/duckdb_cli.tar.gz -C "$HOME/.local/bin" duckdb
           chmod +x "$HOME/.local/bin/duckdb"
+          "$HOME/.local/bin/duckdb" --version
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - uses: Swatinem/rust-cache@v2
