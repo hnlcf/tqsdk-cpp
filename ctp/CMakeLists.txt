@@ -111,6 +111,7 @@ if(TQSDK_BUILD_TESTS)
     add_executable(tqsdk_ctp_abi_tests tests/ctp_bridge_abi_test.cpp)
     target_include_directories(tqsdk_ctp_abi_tests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${CTP_INCLUDE_DIR})
     target_link_libraries(tqsdk_ctp_abi_tests PRIVATE tqsdk_ctp_bridge GTest::gtest_main)
     add_test(NAME CtpBridgeAbi COMMAND tqsdk_ctp_abi_tests)

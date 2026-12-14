@@ -1,4 +1,5 @@
 #include "tqsdk/ctp_bridge.h"
+#include "order_state.h"
 
 #include <ThostFtdcMdApi.h>
 #include <ThostFtdcTraderApi.h>
@@ -219,10 +220,7 @@ struct TqCtpBridge {
     bool settlement_confirmed = false;
     std::string settlement_text;
     std::map<int, std::string> service_requests;
-    std::map<int, std::string> pending_order_requests;
-    std::set<std::string> pending_order_rids;
-    std::set<std::string> pending_cancel_rids;
-    std::string last_order_rid;
+    tqsdk::ctp::PendingAcks pending_acks;
     std::chrono::steady_clock::time_point last_order{};
 
     void emit(const json& value) {
@@ -557,13 +555,13 @@ public:
         const std::string rid = text(order->OrderRef);
         bridge_->cached_orders[rid] = *order;
         bridge_->orders[rid] = bridge_->order_json(*order);
-        const bool ack_order = bridge_->pending_order_rids.erase(rid) != 0;
-        const bool ack_cancel = bridge_->pending_cancel_rids.erase(rid) != 0;
+        const bool ack_order = bridge_->pending_acks.take_order_ack(rid);
+        const bool ack_cancel = bridge_->pending_acks.take_cancel_ack(rid);
         json data = json::object();
         data["trade"][bridge_->config.user_id]["user"]["orders"][rid] = bridge_->orders[rid];
         bridge_->emit({{"type", "td"}, {"kind", "diff"}, {"data", data}});
         if (ack_order) {
-            const bool success = order->OrderStatus != THOST_FTDC_OST_Canceled;
+            const bool success = tqsdk::ctp::order_insert_ack_success(order->OrderStatus);
             bridge_->emit({{"type", "ack"},
                            {"rid", rid},
                            {"success", success},
@@ -597,20 +595,11 @@ public:
                           bool) override {
         std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         std::string rid = input == nullptr ? std::string{} : text(input->OrderRef);
-        if (rid.empty()) {
-            const auto found = bridge_->pending_order_requests.find(request_id);
-            if (found != bridge_->pending_order_requests.end()) {
-                rid = found->second;
-                bridge_->pending_order_requests.erase(found);
-            }
-        }
-        if (rid.empty()) {
-            rid = bridge_->last_order_rid;
-        }
+        rid = bridge_->pending_acks.resolve_insert_rid(rid, request_id);
         if (rid.empty()) {
             return;
         }
-        if (bridge_->pending_order_rids.erase(rid) == 0) {
+        if (!bridge_->pending_acks.take_order_ack(rid)) {
             return;
         }
         bridge_->emit({{"type", "ack"},
@@ -625,12 +614,9 @@ public:
         std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         std::string rid = input == nullptr ? std::string{} : text(input->OrderRef);
         if (rid.empty()) {
-            rid = bridge_->last_order_rid;
+            rid = bridge_->pending_acks.last_order_rid;
         }
-        if (rid.empty()) {
-            return;
-        }
-        if (bridge_->pending_order_rids.erase(rid) == 0) {
+        if (rid.empty() || !bridge_->pending_acks.take_order_ack(rid)) {
             return;
         }
         bridge_->emit({{"type", "ack"},
@@ -646,7 +632,7 @@ public:
                           bool) override {
         std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         const std::string rid = action == nullptr ? std::string{} : text(action->OrderRef);
-        if (bridge_->pending_cancel_rids.erase(rid) == 0) {
+        if (!bridge_->pending_acks.take_cancel_ack(rid)) {
             return;
         }
         bridge_->emit({{"type", "ack"},
@@ -660,7 +646,7 @@ public:
                              CThostFtdcRspInfoField* info) override {
         std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         const std::string rid = action == nullptr ? std::string{} : text(action->OrderRef);
-        if (bridge_->pending_cancel_rids.erase(rid) == 0) {
+        if (!bridge_->pending_acks.take_cancel_ack(rid)) {
             return;
         }
         bridge_->emit({{"type", "ack"},
@@ -1021,13 +1007,10 @@ extern "C" int tq_ctp_insert_order(TqCtpBridge* bridge, const char* request_json
             return -1;
         }
         bridge->cached_inputs[rid] = input;
-        bridge->pending_order_requests[input.RequestID] = rid;
-        bridge->pending_order_rids.insert(rid);
-        bridge->last_order_rid = rid;
+        bridge->pending_acks.begin_order(input.RequestID, rid);
         const int result = bridge->td_api->ReqOrderInsert(&input, input.RequestID);
         if (result != 0) {
-            bridge->pending_order_requests.erase(input.RequestID);
-            bridge->pending_order_rids.erase(rid);
+            bridge->pending_acks.reject_order_request(input.RequestID, rid);
             bridge->emit({{"type", "ack"},
                           {"rid", rid},
                           {"success", false},
@@ -1048,41 +1031,19 @@ extern "C" int tq_ctp_cancel_order(TqCtpBridge* bridge, const char* request_json
     try {
         const auto request = json::parse(request_json);
         const std::string rid = request.value("order_id", "");
-        CThostFtdcInputOrderActionField action{};
-        set_field(action.BrokerID, sizeof(action.BrokerID), bridge->config.broker_id);
-        set_field(action.InvestorID, sizeof(action.InvestorID), bridge->config.user_id);
-        set_field(action.UserID, sizeof(action.UserID), bridge->config.user_id);
-        set_field(action.OrderRef, sizeof(action.OrderRef), rid);
-        action.FrontID = std::stoi(bridge->front_id.empty() ? "0" : bridge->front_id);
-        action.SessionID = bridge->session_id;
-        action.ActionFlag = THOST_FTDC_AF_Delete;
-        auto input = bridge->cached_inputs.find(rid);
-        if (input != bridge->cached_inputs.end()) {
-            std::memcpy(action.ExchangeID, input->second.ExchangeID, sizeof(action.ExchangeID));
-            std::memcpy(action.InstrumentID, input->second.InstrumentID,
-                        sizeof(action.InstrumentID));
-        }
-        auto cached = bridge->cached_orders.find(rid);
-        if (cached != bridge->cached_orders.end()) {
-            std::memcpy(action.ExchangeID, cached->second.ExchangeID, sizeof(action.ExchangeID));
-            std::memcpy(action.InstrumentID, cached->second.InstrumentID,
-                        sizeof(action.InstrumentID));
-            std::memcpy(action.OrderSysID, cached->second.OrderSysID, sizeof(action.OrderSysID));
-            if (cached->second.FrontID != 0) {
-                action.FrontID = cached->second.FrontID;
-            }
-            if (cached->second.SessionID != 0) {
-                action.SessionID = cached->second.SessionID;
-            }
-        }
         if (bridge->td_api == nullptr) {
             bridge->emit_error("CTP trader API is disabled");
             return -1;
         }
-        bridge->pending_cancel_rids.insert(rid);
-        const int result = bridge->td_api->ReqOrderAction(&action, ++bridge->request_id);
+        auto action = tqsdk::ctp::build_cancel_action(
+            bridge->config.broker_id, bridge->config.user_id, rid,
+            tqsdk::ctp::parse_front_id(bridge->front_id), bridge->session_id,
+            bridge->cached_inputs, bridge->cached_orders);
+        bridge->pending_acks.begin_cancel(rid);
+        const int result =
+            bridge->td_api->ReqOrderAction(&action, ++bridge->request_id);
         if (result != 0) {
-            bridge->pending_cancel_rids.erase(rid);
+            bridge->pending_acks.reject_cancel(rid);
             bridge->emit({{"type", "ack"},
                           {"rid", rid},
                           {"success", false},
