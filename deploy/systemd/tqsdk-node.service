@@ -1,7 +1,7 @@
 [Unit]
 Description=TQSDK node API
-After=network-online.target tqsdk-gw.service
-Wants=network-online.target tqsdk-gw.service
+After=network-online.target tqsdk-agent.service
+Wants=network-online.target
 
 [Service]
 Type=simple

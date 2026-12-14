@@ -360,8 +360,10 @@ Preferred deployment flow:
 3. Copies current `bin/` and `lib/` to `.backups/<timestamp>/`.
 4. Swaps staged binaries and libraries, optionally installs rendered templates
    from `deploy/systemd/` and reloads user systemd.
-5. Restarts installed `tqsdk-gw`, `tqsdk-node`, `tqsdk-archived` user units and
-   waits for node/archive `/healthz` (optional `/readyz`).
+5. Restarts installed user units selected by `TQSDK_UNITS` (legacy default:
+   `tqsdk-gw tqsdk-node tqsdk-archived`; manager-mode deployments use
+   `TQSDK_UNITS="tqsdk-agent.service tqsdk-node.service tqsdk-archived.service"`)
+   and waits for node/archive `/healthz` (optional `/readyz`).
 6. Restores previous `bin/`/`lib/`, restarts services and retries health when
    verification fails (automatic rollback).
 

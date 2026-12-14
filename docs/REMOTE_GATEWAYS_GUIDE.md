@@ -88,6 +88,24 @@ logs/
   live_soak/ ...            # 原有持续测试输出目录
 ```
 
+
+### 1.4 本次本机部署与验证结果（2026-12-14）
+
+已完成从旧单网关到本机多网关的切换并验证：
+
+- 部署二进制 build-info：`2ab4a6c`（release，包含 `tqsdk-agent`）。
+- 生效服务：`tqsdk-agent.service`、`tqsdk-node.service`、`tqsdk-archived.service` 全部 active。
+- 旧 `tqsdk-gw.service` 已停止并禁用；旧单网关进程未运行，避免与 managed CTP 网关重复登录。
+- 已创建并运行：`md-tq`（shared MD）、`ctp-simnow-td`（真实 SimNow CTP）、`sim-test-td`（本地 Sim TD）；账户 `default`、`sim-test` 均 ready。
+- `scripts/manager_local_smoke.py`：`PASS=39 FAIL=0 WARN=0`，覆盖 admin 认证、共享行情、真实账户只读与结算单、Sim 账户下单/撤单/拒单、WebSocket、archive 状态以及临时 Sim 网关/账户动态创建、重启、删除。报告位于 `logs/manager_local_smoke/manager_local_smoke_20261214_231712.md`。
+- 旧只读验收脚本在新 node 上兼容运行：`PASS=9 FAIL=0 WARN=0`，报告位于 `logs/live_acceptance/simnow_acceptance_20261214_231518.md`。
+- 已实测重启恢复：
+  - 重启 `tqsdk-node.service` 后从 `run/registry.json` 恢复两个账户与三个网关连接，约 2 秒内重新 ready，旧 `tqsdk-gw.service` 保持 inactive。
+  - 重启 `tqsdk-agent.service` 后根据 `run/agent/state.json` 恢复三个 managed 网关子进程，node 自动重连并重新 ready。
+- 权限与凭证隔离：`config/node.toml`、`config/agent.toml`、`run/registry.json`、`run/agent/state.json`、生成的网关配置/日志均为 `0600`；`run/agent`、`run/agent/gateways`、`run/agent/flows` 为 `0700`；检查确认 node 注册表不包含 CTP `password`/`auth_code`。
+- 持续测试已在新架构上运行：`tqsdk-live-soak`（新文件 `ctp_session_20261214_231516.jsonl`，持续采样 ready=true）、`tqsdk-live-reconcile`、`tqsdk-live-infra`、`tqsdk-live-acceptance-readonly.timer`。旧日志文件保留未删除。
+- 旧 `tqsdk-live-acceptance-orders.timer` 保持禁用（默认真实 SimNow 账户可用资金偏低，写路径改由 `sim-test` 的 manager smoke 覆盖）。
+
 ## 2. 新配置文件
 
 仓库中提供了一整套可直接复制修改的示例：
@@ -104,7 +122,7 @@ logs/
 | `config/manager/account.example.json` | 绑定账户请求体 |
 | `config/manager/host-remote-agent.example.json` | 添加远端 mTLS agent host 请求体 |
 | `deploy/systemd/tqsdk-agent.service` | agent systemd 用户单元模板 |
-| `deploy/systemd/tqsdk-node.service` | node 用户单元（manager/legacy 通用） |
+| `deploy/systemd/tqsdk-node.service` | node 用户单元（不强制拉起 legacy `tqsdk-gw`；manager 模式仅需 agent/node/archived） |
 
 ### 2.1 本机 node 配置要点
 
@@ -238,6 +256,7 @@ cd /home/hnlcf/dev/tqsdk_cpp
    - `config/node.toml`：manager 模式；保留 `[include] files=["shared/cache.toml"]` 和 `[serve.ws]` 参数；填写随机 `[admin].token` 与 `[[hosts]] token`；`shared_md_gateway` 可先留空。
    - `config/archive.toml` 保持不变。
    - 检查所有新文件权限为 `0600`。
+   - 注意：新 node systemd 单元不再通过 `Wants=tqsdk-gw.service` 拉起旧网关；legacy 部署需要单独 enable/start `tqsdk-gw.service`。
 4. 部署二进制并安装 systemd 单元（不启动旧 `tqsdk-gw`）：
    ```bash
    cd /home/hnlcf/dev/tqsdk_cpp
@@ -264,7 +283,7 @@ cd /home/hnlcf/dev/tqsdk_cpp
 1. 停止新服务：`systemctl --user disable --now tqsdk-agent.service tqsdk-node.service`（archive 可保持运行或按需重启）。
 2. 从 `.backups/config-<stamp>/` 恢复 `node.toml`、`gw.toml`、`agent.toml` 等配置。
 3. 恢复旧二进制：使用部署脚本生成的 `.backups/<timestamp>/bin`、`lib`，或 checkout 旧提交重新构建。
-4. 启动 `tqsdk-gw.service`、`tqsdk-node.service`，确认 `/readyz`。
+4. 显式启动并启用 `tqsdk-gw.service`、`tqsdk-node.service`（legacy 模式下两个单元独立启用），确认 `/readyz`。
 5. 注意：旧版本 node 使用 legacy 配置，不需要 `tqsdk-agent`；停止新 node 后再启动旧 CTP 网关，避免 CTP 重复登录。
 
 ## 4. 日常使用
@@ -512,7 +531,7 @@ python3 /home/hnlcf/dev/tqsdk_cpp/scripts/manager_local_smoke.py \
 | admin API 无法启动（配置报错 loopback） | `[admin].bind` 必须是 `127.0.0.1`/`::1`/`localhost`；远程使用 SSH 隧道 |
 | 创建 managed 网关报 agent 不可达 | `systemctl --user is-active tqsdk-agent`，确认 `run/agent.sock` 权限/路径与 node `[[hosts]] socket` 一致、token 相同 |
 | 网关 `state=unreachable` | agent 进程未运行或 UDS/TLS 不通；先检查 agent 服务，再看 node 日志 |
-| TD 连接被拒/租约冲突 | 另一个 node 或旧网关仍占用同 controller/网关；检查 `controller_id` 和旧 `tqsdk-gw` 进程 |
+| TD 连接被拒/租约冲突 | 另一个 node 或旧网关仍占用同 controller/网关；检查 `controller_id` 和旧 `tqsdk-gw` 进程；确认 `ps -ef | grep 'tqsdk-gw -c config/gw.toml'` 无旧单网关且 `systemctl --user is-active tqsdk-gw.service` 为 inactive |
 | 共享行情无数据 | `GET /admin/status` 查看 `shared_md_gateway` 与 `md.connected/ready`；检查 MD 网关 `state`、TQ 网络/代理；调用 `/quote/<symbol>` 触发订阅 |
 | CTP 网关循环重启 | 查看 `run/agent/logs/ctp-simnow-td.log`；常见为 front 地址、broker/user/password/auth_code、流文件目录权限、交易时段/结算确认 |
 | 删除账户被拒 409 | 账户有挂单/持仓，先撤单平仓或明确使用 `?force=true`（仅确认风险后） |
