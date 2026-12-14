@@ -100,6 +100,10 @@ install(FILES
     "${CTP_TRADER_LIB}"
     "${CTP_MD_LIB}"
     DESTINATION lib)
+# The upstream CTP libraries are named thost*.so but the bridge's DT_NEEDED
+# entries use libthost*.so. Install both spellings for loaders using lib/.
+install(FILES "${CTP_TRADER_LIB}" DESTINATION lib RENAME "${CTP_TRADER_SONAME}")
+install(FILES "${CTP_MD_LIB}" DESTINATION lib RENAME "${CTP_MD_SONAME}")
 install(FILES include/tqsdk/ctp_bridge.h DESTINATION include/tqsdk)
 
 if(TQSDK_BUILD_TESTS)

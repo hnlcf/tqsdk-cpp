@@ -116,6 +116,10 @@ for name in tqsdk-gw tqsdk-node tqsdk-archived tqsdk-archive-cli; do
 done
 cp -a "$BUILD_DIR"/libtqsdk_ctp_bridge.so* "$OUT_DIR/lib/"
 cp -a "$ROOT"/ctp/third_party/ctp/*.so "$OUT_DIR/lib/"
+# CTP's published .so files have no SONAME and no "lib" prefix, while the
+# bridge records the stable libthost* names. Provide both names in lib/.
+ln -sfn thosttraderapi_se.so "$OUT_DIR/lib/libthosttraderapi_se.so"
+ln -sfn thostmduserapi_se.so "$OUT_DIR/lib/libthostmduserapi_se.so"
 install -m 0644 "$ROOT/ctp/include/tqsdk/ctp_bridge.h" "$OUT_DIR/include/tqsdk/ctp_bridge.h"
 
 if command -v patchelf >/dev/null 2>&1; then
