@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "Phase 1 read-only Rust node for TQSDK"
 
+[lib]
+name = "tqsdk_node"
+path = "src/lib.rs"
+
 [[bin]]
 name = "tqsdk-node"
 path = "src/main.rs"
@@ -22,3 +26,6 @@ tqsdk-catalog = { path = "../tqsdk-catalog" }
 tqsdk-domain = { path = "../tqsdk-domain" }
 tqsdk-ipc = { path = "../tqsdk-ipc" }
 tqsdk-serve = { path = "../tqsdk-serve" }
+
+[dev-dependencies]
+tqsdk-gateway = { path = "../tqsdk-gateway" }

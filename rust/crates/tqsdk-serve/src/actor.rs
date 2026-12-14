@@ -325,6 +325,14 @@ impl ActorHandle {
             .unwrap_or_else(|| self.clone())
     }
 
+    pub fn account_ids(&self) -> Vec<String> {
+        if self.accounts.is_empty() {
+            vec![self.settings.primary_account.clone()]
+        } else {
+            self.accounts.keys().cloned().collect()
+        }
+    }
+
     pub fn has_account(&self, account: &str) -> bool {
         account.is_empty()
             || if self.accounts.is_empty() {

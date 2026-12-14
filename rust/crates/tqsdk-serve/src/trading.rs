@@ -9,7 +9,7 @@ use tqsdk_domain::TradePatch;
 use tqsdk_domain::{Entity, Quote, Scalar};
 use tqsdk_ipc::{
     AdvancedOrder, CancelOrderBody, CommandAckBody, CommandBody, Direction, InsertOrderBody,
-    IpcHandle, Offset, PriceType, ServiceRequest, TimeCondition, VolumeCondition,
+    Offset, PriceType, ServiceRequest, TimeCondition, VolumeCondition,
 };
 
 use crate::actor::{ActorError, ActorHandle, TradingView};
@@ -219,27 +219,29 @@ impl BatchResult {
 #[derive(Clone)]
 pub struct TradingService {
     actor: ActorHandle,
-    ipc: IpcHandle,
-    next_order: Arc<AtomicU64>,
     next_service: Arc<AtomicU64>,
 }
 
 impl TradingService {
     pub fn new(actor: ActorHandle) -> Self {
-        let base = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_secs())
-            .unwrap_or(1);
         Self {
-            ipc: actor.ipc(),
             actor,
-            next_order: Arc::new(AtomicU64::new(base)),
             next_service: Arc::new(AtomicU64::new(1)),
         }
     }
 
     pub fn next_order_id(&self) -> String {
-        let seq = self.next_order.fetch_add(1, Ordering::Relaxed) % 2_000_000_000;
+        // Order ids must be unique across the HTTP trading service and every
+        // per-account task manager; the gateway deduplicates commands by rid.
+        static NEXT_ORDER: std::sync::OnceLock<AtomicU64> = std::sync::OnceLock::new();
+        let counter = NEXT_ORDER.get_or_init(|| {
+            let base = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_secs())
+                .unwrap_or(1);
+            AtomicU64::new(base)
+        });
+        let seq = counter.fetch_add(1, Ordering::Relaxed) % 2_000_000_000;
         format!("r{seq}")
     }
 
@@ -282,7 +284,7 @@ impl TradingService {
             rid: order_id.clone(),
             insert: effective.body(),
         };
-        match self.ipc.command(body).await {
+        match self.actor.ipc().command(body).await {
             Ok(ack) => {
                 if ack.success {
                     self.actor.risk_on_insert(risk_order).await?;
@@ -334,7 +336,7 @@ impl TradingService {
                 exchange_order_id: String::new(),
             },
         };
-        match self.ipc.command(body).await {
+        match self.actor.ipc().command(body).await {
             Ok(ack) => Ok(cancel_result(&ack, &order_id)),
             Err(error) => Ok(json!({
                 "success": false,
@@ -347,7 +349,8 @@ impl TradingService {
     pub async fn service(&self, method: &str, params: Value) -> Result<Value, String> {
         let rid = self.next_service.fetch_add(1, Ordering::Relaxed);
         let response = self
-            .ipc
+            .actor
+            .ipc()
             .service(ServiceRequest {
                 rid,
                 service: "ctp_account".to_string(),

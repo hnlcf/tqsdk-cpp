@@ -191,18 +191,37 @@ enum TaskCommand {
 
 #[derive(Clone)]
 pub struct TaskManager {
-    tx: mpsc::Sender<TaskCommand>,
+    managers: std::sync::Arc<BTreeMap<String, mpsc::Sender<TaskCommand>>>,
+    primary: String,
 }
 
 impl TaskManager {
-    pub fn spawn(actor: ActorHandle, trading: TradingService) -> Self {
-        let (tx, rx) = mpsc::channel(256);
-        tokio::spawn(run_manager(rx, actor, trading));
-        Self { tx }
+    pub fn spawn(actor: ActorHandle) -> Self {
+        let primary = actor.settings().primary_account.clone();
+        let mut managers = BTreeMap::new();
+        for account in actor.account_ids() {
+            let account_actor = actor.account(&account);
+            let trading = TradingService::new(account_actor.clone());
+            let (tx, rx) = mpsc::channel(256);
+            tokio::spawn(run_manager(rx, account_actor, trading));
+            managers.insert(account, tx);
+        }
+        Self {
+            managers: std::sync::Arc::new(managers),
+            primary,
+        }
+    }
+
+    fn sender(&self) -> Result<&mpsc::Sender<TaskCommand>, String> {
+        let account = crate::actor::CURRENT_ACCOUNT.try_with(Clone::clone).ok();
+        self.managers
+            .get(account.as_deref().unwrap_or(&self.primary))
+            .or_else(|| self.managers.get(&self.primary))
+            .ok_or_else(|| "task manager unavailable".to_string())
     }
 
     async fn send(&self, command: TaskCommand) -> Result<(), String> {
-        self.tx
+        self.sender()?
             .send(command)
             .await
             .map_err(|_| "task manager unavailable".to_string())

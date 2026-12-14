@@ -1,5 +1,4 @@
-mod config;
-mod runtime;
+use tqsdk_node::{config, runtime};
 
 use std::path::PathBuf;
 use std::process::ExitCode;

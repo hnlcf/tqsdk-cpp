@@ -156,7 +156,7 @@ pub async fn serve_listener_with_catalog(
 
 fn app(actor: ActorHandle, catalog: std::sync::Arc<Catalog>) -> Router {
     let trading = TradingService::new(actor.clone());
-    let task_manager = TaskManager::spawn(actor.clone(), trading.clone());
+    let task_manager = TaskManager::spawn(actor.clone());
     let settings = actor.settings();
     let state = AppState {
         actor,
