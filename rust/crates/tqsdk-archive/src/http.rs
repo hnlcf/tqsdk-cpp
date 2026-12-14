@@ -177,13 +177,15 @@ async fn metrics(
     out.push_str("tqsdk_archive_up 1\n");
     out.push_str("# HELP tqsdk_archive_schema_version DuckDB schema version\n");
     out.push_str("# TYPE tqsdk_archive_schema_version gauge\n");
-    out.push_str(&format!(
-        "tqsdk_archive_schema_version {}\n",
-        status
-            .get("schema_version")
-            .and_then(Value::as_u64)
-            .unwrap_or(0)
-    ));
+    let schema_version = status
+        .get("schema_version")
+        .and_then(|value| {
+            value
+                .as_u64()
+                .or_else(|| value.as_str().and_then(|text| text.parse::<u64>().ok()))
+        })
+        .unwrap_or(0);
+    out.push_str(&format!("tqsdk_archive_schema_version {schema_version}\n"));
     for (metric, help, field) in [
         (
             "tqsdk_archive_kline_rows",

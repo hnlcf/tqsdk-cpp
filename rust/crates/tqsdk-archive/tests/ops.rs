@@ -85,6 +85,7 @@ async fn archive_metrics_and_backup_export_work() {
     let (status, body) = raw_request(addr, "GET", "/metrics", Some("secret")).await;
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("tqsdk_archive_up 1"));
+    assert!(body.contains("tqsdk_archive_schema_version 3"));
     assert!(body.contains("tqsdk_archive_kline_rows 1"));
     assert!(body.contains("tqsdk_archive_tick_running 0"));
     assert!(body.contains("tqsdk_archive_jobs{state=\"queued\"}"));
