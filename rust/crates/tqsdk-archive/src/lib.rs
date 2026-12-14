@@ -522,4 +522,24 @@ mod tests {
         let file = ArchiveFile::default();
         assert_eq!(file.base_url(), "http://127.0.0.1:18093");
     }
+
+    #[test]
+    fn tq_section_parses_auto_and_backfill_proxies() {
+        let tq: TqSection = toml::from_str(
+            r#"
+            proxy = "http://127.0.0.1:10810"
+            backfill_proxies = "http://127.0.0.1:10901, socks5://127.0.0.1:10902"
+            "#,
+        )
+        .expect("tq config");
+        assert_eq!(tq.proxy, "http://127.0.0.1:10810");
+        assert_eq!(
+            tq.backfill_proxies,
+            "http://127.0.0.1:10901, socks5://127.0.0.1:10902"
+        );
+
+        let defaults = TqSection::default();
+        assert!(defaults.proxy.is_empty());
+        assert!(defaults.backfill_proxies.is_empty());
+    }
 }
