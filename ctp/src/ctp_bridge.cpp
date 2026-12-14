@@ -219,6 +219,7 @@ struct TqCtpBridge {
     int request_id = 0;
     bool settlement_confirmed = false;
     std::string settlement_text;
+    json settlement_meta = json::object();
     std::map<int, std::string> service_requests;
     tqsdk::ctp::PendingAcks pending_acks;
     std::chrono::steady_clock::time_point last_order{};
@@ -436,19 +437,35 @@ public:
         bridge_->td_api->ReqSettlementInfoConfirm(&request, ++bridge_->request_id);
     }
 
-    void OnRspSettlementInfoConfirm(CThostFtdcSettlementInfoConfirmField*,
+    json confirm_fields(const CThostFtdcSettlementInfoConfirmField* confirm) const {
+        json result = json::object();
+        if (confirm != nullptr) {
+            result["broker_id"] = text(confirm->BrokerID);
+            result["investor_id"] = text(confirm->InvestorID);
+            result["confirm_date"] = text(confirm->ConfirmDate);
+            result["confirm_time"] = text(confirm->ConfirmTime);
+            result["settlement_id"] = confirm->SettlementID;
+            result["account_id"] = text(confirm->AccountID);
+            result["currency"] = text(confirm->CurrencyID);
+        }
+        return result;
+    }
+
+    void OnRspSettlementInfoConfirm(CThostFtdcSettlementInfoConfirmField* confirm,
                                     CThostFtdcRspInfoField* info,
                                     int request_id,
                                     bool) override {
         std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         const bool ok = info == nullptr || info->ErrorID == 0;
+        json fields = confirm_fields(confirm);
+        fields["confirmed"] = ok;
+        if (ok) {
+            bridge_->settlement_confirmed = true;
+        }
         // Explicit `settlement.confirm` RPCs carry a service request id and
         // must complete that waiter instead of re-running login/snapshot.
         if (bridge_->service_requests.count(request_id) != 0) {
-            if (ok) {
-                bridge_->settlement_confirmed = true;
-            }
-            bridge_->finish_service(request_id, info, {{"confirmed", ok}});
+            bridge_->finish_service(request_id, info, fields);
             return;
         }
         if (!ok) {
@@ -458,7 +475,6 @@ public:
         // Every CTP login (including overnight reconnect) automatically
         // confirms the current day's settlement statement, then marks TD
         // logged in and refreshes the full account/order/position snapshot.
-        bridge_->settlement_confirmed = true;
         if (bridge_->td_logged_in.exchange(true)) {
             return;
         }
@@ -472,12 +488,38 @@ public:
                                 bool last) override {
         std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
         if (info != nullptr) {
-            bridge_->settlement_text += text(info->Content);
+            // Accumulate raw GB18030 bytes across CTP fragments; a multibyte
+            // character may be split across Content chunks, so decode once.
+            bridge_->settlement_text.append(
+                info->Content, ::strnlen(info->Content, sizeof(info->Content)));
+            if (!bridge_->settlement_meta.is_object()) {
+                bridge_->settlement_meta = json::object();
+            }
+            auto merge_text = [&](const char* key, const char* value) {
+                const std::string converted = text(value);
+                if (!converted.empty()) {
+                    bridge_->settlement_meta[key] = converted;
+                }
+            };
+            merge_text("trading_day", info->TradingDay);
+            merge_text("broker_id", info->BrokerID);
+            merge_text("investor_id", info->InvestorID);
+            merge_text("account_id", info->AccountID);
+            merge_text("currency", info->CurrencyID);
+            if (info->SettlementID > 0) {
+                bridge_->settlement_meta["settlement_id"] = info->SettlementID;
+            }
         }
         if (last) {
-            bridge_->finish_service(request_id, rsp,
-                                    {{"content", bridge_->settlement_text}});
+            json result = bridge_->settlement_meta.is_object()
+                              ? bridge_->settlement_meta
+                              : json::object();
+            const std::string& raw = bridge_->settlement_text;
+            result["content"] =
+                valid_utf8(raw) ? raw : gb18030_to_utf8(raw.data(), raw.size());
+            bridge_->finish_service(request_id, rsp, result);
             bridge_->settlement_text.clear();
+            bridge_->settlement_meta = json::object();
         }
     }
 
@@ -486,12 +528,17 @@ public:
                                        int request_id,
                                        bool last) override {
         std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
-        (void)confirm;
-        if (last) {
-            bridge_->settlement_confirmed = rsp == nullptr || rsp->ErrorID == 0;
-            bridge_->finish_service(request_id, rsp,
-                                    {{"confirmed", bridge_->settlement_confirmed}});
+        if (!last) {
+            return;
         }
+        const bool ok = rsp == nullptr || rsp->ErrorID == 0;
+        const bool has_record =
+            confirm != nullptr &&
+            (confirm->ConfirmDate[0] != '\0' || confirm->SettlementID > 0);
+        bridge_->settlement_confirmed = ok && has_record;
+        json result = confirm_fields(confirm);
+        result["confirmed"] = bridge_->settlement_confirmed;
+        bridge_->finish_service(request_id, rsp, result);
     }
 
     void OnRspQryTradingAccount(CThostFtdcTradingAccountField* account,
@@ -1116,9 +1163,20 @@ extern "C" int tq_ctp_request_service(TqCtpBridge* bridge, const char* request_j
             CThostFtdcQrySettlementInfoField query{};
             set_field(query.BrokerID, sizeof(query.BrokerID), bridge->config.broker_id);
             set_field(query.InvestorID, sizeof(query.InvestorID), bridge->config.user_id);
+            const json params = request.value("params", json::object());
+            const std::string trading_day = params.value("trading_day", "");
+            set_field(query.TradingDay, sizeof(query.TradingDay), trading_day);
             const int id = ++bridge->request_id;
             bridge->service_requests[id] = rid;
             bridge->settlement_text.clear();
+            bridge->settlement_meta = {
+                {"trading_day", trading_day},
+                {"settlement_id", 0},
+                {"broker_id", bridge->config.broker_id},
+                {"investor_id", bridge->config.user_id},
+                {"account_id", ""},
+                {"currency", "CNY"},
+            };
             if (bridge->td_api->ReqQrySettlementInfo(&query, id) != 0) {
                 bridge->service_requests.erase(id);
                 bridge->emit({{"type", "service"}, {"rid", rid}, {"ok", false},
@@ -1144,9 +1202,18 @@ extern "C" int tq_ctp_request_service(TqCtpBridge* bridge, const char* request_j
             return 0;
         }
         if (method == "settlement.confirm_status") {
-            bridge->emit({{"type", "service"}, {"rid", rid}, {"ok", true},
-                          {"result", {{"confirmed", bridge->settlement_confirmed}}},
-                          {"error", std::string{}}});
+            CThostFtdcQrySettlementInfoConfirmField query{};
+            set_field(query.BrokerID, sizeof(query.BrokerID), bridge->config.broker_id);
+            set_field(query.InvestorID, sizeof(query.InvestorID), bridge->config.user_id);
+            const int id = ++bridge->request_id;
+            bridge->service_requests[id] = rid;
+            if (bridge->td_api->ReqQrySettlementInfoConfirm(&query, id) != 0) {
+                bridge->service_requests.erase(id);
+                bridge->emit({{"type", "service"}, {"rid", rid}, {"ok", false},
+                              {"result", json::object()},
+                              {"error", "ReqQrySettlementInfoConfirm rejected"}});
+                return -1;
+            }
             return 0;
         }
         bridge->emit({{"type", "service"},
