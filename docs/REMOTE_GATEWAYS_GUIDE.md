@@ -82,6 +82,29 @@ logs/
   live_soak/ live_reconcile/ live_infra/ live_acceptance/
 ```
 
+### 1.2 本次本机部署与验证结果（2026-12-14）
+
+已部署 release build-info `7219a37`，并完成部署目录清理：
+
+- 生效服务：`tqsdk-agent.service`、`tqsdk-node.service`、`tqsdk-archived.service` 全部 active。
+- 当前用户单元：agent/node/archived、`tqsdk-alert-failed.service`、`tqsdk-live-manager-smoke.service/.timer`、`tqsdk-live-soak.service`、`tqsdk-live-reconcile.service`、`tqsdk-live-infra.service`、`tqsdk-live-acceptance-readonly.service/.timer`。
+- 已删除旧部署单元：`tqsdk-gw.service`、`tqsdk-archive-tick.service`、`tqsdk-full-chain-smoke.service/.timer`、`tqsdk-live-acceptance-orders.service/.timer`；相关旧单元文件不再保留。
+- 已删除部署目录旧配置：`config/gw.toml`、`config/shared/{ctp,sim,tq,tq_md}.toml`；活跃配置仅保留 `config/node.toml`、`config/agent.toml`、`config/archive.toml`、`config/shared/cache.toml` 和独立的 `singbox-pool.json`。
+- 配置备份：`.backups/config-20261214_234824-pre-enhance/`（包含旧 `gw.toml` 与旧 shared 配置）；二进制备份：`.backups/20261214T154835Z`、`.backups/20261214T155052Z`。
+- 活跃配置权限全部 `0600`：`config/node.toml`、`config/agent.toml`、`config/archive.toml`；token 文件 `run/admin.token`、`run/agent.token` 为 `0600`；审计 `run/admin_audit.jsonl`、`run/archived.pid` 为 `0600`。
+
+验证结果：
+
+- manager smoke（systemd 运行）：`PASS=39 FAIL=0 WARN=0`，报告 `logs/manager_local_smoke/manager_local_smoke_20261214_235204.md`。
+- full-chain smoke（部署目录 `bin/full_chain_smoke.sh`）：PASS，报告 `logs/full-chain-20261214-235206.json`。
+- 只读验收（systemd 运行）：`PASS=9 FAIL=0`，报告 `logs/live_acceptance/simnow_acceptance_20261214_235206.md`。
+- admin token 热轮换已实测：更新 `run/admin.token` 后旧 token HTTP 401、新 token HTTP 200，CLI/smoke 无需重启即读取新 token。
+- 管理 API：`/admin/status`、`/admin/metrics`（Prometheus，每账户与每网关指标）、`/admin/audit`（审计文件 + 环形缓冲）验证通过。
+- 多账户持续测试：新 soak 日志 `logs/live_soak/ctp_session_20261214_235140.jsonl` 同时采样 `default` 与 `sim-test` 且顶层/每账户 ready=true；reconcile 输出 `accounts: [default, sim-test]` 且 ready=true；infra 快照包含 agent/smoke 摘要。
+- 告警链路实测：重部署期间 infra 记录了 `node` error 告警，恢复后自动记录 `node recovered` info 告警；`logs/alerts.jsonl` 与 `scripts/tqsdk_alert.py` 正常。
+- archive：`/metrics` 报告 schema_version 3、kline_rows 6130387、kline_series 188、tick running=1/symbols=180；`run/archived.pid` 单写者保护实测拒绝第二个 `tqsdk-archived` 启动；`/v1/backup` 导出备份由自动化测试覆盖（live DB 约 1.2GB，未在交易时段执行全量导出）。
+- 自动化测试新增：admin token_file/audit/metrics/HTTPS mTLS、agent token_file/log rotation/orphan cleanup/metrics、archive metrics/export backup/node shared-MD tick feed，以及原有 manager/split/mTLS 测试全部通过。
+
 ## 2. 配置文件
 
 | 仓库文件 | 用途 |
