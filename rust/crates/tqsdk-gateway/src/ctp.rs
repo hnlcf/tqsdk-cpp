@@ -183,11 +183,16 @@ impl CtpHandle {
         if self.tx.send(CtpCommand::Snapshot { reply }).await.is_err() {
             return (json!({}), false);
         }
-        tokio::time::timeout(Duration::from_secs(30), rx)
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .unwrap_or((json!({}), false))
+        // Do not block the IPC session loop longer than the node heartbeat
+        // timeout. If CTP is slow, the eventual snapshot event is still
+        // published as a trade patch and the node marks itself ready then.
+        match tokio::time::timeout(Duration::from_secs(5), rx).await {
+            Ok(Ok(snapshot)) => snapshot,
+            _ => {
+                tracing::warn!("CTP snapshot timed out; continuing without blocking IPC");
+                (json!({}), false)
+            }
+        }
     }
 
     pub async fn service(
