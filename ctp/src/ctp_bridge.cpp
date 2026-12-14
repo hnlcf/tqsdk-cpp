@@ -136,6 +136,23 @@ std::string full_symbol(const std::string& exchange, const std::string& instrume
     return exchange + "." + instrument;
 }
 
+// CTP often leaves ExchangeID empty in depth market data. The public tqsdk
+// symbol always carries the exchange, so resolve against the symbols this
+// bridge was asked to subscribe before falling back to the CTP fields.
+std::string resolve_subscribed_symbol(const std::set<std::string>& known,
+                                      const std::string& exchange,
+                                      const std::string& instrument) {
+    if (instrument.find('.') != std::string::npos) {
+        return instrument;
+    }
+    for (const auto& symbol : known) {
+        if (split_instrument(symbol) == instrument) {
+            return symbol;
+        }
+    }
+    return full_symbol(exchange, instrument);
+}
+
 std::string direction(char value) {
     return value == THOST_FTDC_D_Sell ? "SELL" : "BUY";
 }
@@ -315,7 +332,8 @@ public:
         if (depth == nullptr) {
             return;
         }
-        const std::string symbol = full_symbol(text(depth->ExchangeID), text(depth->InstrumentID));
+        const std::string symbol = resolve_subscribed_symbol(
+            bridge_->symbols, text(depth->ExchangeID), text(depth->InstrumentID));
         json quote = {
             {"instrument_id", symbol},
             {"datetime", text(depth->TradingDay) + " " + text(depth->UpdateTime)},

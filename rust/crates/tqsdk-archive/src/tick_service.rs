@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -10,14 +10,21 @@ use tqsdk_gateway::tq_ws::TqWs;
 use crate::db::ArchiveDb;
 use crate::{ArchiveFile, TqSection};
 
+const TICK_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+
 #[derive(Clone, Default)]
 pub struct TickService {
     running: Arc<AtomicBool>,
+    symbols: Arc<AtomicUsize>,
 }
 
 impl TickService {
     pub fn running(&self) -> bool {
         self.running.load(Ordering::Relaxed)
+    }
+
+    pub fn symbols(&self) -> usize {
+        self.symbols.load(Ordering::Relaxed)
     }
 
     pub fn stop(&self) {
@@ -33,8 +40,10 @@ impl TickService {
         let symbols = crate::resolve_universe(&config.archive)?;
         if symbols.is_empty() {
             self.running.store(false, Ordering::Relaxed);
+            self.symbols.store(0, Ordering::Relaxed);
             return Err("archive.universe.symbols is empty; tick collection needs symbols".into());
         }
+        self.symbols.store(symbols.len(), Ordering::Relaxed);
         tracing::info!(
             symbols = symbols.len(),
             ticks_dir = %config.archive.ticks_dir.display(),
@@ -87,7 +96,17 @@ async fn collect_loop(
                 break;
             }
             tokio::select! {
-                message = ws.recv_message() => {
+                message = tokio::time::timeout(TICK_IDLE_TIMEOUT, ws.recv_message()) => {
+                    let message = match message {
+                        Ok(message) => message,
+                        Err(_) => {
+                            tracing::warn!(
+                                timeout_secs = TICK_IDLE_TIMEOUT.as_secs(),
+                                "tick collector idle timeout; reconnecting"
+                            );
+                            break;
+                        }
+                    };
                     match message {
                         Ok(TqMessage::RtnData { data }) => {
                             for patch in data {

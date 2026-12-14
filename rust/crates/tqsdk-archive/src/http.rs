@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -231,7 +232,7 @@ async fn tick_status(
     Ok(Json(json!({
         "enabled": state.config.archive.tick.enabled,
         "running": state.tick_service.running(),
-        "symbols": state.config.archive.universe.symbols.len(),
+        "symbols": state.tick_service.symbols(),
     })))
 }
 
@@ -387,6 +388,39 @@ async fn jobs_submit(
     Ok(Json(job))
 }
 
+async fn fetch_history_page(
+    options: &HistoryOptions,
+    jobs: &JobStore,
+    job_id: &str,
+    symbol: &str,
+    duration_ns: i64,
+    before_ns: i64,
+) -> Result<Option<Vec<Value>>, String> {
+    let mut attempt = 0u32;
+    loop {
+        if jobs.is_cancelled(job_id) {
+            return Ok(None);
+        }
+        match history::fetch_page(options, symbol, duration_ns, before_ns, 2000).await {
+            Ok(bars) => return Ok(Some(bars)),
+            Err(error) => {
+                attempt = attempt.saturating_add(1);
+                let delay = Duration::from_secs(u64::from(attempt.saturating_mul(2)).min(60));
+                tracing::warn!(
+                    job_id = %job_id,
+                    %symbol,
+                    duration_ns,
+                    attempt,
+                    %error,
+                    retry_in_secs = delay.as_secs(),
+                    "archive history page failed; retrying"
+                );
+                tokio::time::sleep(delay).await;
+            }
+        }
+    }
+}
+
 async fn run_history_job(
     db: &ArchiveDb,
     options: &HistoryOptions,
@@ -467,7 +501,11 @@ async fn run_history_job(
                 if jobs.is_cancelled(job_id) {
                     return Ok("cancelled".to_string());
                 }
-                let bars = history::fetch_page(options, symbol, *duration, before, 2000).await?;
+                let Some(bars) =
+                    fetch_history_page(options, jobs, job_id, symbol, *duration, before).await?
+                else {
+                    return Ok("cancelled".to_string());
+                };
                 if bars.is_empty() {
                     break;
                 }

@@ -40,14 +40,21 @@ systemctl --user restart tqsdk-gw.service
 sleep 2
 systemctl --user restart tqsdk-node.service
 
-ready=""
-for _ in $(seq 1 120); do
-    if ready="$(json "$BASE_URL/readyz" 2>/dev/null)" && jq -e '.ready == true' >/dev/null <<<"$ready"; then
+ready_body=""
+ready_code=""
+for _ in $(seq 1 180); do
+    response="$(curl -sS --max-time 5 -w '\n%{http_code}' "$BASE_URL/readyz" 2>/dev/null || true)"
+    ready_code="${response##*$'\n'}"
+    ready_body="${response%$'\n'*}"
+    if [[ "$ready_code" == 200 ]] \
+        && jq -e '.ready == true' >/dev/null 2>&1 <<<"$ready_body"; then
         break
     fi
     sleep 1
 done
-jq -e '.ready == true' >/dev/null <<<"$ready" || fail "node not ready: ${ready:-<no response>}"
+jq -e '.ready == true' >/dev/null 2>&1 <<<"$ready_body" \
+    || fail "node not ready: http=$ready_code body=${ready_body:-<no response>}"
+ready="$ready_body"
 echo "ready: $ready"
 
 echo "-- catalog --"

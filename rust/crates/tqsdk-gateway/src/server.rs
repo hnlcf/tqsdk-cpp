@@ -294,7 +294,6 @@ async fn serve_session<S: GatewayStream + 'static>(
                             HubEvent::Trade(body) => {
                                 send_value(&mut writer, config.ipc.encoding, FrameType::TradePush, body).await?;
                             }
-                            _ => {}
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
