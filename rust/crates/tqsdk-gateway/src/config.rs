@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -258,8 +259,12 @@ fn default_margin_rate() -> f64 {
     0.1
 }
 
+fn redacted_secret(value: &str) -> &'static str {
+    if value.is_empty() { "" } else { "<redacted>" }
+}
+
 #[allow(dead_code)]
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Clone, Deserialize, Default)]
 pub struct TqTdFile {
     #[serde(default)]
     pub broker_name: String,
@@ -275,8 +280,21 @@ pub struct TqTdFile {
     pub td_url: String,
 }
 
+impl fmt::Debug for TqTdFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TqTdFile")
+            .field("broker_name", &self.broker_name)
+            .field("account_id", &self.account_id)
+            .field("password", &redacted_secret(&self.password))
+            .field("broker_id", &self.broker_id)
+            .field("front_url", &self.front_url)
+            .field("td_url", &self.td_url)
+            .finish()
+    }
+}
+
 #[allow(dead_code)]
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Clone, Deserialize, Default)]
 pub struct CtpTdFile {
     #[serde(default)]
     pub front: String,
@@ -300,6 +318,24 @@ pub struct CtpTdFile {
     pub order_interval_ms: u64,
     #[serde(default = "default_front_timeout_ms")]
     pub front_timeout_ms: u64,
+}
+
+impl fmt::Debug for CtpTdFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CtpTdFile")
+            .field("front", &self.front)
+            .field("md_front", &self.md_front)
+            .field("td_front", &self.td_front)
+            .field("broker_id", &self.broker_id)
+            .field("user_id", &self.user_id)
+            .field("password", &redacted_secret(&self.password))
+            .field("auth_code", &redacted_secret(&self.auth_code))
+            .field("app_id", &self.app_id)
+            .field("flow_path", &self.flow_path)
+            .field("order_interval_ms", &self.order_interval_ms)
+            .field("front_timeout_ms", &self.front_timeout_ms)
+            .finish()
+    }
 }
 
 fn default_order_interval_ms() -> u64 {
@@ -677,6 +713,32 @@ margin_rate = 0.1
             Transport::Tcp { ref host, port } if host == "127.0.0.1" && port == 4321
         ));
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn debug_output_redacts_trading_credentials() {
+        let ctp = CtpTdFile {
+            broker_id: "9999".into(),
+            user_id: "user".into(),
+            password: "ctp-secret-password".into(),
+            auth_code: "ctp-secret-auth".into(),
+            ..CtpTdFile::default()
+        };
+        let text = format!("{ctp:?}");
+        assert!(text.contains("CtpTdFile"));
+        assert!(text.contains("<redacted>"));
+        assert!(!text.contains("ctp-secret-password"));
+        assert!(!text.contains("ctp-secret-auth"));
+
+        let tq = TqTdFile {
+            account_id: "acct".into(),
+            password: "tq-secret-password".into(),
+            ..TqTdFile::default()
+        };
+        let text = format!("{tq:?}");
+        assert!(text.contains("TqTdFile"));
+        assert!(text.contains("<redacted>"));
+        assert!(!text.contains("tq-secret-password"));
     }
 
     #[test]

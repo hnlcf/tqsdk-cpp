@@ -1,3 +1,4 @@
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -25,7 +26,7 @@ pub struct ArchiveFile {
     pub archive: ArchiveSection,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct ArchiveSection {
     #[serde(default = "default_bind")]
     pub bind: String,
@@ -134,7 +135,7 @@ impl Default for TqSection {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct HttpSection {
     #[serde(default = "default_bind")]
     pub bind: String,
@@ -142,6 +143,20 @@ pub struct HttpSection {
     pub port: u16,
     #[serde(default)]
     pub token: String,
+}
+
+fn redacted_secret(value: &str) -> &'static str {
+    if value.is_empty() { "" } else { "<redacted>" }
+}
+
+impl fmt::Debug for HttpSection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HttpSection")
+            .field("bind", &self.bind)
+            .field("port", &self.port)
+            .field("token", &redacted_secret(&self.token))
+            .finish()
+    }
 }
 
 impl Default for HttpSection {
@@ -207,6 +222,29 @@ impl Default for ArchiveSection {
             universe: UniverseSection::default(),
             tick: TickSection::default(),
         }
+    }
+}
+
+impl fmt::Debug for ArchiveSection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ArchiveSection")
+            .field("bind", &self.bind)
+            .field("port", &self.port)
+            .field("token", &redacted_secret(&self.token))
+            .field("db", &self.db)
+            .field("symbols_file", &self.symbols_file)
+            .field("ticks_dir", &self.ticks_dir)
+            .field("jobs_file", &self.jobs_file)
+            .field("page_limit", &self.page_limit)
+            .field("memory_limit", &self.memory_limit)
+            .field("temp_directory", &self.temp_directory)
+            .field("max_temp_directory_size", &self.max_temp_directory_size)
+            .field("control", &self.control)
+            .field("http", &self.http)
+            .field("tq", &self.tq)
+            .field("universe", &self.universe)
+            .field("tick", &self.tick)
+            .finish()
     }
 }
 
@@ -547,5 +585,21 @@ mod tests {
         let defaults = TqSection::default();
         assert!(defaults.proxy.is_empty());
         assert!(defaults.backfill_proxies.is_empty());
+    }
+
+    #[test]
+    fn archive_config_debug_redacts_tokens() {
+        let config = ArchiveSection {
+            token: "archive-top-secret".to_string(),
+            http: HttpSection {
+                token: "archive-http-secret".to_string(),
+                ..HttpSection::default()
+            },
+            ..ArchiveSection::default()
+        };
+        let text = format!("{config:?}");
+        assert!(text.contains("<redacted>"));
+        assert!(!text.contains("archive-top-secret"));
+        assert!(!text.contains("archive-http-secret"));
     }
 }

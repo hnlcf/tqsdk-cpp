@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -18,7 +19,7 @@ tokio::task_local! {
     pub static CURRENT_ACCOUNT: String;
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ServeSettings {
     pub bind: String,
     pub port: u16,
@@ -37,6 +38,36 @@ pub struct ServeSettings {
     pub account_ids: Vec<String>,
     pub archive_url: String,
     pub archive_token: Option<String>,
+}
+
+fn redacted_option(value: &Option<String>) -> Option<&'static str> {
+    value
+        .as_ref()
+        .map(|text| if text.is_empty() { "" } else { "<redacted>" })
+}
+
+impl fmt::Debug for ServeSettings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ServeSettings")
+            .field("bind", &self.bind)
+            .field("port", &self.port)
+            .field("ws_path", &self.ws_path)
+            .field("heartbeat_interval_ms", &self.heartbeat_interval_ms)
+            .field("max_clients", &self.max_clients)
+            .field("max_queue", &self.max_queue)
+            .field("slow_consumer_close_after", &self.slow_consumer_close_after)
+            .field("max_queue_bytes", &self.max_queue_bytes)
+            .field("default_account", &self.default_account)
+            .field("primary_account", &self.primary_account)
+            .field("node_name", &self.node_name)
+            .field("symbols", &self.symbols)
+            .field("ws_binary", &self.ws_binary)
+            .field("auth_token", &redacted_option(&self.auth_token))
+            .field("account_ids", &self.account_ids)
+            .field("archive_url", &self.archive_url)
+            .field("archive_token", &redacted_option(&self.archive_token))
+            .finish()
+    }
 }
 
 impl Default for ServeSettings {
@@ -1121,5 +1152,18 @@ mod tests {
             })
             .await;
         assert_eq!(router.settings().primary_account, "a");
+    }
+
+    #[test]
+    fn settings_debug_redacts_tokens() {
+        let settings = ServeSettings {
+            auth_token: Some("http-secret".to_string()),
+            archive_token: Some("archive-secret".to_string()),
+            ..ServeSettings::default()
+        };
+        let text = format!("{settings:?}");
+        assert!(text.contains("<redacted>"));
+        assert!(!text.contains("http-secret"));
+        assert!(!text.contains("archive-secret"));
     }
 }

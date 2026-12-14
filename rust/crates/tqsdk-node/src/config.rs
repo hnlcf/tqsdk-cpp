@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -130,7 +131,7 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Deserialize, Default)]
 struct ServeFile {
     #[serde(default)]
     symbols: Vec<String>,
@@ -148,12 +149,39 @@ struct ServeFile {
     archive_token: String,
 }
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Deserialize, Default)]
 struct AuthFile {
     #[serde(default)]
     enabled: bool,
     #[serde(default)]
     token: String,
+}
+
+fn redacted_secret(value: &str) -> &'static str {
+    if value.is_empty() { "" } else { "<redacted>" }
+}
+
+impl fmt::Debug for AuthFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuthFile")
+            .field("enabled", &self.enabled)
+            .field("token", &redacted_secret(&self.token))
+            .finish()
+    }
+}
+
+impl fmt::Debug for ServeFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ServeFile")
+            .field("symbols", &self.symbols)
+            .field("auth", &self.auth)
+            .field("bind", &self.bind)
+            .field("port", &self.port)
+            .field("ws", &self.ws)
+            .field("archive_url", &self.archive_url)
+            .field("archive_token", &redacted_secret(&self.archive_token))
+            .finish()
+    }
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -844,5 +872,21 @@ tcp_port = 4002
             Transport::Tcp { port: 4002, .. }
         ));
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn config_debug_redacts_serve_tokens() {
+        let file = ServeFile {
+            auth: Some(AuthFile {
+                enabled: true,
+                token: "node-http-secret".into(),
+            }),
+            archive_token: "node-archive-secret".into(),
+            ..ServeFile::default()
+        };
+        let text = format!("{file:?}");
+        assert!(text.contains("<redacted>"));
+        assert!(!text.contains("node-http-secret"));
+        assert!(!text.contains("node-archive-secret"));
     }
 }
