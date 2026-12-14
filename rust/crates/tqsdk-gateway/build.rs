@@ -19,6 +19,7 @@ fn main() {
         .filter(|dir| names.iter().any(|name| dir.join(name).is_file()))
         .or_else(|| {
             [
+                root.join("build-backend"),
                 root.join("build-ctp2"),
                 root.join("build-ctp"),
                 root.join("build"),

@@ -1,5 +1,5 @@
 # TQ market-data endpoint (gateway only).
 [md.tq]
-host = "free-openmd.shinnytech.com"
+host = "openmd.shinnytech.com"
 port = "443"
 path = "/t/md/front/mobile"
