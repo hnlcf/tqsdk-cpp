@@ -287,13 +287,15 @@ impl ArchiveDb {
             return Ok(0);
         }
         let count = values.len();
+        let mut sql = String::with_capacity(values.len().saturating_mul(80));
         for chunk in values.chunks(128) {
-            let sql = format!(
-                "INSERT INTO kline_bars(symbol,duration_ns,datetime_ns,open,high,low,close,volume,open_oi,close_oi,source,updated_ns) VALUES {}",
-                chunk.join(",")
+            sql.push_str(
+                "INSERT INTO kline_bars(symbol,duration_ns,datetime_ns,open,high,low,close,volume,open_oi,close_oi,source,updated_ns) VALUES ",
             );
-            self.run(&sql)?;
+            sql.push_str(&chunk.join(","));
+            sql.push(';');
         }
+        self.run(&sql)?;
         Ok(count)
     }
 
@@ -352,7 +354,7 @@ impl ArchiveDb {
             if values.is_empty() {
                 continue;
             }
-            let sql = format!(
+            let mut sql = String::from(
                 "CREATE OR REPLACE TEMP TABLE _tick_import (\
                  datetime VARCHAR, symbol VARCHAR, last_price DOUBLE, highest DOUBLE, \
                  lowest DOUBLE, open DOUBLE, close DOUBLE, pre_close DOUBLE, \
@@ -363,12 +365,17 @@ impl ArchiveDb {
                  ask_price4 DOUBLE, ask_price5 DOUBLE, bid_volume1 UBIGINT, bid_volume2 UBIGINT, \
                  bid_volume3 UBIGINT, bid_volume4 UBIGINT, bid_volume5 UBIGINT, \
                  ask_volume1 UBIGINT, ask_volume2 UBIGINT, ask_volume3 UBIGINT, \
-                 ask_volume4 UBIGINT, ask_volume5 UBIGINT);\
-                 INSERT INTO _tick_import VALUES {};\
-                 COPY _tick_import TO {} (FORMAT PARQUET);",
-                values.join(","),
-                quote(&file.display().to_string())
+                 ask_volume4 UBIGINT, ask_volume5 UBIGINT);",
             );
+            for chunk in values.chunks(128) {
+                sql.push_str("INSERT INTO _tick_import VALUES ");
+                sql.push_str(&chunk.join(","));
+                sql.push(';');
+            }
+            sql.push_str(&format!(
+                "COPY _tick_import TO {} (FORMAT PARQUET);",
+                quote(&file.display().to_string())
+            ));
             self.run(&sql)?;
             files += 1;
             accepted += group.len();

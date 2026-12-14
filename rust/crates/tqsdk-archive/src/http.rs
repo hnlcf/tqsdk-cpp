@@ -604,6 +604,18 @@ fn spawn_series(
     ));
 }
 
+async fn flush_rows(db: &ArchiveDb, kind: &str, rows: &mut Vec<Value>) -> Result<usize, String> {
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    let batch = std::mem::take(rows);
+    let db = db.clone();
+    let kind = kind.to_string();
+    tokio::task::spawn_blocking(move || db.bars_upsert_json(&batch, &kind))
+        .await
+        .map_err(|error| format!("archive db write task: {error}"))?
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_series(
     db: ArchiveDb,
@@ -625,6 +637,7 @@ async fn run_series(
     let mut before = now_ns() + duration;
     let mut pages = 0usize;
     let mut total = 0usize;
+    let mut pending_rows: Vec<Value> = Vec::with_capacity(10_000);
     loop {
         if jobs.is_cancelled(&job_id) {
             return Ok(0);
@@ -642,15 +655,13 @@ async fn run_series(
             .and_then(|bar| bar.get("datetime"))
             .and_then(Value::as_i64)
             .unwrap_or(0);
-        let rows: Vec<Value> = bars
-            .iter()
-            .map(|bar| json!({"symbol": symbol, "duration_ns": duration, "bar": bar}))
-            .collect();
-        let write_db = db.clone();
-        let write_kind = kind.clone();
-        total += tokio::task::spawn_blocking(move || write_db.bars_upsert_json(&rows, &write_kind))
-            .await
-            .map_err(|error| format!("archive db write task: {error}"))??;
+        pending_rows.extend(
+            bars.iter()
+                .map(|bar| json!({"symbol": symbol, "duration_ns": duration, "bar": bar})),
+        );
+        if pending_rows.len() >= 10_000 {
+            total += flush_rows(&db, &kind, &mut pending_rows).await?;
+        }
         pages += 1;
         if first > 0 {
             before = first;
@@ -661,6 +672,7 @@ async fn run_series(
             break;
         }
     }
+    total += flush_rows(&db, &kind, &mut pending_rows).await?;
     let state_db = db.clone();
     let state_symbol = symbol.clone();
     tokio::task::spawn_blocking(move || {
