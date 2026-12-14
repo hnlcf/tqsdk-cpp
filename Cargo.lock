@@ -1309,7 +1309,7 @@ dependencies = [
  "tokio",
  "toml",
  "tower-http",
- "tqsdk-gateway",
+ "tqsdk-tq",
  "tracing",
  "tracing-subscriber",
  "ureq",
@@ -1317,7 +1317,7 @@ dependencies = [
 
 [[package]]
 name = "tqsdk-catalog"
-version = "0.1.0"
+version = "0.5.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1329,7 +1329,7 @@ dependencies = [
 
 [[package]]
 name = "tqsdk-contract"
-version = "0.1.0"
+version = "0.5.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1337,7 +1337,7 @@ dependencies = [
 
 [[package]]
 name = "tqsdk-domain"
-version = "0.1.0"
+version = "0.5.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1347,9 +1347,7 @@ dependencies = [
 name = "tqsdk-gateway"
 version = "0.5.1"
 dependencies = [
- "base64",
  "clap",
- "http",
  "rustls",
  "serde",
  "serde_json",
@@ -1359,21 +1357,18 @@ dependencies = [
  "toml",
  "tqsdk-domain",
  "tqsdk-ipc",
+ "tqsdk-tq",
  "tracing",
  "tracing-subscriber",
- "webpki-roots 1.0.12",
- "ws-pmd",
 ]
 
 [[package]]
 name = "tqsdk-ipc"
-version = "0.1.0"
+version = "0.5.1"
 dependencies = [
  "base64",
- "pin-project-lite",
  "rustls",
  "serde",
- "serde_derive",
  "serde_json",
  "thiserror",
  "tokio",
@@ -1402,7 +1397,7 @@ dependencies = [
 
 [[package]]
 name = "tqsdk-serve"
-version = "0.1.0"
+version = "0.5.1"
 dependencies = [
  "axum",
  "futures-util",
@@ -1417,6 +1412,25 @@ dependencies = [
  "tqsdk-ipc",
  "tracing",
  "ureq",
+]
+
+[[package]]
+name = "tqsdk-tq"
+version = "0.5.1"
+dependencies = [
+ "base64",
+ "getrandom 0.2.17",
+ "http",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha1",
+ "tokio",
+ "tokio-rustls",
+ "tqsdk-ipc",
+ "tracing",
+ "webpki-roots 1.0.12",
+ "ws-pmd",
 ]
 
 [[package]]

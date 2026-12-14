@@ -59,19 +59,28 @@ impl IpcConnection {
                 stream.set_nodelay(true).ok();
                 if let Some(tls) = &options.tls {
                     let connector = TlsConnector::from(std::sync::Arc::new(tls.client_config()?));
-                    Box::new(
-                        connector
-                            .connect(tls.server_name()?, stream)
-                            .await
-                            .map_err(|error| {
-                                IpcError::Protocol(format!("IPC TLS handshake failed: {error}"))
-                            })?,
-                    )
+                    let handshake = connector.connect(tls.server_name()?, stream);
+                    let stream = tokio::time::timeout(Duration::from_secs(10), handshake)
+                        .await
+                        .map_err(|_| IpcError::Protocol("IPC TLS handshake timeout".to_string()))?
+                        .map_err(|error| {
+                            IpcError::Protocol(format!("IPC TLS handshake failed: {error}"))
+                        })?;
+                    Box::new(stream)
                 } else {
                     Box::new(stream)
                 }
             }
-            Transport::Uds { socket } => Box::new(UnixStream::connect(socket).await?),
+            Transport::Uds { socket } => Box::new(
+                tokio::time::timeout(Duration::from_secs(5), UnixStream::connect(socket))
+                    .await
+                    .map_err(|_| {
+                        IpcError::Io(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "ipc uds connect timeout",
+                        ))
+                    })??,
+            ),
         };
         Ok(Self {
             stream,

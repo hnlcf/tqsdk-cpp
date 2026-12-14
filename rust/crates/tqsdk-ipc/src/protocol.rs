@@ -76,8 +76,16 @@ pub struct ResumeAckBody {
     pub td_from_seq: u64,
     #[serde(default)]
     pub td_snapshot_required: bool,
+    /// Set when the gateway cannot replay a contiguous market stream; the node
+    /// must reset market state and re-subscribe to obtain a fresh snapshot.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub md_reset_required: bool,
     #[serde(default)]
     pub error: String,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

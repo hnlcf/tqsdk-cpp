@@ -9,24 +9,27 @@ For the runtime that remains, behavior coverage now lives in:
 
 | Area | Rust/C++ coverage |
 |---|---|
-| domain merge/state/stores | `rust/crates/tqsdk-domain/tests/*` |
+| domain typed merge/deltas/stores | `rust/crates/tqsdk-domain/tests/*` + module tests |
 | IPC frames/msgpack/golden corpus | `rust/crates/tqsdk-ipc/tests/golden_msgpack.rs` |
 | IPC TLS/mTLS certificates | `rust/crates/tqsdk-ipc/tests/mtls.rs` + `tests/fixtures/tls/` |
+| TQ WS/protocol/proxy/normalize/history | `rust/crates/tqsdk-tq/src/*` tests |
 | gateway hub/sim TD/TQ protocol | `rust/crates/tqsdk-gateway/tests/*` + module tests |
-| TQ PMD/proxy/reconnect MD/TD | `rust/crates/tqsdk-gateway/src/{tq_ws,md,tq_td,tq_mock}.rs` tests |
+| TQ reconnect MD/TD sessions | `rust/crates/tqsdk-gateway/src/{md,tq_td}.rs` tests |
 | CTP ABI/order state | `ctp/tests/ctp_bridge_abi_test.cpp` + `ctp/src/order_state.h` |
-| archive DuckDB/ticks/compaction | `rust/crates/tqsdk-archive/tests/native_db.rs` |
-| archive HTTP/jobs/ticks/service | `rust/crates/tqsdk-archive/tests/http_api.rs` |
-| serve REST/WS/risk/trading | `rust/crates/tqsdk-serve/tests/{readonly_surface,risk,trading_ops}.rs` |
-| multi-account routing | `rust/crates/tqsdk-serve/tests/multi_account.rs` and `rust/crates/tqsdk-node/tests/multi_account.rs` |
-| node config/TLS/reconnect | `rust/crates/tqsdk-node/src/*` tests + `rust/crates/tqsdk-node/tests/reconnect.rs` |
+| archive DuckDB v3/upsert/ticks/compact | `rust/crates/tqsdk-archive/tests/native_db.rs` |
+| archive HTTP/jobs/cancel/ticks/service | `rust/crates/tqsdk-archive/tests/http_api.rs` |
+| serve REST/WS/risk/trading/tasks | `rust/crates/tqsdk-serve/tests/{readonly_surface,risk,trading_ops}.rs` |
+| multi-account routing | `rust/crates/tqsdk-serve/tests/multi_account.rs` + `rust/crates/tqsdk-node/tests/multi_account.rs` |
+| node config/TLS/reconnect/desired subs | `rust/crates/tqsdk-node/src/*` tests + `tests/reconnect.rs` |
+| catalog atomic refresh/download | `rust/crates/tqsdk-catalog/tests/download.rs` |
 | contract golden/inventory | `rust/crates/tqsdk-contract/tests/*` |
 
-The active suite covers the retained runtime surface: config, IPC framing and
-mTLS, domain patches/stores, gateway hub/Sim/CTP/TQ adapters and mock
-reconnects, serve REST/WS/trading/tasks/risk/unsupported endpoints, archive
-persistence/compaction/jobs/resume/HTTP/tick service, multi-account two-gateway
-routing, node catalog/config/reconnect/resubscribe, and contract inventory.
+The active suite covers config, IPC framing and mTLS, domain incremental
+patches, gateway hub replay/Sim/CTP/TQ adapters and mock reconnects, serve
+REST/WS/trading/tasks/risk/transfer idempotency/unsupported endpoints, archive
+schema migration/upsert/compaction/jobs/cancel/resume/HTTP/tick service,
+multi-account two-gateway routing, node catalog/config/reconnect/resubscribe and
+contract inventory.
 
 ## Requirements
 

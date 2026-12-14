@@ -3,12 +3,15 @@ use tokio::sync::{mpsc, oneshot};
 use tqsdk_domain::{TradePatch, TradingState};
 use tqsdk_ipc::{CancelOrderBody, CommandAckBody, Direction, InsertOrderBody, Offset};
 
+use std::time::Duration;
+
 use crate::config::TqTdFile;
 use crate::hub::HubHandle;
-use crate::tq_protocol::TqRequest;
+use crate::tq_protocol::{TqMessage, TqRequest};
 use crate::tq_ws::TqWs;
 
 const TQ_TD_SNAPSHOT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const TQ_TD_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 #[cfg(test)]
 const RECONNECT_DELAY: std::time::Duration = std::time::Duration::from_millis(40);
@@ -44,19 +47,24 @@ impl TqTdHandle {
 
     pub async fn insert(&self, rid: String, insert: InsertOrderBody) -> CommandAckBody {
         let (reply, rx) = oneshot::channel();
+        let rid_for_error = rid.clone();
         if self
             .tx
             .send(TqTdCommand::Insert { rid, insert, reply })
             .await
             .is_err()
         {
-            return ack_error("TQ trading gateway unavailable");
+            return ack_error("TQ trading gateway unavailable", &rid_for_error);
         }
-        rx.await
-            .unwrap_or_else(|_| ack_error("TQ trading gateway unavailable"))
+        match tokio::time::timeout(TQ_TD_COMMAND_TIMEOUT, rx).await {
+            Ok(Ok(ack)) => ack,
+            Ok(Err(_)) => ack_error("TQ trading gateway unavailable", &rid_for_error),
+            Err(_) => ack_error("TQ trading gateway command timeout", &rid_for_error),
+        }
     }
 
     pub async fn cancel(&self, cancel: CancelOrderBody) -> CommandAckBody {
+        let order_id = cancel.order_id.clone();
         let (reply, rx) = oneshot::channel();
         if self
             .tx
@@ -64,10 +72,13 @@ impl TqTdHandle {
             .await
             .is_err()
         {
-            return ack_error("TQ trading gateway unavailable");
+            return ack_error("TQ trading gateway unavailable", &order_id);
         }
-        rx.await
-            .unwrap_or_else(|_| ack_error("TQ trading gateway unavailable"))
+        match tokio::time::timeout(TQ_TD_COMMAND_TIMEOUT, rx).await {
+            Ok(Ok(ack)) => ack,
+            Ok(Err(_)) => ack_error("TQ trading gateway unavailable", &order_id),
+            Err(_) => ack_error("TQ trading gateway command timeout", &order_id),
+        }
     }
 
     pub async fn snapshot(&self) -> (Value, bool) {
@@ -89,10 +100,10 @@ impl TqTdHandle {
     }
 }
 
-fn ack_error(message: &str) -> CommandAckBody {
+fn ack_error(message: &str, order_id: &str) -> CommandAckBody {
     CommandAckBody {
         success: false,
-        order_id: String::new(),
+        order_id: order_id.to_string(),
         error_msg: message.to_string(),
     }
 }
@@ -121,15 +132,25 @@ impl TqState {
 
     fn apply_slice(&mut self, slice: &Value, account_key: &str) -> Option<Value> {
         let trade = slice.get("trade")?.as_object()?;
-        let mut normalized = Map::new();
+        let mut merged_user = Map::new();
         for node in trade.values() {
-            let user = if node.get("user").is_some() {
-                node.clone()
-            } else {
-                json!({"user": node})
+            let Some(node_object) = node.as_object() else {
+                continue;
             };
-            normalized.insert(account_key.to_string(), user);
+            let user = node_object
+                .get("user")
+                .and_then(Value::as_object)
+                .unwrap_or(node_object);
+            merge_json_objects(&mut merged_user, user);
         }
+        if merged_user.is_empty() {
+            return None;
+        }
+        let mut normalized = Map::new();
+        normalized.insert(
+            account_key.to_string(),
+            json!({"user": Value::Object(merged_user)}),
+        );
         let normalized = json!({"trade": normalized});
         let changed = self.trading.apply_diff(&normalized, false);
         if self.ready && !changed.is_empty() {
@@ -138,15 +159,17 @@ impl TqState {
         None
     }
 
-    fn complete(&mut self, slice: &Value, account_key: &str) {
+    fn complete(&mut self, slice: &Value, account_key: &str) -> Option<Value> {
         if self.ready || !trade_complete(slice) {
-            return;
+            return None;
         }
         self.ready = true;
         let snapshot = self.snapshot(account_key);
+        let had_waiters = !self.pending_snapshots.is_empty();
         for reply in self.pending_snapshots.drain(..) {
             let _ = reply.send((snapshot.clone(), true));
         }
+        if had_waiters { None } else { Some(snapshot) }
     }
 }
 
@@ -161,54 +184,67 @@ async fn run_tq_td(config: TqTdFile, hub: HubHandle, mut commands: mpsc::Receive
     } else {
         config.account_id.clone()
     };
+    let mut reconnect_delay = RECONNECT_DELAY;
     loop {
+        state.ready = false;
         let mut ws = match TqWs::connect_url(&config.td_url, None).await {
             Ok(ws) => {
                 tracing::info!(url = %config.td_url, "TQ TD connected");
+                reconnect_delay = RECONNECT_DELAY;
                 ws
             }
             Err(error) => {
                 tracing::warn!(%error, "TQ TD connect failed");
-                tokio::time::sleep(RECONNECT_DELAY).await;
+                tokio::time::sleep(reconnect_delay).await;
+                reconnect_delay = (reconnect_delay * 2).min(Duration::from_secs(30));
                 continue;
             }
         };
         if send_login(&mut ws, &config).await.is_err() {
-            tokio::time::sleep(RECONNECT_DELAY).await;
+            tokio::time::sleep(reconnect_delay).await;
+            reconnect_delay = (reconnect_delay * 2).min(Duration::from_secs(30));
             continue;
         }
-        state.ready = false;
-        loop {
+        let mut disconnected = false;
+        while !disconnected {
             tokio::select! {
                 message = ws.recv_message() => {
                     match message {
                         Ok(message) => {
                             match message {
-                                crate::tq_protocol::TqMessage::RtnData { data } => {
+                                TqMessage::RtnData { data } => {
+                                    let mut ready_snapshot = None;
                                     for slice in &data {
                                         if let Some(diff) = state.apply_slice(slice, &account_key) {
                                             hub.publish_trade_patch(&TradePatch::from_value(&diff)).await;
                                         }
-                                        state.complete(slice, &account_key);
+                                        if let Some(snapshot) = state.complete(slice, &account_key) {
+                                            ready_snapshot = Some(snapshot);
+                                        }
+                                    }
+                                    if let Some(snapshot) = ready_snapshot {
+                                        hub.publish_trade_snapshot(snapshot, true).await;
                                     }
                                 }
-                                crate::tq_protocol::TqMessage::RspLogin { code, msg }
-                                    if code != 0 =>
-                                {
+                                TqMessage::RspLogin { code, msg } if code != 0 => {
                                     tracing::warn!(code, msg = %msg, "TQ TD login rejected");
+                                    disconnected = true;
+                                    continue;
                                 }
-                                crate::tq_protocol::TqMessage::RspLogin { code, msg } => {
+                                TqMessage::RspLogin { code, msg } => {
                                     tracing::info!(code, msg = %msg, "TQ TD login successful");
                                 }
                                 _ => {
                                     tracing::warn!(message = ?message, "TQ TD unexpected message");
                                 }
                             }
-                            let _ = ws.send_request(&TqRequest::PeekMessage).await;
+                            if ws.send_request(&TqRequest::PeekMessage).await.is_err() {
+                                disconnected = true;
+                            }
                         }
                         Err(error) => {
                             tracing::warn!(%error, "TQ TD frame failed");
-                            break;
+                            disconnected = true;
                         }
                     }
                 }
@@ -216,19 +252,28 @@ async fn run_tq_td(config: TqTdFile, hub: HubHandle, mut commands: mpsc::Receive
                     match command {
                         Some(TqTdCommand::Insert { rid, insert, reply }) => {
                             let result = send_insert(&mut ws, &config, &rid, &insert).await;
+                            let failed = result.is_err();
                             let _ = reply.send(match result {
                                 Ok(()) => CommandAckBody { success: true, order_id: rid, error_msg: String::new() },
                                 Err(error) => CommandAckBody { success: false, order_id: rid, error_msg: error },
                             });
+                            if failed {
+                                disconnected = true;
+                            }
                         }
                         Some(TqTdCommand::Cancel { cancel, reply }) => {
                             let result = send_cancel(&mut ws, &config, &cancel).await;
+                            let failed = result.is_err();
                             let _ = reply.send(match result {
                                 Ok(()) => CommandAckBody { success: true, order_id: cancel.order_id, error_msg: String::new() },
                                 Err(error) => CommandAckBody { success: false, order_id: cancel.order_id, error_msg: error },
                             });
+                            if failed {
+                                disconnected = true;
+                            }
                         }
                         Some(TqTdCommand::Snapshot { reply }) => {
+                            state.pending_snapshots.retain(|sender| !sender.is_closed());
                             let value = state.snapshot(&account_key);
                             if state.ready {
                                 let _ = reply.send((value, true));
@@ -242,7 +287,21 @@ async fn run_tq_td(config: TqTdFile, hub: HubHandle, mut commands: mpsc::Receive
             }
         }
         tracing::warn!("TQ TD disconnected; reconnecting");
-        tokio::time::sleep(RECONNECT_DELAY).await;
+        tokio::time::sleep(reconnect_delay).await;
+        reconnect_delay = (reconnect_delay * 2).min(Duration::from_secs(30));
+    }
+}
+
+fn merge_json_objects(dst: &mut Map<String, Value>, src: &Map<String, Value>) {
+    for (key, value) in src {
+        match (dst.get_mut(key), value) {
+            (Some(Value::Object(target)), Value::Object(source)) => {
+                merge_json_objects(target, source);
+            }
+            _ => {
+                dst.insert(key.clone(), value.clone());
+            }
+        }
     }
 }
 
@@ -439,7 +498,7 @@ mod tests {
         let (tx, mut rx) = oneshot::channel();
         state.pending_snapshots.push(tx);
         let partial = json!({"trade": {"acct": {"trade_more_data": true}}});
-        state.complete(&partial, "acct");
+        let _ = state.complete(&partial, "acct");
         assert!(!state.ready);
         assert!(state.pending_snapshots.len() == 1);
         let done = json!({
@@ -447,7 +506,8 @@ mod tests {
             "trade_more_data": false
         });
         state.apply_slice(&done, "acct");
-        state.complete(&done, "acct");
+        let published = state.complete(&done, "acct");
+        assert!(published.is_none());
         assert!(state.ready);
         assert!(state.pending_snapshots.is_empty());
         let (snapshot, ready) = rx.try_recv().expect("snapshot reply");

@@ -1,0 +1,20 @@
+[Unit]
+Description=TQSDK archive daemon
+After=network-online.target tqsdk-node.service
+Wants=network-online.target tqsdk-node.service
+
+[Service]
+Type=simple
+WorkingDirectory=@INSTALL_DIR@
+Environment=LD_LIBRARY_PATH=@INSTALL_DIR@/lib
+Environment=RUST_LOG=info,tqsdk_archive=debug,tower_http=info
+ExecStart=@INSTALL_DIR@/bin/tqsdk-archived -c config/archive.toml
+Restart=on-failure
+RestartSec=2
+LimitNOFILE=65536
+NoNewPrivileges=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

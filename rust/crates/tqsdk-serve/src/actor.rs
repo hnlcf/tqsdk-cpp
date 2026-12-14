@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use serde_json::{Map, Value, json};
@@ -11,7 +12,7 @@ use tqsdk_domain::{
 };
 use tqsdk_ipc::{IpcHandle, KlineSub, SubscribeBody};
 
-use crate::risk::{RiskManager, RiskOrder, RiskRuleSpec};
+use crate::risk::{RiskManager, RiskOrder, RiskReservation, RiskRuleSpec};
 use crate::topic::WsTopic;
 
 tokio::task_local! {
@@ -90,6 +91,44 @@ impl Default for ServeSettings {
             account_ids: Vec::new(),
             archive_url: "http://127.0.0.1:18093".to_string(),
             archive_token: None,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct WsMetrics {
+    pub(crate) queued_bytes: AtomicUsize,
+    pub(crate) queued_messages: AtomicUsize,
+    pub(crate) peak_bytes: AtomicUsize,
+    pub(crate) peak_messages: AtomicUsize,
+}
+
+impl WsMetrics {
+    pub(crate) fn enqueue(&self, bytes: usize) {
+        self.queued_bytes.fetch_add(bytes, Ordering::Relaxed);
+        let messages = self.queued_messages.fetch_add(1, Ordering::Relaxed) + 1;
+        let queued_bytes = self.queued_bytes.load(Ordering::Relaxed);
+        self.peak_bytes.fetch_max(queued_bytes, Ordering::Relaxed);
+        self.peak_messages.fetch_max(messages, Ordering::Relaxed);
+    }
+
+    pub(crate) fn dequeue(&self, bytes: usize) {
+        self.queued_bytes.fetch_sub(bytes, Ordering::Relaxed);
+        self.queued_messages.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct AuthMetrics {
+    requests: AtomicU64,
+    errors: AtomicU64,
+}
+
+impl AuthMetrics {
+    pub(crate) fn record(&self, allowed: bool) {
+        self.requests.fetch_add(1, Ordering::Relaxed);
+        if !allowed {
+            self.errors.fetch_add(1, Ordering::Relaxed);
         }
     }
 }
@@ -175,6 +214,14 @@ pub enum StatusUpdate {
         td_from_seq: u64,
         td_snapshot_required: bool,
         error: String,
+    },
+    IpcStats {
+        md_duplicates: u64,
+        td_duplicates: u64,
+        md_gaps: u64,
+        td_gaps: u64,
+        md_epoch_changes: u64,
+        td_epoch_changes: u64,
     },
     Disconnected {
         error: String,
@@ -267,6 +314,12 @@ enum Command {
         reply: oneshot::Sender<Result<Option<String>, ActorError>>,
     },
     RiskOnInsert(RiskOrder),
+    RiskReserve {
+        order: RiskOrder,
+        reply: oneshot::Sender<Result<Result<Option<RiskReservation>, String>, ActorError>>,
+    },
+    RiskCommit(RiskReservation),
+    RiskRelease(RiskReservation),
     RiskAdd {
         spec: RiskRuleSpec,
         reply: oneshot::Sender<Result<Result<usize, String>, ActorError>>,
@@ -295,6 +348,8 @@ pub struct ActorHandle {
     settings: Arc<ServeSettings>,
     ipc: IpcHandle,
     accounts: Arc<BTreeMap<String, ActorHandle>>,
+    ws_metrics: Arc<WsMetrics>,
+    auth_metrics: Arc<AuthMetrics>,
 }
 
 impl ActorHandle {
@@ -302,15 +357,34 @@ impl ActorHandle {
         let (tx, rx) = mpsc::channel(4096);
         let (events, _) = broadcast::channel(512);
         let settings = Arc::new(settings);
+        let ws_metrics = Arc::new(WsMetrics::default());
+        let auth_metrics = Arc::new(AuthMetrics::default());
         let handle = Self {
             tx,
             events: events.clone(),
             settings: settings.clone(),
             ipc: ipc.clone(),
             accounts: Arc::new(BTreeMap::new()),
+            ws_metrics: ws_metrics.clone(),
+            auth_metrics: auth_metrics.clone(),
         };
-        tokio::spawn(run_actor(rx, events, settings, ipc));
+        tokio::spawn(run_actor(
+            rx,
+            events,
+            settings,
+            ipc,
+            ws_metrics,
+            auth_metrics,
+        ));
         handle
+    }
+
+    pub fn ws_metrics(&self) -> Arc<WsMetrics> {
+        self.target().ws_metrics.clone()
+    }
+
+    pub fn record_auth(&self, allowed: bool) {
+        self.target().auth_metrics.record(allowed);
     }
 
     pub fn with_accounts(mut self, accounts: BTreeMap<String, ActorHandle>) -> Self {
@@ -411,10 +485,70 @@ impl ActorHandle {
         self.send(Command::WsRemove { symbols, klines }).await
     }
 
+    async fn read_direct(&self, request: ReadRequest) -> Result<Value, ActorError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Command::Read { request, reply })
+            .await
+            .map_err(|_| ActorError::Unavailable)?;
+        rx.await.map_err(|_| ActorError::Unavailable)?
+    }
+
     pub async fn read(&self, request: ReadRequest) -> Result<Value, ActorError> {
         let (reply, rx) = oneshot::channel();
         self.send(Command::Read { request, reply }).await?;
         rx.await.map_err(|_| ActorError::Unavailable)?
+    }
+
+    /// Aggregate the portfolio view across every configured account.
+    pub async fn portfolio(&self) -> Result<Value, ActorError> {
+        if self.accounts.is_empty() {
+            return self.read_direct(ReadRequest::Portfolio).await;
+        }
+        let mut accounts = Map::new();
+        let mut positions = Vec::new();
+        let mut totals = [
+            ("balance", 0.0_f64),
+            ("available", 0.0_f64),
+            ("margin", 0.0_f64),
+            ("float_profit", 0.0_f64),
+            ("close_profit", 0.0_f64),
+            ("commission", 0.0_f64),
+        ];
+        let primary = self.settings.primary_account.clone();
+        for (id, handle) in self.accounts.iter() {
+            let value = handle.read_direct(ReadRequest::Portfolio).await?;
+            if let Some(mut entry) = value
+                .get("accounts")
+                .and_then(Value::as_object)
+                .and_then(|accounts| accounts.get(id))
+                .cloned()
+            {
+                entry["primary"] = json!(id == &primary);
+                entry["ready"] = value["accounts"][id]["ready"].clone();
+                accounts.insert(id.clone(), entry);
+            }
+            if let Some(items) = value.get("positions").and_then(Value::as_array) {
+                positions.extend(items.iter().cloned());
+            }
+            for (key, total) in &mut totals {
+                *total += value
+                    .get("totals")
+                    .and_then(|totals| totals.get(*key))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+            }
+        }
+        let mut total_map = Map::new();
+        for (key, value) in totals {
+            total_map.insert(key.to_string(), json!(value));
+        }
+        Ok(json!({
+            "default": primary,
+            "accounts": accounts,
+            "positions": positions,
+            "totals": total_map,
+        }))
     }
 
     pub async fn trading_view(&self, symbols: Vec<String>) -> Result<TradingView, ActorError> {
@@ -431,6 +565,23 @@ impl ActorHandle {
 
     pub async fn risk_on_insert(&self, order: RiskOrder) -> Result<(), ActorError> {
         self.send(Command::RiskOnInsert(order)).await
+    }
+
+    pub async fn risk_reserve(
+        &self,
+        order: RiskOrder,
+    ) -> Result<Result<Option<RiskReservation>, String>, ActorError> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::RiskReserve { order, reply }).await?;
+        rx.await.map_err(|_| ActorError::Unavailable)?
+    }
+
+    pub async fn risk_commit(&self, reservation: RiskReservation) -> Result<(), ActorError> {
+        self.send(Command::RiskCommit(reservation)).await
+    }
+
+    pub async fn risk_release(&self, reservation: RiskReservation) -> Result<(), ActorError> {
+        self.send(Command::RiskRelease(reservation)).await
     }
 
     pub async fn risk_add(&self, spec: RiskRuleSpec) -> Result<Result<usize, String>, ActorError> {
@@ -463,6 +614,17 @@ impl ActorHandle {
         self.send(Command::Status(update)).await
     }
 
+    /// Broadcast a status update (typically `Closed`) to every account actor.
+    pub async fn shutdown_all(&self) {
+        if self.accounts.is_empty() {
+            let _ = self.tx.send(Command::Status(StatusUpdate::Closed)).await;
+            return;
+        }
+        for handle in self.accounts.values() {
+            let _ = handle.tx.send(Command::Status(StatusUpdate::Closed)).await;
+        }
+    }
+
     pub async fn ws_join(&self) -> Result<bool, ActorError> {
         let (reply, rx) = oneshot::channel();
         self.send(Command::WsJoin { reply }).await?;
@@ -482,10 +644,18 @@ impl ActorHandle {
     }
 }
 
+type KlineAdd = (String, i64, i32);
+
+#[derive(Debug, Default)]
+struct KlineRef {
+    refs: usize,
+    width: i32,
+}
+
 #[derive(Default)]
 struct SubscriptionBook {
     symbols: BTreeMap<String, usize>,
-    klines: BTreeMap<(String, i64), usize>,
+    klines: BTreeMap<(String, i64), KlineRef>,
 }
 
 impl SubscriptionBook {
@@ -500,6 +670,24 @@ impl SubscriptionBook {
                 fresh.push(symbol.clone());
             }
             *count += 1;
+        }
+        fresh
+    }
+
+    /// Ensure cache/read symbols are subscribed without growing the reference
+    /// count on every HTTP read.
+    fn ensure_symbols(&mut self, symbols: &[String]) -> Vec<String> {
+        let mut fresh = Vec::new();
+        for symbol in symbols {
+            if symbol.is_empty() {
+                continue;
+            }
+            if let std::collections::btree_map::Entry::Vacant(entry) =
+                self.symbols.entry(symbol.clone())
+            {
+                entry.insert(1);
+                fresh.push(symbol.clone());
+            }
         }
         fresh
     }
@@ -521,17 +709,52 @@ impl SubscriptionBook {
         released
     }
 
-    fn add_klines(&mut self, klines: &[(String, i64)]) -> Vec<(String, i64)> {
+    fn add_klines(&mut self, klines: &[(String, i64, i32)]) -> (Vec<KlineAdd>, Vec<KlineAdd>) {
         let mut fresh = Vec::new();
-        for key in klines {
-            if key.0.is_empty() || key.1 <= 0 {
+        let mut updated = Vec::new();
+        for (symbol, duration, width) in klines {
+            if symbol.is_empty() || *duration <= 0 {
                 continue;
             }
-            let count = self.klines.entry(key.clone()).or_insert(0);
-            if *count == 0 {
-                fresh.push(key.clone());
+            let width = (*width).max(200);
+            let key = (symbol.clone(), *duration);
+            match self.klines.get_mut(&key) {
+                Some(existing) => {
+                    existing.refs += 1;
+                    if width > existing.width {
+                        existing.width = width;
+                        updated.push((symbol.clone(), *duration, width));
+                    }
+                }
+                None => {
+                    self.klines.insert(key, KlineRef { refs: 1, width });
+                    fresh.push((symbol.clone(), *duration, width));
+                }
             }
-            *count += 1;
+        }
+        (fresh, updated)
+    }
+
+    fn ensure_klines(&mut self, klines: &[(String, i64, i32)]) -> Vec<(String, i64, i32)> {
+        let mut fresh = Vec::new();
+        for (symbol, duration, width) in klines {
+            if symbol.is_empty() || *duration <= 0 {
+                continue;
+            }
+            let width = (*width).max(200);
+            let key = (symbol.clone(), *duration);
+            match self.klines.get_mut(&key) {
+                Some(existing) => {
+                    if width > existing.width {
+                        existing.width = width;
+                        fresh.push((symbol.clone(), *duration, width));
+                    }
+                }
+                None => {
+                    self.klines.insert(key, KlineRef { refs: 1, width });
+                    fresh.push((symbol.clone(), *duration, width));
+                }
+            }
         }
         fresh
     }
@@ -539,9 +762,9 @@ impl SubscriptionBook {
     fn remove_klines(&mut self, klines: &[(String, i64)]) -> Vec<(String, i64)> {
         let mut released = Vec::new();
         for key in klines {
-            let release = if let Some(count) = self.klines.get_mut(key) {
-                *count = count.saturating_sub(1);
-                *count == 0
+            let release = if let Some(entry) = self.klines.get_mut(key) {
+                entry.refs = entry.refs.saturating_sub(1);
+                entry.refs == 0
             } else {
                 false
             };
@@ -569,11 +792,19 @@ struct ActorState {
     td_frames: u64,
     md_resume_requests: u64,
     td_resume_requests: u64,
+    md_duplicates: u64,
+    td_duplicates: u64,
+    md_gaps: u64,
+    td_gaps: u64,
+    md_epoch_changes: u64,
+    td_epoch_changes: u64,
     risk: RiskManager,
+    ws_metrics: Arc<WsMetrics>,
+    auth_metrics: Arc<AuthMetrics>,
 }
 
 impl ActorState {
-    fn send_subscribe(&self, symbols: Vec<String>, klines: Vec<(String, i64)>, release: bool) {
+    fn send_subscribe(&self, symbols: Vec<String>, klines: Vec<(String, i64, i32)>, release: bool) {
         if symbols.is_empty() && klines.is_empty() {
             return;
         }
@@ -581,10 +812,10 @@ impl ActorState {
             symbols,
             klines: klines
                 .into_iter()
-                .map(|(symbol, duration_ns)| KlineSub {
+                .map(|(symbol, duration_ns, view_width)| KlineSub {
                     symbol,
                     duration_ns,
-                    view_width: 200,
+                    view_width: view_width.max(200),
                 })
                 .collect(),
             release,
@@ -600,7 +831,7 @@ impl ActorState {
 
     fn ensure_quote(&mut self, symbol: &str) {
         self.market.ensure_quote(symbol);
-        let fresh = self.subscriptions.add_symbols(&[symbol.to_string()]);
+        let fresh = self.subscriptions.ensure_symbols(&[symbol.to_string()]);
         self.send_subscribe(fresh, Vec::new(), false);
     }
 
@@ -608,7 +839,7 @@ impl ActorState {
         for symbol in symbols {
             self.market.ensure_quote(symbol);
         }
-        let fresh = self.subscriptions.add_symbols(symbols);
+        let fresh = self.subscriptions.ensure_symbols(symbols);
         self.send_subscribe(fresh, Vec::new(), false);
     }
 
@@ -619,29 +850,52 @@ impl ActorState {
 
     fn ensure_kline(&mut self, symbol: &str, duration_ns: i64, view_width: i32) {
         self.market.ensure_kline(symbol, duration_ns);
-        let fresh = self
-            .subscriptions
-            .add_klines(&[(symbol.to_string(), duration_ns)]);
+        let fresh =
+            self.subscriptions
+                .ensure_klines(&[(symbol.to_string(), duration_ns, view_width)]);
         self.send_subscribe(Vec::new(), fresh, false);
-        let _ = view_width;
     }
 
-    fn ws_add(&mut self, symbols: &[String], klines: &[(String, i64)]) {
+    fn ws_add(&mut self, symbols: &[String], klines: &[(String, i64, i32)]) {
         for symbol in symbols {
             self.market.ensure_quote(symbol);
         }
-        for (symbol, duration_ns) in klines {
+        for (symbol, duration_ns, _) in klines {
             self.market.ensure_kline(symbol, *duration_ns);
         }
         let fresh_symbols = self.subscriptions.add_symbols(symbols);
-        let fresh_klines = self.subscriptions.add_klines(klines);
+        let (fresh_klines, updated_klines) = self.subscriptions.add_klines(klines);
         self.send_subscribe(fresh_symbols, fresh_klines, false);
+        if !updated_klines.is_empty() {
+            // A wider view_width must refresh the upstream chart while keeping
+            // gateway/MD reference counts balanced: release then re-add.
+            let release: Vec<(String, i64)> = updated_klines
+                .iter()
+                .map(|(symbol, duration, _)| (symbol.clone(), *duration))
+                .collect();
+            self.send_subscribe(
+                Vec::new(),
+                release
+                    .into_iter()
+                    .map(|(symbol, duration)| (symbol, duration, 200))
+                    .collect(),
+                true,
+            );
+            self.send_subscribe(Vec::new(), updated_klines, false);
+        }
     }
 
     fn ws_remove(&mut self, symbols: &[String], klines: &[(String, i64)]) {
         let released_symbols = self.subscriptions.remove_symbols(symbols);
         let released_klines = self.subscriptions.remove_klines(klines);
-        self.send_subscribe(released_symbols, released_klines, true);
+        self.send_subscribe(
+            released_symbols,
+            released_klines
+                .into_iter()
+                .map(|(symbol, duration)| (symbol, duration, 200))
+                .collect(),
+            true,
+        );
     }
 
     fn snapshot(&self, request: &SnapshotRequest) -> Value {
@@ -772,13 +1026,12 @@ impl ActorState {
             ReadRequest::Portfolio => {
                 let account = self.market.trading.account_json();
                 let account_id = self.settings.primary_account.as_str();
+                let primary = account_id == self.settings.primary_account;
                 let position_map = self.market.trading.positions_json(false);
                 let mut account_positions = Vec::new();
-                let mut all_positions = Vec::new();
                 if let Value::Object(positions) = &position_map {
                     for position in positions.values() {
-                        account_positions.push(position_row(position, false, account_id));
-                        all_positions.push(position_row(position, true, account_id));
+                        account_positions.push(position_row(position, true, account_id));
                     }
                 }
                 let order_map = self.market.trading.orders_json();
@@ -799,9 +1052,9 @@ impl ActorState {
                 accounts.insert(
                     account_id.to_string(),
                     json!({
-                        "account": account_summary(&account),
+                        "account": account,
                         "label": "",
-                        "primary": true,
+                        "primary": primary,
                         "ready": status.ready(),
                         "positions": account_positions,
                         "orders": orders,
@@ -809,8 +1062,9 @@ impl ActorState {
                     }),
                 );
                 json!({
+                    "default": self.settings.primary_account,
                     "accounts": accounts,
-                    "positions": all_positions,
+                    "positions": account_positions,
                     "totals": {
                         "balance": number_field(&account, "balance"),
                         "available": number_field(&account, "available"),
@@ -829,12 +1083,12 @@ impl ActorState {
         let ipc = json!({
             "md_frames": self.md_frames,
             "td_frames": self.td_frames,
-            "md_duplicates": 0,
-            "td_duplicates": 0,
-            "md_gaps": 0,
-            "td_gaps": 0,
-            "md_epoch_changes": 0,
-            "td_epoch_changes": 0,
+            "md_duplicates": self.md_duplicates,
+            "td_duplicates": self.td_duplicates,
+            "md_gaps": self.md_gaps,
+            "td_gaps": self.td_gaps,
+            "md_epoch_changes": self.md_epoch_changes,
+            "td_epoch_changes": self.td_epoch_changes,
             "md_resume_requests": self.md_resume_requests,
             "td_resume_requests": self.td_resume_requests,
         });
@@ -844,13 +1098,13 @@ impl ActorState {
             "process": {
                 "pid": std::process::id(),
                 "uptime_ms": self.started_at.elapsed().as_millis() as u64,
-                "auth.requests": 0,
-                "auth.errors": 0,
+                "auth.requests": self.auth_metrics.requests.load(Ordering::Relaxed),
+                "auth.errors": self.auth_metrics.errors.load(Ordering::Relaxed),
             },
         });
         out["process"] = json!({});
         out["ws"] = json!({
-            "account_hubs": 0,
+            "account_hubs": self.settings.account_ids.len().max(1),
             "binary_default": self.settings.ws_binary,
             "clients": self.ws_clients,
             "coalesce_ms": 0,
@@ -858,20 +1112,20 @@ impl ActorState {
             "max_clients": self.settings.max_clients,
             "max_queue": self.settings.max_queue,
             "max_queue_bytes": self.settings.max_queue_bytes,
-            "peak_queue_bytes": 0,
-            "peak_queue_messages": 0,
-            "queued_bytes": 0,
-            "queued_messages": 0,
+            "peak_queue_bytes": self.ws_metrics.peak_bytes.load(Ordering::Relaxed),
+            "peak_queue_messages": self.ws_metrics.peak_messages.load(Ordering::Relaxed),
+            "queued_bytes": self.ws_metrics.queued_bytes.load(Ordering::Relaxed),
+            "queued_messages": self.ws_metrics.queued_messages.load(Ordering::Relaxed),
             "slow_consumer_close_after": self.settings.slow_consumer_close_after,
             "slow_disconnects": self.ws_slow_closed,
         });
         out["md"]["metrics"] = json!({"ipc": ipc.clone(), "kind": "remote_md"});
         out["td"]["metrics"] = json!({
-            "ack_timeout_ms": 10000,
+            "ack_timeout_ms": 20000,
             "ipc": ipc,
             "kind": "remote_td",
         });
-        out["tick_fanout"] = json!({"kind": "tick_fanout", "sinks": 0});
+        out["tick_fanout"] = json!({"kind": "tick_fanout", "sinks": self.market.ticks.len()});
         out["kline_store"] = json!({"enabled": false});
         out
     }
@@ -885,6 +1139,7 @@ impl ActorState {
                 self.status.td_present = true;
                 self.status.md_connected = false;
                 self.status.td_connected = false;
+                self.status.phase = "connecting".to_string();
                 self.status.gateway_error.clear();
             }
             StatusUpdate::MarketFrame { seq } => {
@@ -897,6 +1152,11 @@ impl ActorState {
                 self.status.td_connected = true;
                 self.status.td_ready = ready;
                 self.status.td_seq = seq;
+                self.status.phase = if ready {
+                    "ready".to_string()
+                } else {
+                    "login".to_string()
+                };
                 self.td_frames = self.td_frames.saturating_add(1);
             }
             StatusUpdate::ResumeAck {
@@ -909,6 +1169,13 @@ impl ActorState {
                 self.status.epoch = epoch;
                 self.status.md_seq = md_from_seq;
                 self.status.td_seq = td_from_seq;
+                self.status.md_connected = true;
+                self.status.md_ready = true;
+                self.status.phase = if td_snapshot_required {
+                    "login".to_string()
+                } else {
+                    "ready".to_string()
+                };
                 self.md_resume_requests = self.md_resume_requests.saturating_add(1);
                 self.td_resume_requests = self.td_resume_requests.saturating_add(1);
                 if td_snapshot_required {
@@ -918,29 +1185,32 @@ impl ActorState {
                     self.status.gateway_error = error;
                 }
             }
+            StatusUpdate::IpcStats {
+                md_duplicates,
+                td_duplicates,
+                md_gaps,
+                td_gaps,
+                md_epoch_changes,
+                td_epoch_changes,
+            } => {
+                self.md_duplicates = md_duplicates;
+                self.td_duplicates = td_duplicates;
+                self.md_gaps = md_gaps;
+                self.td_gaps = td_gaps;
+                self.md_epoch_changes = md_epoch_changes;
+                self.td_epoch_changes = td_epoch_changes;
+            }
             StatusUpdate::Disconnected { error } => {
                 self.status.md_connected = false;
                 self.status.md_ready = false;
                 self.status.td_connected = false;
                 self.status.td_ready = false;
+                self.status.phase = "disconnected".to_string();
                 self.status.gateway_error = error;
             }
             StatusUpdate::Closed => self.status.closed = true,
         }
     }
-}
-
-fn account_summary(account: &Value) -> Value {
-    json!({
-        "account_id": "",
-        "balance": account.get("balance").cloned().unwrap_or(Value::Null),
-        "available": account.get("available").cloned().unwrap_or(Value::Null),
-        "margin": account.get("margin").cloned().unwrap_or(Value::Null),
-        "float_profit": account.get("float_profit").cloned().unwrap_or(Value::Null),
-        "close_profit": account.get("close_profit").cloned().unwrap_or(Value::Null),
-        "commission": account.get("commission").cloned().unwrap_or(Value::Null),
-        "risk_ratio": account.get("risk_ratio").cloned().unwrap_or(Value::Null),
-    })
 }
 
 fn number_field(entity: &Value, key: &str) -> f64 {
@@ -999,6 +1269,8 @@ async fn run_actor(
     events: broadcast::Sender<Arc<NodeEvent>>,
     settings: Arc<ServeSettings>,
     ipc: IpcHandle,
+    ws_metrics: Arc<WsMetrics>,
+    auth_metrics: Arc<AuthMetrics>,
 ) {
     let mut actor = ActorState {
         market: MarketState::new(),
@@ -1015,7 +1287,15 @@ async fn run_actor(
         td_frames: 0,
         md_resume_requests: 0,
         td_resume_requests: 0,
+        md_duplicates: 0,
+        td_duplicates: 0,
+        md_gaps: 0,
+        td_gaps: 0,
+        md_epoch_changes: 0,
+        td_epoch_changes: 0,
         risk: RiskManager::default(),
+        ws_metrics,
+        auth_metrics,
     };
     let preload = actor.settings.symbols.clone();
     actor.ensure_quotes(&preload);
@@ -1045,10 +1325,6 @@ async fn run_actor(
             }
             Command::WsAdd { symbols, klines } => {
                 tracing::debug!(symbols = symbols.len(), klines = klines.len(), "WS add");
-                let klines: Vec<(String, i64)> = klines
-                    .into_iter()
-                    .map(|(symbol, duration_ns, _)| (symbol, duration_ns))
-                    .collect();
                 actor.ws_add(&symbols, &klines);
             }
             Command::WsRemove { symbols, klines } => {
@@ -1066,6 +1342,11 @@ async fn run_actor(
                 let _ = reply.send(Ok(actor.risk.check_insert(&order)));
             }
             Command::RiskOnInsert(order) => actor.risk.on_insert(&order),
+            Command::RiskReserve { order, reply } => {
+                let _ = reply.send(Ok(actor.risk.reserve(&order)));
+            }
+            Command::RiskCommit(reservation) => actor.risk.commit(&reservation),
+            Command::RiskRelease(reservation) => actor.risk.release(&reservation),
             Command::RiskAdd { spec, reply } => {
                 let result = actor.risk.add(spec).map(|()| actor.risk.size());
                 let _ = reply.send(Ok(result));

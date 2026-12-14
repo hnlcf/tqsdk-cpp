@@ -183,13 +183,13 @@ pub struct TqMdFile {
 }
 
 fn default_tq_host() -> String {
-    "free-openmd.shinnytech.com".to_string()
+    tqsdk_tq::endpoint::default_tq_host()
 }
 fn default_tq_port() -> String {
-    "443".to_string()
+    tqsdk_tq::endpoint::default_tq_port()
 }
 fn default_tq_path() -> String {
-    "/t/md/front/mobile".to_string()
+    tqsdk_tq::endpoint::default_tq_path()
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -447,7 +447,7 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedGatewayConfig, ConfigError> 
         MdKind::None => MdRuntimeConfig::None,
         MdKind::Mock => MdRuntimeConfig::Mock(file.md.mock.unwrap_or_default()),
         MdKind::Tq => MdRuntimeConfig::Tq(file.md.tq.unwrap_or_default()),
-        MdKind::Ctp => MdRuntimeConfig::Ctp(file.td.ctp.clone().unwrap_or_default()),
+        MdKind::Ctp => MdRuntimeConfig::Ctp(build_ctp_runtime(file.td.ctp.as_ref(), &ipc_key)),
         other => {
             return Err(ConfigError::Invalid(format!(
                 "md.kind={other:?} is not supported by Rust gateway yet"
@@ -458,13 +458,48 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedGatewayConfig, ConfigError> 
         TdKind::None => TdRuntimeConfig::None,
         TdKind::Sim => TdRuntimeConfig::Sim(file.td.sim.unwrap_or_default()),
         TdKind::Tq => TdRuntimeConfig::Tq(file.td.tq.unwrap_or_default()),
-        TdKind::Ctp => TdRuntimeConfig::Ctp(file.td.ctp.unwrap_or_default()),
+        TdKind::Ctp => TdRuntimeConfig::Ctp(build_ctp_runtime(file.td.ctp.as_ref(), &ipc_key)),
         other => {
             return Err(ConfigError::Invalid(format!(
                 "td.kind={other:?} is not supported by Rust gateway yet"
             )));
         }
     };
+
+    fn build_ctp_runtime(source: Option<&CtpTdFile>, ipc_key: &str) -> CtpTdFile {
+        let mut ctp = source.cloned().unwrap_or_default();
+        if ctp.flow_path.is_empty() {
+            let account = if ctp.user_id.is_empty() {
+                ipc_key
+            } else {
+                &ctp.user_id
+            };
+            ctp.flow_path = format!(
+                "/tmp/tqsdk_ctp_{}_{}",
+                sanitize_path(ipc_key),
+                sanitize_path(account)
+            );
+        }
+        ctp
+    }
+
+    fn sanitize_path(value: &str) -> String {
+        let cleaned: String = value
+            .chars()
+            .map(|ch| {
+                if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                    ch
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        if cleaned.is_empty() {
+            "default".to_string()
+        } else {
+            cleaned
+        }
+    }
 
     let tls = match ipc.tls.as_ref() {
         Some(tls) if tls.enabled => {

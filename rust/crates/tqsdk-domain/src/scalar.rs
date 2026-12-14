@@ -114,6 +114,21 @@ impl Entity {
         self.fields.get(name).and_then(Scalar::as_str)
     }
 
+    /// Merge typed scalar fields directly into this entity.
+    pub fn merge_scalars(
+        &mut self,
+        patch: &std::collections::BTreeMap<String, Scalar>,
+    ) -> std::collections::BTreeSet<String> {
+        let mut changed = std::collections::BTreeSet::new();
+        for (name, scalar) in patch {
+            if self.fields.get(name) != Some(scalar) {
+                self.fields.insert(name.clone(), scalar.clone());
+                changed.insert(name.clone());
+            }
+        }
+        changed
+    }
+
     /// Merge a JSON object patch into this entity. Returns the changed field
     /// names. Nested values are ignored because the frozen entity schema only
     /// contains scalar fields.

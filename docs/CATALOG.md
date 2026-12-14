@@ -11,12 +11,15 @@
 
 ## Refresh behavior
 
-1. Download all enabled sources.
-2. Parse and validate complete JSON.
-3. Write to a temporary file.
-4. Rename atomically over the old cache.
-5. Swap the in-memory snapshot only after all writes succeed.
-6. Keep the old snapshot if download or validation fails.
+1. A mutex serializes full and per-source refreshes.
+2. A shared `ureq::Agent` with bounded connect/read/write timeouts downloads
+   enabled sources with retries and identity-encoding fallback.
+3. Parse and validate every complete JSON payload before replacing any file.
+4. Write each cache file to a unique `create_new` temporary file, `fsync` it,
+   then rename atomically over the old cache.
+5. Swap the in-memory snapshot in one write-lock critical section only after
+   all writes succeed.
+6. Keep the old files and snapshot if download, validation or writing fails.
 
 A truncated `symbol.json` is rejected rather than replacing a valid cache.
 

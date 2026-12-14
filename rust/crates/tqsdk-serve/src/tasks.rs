@@ -7,7 +7,18 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::actor::ActorHandle;
 use crate::trading::{InsertOrderRequest, TradingService};
+use thiserror::Error;
 use tqsdk_ipc::{AdvancedOrder, Direction, Offset, PriceType, TimeCondition, VolumeCondition};
+
+#[derive(Debug, Error)]
+pub enum TaskError {
+    #[error("{0}")]
+    NotFound(String),
+    #[error("{0}")]
+    BadRequest(String),
+    #[error("task manager unavailable")]
+    Unavailable,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
 pub enum TaskPriceMode {
@@ -159,27 +170,27 @@ struct AlgoState {
 enum TaskCommand {
     CreateTarget {
         request: TargetTaskRequest,
-        reply: oneshot::Sender<Result<Value, String>>,
+        reply: oneshot::Sender<Result<Value, TaskError>>,
     },
     DeleteTarget {
         id: String,
-        reply: oneshot::Sender<Result<Value, String>>,
+        reply: oneshot::Sender<Result<Value, TaskError>>,
     },
     CreateOrder {
         request: OrderTaskRequest,
-        reply: oneshot::Sender<Result<Value, String>>,
+        reply: oneshot::Sender<Result<Value, TaskError>>,
     },
     DeleteOrder {
         id: String,
-        reply: oneshot::Sender<Result<Value, String>>,
+        reply: oneshot::Sender<Result<Value, TaskError>>,
     },
     CreateAlgo {
         request: AlgoTaskRequest,
-        reply: oneshot::Sender<Result<Value, String>>,
+        reply: oneshot::Sender<Result<Value, TaskError>>,
     },
     DeleteAlgo {
         id: String,
-        reply: oneshot::Sender<Result<Value, String>>,
+        reply: oneshot::Sender<Result<Value, TaskError>>,
     },
     ListTasks {
         reply: oneshot::Sender<Value>,
@@ -212,76 +223,77 @@ impl TaskManager {
         }
     }
 
-    fn sender(&self) -> Result<&mpsc::Sender<TaskCommand>, String> {
+    fn sender(&self) -> Result<&mpsc::Sender<TaskCommand>, TaskError> {
         let account = crate::actor::CURRENT_ACCOUNT.try_with(Clone::clone).ok();
-        self.managers
-            .get(account.as_deref().unwrap_or(&self.primary))
-            .or_else(|| self.managers.get(&self.primary))
-            .ok_or_else(|| "task manager unavailable".to_string())
+        match account {
+            Some(account) => self.managers.get(&account).ok_or(TaskError::Unavailable),
+            None => self
+                .managers
+                .get(&self.primary)
+                .ok_or(TaskError::Unavailable),
+        }
     }
 
-    async fn send(&self, command: TaskCommand) -> Result<(), String> {
+    async fn send(&self, command: TaskCommand) -> Result<(), TaskError> {
         self.sender()?
             .send(command)
             .await
-            .map_err(|_| "task manager unavailable".to_string())
+            .map_err(|_| TaskError::Unavailable)
     }
 
-    pub async fn create_target(&self, request: TargetTaskRequest) -> Result<Value, String> {
+    async fn reply<T>(rx: oneshot::Receiver<Result<T, TaskError>>) -> Result<T, TaskError> {
+        rx.await.map_err(|_| TaskError::Unavailable)?
+    }
+
+    pub async fn create_target(&self, request: TargetTaskRequest) -> Result<Value, TaskError> {
         let (reply, rx) = oneshot::channel();
         self.send(TaskCommand::CreateTarget { request, reply })
             .await?;
-        rx.await
-            .map_err(|_| "task manager unavailable".to_string())?
+        Self::reply(rx).await
     }
 
-    pub async fn delete_target(&self, id: String) -> Result<Value, String> {
+    pub async fn delete_target(&self, id: String) -> Result<Value, TaskError> {
         let (reply, rx) = oneshot::channel();
         self.send(TaskCommand::DeleteTarget { id, reply }).await?;
-        rx.await
-            .map_err(|_| "task manager unavailable".to_string())?
+        Self::reply(rx).await
     }
 
-    pub async fn create_order(&self, request: OrderTaskRequest) -> Result<Value, String> {
+    pub async fn create_order(&self, request: OrderTaskRequest) -> Result<Value, TaskError> {
         let (reply, rx) = oneshot::channel();
         self.send(TaskCommand::CreateOrder { request, reply })
             .await?;
-        rx.await
-            .map_err(|_| "task manager unavailable".to_string())?
+        Self::reply(rx).await
     }
 
-    pub async fn delete_order(&self, id: String) -> Result<Value, String> {
+    pub async fn delete_order(&self, id: String) -> Result<Value, TaskError> {
         let (reply, rx) = oneshot::channel();
         self.send(TaskCommand::DeleteOrder { id, reply }).await?;
-        rx.await
-            .map_err(|_| "task manager unavailable".to_string())?
+        Self::reply(rx).await
     }
 
-    pub async fn create_algo(&self, request: AlgoTaskRequest) -> Result<Value, String> {
+    pub async fn create_algo(&self, request: AlgoTaskRequest) -> Result<Value, TaskError> {
         let (reply, rx) = oneshot::channel();
         self.send(TaskCommand::CreateAlgo { request, reply })
             .await?;
-        rx.await
-            .map_err(|_| "task manager unavailable".to_string())?
+        Self::reply(rx).await
     }
 
-    pub async fn delete_algo(&self, id: String) -> Result<Value, String> {
+    pub async fn delete_algo(&self, id: String) -> Result<Value, TaskError> {
         let (reply, rx) = oneshot::channel();
         self.send(TaskCommand::DeleteAlgo { id, reply }).await?;
-        rx.await
-            .map_err(|_| "task manager unavailable".to_string())?
+        Self::reply(rx).await
     }
 
-    pub async fn list(&self) -> Result<Value, String> {
+    pub async fn list(&self) -> Result<Value, TaskError> {
         let (reply, rx) = oneshot::channel();
         self.send(TaskCommand::ListTasks { reply }).await?;
-        rx.await.map_err(|_| "task manager unavailable".to_string())
+        rx.await.map_err(|_| TaskError::Unavailable)
     }
 
-    pub async fn list_algos(&self) -> Result<Value, String> {
+    pub async fn list_algos(&self) -> Result<Value, TaskError> {
         let (reply, rx) = oneshot::channel();
         self.send(TaskCommand::ListAlgos { reply }).await?;
-        rx.await.map_err(|_| "task manager unavailable".to_string())
+        rx.await.map_err(|_| TaskError::Unavailable)
     }
 }
 
@@ -736,21 +748,26 @@ async fn run_manager(
                 }
             }
             _ = events.recv() => {
+                // Coalesce bursts of market/trade events into a single pass.
+                while events.try_recv().is_ok() {}
                 manager.rebalance().await;
             }
             _ = tick.tick() => {
+                while events.try_recv().is_ok() {}
                 manager.rebalance().await;
             }
         }
     }
 }
 
-fn create_target(manager: &mut Manager, request: TargetTaskRequest) -> Result<Value, String> {
+fn create_target(manager: &mut Manager, request: TargetTaskRequest) -> Result<Value, TaskError> {
     if request.symbol.is_empty() {
-        return Err("symbol is required".to_string());
+        return Err(TaskError::BadRequest("symbol is required".to_string()));
     }
     if request.mode == TaskPriceMode::CUSTOM {
-        return Err("CUSTOM mode requires a C++ price_provider".to_string());
+        return Err(TaskError::BadRequest(
+            "CUSTOM mode requires a custom price provider, which is not configured".to_string(),
+        ));
     }
     let id = manager.next_id("target");
     manager.targets.insert(
@@ -772,9 +789,9 @@ fn create_target(manager: &mut Manager, request: TargetTaskRequest) -> Result<Va
     }))
 }
 
-async fn delete_target(manager: &mut Manager, id: String) -> Result<Value, String> {
+async fn delete_target(manager: &mut Manager, id: String) -> Result<Value, TaskError> {
     let Some(task) = manager.targets.remove(&id) else {
-        return Err("target task not found".to_string());
+        return Err(TaskError::NotFound("target task not found".to_string()));
     };
     for order_id in task.active_orders {
         let _ = manager.trading.cancel(order_id).await;
@@ -782,9 +799,9 @@ async fn delete_target(manager: &mut Manager, id: String) -> Result<Value, Strin
     Ok(json!({"success": true, "task_id": id, "account": manager.account}))
 }
 
-fn create_order(manager: &mut Manager, request: OrderTaskRequest) -> Result<Value, String> {
+fn create_order(manager: &mut Manager, request: OrderTaskRequest) -> Result<Value, TaskError> {
     if request.order.instrument_id.is_empty() || request.order.volume == 0 {
-        return Err("invalid order task".to_string());
+        return Err(TaskError::BadRequest("invalid order task".to_string()));
     }
     let id = manager.next_id("order");
     let desired = request.order.volume;
@@ -801,9 +818,9 @@ fn create_order(manager: &mut Manager, request: OrderTaskRequest) -> Result<Valu
     Ok(json!({"success": true, "task_id": id, "account": manager.account}))
 }
 
-async fn delete_order(manager: &mut Manager, id: String) -> Result<Value, String> {
+async fn delete_order(manager: &mut Manager, id: String) -> Result<Value, TaskError> {
     let Some(task) = manager.orders.remove(&id) else {
-        return Err("order task not found".to_string());
+        return Err(TaskError::NotFound("order task not found".to_string()));
     };
     if let Some(order_id) = task.active_order {
         let _ = manager.trading.cancel(order_id).await;
@@ -811,22 +828,28 @@ async fn delete_order(manager: &mut Manager, id: String) -> Result<Value, String
     Ok(json!({"success": true, "task_id": id, "account": manager.account}))
 }
 
-fn create_algo(manager: &mut Manager, request: AlgoTaskRequest) -> Result<Value, String> {
+fn create_algo(manager: &mut Manager, request: AlgoTaskRequest) -> Result<Value, TaskError> {
     if request.order.instrument_id.is_empty() || request.order.volume == 0 {
-        return Err("order.instrument_id and order.volume are required".to_string());
+        return Err(TaskError::BadRequest(
+            "order.instrument_id and order.volume are required".to_string(),
+        ));
     }
     if request.display_volume == 0 {
-        return Err("display_volume must be positive".to_string());
+        return Err(TaskError::BadRequest(
+            "display_volume must be positive".to_string(),
+        ));
     }
     if request.levels == 0 || request.levels > 8 {
-        return Err("levels must be in 1..8".to_string());
+        return Err(TaskError::BadRequest("levels must be in 1..8".to_string()));
     }
     if request.algo == AlgoKind::TWAP
         && (request.duration_sec == 0
             || request.interval_sec == 0
             || request.interval_sec > request.duration_sec)
     {
-        return Err("TWAP duration_sec/interval_sec is invalid".to_string());
+        return Err(TaskError::BadRequest(
+            "TWAP duration_sec/interval_sec is invalid".to_string(),
+        ));
     }
     let id = manager.next_id("algo");
     let task = AlgoState {
@@ -853,9 +876,9 @@ fn create_algo(manager: &mut Manager, request: AlgoTaskRequest) -> Result<Value,
     }))
 }
 
-async fn delete_algo(manager: &mut Manager, id: String) -> Result<Value, String> {
+async fn delete_algo(manager: &mut Manager, id: String) -> Result<Value, TaskError> {
     let Some(task) = manager.algos.remove(&id) else {
-        return Err("algorithm task not found".to_string());
+        return Err(TaskError::NotFound("algorithm task not found".to_string()));
     };
     for order_id in task.active_children.keys() {
         let _ = manager.trading.cancel(order_id.clone()).await;

@@ -845,6 +845,13 @@ extern "C" void tq_ctp_stop(TqCtpBridge* bridge) {
     if (bridge->retry_thread.joinable()) {
         bridge->retry_thread.join();
     }
+    // Wait for any in-flight callback to finish, then detach the Rust sink
+    // before releasing CTP APIs so late callbacks cannot touch freed memory.
+    {
+        std::lock_guard<std::recursive_mutex> lock(bridge->mutex);
+        bridge->callback = nullptr;
+        bridge->user = nullptr;
+    }
     if (!was_started) {
         return;
     }
@@ -856,6 +863,10 @@ extern "C" void tq_ctp_stop(TqCtpBridge* bridge) {
         bridge->td_api->Release();
         bridge->td_api = nullptr;
     }
+    delete bridge->md_spi;
+    bridge->md_spi = nullptr;
+    delete bridge->td_spi;
+    bridge->td_spi = nullptr;
 }
 
 extern "C" void tq_ctp_destroy(TqCtpBridge* bridge) {

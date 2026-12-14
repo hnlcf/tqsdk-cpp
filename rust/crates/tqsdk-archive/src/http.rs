@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -13,8 +13,8 @@ use tokio::task::JoinSet;
 use tower_http::trace::TraceLayer;
 
 use crate::db::ArchiveDb;
-use crate::history::{self, HistoryOptions};
-use crate::jobs::JobStore;
+use crate::history::{HistoryClient, HistoryOptions};
+use crate::jobs::{JobState, JobStore};
 use crate::tick_service::TickService;
 use crate::{ArchiveFile, period_duration};
 
@@ -27,14 +27,26 @@ pub struct AppState {
 }
 
 pub fn router(db: ArchiveDb, config: ArchiveFile) -> Router {
+    router_with_service(db, config).0
+}
+
+pub fn router_with_service(db: ArchiveDb, config: ArchiveFile) -> (Router, TickService) {
     let jobs = JobStore::with_path(config.archive.jobs_file.clone());
+    let tick_service = TickService::default();
     let state = Arc::new(AppState {
         db,
-        config,
+        config: config.clone(),
         jobs,
-        tick_service: TickService::default(),
+        tick_service: tick_service.clone(),
     });
-    Router::new()
+    if config.archive.tick.enabled && !config.archive.ticks_dir.as_os_str().is_empty() {
+        let tick_db = state.db.clone();
+        let tick_config = config.clone();
+        if let Err(error) = state.tick_service.start(tick_config, tick_db) {
+            tracing::warn!(%error, "tick collector auto-start failed");
+        }
+    }
+    let router = Router::new()
         .route("/healthz", get(health))
         .route("/v1/status", get(status))
         .route("/v1/klines", get(klines))
@@ -49,7 +61,9 @@ pub fn router(db: ArchiveDb, config: ArchiveFile) -> Router {
         .route("/v1/services/tick/stop", post(tick_stop))
         .fallback(not_found)
         .with_state(state)
-        .layer(TraceLayer::new_for_http())
+        .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
+        .layer(TraceLayer::new_for_http());
+    (router, tick_service)
 }
 
 async fn health() -> Json<Value> {
@@ -256,7 +270,7 @@ async fn tick_stop(
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     authorize(&state, &headers)?;
-    state.tick_service.stop();
+    state.tick_service.stop().await;
     Ok(Json(json!({"ok": true, "running": false})))
 }
 
@@ -287,12 +301,16 @@ async fn job_cancel(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     authorize(&state, &headers)?;
-    let job = state
+    state
         .jobs
         .get(&id)
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "job not found"))?;
     state.jobs.cancel(&id);
-    Ok(Json(job))
+    let updated = state
+        .jobs
+        .get(&id)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "job not found"))?;
+    Ok(Json(updated))
 }
 
 async fn jobs_submit(
@@ -358,11 +376,17 @@ async fn jobs_submit(
             };
             match run_history_job(&db, &options, &kind, &params, &jobs, &id).await {
                 Ok(_message) if jobs.is_cancelled(&id) => {
-                    jobs.update(&id, "cancelled", "cancelled")
+                    jobs.update(&id, JobState::Cancelled, "cancelled");
                 }
-                Ok(message) => jobs.update(&id, "done", &message),
-                Err(_) if jobs.is_cancelled(&id) => jobs.update(&id, "cancelled", "cancelled"),
-                Err(error) => jobs.update(&id, "failed", &error),
+                Ok(message) => {
+                    jobs.update(&id, JobState::Done, &message);
+                }
+                Err(_) if jobs.is_cancelled(&id) => {
+                    jobs.update(&id, JobState::Cancelled, "cancelled");
+                }
+                Err(error) => {
+                    jobs.update(&id, JobState::Failed, &error);
+                }
             }
         });
     } else {
@@ -381,11 +405,11 @@ async fn jobs_submit(
             match result {
                 Ok(message) => {
                     tracing::info!(job_id = %id, kind = %kind, %message, "archive job done");
-                    jobs.update(&id, "done", &message);
+                    jobs.update(&id, JobState::Done, &message);
                 }
                 Err(error) => {
                     tracing::warn!(job_id = %id, kind = %kind, %error, "archive job failed");
-                    jobs.update(&id, "failed", &error);
+                    jobs.update(&id, JobState::Failed, &error);
                 }
             }
         });
@@ -408,8 +432,19 @@ fn proxy_list(backfill: &str, fallback: &str) -> Vec<String> {
 
 static PROXY_CURSOR: AtomicUsize = AtomicUsize::new(0);
 
+const MAX_HISTORY_PAGE_ATTEMPTS: u32 = 40;
+
+fn is_transient_history_error(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    !(lower.contains("invalid kline history")
+        || lower.contains("decode")
+        || lower.contains("unknown period")
+        || lower.contains("not supported"))
+}
+
 async fn fetch_history_page(
     options: &HistoryOptions,
+    client: &mut HistoryClient,
     jobs: &JobStore,
     job_id: &str,
     symbol: &str,
@@ -427,11 +462,22 @@ async fn fetch_history_page(
             let index = PROXY_CURSOR.fetch_add(1, Ordering::Relaxed) % options.proxies.len();
             Some(options.proxies[index].as_str())
         };
-        match history::fetch_page(options, proxy, symbol, duration_ns, before_ns, 2000).await {
+        match client
+            .fetch_page(proxy, symbol, duration_ns, before_ns, 2000)
+            .await
+        {
             Ok(bars) => return Ok(Some(bars)),
             Err(error) => {
+                if !is_transient_history_error(&error) {
+                    return Err(error);
+                }
                 attempt = attempt.saturating_add(1);
-                let delay = Duration::from_secs(u64::from(attempt.saturating_mul(2)).min(60));
+                if attempt >= MAX_HISTORY_PAGE_ATTEMPTS {
+                    return Err(format!(
+                        "history page failed after {attempt} attempts: {error}"
+                    ));
+                }
+                let delay = Duration::from_secs(u64::from(attempt.saturating_mul(2)).min(30));
                 tracing::warn!(
                     job_id = %job_id,
                     %symbol,
@@ -442,7 +488,9 @@ async fn fetch_history_page(
                     retry_in_secs = delay.as_secs(),
                     "archive history page failed; retrying"
                 );
-                tokio::time::sleep(delay).await;
+                if !jobs.sleep_cancellable(job_id, delay).await {
+                    return Ok(None);
+                }
             }
         }
     }
@@ -486,6 +534,21 @@ async fn run_history_job(
                 .collect(),
         },
     };
+    let skip_periods: BTreeSet<String> = params
+        .get("skip_periods")
+        .and_then(Value::as_array)
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let periods: Vec<String> = periods
+        .into_iter()
+        .filter(|period| !skip_periods.contains(period))
+        .collect();
     if periods.is_empty() {
         return Err("backfill/update has no periods".to_string());
     }
@@ -525,8 +588,13 @@ async fn run_history_job(
         .get("resume")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let refresh = params
+        .get("refresh")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let resume_series = resume && !refresh;
     let mut skipped = 0usize;
-    if resume {
+    if resume_series {
         let resume_db = db.clone();
         let completed: BTreeSet<(String, i64)> =
             tokio::task::spawn_blocking(move || resume_db.completed_series())
@@ -549,7 +617,7 @@ async fn run_history_job(
         skipped,
         "archive backfill workers starting"
     );
-    jobs.update(job_id, "running", "archive job running");
+    jobs.update(job_id, JobState::Running, "archive job running");
 
     let mut tasks: JoinSet<Result<usize, String>> = JoinSet::new();
     let mut next = 0usize;
@@ -567,6 +635,7 @@ async fn run_history_job(
             &work[next],
             max_pages,
             kind,
+            resume_series,
         );
         next += 1;
     }
@@ -602,6 +671,7 @@ async fn run_history_job(
                 &work[next],
                 max_pages,
                 kind,
+                resume_series,
             );
             next += 1;
         }
@@ -623,6 +693,7 @@ fn spawn_series(
     work: &(String, String, i64),
     max_pages: usize,
     kind: &str,
+    resume: bool,
 ) {
     tasks.spawn(run_series(
         db.clone(),
@@ -634,6 +705,7 @@ fn spawn_series(
         work.2,
         max_pages,
         kind.to_string(),
+        resume,
     ));
 }
 
@@ -660,6 +732,7 @@ async fn run_series(
     duration: i64,
     max_pages: usize,
     kind: String,
+    resume: bool,
 ) -> Result<usize, String> {
     tracing::info!(
         job_id = %job_id,
@@ -667,22 +740,53 @@ async fn run_series(
         %period,
         "archive backfill symbol started"
     );
-    let mut before = now_ns() + duration;
+    let lookup_db = db.clone();
+    let lookup_symbol = symbol.clone();
+    let existing =
+        tokio::task::spawn_blocking(move || lookup_db.series_state(&lookup_symbol, duration))
+            .await
+            .map_err(|error| format!("archive series state task: {error}"))??;
+    let resume_before = if resume {
+        existing
+            .as_ref()
+            .filter(|state| !state.history_complete && state.earliest_ns > 0)
+            .map(|state| state.earliest_ns)
+    } else {
+        None
+    };
+    let mut before = resume_before.unwrap_or_else(|| now_ns() + duration);
     let mut pages = 0usize;
     let mut total = 0usize;
-    let mut complete = false;
+    let existing_complete = existing
+        .as_ref()
+        .is_some_and(|state| state.history_complete);
+    let mut complete = existing_complete;
+    let mut cancelled = false;
     let mut pending_rows: Vec<Value> = Vec::with_capacity(10_000);
+    let mut client = HistoryClient::new(options.clone());
     loop {
         if jobs.is_cancelled(&job_id) {
-            return Ok(0);
+            cancelled = true;
+            break;
         }
-        let Some(bars) =
-            fetch_history_page(&options, &jobs, &job_id, &symbol, duration, before).await?
+        let Some(bars) = fetch_history_page(
+            &options,
+            &mut client,
+            &jobs,
+            &job_id,
+            &symbol,
+            duration,
+            before,
+        )
+        .await?
         else {
-            return Ok(0);
+            cancelled = true;
+            break;
         };
         if bars.is_empty() {
-            complete = true;
+            if kind != "update" {
+                complete = true;
+            }
             break;
         }
         let first = bars
@@ -701,10 +805,15 @@ async fn run_series(
         if first > 0 {
             before = first;
         } else {
+            if kind != "update" {
+                complete = true;
+            }
             break;
         }
         if bars.len() < 2000 {
-            complete = true;
+            if kind != "update" {
+                complete = true;
+            }
             break;
         }
         if pages >= max_pages {
@@ -712,28 +821,38 @@ async fn run_series(
         }
     }
     total += flush_rows(&db, &kind, &mut pending_rows).await?;
+    let old_earliest = existing
+        .as_ref()
+        .map(|state| state.earliest_ns)
+        .unwrap_or(0);
+    let old_latest = existing.as_ref().map(|state| state.latest_ns).unwrap_or(0);
+    let old_complete_before = existing
+        .as_ref()
+        .map(|state| state.complete_before_ns)
+        .unwrap_or(0);
     let state_db = db.clone();
     let state_symbol = symbol.clone();
     tokio::task::spawn_blocking(move || {
-        let all = state_db.all_bars(&state_symbol, duration)?;
-        let earliest = all
-            .first()
-            .and_then(|bar| bar.get("datetime"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        let latest = all
-            .last()
-            .and_then(|bar| bar.get("datetime"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
+        let (db_earliest, db_latest) = state_db.bar_bounds(&state_symbol, duration)?;
+        let earliest = match (old_earliest, db_earliest) {
+            (existing, 0) => existing,
+            (0, fetched) => fetched,
+            (existing, fetched) => existing.min(fetched),
+        };
+        let latest = old_latest.max(db_latest);
+        let complete_before_ns = if complete {
+            earliest
+        } else {
+            old_complete_before
+        };
         state_db.upsert_series_state(&crate::db::SeriesState {
             symbol: &state_symbol,
             duration_ns: duration,
             earliest_ns: earliest,
             latest_ns: latest,
-            complete_before_ns: earliest,
+            complete_before_ns,
             history_complete: complete,
-            status: "ok",
+            status: if cancelled { "cancelled" } else { "ok" },
             last_error: "",
         })
     })
@@ -745,6 +864,8 @@ async fn run_series(
         %period,
         pages,
         total,
+        complete,
+        cancelled,
         "archive backfill symbol finished"
     );
     Ok(total)
@@ -834,6 +955,16 @@ async fn not_found() -> Response {
     (StatusCode::NOT_FOUND, Json(json!({"error": "not found"}))).into_response()
 }
 
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    let mut diff = left.len() ^ right.len();
+    for index in 0..left.len().max(right.len()) {
+        let a = left.get(index).copied().unwrap_or(0);
+        let b = right.get(index).copied().unwrap_or(0);
+        diff |= (a ^ b) as usize;
+    }
+    diff == 0
+}
+
 fn authorize(state: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
     let token = if state.config.archive.http.token.is_empty() {
         &state.config.archive.token
@@ -843,11 +974,16 @@ fn authorize(state: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
     if token.is_empty() {
         return Ok(());
     }
-    let value = headers
+    let supplied = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
-    if value == token || value == format!("Bearer {token}") {
+    let token_bytes = token.as_bytes();
+    let raw_match = constant_time_eq(supplied.as_bytes(), token_bytes);
+    let bearer_match = supplied
+        .strip_prefix("Bearer ")
+        .is_some_and(|value| constant_time_eq(value.as_bytes(), token_bytes));
+    if raw_match || bearer_match {
         Ok(())
     } else {
         Err(ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized"))

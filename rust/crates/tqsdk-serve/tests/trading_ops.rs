@@ -615,6 +615,24 @@ async fn settlement_and_transfer_routes_proxy_to_account_service() {
     assert_eq!(request.params["amount"], 1000.0);
     assert_eq!(request.params["bank_password"], "bank-secret");
 
+    let (status, replay) = http(addr, "POST", "/transfer", Some(&transfer)).await;
+    assert_eq!(status, 200, "{replay}");
+    assert_eq!(replay["idempotency_key"], "transfer-key-1");
+    assert!(
+        rx.try_recv().is_err(),
+        "idempotent replay must not call the account service again"
+    );
+    let conflict = json!({
+        "direction": "bank_to_future",
+        "bank_id": "ICBC",
+        "bank_account": "6222",
+        "bank_password": "bank-secret",
+        "amount": 2000.0,
+        "idempotency_key": "transfer-key-1"
+    });
+    let (status, body) = http(addr, "POST", "/transfer", Some(&conflict)).await;
+    assert_eq!(status, 409, "{body}");
+
     for invalid in [
         json!({
             "direction": "bank_to_future",
@@ -637,7 +655,7 @@ async fn settlement_and_transfer_routes_proxy_to_account_service() {
 
     let (status, body) = http(addr, "GET", "/transfer/limits", None).await;
     assert_eq!(status, 200, "{body}");
-    assert_eq!(body["daily_used"], 0.0);
+    assert_eq!(body["daily_used"], 1000.0);
 }
 
 #[tokio::test]

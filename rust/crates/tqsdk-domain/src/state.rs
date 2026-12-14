@@ -2,16 +2,34 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
 
-use crate::kline::KlineStream;
+use crate::kline::{KlineChange, KlineStream};
 use crate::patch::MarketDataPatch;
 use crate::quote::Quote;
+use crate::scalar::Scalar;
 use crate::tick::TickSeries;
 use crate::trading::TradingState;
 
+/// Changed quote fields for one symbol. Only fields whose values changed are
+/// stored, avoiding cloning and re-serializing the full 48-field quote.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct QuoteChange {
+    pub fields: BTreeMap<String, Scalar>,
+}
+
+impl QuoteChange {
+    pub fn to_json(&self) -> Value {
+        let mut out = Map::new();
+        for (key, value) in &self.fields {
+            out.insert(key.clone(), value.to_json());
+        }
+        Value::Object(out)
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct MarketDelta {
-    pub quotes: BTreeMap<String, Quote>,
-    pub klines: BTreeMap<(String, i64), KlineStream>,
+    pub quotes: BTreeMap<String, QuoteChange>,
+    pub klines: BTreeMap<(String, i64), KlineChange>,
 }
 
 impl MarketDelta {
@@ -51,61 +69,53 @@ impl MarketState {
             .or_insert_with(|| KlineStream::new(symbol, duration_ns))
     }
 
-    /// Apply a MarketDataPush `data` object and return the changed entities
-    /// for downstream actor/WS fanout. Only changed entities are cloned.
+    /// Apply `MarketDataPush.data` through the typed patch path and return a
+    /// lightweight changed-field delta for downstream fanout.
     pub fn apply_market_data_delta(&mut self, data: &Value) -> MarketDelta {
-        let mut delta = MarketDelta::default();
-        let Some(object) = data.as_object() else {
-            return delta;
-        };
-        if let Some(quotes) = object.get("quotes").and_then(Value::as_object) {
-            for (symbol, patch) in quotes {
-                let Some(patch) = patch.as_object() else {
-                    continue;
-                };
-                let changed = {
-                    let quote = self.ensure_quote(symbol);
-                    !quote.merge_patch(patch).is_empty()
-                };
-                if changed && let Some(quote) = self.quotes.get(symbol) {
-                    delta.quotes.insert(symbol.clone(), quote.clone());
-                }
-                if let (Some(series), Some(quote)) =
-                    (self.ticks.get_mut(symbol), self.quotes.get(symbol))
-                {
-                    let _ = series.append_quote(quote);
-                }
-            }
-        }
-        if let Some(klines) = object.get("klines").and_then(Value::as_object) {
-            for (symbol, durations) in klines {
-                let Some(durations) = durations.as_object() else {
-                    continue;
-                };
-                for (duration_text, update) in durations {
-                    let Ok(duration_ns) = duration_text.parse::<i64>() else {
-                        continue;
-                    };
-                    if self.ensure_kline(symbol, duration_ns).apply_update(update)
-                        && let Some(stream) = self.klines.get(&(symbol.clone(), duration_ns))
-                    {
-                        delta
-                            .klines
-                            .insert((symbol.clone(), duration_ns), stream.clone());
-                    }
-                }
-            }
-        }
-        delta
+        self.apply_market_patch(&MarketDataPatch::from_value(data))
     }
 
     pub fn apply_market_data(&mut self, data: &Value) -> bool {
         !self.apply_market_data_delta(data).is_empty()
     }
 
-    /// Typed counterpart of `apply_market_data_delta`.
+    /// Direct typed merge. No JSON round-trip and no full entity clones.
     pub fn apply_market_patch(&mut self, patch: &MarketDataPatch) -> MarketDelta {
-        self.apply_market_data_delta(&patch.to_value())
+        let mut delta = MarketDelta::default();
+        for (symbol, quote_patch) in &patch.quotes {
+            let changed = {
+                let quote = self.ensure_quote(symbol);
+                quote.apply_patch(quote_patch)
+            };
+            if !changed.is_empty()
+                && let Some(quote) = self.quotes.get(symbol)
+            {
+                let mut fields = BTreeMap::new();
+                for field in changed {
+                    if let Some(scalar) = quote.data.get(&field) {
+                        fields.insert(field, scalar.clone());
+                    }
+                }
+                if !fields.is_empty() {
+                    delta.quotes.insert(symbol.clone(), QuoteChange { fields });
+                }
+            }
+            if let (Some(series), Some(quote)) =
+                (self.ticks.get_mut(symbol), self.quotes.get(symbol))
+            {
+                let _ = series.append_quote(quote);
+            }
+        }
+        for ((symbol, duration_ns), kline_patch) in &patch.klines {
+            let change = {
+                let stream = self.ensure_kline(symbol, *duration_ns);
+                stream.apply_bars(kline_patch.reset, kline_patch.bars.clone())
+            };
+            if let Some(change) = change {
+                delta.klines.insert((symbol.clone(), *duration_ns), change);
+            }
+        }
+        delta
     }
 
     pub fn apply_trade_data(&mut self, data: &Value, reset: bool) -> bool {

@@ -17,7 +17,10 @@ if ! cargo llvm-cov --version >/dev/null 2>&1; then
     exit 1
 fi
 
+MIN_LINES="${TQSDK_COVERAGE_MIN_LINES:-60}"
 mkdir -p "$ROOT/coverage"
 cd "$ROOT"
 cargo llvm-cov --workspace --lcov --output-path "$ROOT/coverage/lcov.info" "$@"
-cargo llvm-cov report --summary-only | tee "$ROOT/coverage/summary.txt"
+set -o pipefail
+cargo llvm-cov report --summary-only --fail-under-lines "$MIN_LINES" \
+    | tee "$ROOT/coverage/summary.txt"

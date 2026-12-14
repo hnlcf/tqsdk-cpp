@@ -1,14 +1,14 @@
+//! Typed TQ protocol messages and requests.
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use tqsdk_ipc::{Direction, Offset, PriceType, TimeCondition, VolumeCondition};
 
-/// Typed envelope for the messages that the Rust gateway understands.
+/// Typed envelope for the messages that the Rust adapters understand.
 ///
-/// `#[serde(other)]` keeps unknown TQ frames representable without turning the
-/// gateway into a stringly-typed `Value` dispatcher. Unknown frames are ignored
-/// at the adapter boundary; adding support for one is a new enum variant, not a
-/// new string comparison.
+/// Unknown frames remain representable as `Unknown`; adding support for one is
+/// a new enum variant rather than string matching at call sites.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "aid")]
@@ -100,6 +100,10 @@ impl TqRequest {
     pub fn to_value(&self) -> Result<Value, serde_json::Error> {
         serde_json::to_value(self)
     }
+
+    pub fn to_json_vec(&self) -> Result<Vec<u8>, serde_json::Error> {
+        serde_json::to_vec(self)
+    }
 }
 
 #[cfg(test)]
@@ -134,11 +138,6 @@ mod tests {
         .expect("message");
         assert!(matches!(message, TqMessage::RspLogin { code: 3, .. }));
     }
-}
-
-#[cfg(test)]
-mod request_tests {
-    use super::*;
 
     #[test]
     fn request_wire_names_are_exact() {

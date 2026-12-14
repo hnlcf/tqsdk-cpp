@@ -1,6 +1,6 @@
 [package]
 name = "tqsdk-node"
-version = "0.5.1"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Phase 1 read-only Rust node for TQSDK"

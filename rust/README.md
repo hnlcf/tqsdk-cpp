@@ -2,17 +2,27 @@
 
 Runtime crates:
 
-- `tqsdk-ipc` — frozen IPC frames and typed command/service bodies
-- `tqsdk-domain` — quote/kline/tick/scalar state and patches
-- `tqsdk-catalog` — symbol.json, continuous table, and trading calendar
-- `tqsdk-gateway` — TQ, Sim, and CTP gateway implementations
-- `tqsdk-node` — node process and runtime wiring
-- `tqsdk-serve` — REST/WS actor
-- `tqsdk-archive` — native archive daemon, DuckDB, TQ history, tick collector
+- `tqsdk-ipc` — frozen IPC frames, typed command/service bodies, TLS/mTLS,
+  sequence/epoch/resume protocol
+- `tqsdk-tq` — shared TQ WebSocket transport (HTTP/SOCKS proxy support), typed
+  TQ protocol, quote normalization, history client and test mock
+- `tqsdk-domain` — typed quote/kline/tick/trading state with lightweight
+  incremental deltas and patches
+- `tqsdk-catalog` — atomic `symbol.json`, continuous table and trading calendar
+  refresh with shared HTTP agent and refresh serialization
+- `tqsdk-gateway` — TQ, Sim, and CTP gateway adapters, replay hub, session IPC
+  server and CTP C ABI bridge
+- `tqsdk-node` — node process, per-account IPC runtime, reconnect/resume and
+  graceful shutdown
+- `tqsdk-serve` — REST/WS actor, trading/tasks, atomic risk reservations,
+  archive fallback and metrics
+- `tqsdk-archive` — native archive daemon: DuckDB schema v3, Parquet tick
+  partitions, TQ history jobs, job control and history/query HTTP API
 
 Contract tooling:
 
-- `tqsdk-contract` (contract fixtures only)
+- `tqsdk-contract` (contract fixtures/golden corpus)
+- `tqsdk-contract-diff` (inventory/golden drift checker)
 
 ## CTP link requirement
 
@@ -35,10 +45,23 @@ Run from the repository root:
 ```bash
 export TQSDK_CTP_BRIDGE_LIB_DIR="$PWD/build-backend"
 cargo fmt --all -- --check
-cargo clippy --offline --all-targets -- -D warnings
-cargo test --offline
+cargo clippy --offline --workspace --all-targets -- -D warnings
+cargo test --workspace --offline
 duckdb --version   # required by tqsdk-archive native/HTTP tests
 ```
+
+Full build/test/deploy:
+
+```bash
+./scripts/build_backend.sh --release --test --jobs "$(nproc)"
+./scripts/deploy_backend.sh --dry-run
+./scripts/deploy_backend.sh --install-units
+```
+
+`deploy_backend.sh` validates staged configs, hardens config/run permissions
+(`0600` files / `0700` dirs), keeps backups, restarts user systemd units,
+checks health/readiness and rolls back automatically when health fails.
+Systemd templates live under `deploy/systemd/`.
 
 ## Coverage
 

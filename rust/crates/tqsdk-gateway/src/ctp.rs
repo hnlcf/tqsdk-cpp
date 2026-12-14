@@ -110,6 +110,9 @@ enum CtpCommand {
         params: Value,
         reply: oneshot::Sender<Result<Value, String>>,
     },
+    Shutdown {
+        reply: oneshot::Sender<()>,
+    },
 }
 
 impl CtpHandle {
@@ -136,6 +139,13 @@ impl CtpHandle {
         Self { tx }
     }
 
+    pub(crate) async fn shutdown(&self) {
+        let (reply, rx) = oneshot::channel();
+        if self.tx.send(CtpCommand::Shutdown { reply }).await.is_ok() {
+            let _ = tokio::time::timeout(Duration::from_secs(5), rx).await;
+        }
+    }
+
     pub async fn subscribe(&self, symbols: Vec<String>) {
         let _ = self.tx.send(CtpCommand::Subscribe(symbols)).await;
     }
@@ -145,6 +155,7 @@ impl CtpHandle {
     }
 
     pub async fn insert(&self, rid: String, order: InsertOrderBody) -> CommandAckBody {
+        let order_id = rid.clone();
         let (reply, rx) = oneshot::channel();
         if self
             .tx
@@ -152,16 +163,17 @@ impl CtpHandle {
             .await
             .is_err()
         {
-            return ack_error("CTP bridge unavailable");
+            return ack_error("CTP bridge unavailable", &order_id);
         }
         tokio::time::timeout(Duration::from_secs(15), rx)
             .await
             .ok()
             .and_then(Result::ok)
-            .unwrap_or_else(|| ack_error("CTP bridge timeout"))
+            .unwrap_or_else(|| ack_error("CTP bridge timeout", &order_id))
     }
 
     pub async fn cancel(&self, cancel: CancelOrderBody) -> CommandAckBody {
+        let order_id = cancel.order_id.clone();
         let (reply, rx) = oneshot::channel();
         if self
             .tx
@@ -169,13 +181,13 @@ impl CtpHandle {
             .await
             .is_err()
         {
-            return ack_error("CTP bridge unavailable");
+            return ack_error("CTP bridge unavailable", &order_id);
         }
         tokio::time::timeout(Duration::from_secs(15), rx)
             .await
             .ok()
             .and_then(Result::ok)
-            .unwrap_or_else(|| ack_error("CTP bridge timeout"))
+            .unwrap_or_else(|| ack_error("CTP bridge timeout", &order_id))
     }
 
     pub async fn snapshot(&self) -> (Value, bool) {
@@ -224,10 +236,10 @@ impl CtpHandle {
     }
 }
 
-fn ack_error(message: &str) -> CommandAckBody {
+fn ack_error(message: &str, order_id: &str) -> CommandAckBody {
     CommandAckBody {
         success: false,
-        order_id: String::new(),
+        order_id: order_id.to_string(),
         error_msg: message.to_string(),
     }
 }
@@ -273,7 +285,11 @@ async fn run(
         let mut acks: HashMap<String, oneshot::Sender<CommandAckBody>> = HashMap::new();
         let mut snapshots: Vec<oneshot::Sender<(Value, bool)>> = Vec::new();
         let mut services: HashMap<String, oneshot::Sender<Result<Value, String>>> = HashMap::new();
+        let mut shutdown = false;
+        let mut shutdown_reply: Option<oneshot::Sender<()>> = None;
         loop {
+            acks.retain(|_, sender| !sender.is_closed());
+            services.retain(|_, sender| !sender.is_closed());
             tokio::select! {
                 event = bridge.recv() => {
                     match event {
@@ -292,7 +308,8 @@ async fn run(
                 }
                 command = commands.recv() => {
                     let Some(command) = command else {
-                        return;
+                        shutdown = true;
+                        break;
                     };
                     match command {
                         CtpCommand::Subscribe(symbols) => {
@@ -321,27 +338,32 @@ async fn run(
                             if let Err(error) = bridge.insert_order(&rid, &value)
                                 && let Some(reply) = acks.remove(&rid)
                             {
-                                let _ = reply.send(ack_error(&error));
+                                let _ = reply.send(ack_error(&error, &rid));
                             }
                         }
                         CtpCommand::Cancel { cancel, reply } => {
                             tracing::info!(order_id = %cancel.order_id, "CTP cancel requested");
+                            let order_id = cancel.order_id.clone();
                             let value = json!({
-                                "order_id": cancel.order_id,
+                                "order_id": order_id,
                                 "exchange_order_id": cancel.exchange_order_id,
                             });
-                            acks.insert(cancel.order_id.clone(), reply);
+                            acks.insert(order_id.clone(), reply);
                             if let Err(error) = bridge.cancel_order(&value)
-                                && let Some(reply) = acks.remove(&cancel.order_id)
+                                && let Some(reply) = acks.remove(&order_id)
                             {
-                                let _ = reply.send(ack_error(&error));
+                                let _ = reply.send(ack_error(&error, &order_id));
                             }
                         }
                         CtpCommand::Snapshot { reply } => {
                             tracing::debug!("CTP snapshot requested");
+                            snapshots.retain(|sender| !sender.is_closed());
+                            let need_request = snapshots.is_empty();
                             snapshots.push(reply);
-                            if let Err(error) = bridge.request_snapshot() {
-                                if let Some(reply) = snapshots.pop() {
+                            if need_request
+                                && let Err(error) = bridge.request_snapshot()
+                            {
+                                for reply in snapshots.drain(..) {
                                     let _ = reply.send((json!({}), false));
                                 }
                                 tracing::warn!(%error, "CTP snapshot failed");
@@ -362,6 +384,12 @@ async fn run(
                                 let _ = reply.send(Err(error));
                             }
                         }
+                        CtpCommand::Shutdown { reply } => {
+                            tracing::info!("CTP bridge shutdown requested");
+                            shutdown_reply = Some(reply);
+                            shutdown = true;
+                            break;
+                        }
                     }
                 }
             }
@@ -373,13 +401,20 @@ async fn run(
             "CTP bridge disconnected"
         );
         for (_, reply) in acks.drain() {
-            let _ = reply.send(ack_error("CTP bridge disconnected"));
+            let _ = reply.send(ack_error("CTP bridge disconnected", ""));
         }
         for reply in snapshots.drain(..) {
             let _ = reply.send((json!({}), false));
         }
         for (_, reply) in services.drain() {
             let _ = reply.send(Err("CTP bridge disconnected".to_string()));
+        }
+        bridge.close().await;
+        if let Some(reply) = shutdown_reply.take() {
+            let _ = reply.send(());
+        }
+        if shutdown {
+            return;
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
@@ -441,8 +476,8 @@ async fn handle_output(
             }
         }
         CtpEvent::Snapshot { data, ready } => {
-            if let Some(reply) = snapshots.pop() {
-                let _ = reply.send((data, ready));
+            for reply in snapshots.drain(..) {
+                let _ = reply.send((data.clone(), ready));
             }
         }
         CtpEvent::Service {

@@ -134,6 +134,16 @@ impl Quote {
         self.data.merge_patch(patch)
     }
 
+    /// Apply a typed quote patch directly without JSON round-tripping.
+    pub fn apply_patch(&mut self, patch: &crate::patch::QuotePatch) -> BTreeSet<String> {
+        if let Some(crate::scalar::Scalar::String(value)) = patch.fields.get("instrument_id")
+            && !value.is_empty()
+        {
+            self.instrument_id = value.clone();
+        }
+        self.data.merge_scalars(&patch.fields)
+    }
+
     pub fn full_json(&self) -> Value {
         let mut out = Map::new();
         out.insert(

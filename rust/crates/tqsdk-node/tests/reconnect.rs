@@ -68,8 +68,11 @@ async fn gateway_hello(stream: &mut TcpStream) -> Result<(), String> {
     .await
 }
 
-async fn read_until_resume(stream: &mut TcpStream) -> Result<ResumeBody, String> {
-    for _ in 0..16 {
+async fn read_until_resume(
+    stream: &mut TcpStream,
+) -> Result<(ResumeBody, Option<SubscribeBody>), String> {
+    let mut subscription: Option<SubscribeBody> = None;
+    for _ in 0..32 {
         let frame = recv_frame(stream).await?;
         match frame.frame_type {
             FrameType::Hello => {
@@ -81,8 +84,23 @@ async fn read_until_resume(stream: &mut TcpStream) -> Result<ResumeBody, String>
                 let ack: HelloAckBody = decode_body(&frame).map_err(|error| error.to_string())?;
                 assert!(ack.ok);
             }
+            FrameType::Subscribe => {
+                let body: SubscribeBody = decode_body(&frame).map_err(|error| error.to_string())?;
+                assert!(!body.release, "initial sync must not be a release");
+                let entry = subscription.get_or_insert_with(|| SubscribeBody {
+                    symbols: Vec::new(),
+                    klines: Vec::new(),
+                    release: false,
+                });
+                entry.symbols.extend(body.symbols);
+                entry.symbols.sort();
+                entry.symbols.dedup();
+                entry.klines.extend(body.klines);
+            }
             FrameType::Resume => {
-                return decode_body(&frame).map_err(|error| error.to_string());
+                return decode_body(&frame)
+                    .map(|resume| (resume, subscription))
+                    .map_err(|error| error.to_string());
             }
             FrameType::Heartbeat => {
                 send_frame(stream, FrameType::HeartbeatAck, &HeartbeatBody {}).await?;
@@ -91,6 +109,11 @@ async fn read_until_resume(stream: &mut TcpStream) -> Result<ResumeBody, String>
         }
     }
     Err("resume not received".to_string())
+}
+
+fn has_both_symbols(body: &SubscribeBody) -> bool {
+    body.symbols.iter().any(|symbol| symbol == "SHFE.ag2701")
+        && body.symbols.iter().any(|symbol| symbol == "SHFE.rb2701")
 }
 
 async fn read_subscription_until(
@@ -135,7 +158,8 @@ async fn node_reconnects_resumes_and_resubscribes_desired_symbols() {
     let server = tokio::spawn(async move {
         let (mut first, _) = listener.accept().await.expect("first accept");
         gateway_hello(&mut first).await.expect("gateway hello");
-        let resume = read_until_resume(&mut first).await.expect("first resume");
+        let (resume, initial_subscription) =
+            read_until_resume(&mut first).await.expect("first resume");
         assert_eq!(resume.epoch, "");
         assert_eq!(resume.td_next_seq, 1);
         send_frame(
@@ -148,17 +172,19 @@ async fn node_reconnects_resumes_and_resubscribes_desired_symbols() {
                 md_from_seq: 0,
                 td_from_seq: 0,
                 td_snapshot_required: false,
+                md_reset_required: false,
                 error: String::new(),
             },
         )
         .await
         .expect("first resume ack");
-        read_subscription_until(&mut first, |body| {
-            body.symbols.iter().any(|symbol| symbol == "SHFE.ag2701")
-                && body.symbols.iter().any(|symbol| symbol == "SHFE.rb2701")
-        })
-        .await
-        .expect("initial subscriptions");
+        let initial = match initial_subscription {
+            Some(body) if has_both_symbols(&body) => body,
+            _ => read_subscription_until(&mut first, has_both_symbols)
+                .await
+                .expect("initial subscriptions"),
+        };
+        let _ = initial;
 
         let market: Value = json!({
             "meta": {"epoch": "epoch-1", "seq": 1},
@@ -186,7 +212,8 @@ async fn node_reconnects_resumes_and_resubscribes_desired_symbols() {
 
         let (mut second, _) = listener.accept().await.expect("second accept");
         gateway_hello(&mut second).await.expect("gateway hello 2");
-        let resume = read_until_resume(&mut second).await.expect("second resume");
+        let (resume, resync_subscription) =
+            read_until_resume(&mut second).await.expect("second resume");
         assert_eq!(resume.epoch, "epoch-1");
         assert_eq!(resume.md_next_seq, 2);
         send_frame(
@@ -199,17 +226,18 @@ async fn node_reconnects_resumes_and_resubscribes_desired_symbols() {
                 md_from_seq: 0,
                 td_from_seq: 0,
                 td_snapshot_required: false,
+                md_reset_required: false,
                 error: String::new(),
             },
         )
         .await
         .expect("second resume ack");
-        let resync = read_subscription_until(&mut second, |body| {
-            body.symbols.iter().any(|symbol| symbol == "SHFE.ag2701")
-                && body.symbols.iter().any(|symbol| symbol == "SHFE.rb2701")
-        })
-        .await
-        .expect("resync subscription");
+        let resync = match resync_subscription {
+            Some(body) if has_both_symbols(&body) => body,
+            _ => read_subscription_until(&mut second, has_both_symbols)
+                .await
+                .expect("resync subscription"),
+        };
         resync_tx.send(resync).await.expect("resync event");
         let _ = tokio::time::timeout(Duration::from_secs(2), done_rx).await;
         let _ = second.shutdown().await;

@@ -1,4 +1,3 @@
-use serde_json::Value;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -18,7 +17,3 @@ pub enum IpcError {
 }
 
 pub type Result<T> = std::result::Result<T, IpcError>;
-
-pub fn value_to_json(value: &Value) -> Vec<u8> {
-    serde_json::to_vec(value).expect("serde_json::Value serialization never fails")
-}

@@ -1,0 +1,20 @@
+[Unit]
+Description=TQSDK gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@INSTALL_DIR@
+Environment=LD_LIBRARY_PATH=@INSTALL_DIR@/lib
+Environment=RUST_LOG=info,tqsdk_gateway=debug,tqsdk_ipc=debug
+ExecStart=@INSTALL_DIR@/bin/tqsdk-gw -c config/gw.toml
+Restart=on-failure
+RestartSec=2
+LimitNOFILE=65536
+NoNewPrivileges=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

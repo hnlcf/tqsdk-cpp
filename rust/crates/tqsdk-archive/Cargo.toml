@@ -1,6 +1,6 @@
 [package]
 name = "tqsdk-archive"
-version = "0.5.1"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Archive control plane and CLI"
@@ -12,9 +12,12 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["process"] }
-tqsdk-gateway = { path = "../tqsdk-gateway" }
+tqsdk-tq = { path = "../tqsdk-tq" }
 toml.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 ureq = { version = "=2.12.1", default-features = false }
+
+[dev-dependencies]
+tqsdk-tq = { path = "../tqsdk-tq", features = ["test-support"] }

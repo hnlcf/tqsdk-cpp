@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -14,6 +13,7 @@ use tqsdk_ipc::{
 
 use crate::actor::{ActorError, ActorHandle, TradingView};
 use crate::risk::RiskOrder;
+use crate::risk::RiskReservation;
 
 #[derive(Debug, Error)]
 pub enum TradeError {
@@ -29,7 +29,7 @@ pub struct SettlementConfirmRequest {
     pub trading_day: String,
 }
 
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Clone, Deserialize, Default)]
 pub struct BankBalanceRequest {
     #[serde(default)]
     pub bank_id: String,
@@ -49,6 +49,25 @@ pub struct BankBalanceRequest {
     pub currency_id: String,
 }
 
+fn redacted_secret(value: &str) -> &'static str {
+    if value.is_empty() { "" } else { "<redacted>" }
+}
+
+impl std::fmt::Debug for BankBalanceRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BankBalanceRequest")
+            .field("bank_id", &self.bank_id)
+            .field("bank_branch_id", &self.bank_branch_id)
+            .field("bank_account", &self.bank_account)
+            .field("bank_password", &redacted_secret(&self.bank_password))
+            .field("id_card_type", &self.id_card_type)
+            .field("id_card_no", &redacted_secret(&self.id_card_no))
+            .field("customer_name", &self.customer_name)
+            .field("currency_id", &self.currency_id)
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub enum TransferDirection {
     #[serde(rename = "bank_to_future")]
@@ -66,7 +85,7 @@ impl TransferDirection {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct TransferRequest {
     pub direction: TransferDirection,
     #[serde(default)]
@@ -89,6 +108,24 @@ pub struct TransferRequest {
     pub currency_id: String,
     #[serde(default)]
     pub idempotency_key: String,
+}
+
+impl std::fmt::Debug for TransferRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TransferRequest")
+            .field("direction", &self.direction)
+            .field("bank_id", &self.bank_id)
+            .field("bank_branch_id", &self.bank_branch_id)
+            .field("bank_account", &self.bank_account)
+            .field("bank_password", &redacted_secret(&self.bank_password))
+            .field("amount", &self.amount)
+            .field("customer_name", &self.customer_name)
+            .field("id_card_type", &self.id_card_type)
+            .field("id_card_no", &redacted_secret(&self.id_card_no))
+            .field("currency_id", &self.currency_id)
+            .field("idempotency_key", &self.idempotency_key)
+            .finish()
+    }
 }
 
 fn default_id_card_type() -> String {
@@ -219,15 +256,11 @@ impl BatchResult {
 #[derive(Clone)]
 pub struct TradingService {
     actor: ActorHandle,
-    next_service: Arc<AtomicU64>,
 }
 
 impl TradingService {
     pub fn new(actor: ActorHandle) -> Self {
-        Self {
-            actor,
-            next_service: Arc::new(AtomicU64::new(1)),
-        }
+        Self { actor }
     }
 
     pub fn next_order_id(&self) -> String {
@@ -245,6 +278,11 @@ impl TradingService {
         format!("r{seq}")
     }
 
+    fn next_service_id() -> u64 {
+        static NEXT_SERVICE: AtomicU64 = AtomicU64::new(1);
+        NEXT_SERVICE.fetch_add(1, Ordering::Relaxed)
+    }
+
     pub async fn insert(&self, request: InsertOrderRequest) -> Result<Value, TradeError> {
         let order_id = self.next_order_id();
         let view = self
@@ -256,17 +294,21 @@ impl TradingService {
             offset: request.offset,
             volume: request.volume,
         };
-        if let Some(error) = self.actor.risk_check(risk_order.clone()).await? {
-            self.fail_order_message(&order_id, &request, &error).await?;
-            return Ok(json!({
-                "success": false,
-                "order_id": order_id,
-                "error": error,
-            }));
-        }
+        let reservation = match self.actor.risk_reserve(risk_order).await? {
+            Ok(reservation) => reservation,
+            Err(error) => {
+                self.fail_order_message(&order_id, &request, &error).await?;
+                return Ok(json!({
+                    "success": false,
+                    "order_id": order_id,
+                    "error": error,
+                }));
+            }
+        };
         let effective = match normalize_order(&request, &view) {
             Ok(effective) => effective,
             Err(message) => {
+                self.release_reservation(reservation).await?;
                 self.fail_order_message(&order_id, &request, &message)
                     .await?;
                 return Ok(json!({
@@ -276,9 +318,14 @@ impl TradingService {
                 }));
             }
         };
-        self.actor
+        if let Err(error) = self
+            .actor
             .apply_trade(local_order_patch(&order_id, &effective, false, ""), false)
-            .await?;
+            .await
+        {
+            self.release_reservation(reservation).await?;
+            return Err(error.into());
+        }
 
         let body = CommandBody::InsertOrder {
             rid: order_id.clone(),
@@ -287,13 +334,15 @@ impl TradingService {
         match self.actor.ipc().command(body).await {
             Ok(ack) => {
                 if ack.success {
-                    self.actor.risk_on_insert(risk_order).await?;
+                    self.commit_reservation(reservation).await?;
                 } else {
+                    self.release_reservation(reservation).await?;
                     self.fail_order(&order_id, &effective, &ack).await?;
                 }
                 Ok(insert_result(&ack, &order_id))
             }
             Err(error) => {
+                self.release_reservation(reservation).await?;
                 let message = format!("trading gateway error: {error}");
                 self.fail_order_message(&order_id, &effective, &message)
                     .await?;
@@ -304,6 +353,26 @@ impl TradingService {
                 }))
             }
         }
+    }
+
+    async fn commit_reservation(
+        &self,
+        reservation: Option<RiskReservation>,
+    ) -> Result<(), TradeError> {
+        if let Some(reservation) = reservation {
+            self.actor.risk_commit(reservation).await?;
+        }
+        Ok(())
+    }
+
+    async fn release_reservation(
+        &self,
+        reservation: Option<RiskReservation>,
+    ) -> Result<(), TradeError> {
+        if let Some(reservation) = reservation {
+            self.actor.risk_release(reservation).await?;
+        }
+        Ok(())
     }
 
     async fn fail_order(
@@ -347,7 +416,7 @@ impl TradingService {
     }
 
     pub async fn service(&self, method: &str, params: Value) -> Result<Value, String> {
-        let rid = self.next_service.fetch_add(1, Ordering::Relaxed);
+        let rid = Self::next_service_id();
         let response = self
             .actor
             .ipc()

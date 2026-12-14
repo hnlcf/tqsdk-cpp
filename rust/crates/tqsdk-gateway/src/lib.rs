@@ -5,9 +5,10 @@ pub mod hub;
 pub mod md;
 pub mod server;
 pub mod td;
-pub mod tq_protocol;
 pub mod tq_td;
-pub mod tq_ws;
+
+pub use tqsdk_tq::protocol as tq_protocol;
+pub use tqsdk_tq::ws as tq_ws;
 
 #[cfg(test)]
-mod tq_mock;
+pub use tqsdk_tq::mock as tq_mock;

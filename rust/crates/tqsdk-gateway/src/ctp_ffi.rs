@@ -60,12 +60,19 @@ impl CtpFfiBridge {
             }
             tq_ctp_set_callback(bridge, Some(event_trampoline), sink.cast());
             if tq_ctp_start(bridge) != 0 {
+                tq_ctp_set_callback(bridge, None, std::ptr::null_mut());
                 tq_ctp_destroy(bridge);
                 drop(Box::from_raw(sink));
                 return Err("tq_ctp_start failed".to_string());
             }
             Ok(Self { bridge, sink, rx })
         }
+    }
+
+    /// Stop the CTP bridge on a blocking thread so async runtime workers are
+    /// not stalled while CTP API `Release()` waits for its threads.
+    pub async fn close(self) {
+        let _ = tokio::task::spawn_blocking(move || drop(self)).await;
     }
 
     pub async fn recv(&mut self) -> Option<String> {

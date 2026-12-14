@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 
-use crate::patch::TradePatch;
+use crate::patch::{FieldPatch, TradePatch};
 use crate::scalar::{Entity, Scalar, null, string, uint};
 
 pub const ACCOUNT_FIELDS: &[&str] = &[
@@ -210,84 +210,71 @@ impl TradingState {
 
     /// Apply a trade diff (`{"trade": {account: {"user": {...}}}}`).
     pub fn apply_diff(&mut self, data: &Value, reset: bool) -> BTreeSet<String> {
+        self.apply_patch(&TradePatch::from_value(data), reset)
+    }
+
+    /// Direct typed trade patch merge. No JSON round-trip.
+    pub fn apply_trade_patch(&mut self, patch: &TradePatch, reset: bool) -> BTreeSet<String> {
+        self.apply_patch(patch, reset)
+    }
+
+    pub fn apply_patch(&mut self, patch: &TradePatch, reset: bool) -> BTreeSet<String> {
         if reset {
             self.clear();
         }
         let mut changed = BTreeSet::new();
-        let Some(trade) = data.get("trade").and_then(Value::as_object) else {
-            return changed;
-        };
-        for (account_id, account_payload) in trade {
-            let Some(user) = account_payload.get("user").and_then(Value::as_object) else {
-                continue;
-            };
-            if let Some(accounts) = user.get("accounts").and_then(Value::as_object) {
-                for (currency, account) in accounts {
-                    let Some(object) = account.as_object() else {
-                        continue;
-                    };
-                    if !self
-                        .account
-                        .get("currency")
-                        .is_some_and(|value| value.as_str().is_some_and(|text| !text.is_empty()))
-                    {
-                        self.account.insert("currency", string(currency));
-                    }
-                    for field in self.account.merge_patch(object) {
+        for (account_id, user) in &patch.accounts {
+            for (currency, account_patch) in &user.accounts {
+                let missing_currency = !self
+                    .account
+                    .get("currency")
+                    .is_some_and(|value| value.as_str().is_some_and(|text| !text.is_empty()));
+                if missing_currency {
+                    self.account.insert("currency", string(currency));
+                }
+                let changed_fields = self.account.merge_scalars(&account_patch.fields);
+                if missing_currency || !changed_fields.is_empty() {
+                    for field in changed_fields {
                         changed.insert(format!("{account_id}:account:{field}"));
                     }
                     changed.insert(format!("{account_id}:account"));
                 }
             }
-            if let Some(orders) = user.get("orders").and_then(Value::as_object) {
-                Self::merge_entities(
-                    &mut self.orders,
-                    orders,
-                    order_defaults,
-                    "order",
-                    &mut changed,
-                );
-            }
-            if let Some(trades) = user.get("trades").and_then(Value::as_object) {
-                Self::merge_entities(
-                    &mut self.trades,
-                    trades,
-                    trade_defaults,
-                    "trade",
-                    &mut changed,
-                );
-            }
-            if let Some(positions) = user.get("positions").and_then(Value::as_object) {
-                Self::merge_entities(
-                    &mut self.positions,
-                    positions,
-                    position_defaults,
-                    "position",
-                    &mut changed,
-                );
-            }
+            Self::merge_entity_patches(
+                &mut self.orders,
+                &user.orders,
+                order_defaults,
+                "order",
+                &mut changed,
+            );
+            Self::merge_entity_patches(
+                &mut self.trades,
+                &user.trades,
+                trade_defaults,
+                "trade",
+                &mut changed,
+            );
+            Self::merge_entity_patches(
+                &mut self.positions,
+                &user.positions,
+                position_defaults,
+                "position",
+                &mut changed,
+            );
         }
         changed
     }
 
-    /// Typed counterpart of `apply_diff`.
-    pub fn apply_trade_patch(&mut self, patch: &TradePatch, reset: bool) -> BTreeSet<String> {
-        self.apply_diff(&patch.to_value(), reset)
-    }
-
-    fn merge_entities(
+    fn merge_entity_patches(
         target: &mut BTreeMap<String, Entity>,
-        patches: &Map<String, Value>,
+        patches: &BTreeMap<String, FieldPatch>,
         defaults: fn(&str) -> Entity,
         kind: &str,
         changed: &mut BTreeSet<String>,
     ) {
         for (id, patch) in patches {
-            let Some(object) = patch.as_object() else {
-                continue;
-            };
             let entity = target.entry(id.clone()).or_insert_with(|| defaults(id));
-            let changed_fields = entity.merge_patch(object);
+            let changed_fields = entity.merge_scalars(&patch.fields);
             if !changed_fields.is_empty() {
                 changed.insert(format!("{kind}:{id}"));
             }

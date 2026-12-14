@@ -18,6 +18,8 @@ pub enum Error {
     Toml(#[from] toml::de::Error),
     #[error("http: {0}")]
     Http(String),
+    #[error("config: {0}")]
+    Config(String),
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -99,7 +101,7 @@ impl Default for TickSection {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct TqSection {
     #[serde(default = "default_tq_host")]
     pub host: String,
@@ -113,14 +115,40 @@ pub struct TqSection {
     pub backfill_proxies: String,
 }
 
+struct RedactedProxy<'a>(&'a str);
+
+impl fmt::Debug for RedactedProxy<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.is_empty() {
+            f.write_str("\"\"")
+        } else if self.0.contains('@') {
+            f.write_str("\"<redacted>\"")
+        } else {
+            fmt::Debug::fmt(self.0, f)
+        }
+    }
+}
+
+impl fmt::Debug for TqSection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TqSection")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("path", &self.path)
+            .field("proxy", &RedactedProxy(&self.proxy))
+            .field("backfill_proxies", &RedactedProxy(&self.backfill_proxies))
+            .finish()
+    }
+}
+
 fn default_tq_host() -> String {
-    "free-openmd.shinnytech.com".to_string()
+    tqsdk_tq::endpoint::default_tq_host()
 }
 fn default_tq_port() -> String {
-    "443".to_string()
+    tqsdk_tq::endpoint::default_tq_port()
 }
 fn default_tq_path() -> String {
-    "/t/md/front/mobile".to_string()
+    tqsdk_tq::endpoint::default_tq_path()
 }
 
 impl Default for TqSection {
@@ -259,10 +287,87 @@ impl Default for ControlSection {
 
 pub fn load(path: impl AsRef<Path>) -> Result<ArchiveFile, Error> {
     let text = std::fs::read_to_string(path)?;
-    Ok(toml::from_str(&text)?)
+    let config: ArchiveFile = toml::from_str(&text)?;
+    config.validate().map_err(Error::Config)?;
+    Ok(config)
 }
 
 impl ArchiveFile {
+    pub fn validate(&self) -> Result<(), String> {
+        let archive = &self.archive;
+        let bind = if archive.http.bind.is_empty() {
+            &archive.bind
+        } else {
+            &archive.http.bind
+        };
+        if bind.trim().is_empty() {
+            return Err("archive bind must not be empty".to_string());
+        }
+        if archive.http.port == 0 || archive.port == 0 {
+            return Err("archive http port must be non-zero".to_string());
+        }
+        if archive.page_limit == 0 || archive.page_limit > 100_000 {
+            return Err("archive.page_limit must be in 1..=100000".to_string());
+        }
+        if archive.tick.batch_size == 0 {
+            return Err("archive.tick.batch_size must be positive".to_string());
+        }
+        if archive.tick.flush_interval_ms == 0 {
+            return Err("archive.tick.flush_interval_ms must be positive".to_string());
+        }
+        if archive.memory_limit.trim().is_empty()
+            || archive.max_temp_directory_size.trim().is_empty()
+        {
+            return Err("archive memory/temp limits must not be empty".to_string());
+        }
+        if archive.temp_directory.as_os_str().is_empty() {
+            return Err("archive.temp_directory must not be empty".to_string());
+        }
+        if archive.tq.host.trim().is_empty()
+            || archive.tq.path.trim().is_empty()
+            || archive.tq.port.trim().is_empty()
+        {
+            return Err("archive.tq host/port/path must not be empty".to_string());
+        }
+        archive
+            .tq
+            .port
+            .parse::<u16>()
+            .map_err(|_| "archive.tq.port must be a valid UDP/TCP port".to_string())?;
+        Ok(())
+    }
+
+    pub fn validate_for_daemon(&self) -> Result<(), String> {
+        self.validate()?;
+        let archive = &self.archive;
+        if archive.db.as_os_str().is_empty() {
+            return Err("archive.db is required for the archive daemon".to_string());
+        }
+        if archive.tick.enabled && archive.ticks_dir.as_os_str().is_empty() {
+            return Err(
+                "archive.ticks_dir is required when tick collection is enabled".to_string(),
+            );
+        }
+        let bind = if archive.http.bind.is_empty() {
+            &archive.bind
+        } else {
+            &archive.http.bind
+        };
+        let loopback = matches!(bind.as_str(), "127.0.0.1" | "localhost" | "::1");
+        let token = if archive.http.token.is_empty() {
+            &archive.token
+        } else {
+            &archive.http.token
+        };
+        if !loopback && token.is_empty() {
+            return Err(
+                "non-loopback archive HTTP bind requires archive.http.token or archive.token"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+
     pub fn base_url(&self) -> String {
         let bind = if self.archive.http.bind.is_empty() {
             &self.archive.bind
@@ -286,6 +391,7 @@ impl ArchiveFile {
 pub struct Client {
     base: String,
     token: String,
+    agent: ureq::Agent,
 }
 
 impl Client {
@@ -297,6 +403,11 @@ impl Client {
             } else {
                 config.archive.http.token.clone()
             },
+            agent: ureq::AgentBuilder::new()
+                .timeout_connect(std::time::Duration::from_secs(5))
+                .timeout_read(std::time::Duration::from_secs(30))
+                .timeout_write(std::time::Duration::from_secs(10))
+                .build(),
         }
     }
 
@@ -308,8 +419,8 @@ impl Client {
     ) -> Result<(u16, String), Error> {
         let url = format!("{}{}", self.base, target);
         let request = match method {
-            "GET" => ureq::get(&url),
-            "POST" => ureq::post(&url),
+            "GET" => self.agent.get(&url),
+            "POST" => self.agent.post(&url),
             other => return Err(Error::Http(format!("unsupported method {other}"))),
         };
         let request = if self.token.is_empty() {

@@ -19,22 +19,22 @@ ctp/                        CTP-only C++ subtree
   third_party/ctp/
 
 rust/
-  crates/tqsdk-ipc/         IPC frame/body/sequence
-  crates/tqsdk-domain/      quotes, klines, ticks, patches, trading state
-  crates/tqsdk-catalog/     symbol/continuous/holiday catalog downloader
-  crates/tqsdk-gateway/     TQ / Sim / CTP gateway + FFI
-  crates/tqsdk-node/        node runtime
-  crates/tqsdk-serve/       REST + WebSocket actor
-  crates/tqsdk-archive/     native archive daemon / DuckDB / history / ticks
+  crates/tqsdk-ipc/         IPC frame/body/sequence + TLS/mTLS
+  crates/tqsdk-tq/          shared TQ WebSocket/protocol/normalize/history/mock
+  crates/tqsdk-domain/      quotes, klines, ticks, typed deltas, trading state
+  crates/tqsdk-catalog/     symbol/continuous/holiday atomic catalog downloader
+  crates/tqsdk-gateway/     TQ / Sim / CTP gateway + replay hub + FFI
+  crates/tqsdk-node/        node runtime, per-account IPC, reconnect/resume
+  crates/tqsdk-serve/       REST + WebSocket actor, trading, risk, tasks
+  crates/tqsdk-archive/     native archive daemon / DuckDB v3 / jobs / ticks
   crates/tqsdk-contract/    frozen contract inventory checks
 
+deploy/systemd/             user systemd unit templates
 contracts/                  Rust contract fixtures
 config/                     deployment config (local overrides stay uncommitted)
 board/                      web/desktop frontend
-docs/                       current bridge/boundary docs
-docs/legacy/                historical C++ documentation
-scripts/                    CTP/smoke helpers
-scripts/legacy/             historical C++ scripts
+docs/                       current bridge/architecture/operations docs
+scripts/                    build, deploy, smoke and CTP helpers
 ```
 
 ## One-shot backend build
@@ -48,6 +48,20 @@ scripts/legacy/             historical C++ scripts
 Output is `dist/backend/` with binaries, CTP bridge, CTP runtime libs, and the
 C ABI header. The script finds vcpkg via `VCPKG_ROOT`, `./vcpkg`, or common
 local locations; set `VCPKG_TOOLCHAIN_FILE` to override.
+
+## Deploy
+
+```bash
+./scripts/build_backend.sh --release --test
+./scripts/deploy_backend.sh --dry-run
+./scripts/deploy_backend.sh --install-units
+```
+
+The deploy script validates staged configs (`--check-config`), seeds missing
+profiles from examples at `0600`, hardens `config/` (`0700`) and `run/` (`0700`),
+backs up current `bin/` and `lib/`, restarts user systemd units, checks
+node/archive health and automatically rolls back if health verification fails.
+All three services handle SIGTERM/SIGINT gracefully.
 
 ## Build
 
@@ -72,10 +86,13 @@ cargo clippy --offline --all-targets -- -D warnings
 cargo fmt --all -- --check
 ```
 
-Integration tests cover multi-account routing, IPC mTLS certificates, mock TQ
-reconnect/resubscribe, and mock gateway reconnect. Archive native tests require
-the `duckdb` CLI (`TQSDK_DUCKDB_BIN` can override it). Coverage is available via
-`./scripts/coverage.sh` after installing `cargo-llvm-cov`.
+Integration tests cover multi-account routing, IPC mTLS certificates, shared TQ
+WebSocket/proxy/history semantics, mock TQ reconnect/resubscribe, mock gateway
+reconnect, atomic risk reservations, transfer idempotency/limits, archive
+DuckDB v3 upsert/migration/compaction/jobs/cancellation and tick service.
+Archive native tests require the `duckdb` CLI (`TQSDK_DUCKDB_BIN` can override
+it). Coverage is available via `./scripts/coverage.sh` after installing
+`cargo-llvm-cov`.
 
 The gateway binary links `libtqsdk_ctp_bridge.so` at build time; there is no
 `dlopen`/`libloading` fallback. A missing bridge library fails the Rust build.
@@ -98,7 +115,15 @@ developer-local and intentionally not tracked as generated state.
 
 ## Current status
 
-- CTP bridge: raw SPI, GB18030→UTF-8, structured errors, ABI version
-- Rust: typed domain/IPC, actor-based serve, native archive
+- CTP bridge: raw SPI, GB18030→UTF-8, structured errors, ABI version 1,
+  clean stop/join on shutdown
+- Rust: typed domain with incremental deltas, shared TQ crate, resilient
+  gateway/node IPC with replay/resume, per-account actor serve with atomic risk
+  reservations and bounded WS backpressure, DuckDB v3 archive with resilient
+  history/tick jobs, real metrics/capabilities endpoints
+- Operational: `/healthz`, `/readyz`, `/metrics`, `/capabilities`, graceful
+  SIGTERM/SIGINT, staged deploy script with automatic rollback
 - CTP real-front integration and long-running soak are still external
   environment tests; run them against the real account before production.
+  See `docs/REFACTOR_STATUS.md` for the complete status and explicit
+  limitations.

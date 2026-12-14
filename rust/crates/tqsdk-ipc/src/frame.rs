@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use serde::Serialize;
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -113,12 +115,15 @@ impl Frame {
 
 pub const DEFAULT_ENCODING: FrameEncoding = FrameEncoding::MessagePack;
 const MAX_FRAME_PAYLOAD: usize = 64 * 1024 * 1024;
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub fn encode_body<T: Serialize>(body: &T, encoding: FrameEncoding) -> Result<Vec<u8>> {
-    let value = serde_json::to_value(body)?;
     match encoding {
-        FrameEncoding::Json => Ok(serde_json::to_vec(&value)?),
-        FrameEncoding::MessagePack => Ok(msgpack::encode(&value)),
+        FrameEncoding::Json => Ok(serde_json::to_vec(body)?),
+        FrameEncoding::MessagePack => {
+            let value = serde_json::to_value(body)?;
+            Ok(msgpack::encode(&value))
+        }
     }
 }
 
@@ -130,13 +135,23 @@ pub async fn write_frame<W: AsyncWrite + Unpin>(
 ) -> Result<()> {
     let length = u32::try_from(payload.len() + 2)
         .map_err(|_| IpcError::Protocol("frame too large".to_string()))?;
-    writer.write_all(&length.to_be_bytes()).await?;
-    writer
-        .write_all(&[frame_type as u8, encoding as u8])
-        .await?;
-    writer.write_all(payload).await?;
-    writer.flush().await?;
-    Ok(())
+    let mut out = Vec::with_capacity(payload.len() + 6);
+    out.extend_from_slice(&length.to_be_bytes());
+    out.push(frame_type as u8);
+    out.push(encoding as u8);
+    out.extend_from_slice(payload);
+    match tokio::time::timeout(WRITE_TIMEOUT, async {
+        writer.write_all(&out).await?;
+        writer.flush().await
+    })
+    .await
+    {
+        Ok(result) => result.map_err(Into::into),
+        Err(_) => Err(IpcError::Io(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "ipc frame write timeout",
+        ))),
+    }
 }
 
 pub async fn write_body<W: AsyncWrite + Unpin, T: Serialize>(

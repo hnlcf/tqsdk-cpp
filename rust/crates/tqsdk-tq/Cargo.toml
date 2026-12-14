@@ -1,0 +1,24 @@
+[package]
+name = "tqsdk-tq"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "TQ protocol, PMD WebSocket transport and quote normalization"
+
+[features]
+test-support = []
+
+[dependencies]
+base64.workspace = true
+getrandom.workspace = true
+http = { version = "=1.5.0" }
+rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+serde.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+tokio.workspace = true
+tqsdk-ipc = { path = "../tqsdk-ipc" }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "logging"] }
+tracing.workspace = true
+webpki-roots = "=1.0.12"
+ws-pmd = "=0.1.0"

@@ -49,6 +49,10 @@ implementation. The C++ tree is only the CTP bridge under `ctp/`.
 - `node` never opens the archive DuckDB directly.
 - `archive` is the only DuckDB writer.
 - `ctp/` is a shared library loaded by `gw`, not its own process.
+- `tqsdk-tq` is a shared Rust library crate used by gateway MD/TD and archive
+  history/tick services, so TQ WebSocket framing, proxy handling, protocol
+  parsing and normalization cannot drift between processes.
+- Rust dependencies are explicit and pinned; IPC wire layout is frozen.
 
 ## 2. Gateway (`tqsdk-gw`)
 
@@ -96,6 +100,19 @@ Gateway receives:
 - `Resume`
 - heartbeat frames
 
+Gateway session behavior:
+
+- Bounded outbound queue per session (`OUTBOUND_QUEUE`) with a dedicated writer
+  task; async adapter commands/services never block heartbeat handling.
+- Session subscriptions are reference counted per session and filtered exactly
+  before forwarding (`quotes` / `klines` only for subscribed keys).
+- Commands are deduplicated by `rid` with a bounded TTL cache (4096 entries,
+  300s); multiple snapshot waiters coalesce into one adapter request.
+- Hub replay detects incomplete replay and sets `ResumeAck.md_reset_required`
+  (market) / `td_snapshot_required` (trading) so nodes perform a full resync.
+- Graceful SIGTERM/SIGINT stops accepting sessions, drains active sessions with
+  a bounded timeout and closes CTP bridges through the adapter command channel.
+
 Important boundary:
 
 - Gateway does not know about HTTP/WS clients.
@@ -122,6 +139,13 @@ Responsibilities:
   - task/algo state
   - WS subscribers
 - Serve REST and WebSocket.
+- Run an explicit IPC state machine (`Handshaking` → `Resuming` → `Ready`) with
+  handshake/heartbeat deadlines, cancellation-safe reader task, buffered
+  desired subscriptions reconciled as minimal release/add deltas, idempotent
+  quote/kline pinning, sequence gap/duplicate/epoch tracking and backoff
+  reconnect.
+- Report IPC continuity counters to serve metrics and shut down HTTP/WS plus
+  all account actors gracefully on SIGTERM/SIGINT.
 
 ### Node data path
 
@@ -179,13 +203,28 @@ serves live/no-`before` klines from its in-memory market state.
 Responsibilities:
 
 - Be the single DuckDB writer.
-- Maintain K-line tables and series coverage state.
-- Maintain tick data as partitioned Parquet.
-- Run history backfill/update jobs against TQ, with persisted job state
-  (`archive.jobs_file`), progress, restart `interrupted` marking, and resume
-  filtering by completed series (`series_state.history_complete`).
-- Run the tick collector against TQ.
-- Expose archive HTTP endpoints.
+- Maintain K-line tables and series coverage state using schema v3:
+  unique indexes, migration dedupe, transactional staging upsert for bars and
+  delete+insert upsert for series state, bounded DuckDB CLI timeout/kill and
+  private `0600` temp CSV files.
+- Maintain tick data as partitioned Parquet under
+  `exchange=<exchange>/year=<YYYY>/month=<MM>` using shared symbol exchange
+  extraction (including continuous contracts), atomic Parquet temp+rename and
+  atomic compaction that writes the replacement before deleting old files.
+- Run history backfill/update jobs against TQ with reusable per-series history
+  connections, transient-error retry classification, bounded retries, numeric
+  proxy rotation, cancellation-aware waits, partial-series resume from
+  `earliest_ns`, and series bounds computed by aggregate SQL instead of loading
+  every bar into memory.
+- Persist typed job records to `archive.jobs_file` (`0600`, unique temp +
+  fsync + rename), mark queued/running jobs `interrupted` on restart, emit
+  progress, and wake cancellation immediately via watch notification.
+- Run the tick collector against TQ with generation-checked watch shutdown,
+  cancellable connect/idle waits, final buffer flush + task join, and
+  auto-start when `archive.tick.enabled`.
+- Validate config before loading/starting, enforce constant-time HTTP token
+  comparison, explicit body limits and non-loopback token requirement.
+- Expose archive HTTP endpoints and graceful SIGTERM/SIGINT handling.
 - Read catalog `symbol.json` for universe resolution; it does not download it.
 
 ### Archive data path
@@ -301,19 +340,52 @@ Rules:
 Local secrets and deployment-specific files (`config/archive.toml`,
 `config/node.toml`, `scripts/run_live.sh`) must never be committed.
 
-## 9. Current intentional limitations
+## 9. Deployment, permissions, health and rollback
+
+Preferred deployment flow:
+
+```bash
+./scripts/build_backend.sh --release --test
+./scripts/deploy_backend.sh --dry-run
+./scripts/deploy_backend.sh --install-units
+```
+
+`scripts/deploy_backend.sh`:
+
+1. Validates source binaries/libs and runs `--check-config` preflight on staged
+   node/gateway binaries.
+2. Seeds missing configs from non-secret examples only, never overwrites
+   existing deployment configs; enforces `0600` files and `0700` dirs.
+3. Copies current `bin/` and `lib/` to `.backups/<timestamp>/`.
+4. Swaps staged binaries and libraries, optionally installs rendered templates
+   from `deploy/systemd/` and reloads user systemd.
+5. Restarts installed `tqsdk-gw`, `tqsdk-node`, `tqsdk-archived` user units and
+   waits for node/archive `/healthz` (optional `/readyz`).
+6. Restores previous `bin/`/`lib/`, restarts services and retries health when
+   verification fails (automatic rollback).
+
+Serve exposes `GET /capabilities` as the machine-readable capability matrix and
+`GET /metrics` with real IPC continuity, WS queue/peak/drop/slow-close, auth
+and readiness counters. Token comparisons use constant-time byte comparison.
+
+## 10. Current intentional limitations
 
 - CTP settlement `settlement.query` / `settlement.confirm` /
   `settlement.confirm_status` RPCs are implemented; bank-transfer RPCs
-  (`transfer.*`) are not implemented and return an explicit service error
-  (HTTP 502 through the node).
+  (`transfer.*`) are forwarded to the gateway account service and return its
+  explicit error (HTTP 502 through the node) when the configured adapter does
+  not implement them.
 - Non-CTP trading adapters reject service RPCs with
   `service '...' is not supported`; TQ TD does not implement settlement or
   transfer services.
 - `GET /option/analytics/{underlying}` and `GET /option/surface/{underlying}`
   return HTTP 501; `POST /accounts` and `DELETE /accounts/{id}` return HTTP 501
   because accounts are static in `node.toml [[accounts]]`; kline/tick cache
-  status endpoints report disabled.
+  status endpoints report `enabled=false` because persistent cache ownership
+  is in the archive/gateway, not the node.
+- Transfer submission is idempotent per node process with configurable
+  per-transfer and daily limits (`TQSDK_TRANSFER_MAX_AMOUNT`,
+  `TQSDK_TRANSFER_DAILY_LIMIT`); the book resets on node restart.
 - Historical `/kline/{symbol}/{duration_ns}?before=...` is proxied to the
   archive API; live/no-`before` klines remain in node memory. There is no
   separate node-side historical cache.

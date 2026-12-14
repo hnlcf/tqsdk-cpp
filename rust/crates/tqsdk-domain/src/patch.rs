@@ -71,11 +71,7 @@ impl MarketDataPatch {
                     let bars = update
                         .get("bars")
                         .and_then(Value::as_array)
-                        .map(|bars| {
-                            bars.iter()
-                                .filter_map(|bar| serde_json::from_value(bar.clone()).ok())
-                                .collect()
-                        })
+                        .map(|bars| bars.iter().filter_map(KlineBar::from_value).collect())
                         .unwrap_or_default();
                     patch
                         .klines

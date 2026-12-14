@@ -35,6 +35,7 @@ async fn main() {
 }
 
 async fn run(config: ArchiveFile) -> Result<(), String> {
+    config.validate_for_daemon()?;
     let db = ArchiveDb::new(config.archive.db.clone(), None);
     db.initialize()?;
     tracing::info!(
@@ -60,17 +61,30 @@ async fn run(config: ArchiveFile) -> Result<(), String> {
         token_required = !config.archive.http.token.is_empty(),
         "archive HTTP configured"
     );
-    let router = http::router(db, config);
+    let (router, tick_service) = http::router_with_service(db, config);
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .map_err(|error| format!("bind {addr}: {error}"))?;
     tracing::info!(%addr, "archive HTTP listening");
-    axum::serve(listener, router)
+    let result = axum::serve(listener, router)
         .with_graceful_shutdown(shutdown())
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string());
+    tick_service.stop().await;
+    result
 }
 
 async fn shutdown() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
+    }
     let _ = tokio::signal::ctrl_c().await;
 }

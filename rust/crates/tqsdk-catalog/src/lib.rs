@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -170,6 +170,8 @@ pub enum CatalogError {
 pub struct Catalog {
     config: CatalogConfig,
     data: RwLock<Data>,
+    refresh_lock: Mutex<()>,
+    agent: ureq::Agent,
 }
 
 impl Catalog {
@@ -177,6 +179,8 @@ impl Catalog {
         Arc::new(Self {
             config,
             data: RwLock::new(Data::default()),
+            refresh_lock: Mutex::new(()),
+            agent: agent(),
         })
     }
 
@@ -223,62 +227,73 @@ impl Catalog {
         Ok(())
     }
 
-    /// Download all enabled sources, validate, atomically replace files and
-    /// only then swap the in-memory snapshot.
+    /// Download all enabled sources, validate every payload, write files
+    /// atomically and only then swap the in-memory snapshot in one lock.
     pub fn refresh_blocking(&self) -> Result<(), CatalogError> {
+        let _guard = self
+            .refresh_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         tracing::debug!("catalog refresh started");
         let symbols = if self.config.symbols.enabled {
-            Some(fetch_json(&self.config.symbols.url)?)
+            Some(fetch_json(&self.agent, &self.config.symbols.url)?)
         } else {
             None
         };
         let continuous = if self.config.continuous.enabled {
-            Some(fetch_json(&self.config.continuous.url)?)
+            Some(fetch_json(&self.agent, &self.config.continuous.url)?)
         } else {
             None
         };
         let holidays = if self.config.holidays.enabled {
-            Some(fetch_json(&self.config.holidays.url)?)
+            Some(fetch_json(&self.agent, &self.config.holidays.url)?)
         } else {
             None
         };
 
-        if let Some(value) = &symbols {
-            let instruments = parse_instruments(value)?;
+        let instruments = symbols.as_ref().map(parse_instruments).transpose()?;
+        let continuous_table = continuous.as_ref().map(parse_continuous).transpose()?;
+        let holiday_dates = holidays.as_ref().map(parse_holidays).transpose()?;
+
+        if let (Some(value), Some(_)) = (&symbols, &instruments) {
+            write_atomic(&self.config.symbols.file, value.to_string().as_bytes())?;
+        }
+        if let (Some(value), Some(_)) = (&continuous, &continuous_table) {
+            write_atomic(&self.config.continuous.file, value.to_string().as_bytes())?;
+        }
+        if let (Some(value), Some(_)) = (&holidays, &holiday_dates) {
+            write_atomic(&self.config.holidays.file, value.to_string().as_bytes())?;
+        }
+
+        let mut data = self.data.write().expect("catalog lock");
+        if let Some(instruments) = instruments {
             tracing::info!(
                 url = %self.config.symbols.url,
                 instruments = instruments.len(),
                 "catalog symbols downloaded"
             );
-            write_atomic(&self.config.symbols.file, value.to_string().as_bytes())?;
-            self.data.write().expect("catalog lock").instruments = instruments;
-            self.data.write().expect("catalog lock").symbol_source =
-                self.config.symbols.url.clone();
+            data.instruments = instruments;
+            data.symbol_source = self.config.symbols.url.clone();
         }
-        if let Some(value) = &continuous {
-            let table = parse_continuous(value)?;
+        if let Some(table) = continuous_table {
             tracing::info!(
                 url = %self.config.continuous.url,
                 products = table.len(),
                 "catalog continuous table downloaded"
             );
-            write_atomic(&self.config.continuous.file, value.to_string().as_bytes())?;
-            let mut data = self.data.write().expect("catalog lock");
             data.continuous = table;
             data.continuous_source = self.config.continuous.url.clone();
         }
-        if let Some(value) = &holidays {
-            let dates = parse_holidays(value)?;
+        if let Some(dates) = holiday_dates {
             tracing::info!(
                 url = %self.config.holidays.url,
                 dates = dates.len(),
                 "catalog holiday calendar downloaded"
             );
-            write_atomic(&self.config.holidays.file, value.to_string().as_bytes())?;
-            let mut data = self.data.write().expect("catalog lock");
             data.holidays = dates;
             data.holiday_source = self.config.holidays.url.clone();
         }
+        data.last_error.clear();
         tracing::debug!("catalog refresh finished");
         Ok(())
     }
@@ -287,13 +302,18 @@ impl Catalog {
         if !self.config.symbols.enabled {
             return Ok(());
         }
+        let _guard = self
+            .refresh_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         tracing::debug!(url = %self.config.symbols.url, "catalog symbols refresh started");
-        let value = fetch_json(&self.config.symbols.url)?;
+        let value = fetch_json(&self.agent, &self.config.symbols.url)?;
         let instruments = parse_instruments(&value)?;
         write_atomic(&self.config.symbols.file, value.to_string().as_bytes())?;
         let mut data = self.data.write().expect("catalog lock");
         data.instruments = instruments;
         data.symbol_source = self.config.symbols.url.clone();
+        data.last_error.clear();
         tracing::info!(
             instruments = data.instruments.len(),
             "catalog symbols refreshed"
@@ -305,13 +325,18 @@ impl Catalog {
         if !self.config.continuous.enabled {
             return Ok(());
         }
+        let _guard = self
+            .refresh_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         tracing::debug!(url = %self.config.continuous.url, "catalog continuous refresh started");
-        let value = fetch_json(&self.config.continuous.url)?;
+        let value = fetch_json(&self.agent, &self.config.continuous.url)?;
         let table = parse_continuous(&value)?;
         write_atomic(&self.config.continuous.file, value.to_string().as_bytes())?;
         let mut data = self.data.write().expect("catalog lock");
         data.continuous = table;
         data.continuous_source = self.config.continuous.url.clone();
+        data.last_error.clear();
         tracing::info!(
             products = data.continuous.len(),
             "catalog continuous refreshed"
@@ -323,13 +348,18 @@ impl Catalog {
         if !self.config.holidays.enabled {
             return Ok(());
         }
+        let _guard = self
+            .refresh_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         tracing::debug!(url = %self.config.holidays.url, "catalog holiday refresh started");
-        let value = fetch_json(&self.config.holidays.url)?;
+        let value = fetch_json(&self.agent, &self.config.holidays.url)?;
         let dates = parse_holidays(&value)?;
         write_atomic(&self.config.holidays.file, value.to_string().as_bytes())?;
         let mut data = self.data.write().expect("catalog lock");
         data.holidays = dates;
         data.holiday_source = self.config.holidays.url.clone();
+        data.last_error.clear();
         tracing::info!(dates = data.holidays.len(), "catalog holidays refreshed");
         Ok(())
     }
@@ -506,15 +536,15 @@ fn spawn_source_refresh(catalog: Arc<Catalog>, kind: SourceKind) {
     });
 }
 
-fn agent() -> Result<ureq::Agent, CatalogError> {
-    Ok(ureq::AgentBuilder::new()
+fn agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(10))
         .timeout_read(Duration::from_secs(900))
         .timeout_write(Duration::from_secs(10))
-        .build())
+        .build()
 }
 
-fn fetch_json(url: &str) -> Result<Value, CatalogError> {
+fn fetch_json(agent: &ureq::Agent, url: &str) -> Result<Value, CatalogError> {
     const ATTEMPTS: usize = 4;
     let mut last_error = None;
     for attempt in 0..ATTEMPTS {
@@ -530,7 +560,7 @@ fn fetch_json(url: &str) -> Result<Value, CatalogError> {
         }
         // The server occasionally returns a truncated gzip stream. On the
         // final attempt ask for identity encoding so ureq does not decompress.
-        match fetch_json_once(url, attempt + 1 == ATTEMPTS) {
+        match fetch_json_once(agent, url, attempt + 1 == ATTEMPTS) {
             Ok(value) => return Ok(value),
             Err(error) => last_error = Some(error),
         }
@@ -538,8 +568,12 @@ fn fetch_json(url: &str) -> Result<Value, CatalogError> {
     Err(last_error.unwrap_or_else(|| CatalogError::Http(format!("GET {url}: no attempts"))))
 }
 
-fn fetch_json_once(url: &str, identity_encoding: bool) -> Result<Value, CatalogError> {
-    let mut request = agent()?.get(url);
+fn fetch_json_once(
+    agent: &ureq::Agent,
+    url: &str,
+    identity_encoding: bool,
+) -> Result<Value, CatalogError> {
+    let mut request = agent.get(url);
     if identity_encoding {
         request = request.set("accept-encoding", "identity");
     }
@@ -651,14 +685,32 @@ fn valid_date(value: &str) -> bool {
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), CatalogError> {
+    use std::io::Write;
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let sequence = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("tmp.{}.{}.{}", std::process::id(), stamp, sequence));
     tracing::debug!(path = %path.display(), bytes = bytes.len(), "writing catalog cache");
-    fs::write(&tmp, bytes)?;
+    let write_result = (|| -> std::io::Result<()> {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        let mut file = options.open(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(error) = write_result {
+        let _ = fs::remove_file(&tmp);
+        return Err(CatalogError::Io(error));
+    }
     fs::rename(&tmp, path).map_err(|error| {
         let _ = fs::remove_file(&tmp);
         CatalogError::Io(error)

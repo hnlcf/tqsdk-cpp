@@ -1,0 +1,20 @@
+[Unit]
+Description=TQSDK node API
+After=network-online.target tqsdk-gw.service
+Wants=network-online.target tqsdk-gw.service
+
+[Service]
+Type=simple
+WorkingDirectory=@INSTALL_DIR@
+Environment=LD_LIBRARY_PATH=@INSTALL_DIR@/lib
+Environment=RUST_LOG=info,tqsdk_node=debug,tqsdk_serve=debug,tqsdk_catalog=debug,tqsdk_ipc=debug
+ExecStart=@INSTALL_DIR@/bin/tqsdk-node -c config/node.toml
+Restart=on-failure
+RestartSec=2
+LimitNOFILE=65536
+NoNewPrivileges=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

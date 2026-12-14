@@ -3,8 +3,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use base64::Engine;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
-use rustls::{ClientConfig, RootCertStore, ServerConfig};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
+use rustls::{
+    ClientConfig, DigitallySignedStruct, Error as RustlsError, RootCertStore, ServerConfig,
+    SignatureScheme,
+};
 use tokio_rustls::rustls::server::WebPkiClientVerifier;
 
 use crate::error::{IpcError, Result};
@@ -19,23 +23,86 @@ pub struct TlsOptions {
     pub require_client_cert: bool,
 }
 
+#[derive(Debug)]
+struct NoCertificateVerification(Arc<rustls::crypto::CryptoProvider>);
+
+impl ServerCertVerifier for NoCertificateVerification {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> std::result::Result<ServerCertVerified, RustlsError> {
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, RustlsError> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, RustlsError> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+
 impl TlsOptions {
     pub fn client_config(&self) -> Result<ClientConfig> {
         install_provider();
-        let mut roots = RootCertStore::empty();
-        if self.verify_peer {
+        let builder = if self.verify_peer {
+            let mut roots = RootCertStore::empty();
             for cert in load_certs(&self.ca_file)? {
                 roots.add(cert).map_err(|error| {
                     IpcError::Protocol(format!("invalid IPC TLS CA certificate: {error}"))
                 })?;
             }
-        }
-        let builder = ClientConfig::builder().with_root_certificates(roots);
-        let certs = load_certs(&self.cert_file)?;
-        let key = load_key(&self.key_file)?;
-        if certs.is_empty() {
+            ClientConfig::builder().with_root_certificates(roots)
+        } else {
+            tracing::warn!("IPC TLS peer verification is disabled (insecure mode)");
+            let provider = Arc::new(ring_provider());
+            ClientConfig::builder_with_provider(provider.clone())
+                .with_safe_default_protocol_versions()
+                .map_err(|error| IpcError::Protocol(format!("IPC TLS versions: {error}")))?
+                .dangerous()
+                .with_custom_certificate_verifier(Arc::new(NoCertificateVerification(provider)))
+        };
+        let has_cert = !self.cert_file.as_os_str().is_empty();
+        let has_key = !self.key_file.as_os_str().is_empty();
+        if !has_cert && !has_key {
             return Ok(builder.with_no_client_auth());
         }
+        if !has_cert || !has_key {
+            return Err(IpcError::Protocol(
+                "IPC TLS client identity requires both cert_file and key_file".to_string(),
+            ));
+        }
+        let certs = load_certs(&self.cert_file)?;
+        let key = load_key(&self.key_file)?;
         builder.with_client_auth_cert(certs, key).map_err(|error| {
             IpcError::Protocol(format!("invalid IPC TLS client identity: {error}"))
         })
@@ -77,8 +144,13 @@ impl TlsOptions {
 }
 
 #[allow(deprecated)]
+fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
+#[allow(deprecated)]
 fn install_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = ring_provider().install_default();
 }
 
 fn load_certs(path: &Path) -> Result<Vec<CertificateDer<'static>>> {
@@ -147,5 +219,18 @@ mod tests {
         };
         assert!(options.client_config().is_err());
         assert!(options.server_name().is_ok());
+    }
+
+    #[test]
+    fn insecure_client_can_skip_peer_root_and_client_identity() {
+        let options = TlsOptions {
+            ca_file: PathBuf::from("/definitely/missing/ca.pem"),
+            cert_file: PathBuf::new(),
+            key_file: PathBuf::new(),
+            server_name: "localhost".to_string(),
+            verify_peer: false,
+            require_client_cert: false,
+        };
+        options.client_config().expect("insecure client config");
     }
 }

@@ -1,11 +1,12 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Read};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::extract::Request;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::ws::{WebSocketUpgrade, rejection::WebSocketUpgradeRejection};
-use axum::extract::{Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -18,7 +19,7 @@ use tqsdk_catalog::Catalog;
 
 use crate::actor::{ActorError, ActorHandle, CURRENT_ACCOUNT, ReadRequest};
 use crate::risk::RiskRuleSpec;
-use crate::tasks::{AlgoTaskRequest, OrderTaskRequest, TargetTaskRequest, TaskManager};
+use crate::tasks::{AlgoTaskRequest, OrderTaskRequest, TargetTaskRequest, TaskError, TaskManager};
 use crate::trading::{
     BankBalanceRequest, FlattenRequest, InsertOrderRequest, ReverseRequest, RollRequest,
     SettlementConfirmRequest, TradeError, TradingService, TransferRequest,
@@ -33,6 +34,19 @@ pub struct AppState {
     pub catalog: std::sync::Arc<Catalog>,
     pub archive_url: String,
     pub archive_token: Option<String>,
+    pub archive_agent: ureq::Agent,
+    pub transfers: Arc<tokio::sync::Mutex<TransferBook>>,
+}
+
+#[derive(Default)]
+pub struct TransferBook {
+    records: BTreeMap<(String, String), TransferRecord>,
+    daily: BTreeMap<(String, String), f64>,
+}
+
+struct TransferRecord {
+    fingerprint: String,
+    response: Value,
 }
 
 type ApiResponse = (StatusCode, Json<Value>);
@@ -55,26 +69,52 @@ async fn route_account(State(state): State<AppState>, request: Request, next: Ne
 fn query_account(query: &str) -> Option<String> {
     query.split('&').find_map(|pair| {
         let (key, value) = pair.split_once('=')?;
-        if key != "account" || value.is_empty() {
+        if key != "account" {
             return None;
         }
-        let mut decoded = String::new();
-        let bytes = value.as_bytes();
-        let mut index = 0;
-        while index < bytes.len() {
-            if bytes[index] == b'%'
-                && index + 2 < bytes.len()
-                && let Ok(byte) = u8::from_str_radix(&value[index + 1..index + 3], 16)
-            {
-                decoded.push(byte as char);
-                index += 3;
-                continue;
-            }
-            decoded.push(bytes[index] as char);
-            index += 1;
+        let decoded = percent_decode(value)?;
+        if decoded.is_empty() {
+            None
+        } else {
+            Some(decoded)
         }
-        Some(decoded)
     })
+}
+
+fn percent_decode(value: &str) -> Option<String> {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'%' if index + 2 < bytes.len() => {
+                let high = (bytes[index + 1] as char).to_digit(16)?;
+                let low = (bytes[index + 2] as char).to_digit(16)?;
+                out.push((high * 16 + low) as u8);
+                index += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                index += 1;
+            }
+            byte => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    let mut diff = left.len() ^ right.len();
+    let length = left.len().max(right.len());
+    for index in 0..length {
+        let a = left.get(index).copied().unwrap_or(0);
+        let b = right.get(index).copied().unwrap_or(0);
+        diff |= (a ^ b) as usize;
+    }
+    diff == 0
 }
 
 async fn request_log(request: Request, next: Next) -> Response {
@@ -94,9 +134,11 @@ async fn request_log(request: Request, next: Next) -> Response {
 
 async fn require_auth(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let Some(expected) = state.actor.settings().auth_token.clone() else {
+        state.actor.record_auth(true);
         return next.run(request).await;
     };
     if request.uri().path() == "/healthz" {
+        state.actor.record_auth(true);
         return next.run(request).await;
     }
     let supplied = request
@@ -110,7 +152,10 @@ async fn require_auth(State(state): State<AppState>, request: Request, next: Nex
                 .and_then(|value| value.to_str().ok())
                 .and_then(|value| value.strip_prefix("Bearer "))
         });
-    if supplied.is_some_and(|token| token == expected) {
+    let allowed =
+        supplied.is_some_and(|token| constant_time_eq(token.as_bytes(), expected.as_bytes()));
+    state.actor.record_auth(allowed);
+    if allowed {
         next.run(request).await
     } else {
         tracing::warn!(path = %request.uri().path(), "HTTP auth rejected");
@@ -141,6 +186,25 @@ pub async fn serve_with_catalog(
     serve_listener_with_catalog(actor, listener, catalog).await
 }
 
+pub async fn serve_with_catalog_shutdown<F>(
+    actor: ActorHandle,
+    catalog: std::sync::Arc<Catalog>,
+    shutdown: F,
+) -> io::Result<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    let settings = actor.settings();
+    let listener = TcpListener::bind((settings.bind.as_str(), settings.port)).await?;
+    tracing::info!(
+        bind = %settings.bind,
+        port = listener.local_addr()?.port(),
+        ws = %settings.ws_path,
+        "http/ws server listening"
+    );
+    serve_listener_with_catalog_shutdown(actor, listener, catalog, shutdown).await
+}
+
 pub async fn serve_listener(actor: ActorHandle, listener: TcpListener) -> io::Result<()> {
     serve_listener_with_catalog(actor, listener, Catalog::new(Default::default())).await
 }
@@ -151,6 +215,21 @@ pub async fn serve_listener_with_catalog(
     catalog: std::sync::Arc<Catalog>,
 ) -> io::Result<()> {
     axum::serve(listener, app(actor, catalog)).await?;
+    Ok(())
+}
+
+pub async fn serve_listener_with_catalog_shutdown<F>(
+    actor: ActorHandle,
+    listener: TcpListener,
+    catalog: std::sync::Arc<Catalog>,
+    shutdown: F,
+) -> io::Result<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    axum::serve(listener, app(actor, catalog))
+        .with_graceful_shutdown(shutdown)
+        .await?;
     Ok(())
 }
 
@@ -165,12 +244,19 @@ fn app(actor: ActorHandle, catalog: std::sync::Arc<Catalog>) -> Router {
         catalog,
         archive_url: settings.archive_url.clone(),
         archive_token: settings.archive_token.clone(),
+        archive_agent: ureq::AgentBuilder::new()
+            .timeout_connect(std::time::Duration::from_secs(2))
+            .timeout_read(std::time::Duration::from_secs(15))
+            .timeout_write(std::time::Duration::from_secs(5))
+            .build(),
+        transfers: Arc::new(tokio::sync::Mutex::new(TransferBook::default())),
     };
     let ws_path = state.actor.settings().ws_path.clone();
     let router = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route("/metrics", get(metrics))
+        .route("/capabilities", get(capabilities))
         .route("/accounts", get(accounts).post(create_account))
         .route("/accounts/{id}", delete(delete_account))
         .route("/portfolio", get(portfolio))
@@ -225,13 +311,14 @@ fn app(actor: ActorHandle, catalog: std::sync::Arc<Catalog>) -> Router {
         .route("/transfer/balance", post(transfer_balance))
         .route("/stream", get(stream))
         .fallback(fallback)
+        .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
         .layer(TraceLayer::new_for_http());
     let router = if ws_path == "/stream" {
         router
     } else {
         // Custom WS paths are accepted in config; register the extra route too.
         // The default route stays available for compatibility with the C++ node.
-        router.route(Box::leak(ws_path.clone().into_boxed_str()), get(stream))
+        router.route(ws_path.as_str(), get(stream))
     };
     router
         .layer(middleware::from_fn(request_log))
@@ -244,8 +331,41 @@ async fn healthz() -> ApiResponse {
     ok(json!({
         "ok": true,
         "package": "tqsdk-cpp",
-        "version": "0.5.1",
+        "version": env!("CARGO_PKG_VERSION"),
         "package_aliases": ["tqsdk-cpp", "tqsdk_cpp", "tqsdk", "tqsdkCpp"],
+    }))
+}
+
+async fn capabilities() -> ApiResponse {
+    ok(json!({
+        "protocol": 1,
+        "version": env!("CARGO_PKG_VERSION"),
+        "rest": {
+            "quotes": "supported",
+            "klines": "supported_with_archive_fallback",
+            "ticks": "supported",
+            "trading": "supported",
+            "pre_insert_batch": "supported",
+            "risk": "supported_atomic_reservations",
+            "tasks": "supported_target_order_algo",
+            "transfer": "supported_idempotent_when_gateway_ctp_configured",
+            "settlement": "proxied_to_gateway_account_service",
+            "option_analytics": "unsupported",
+            "option_surface": "unsupported",
+            "kline_cache": "not_hosted_by_node",
+            "tick_cache": "not_hosted_by_node"
+        },
+        "websocket": {
+            "json": true,
+            "msgpack": true,
+            "snapshot": true,
+            "diffs": true,
+            "topics": ["account", "orders", "trades", "positions"]
+        },
+        "accounts": {
+            "multi_account": "configured_per_account_actor",
+            "selection": "?account=<id>"
+        }
     }))
 }
 
@@ -280,7 +400,10 @@ async fn delete_account(Path(_id): Path<String>) -> ApiResponse {
 }
 
 async fn portfolio(State(state): State<AppState>) -> ApiResponse {
-    read(state, ReadRequest::Portfolio).await
+    match state.actor.portfolio().await {
+        Ok(value) => ok(value),
+        Err(error) => actor_error(error),
+    }
 }
 
 async fn holiday_status(State(state): State<AppState>) -> ApiResponse {
@@ -495,11 +618,8 @@ async fn archive_kline(
         query_encode(&symbol)
     );
     let token = state.archive_token.clone();
+    let agent = state.archive_agent.clone();
     let result = tokio::task::spawn_blocking(move || -> Result<Value, String> {
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(std::time::Duration::from_secs(2))
-            .timeout_read(std::time::Duration::from_secs(15))
-            .build();
         let mut request = agent.get(&url);
         if let Some(token) = token.filter(|value| !value.is_empty()) {
             request = request.set("Authorization", &format!("Bearer {token}"));
@@ -765,11 +885,14 @@ async fn delete_algo_task(
     task_result(state.tasks.delete_algo(id).await)
 }
 
-fn task_result(result: Result<Value, String>) -> ApiResponse {
+fn task_result(result: Result<Value, TaskError>) -> ApiResponse {
     match result {
         Ok(value) => ok(value),
-        Err(message) if message.contains("not found") => error(StatusCode::NOT_FOUND, message),
-        Err(message) => error(StatusCode::BAD_REQUEST, message),
+        Err(TaskError::NotFound(message)) => error(StatusCode::NOT_FOUND, message),
+        Err(TaskError::BadRequest(message)) => error(StatusCode::BAD_REQUEST, message),
+        Err(TaskError::Unavailable) => {
+            error(StatusCode::SERVICE_UNAVAILABLE, "task manager unavailable")
+        }
     }
 }
 
@@ -816,6 +939,18 @@ async fn clear_risk_rules(
     }
 }
 
+fn current_account_id() -> String {
+    CURRENT_ACCOUNT.try_with(Clone::clone).unwrap_or_default()
+}
+
+fn transfer_day_key() -> String {
+    let days = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs() / 86_400)
+        .unwrap_or(0);
+    format!("utc-day-{days}")
+}
+
 async fn transfer_limits(
     State(state): State<AppState>,
     Query(query): Query<HashMap<String, String>>,
@@ -823,10 +958,20 @@ async fn transfer_limits(
     if let Some(response) = validate_account(&query, &state.actor) {
         return response;
     }
+    let account = current_account_id();
+    let day = transfer_day_key();
+    let daily_used = state
+        .transfers
+        .lock()
+        .await
+        .daily
+        .get(&(account, day))
+        .copied()
+        .unwrap_or(0.0);
     ok(json!({
         "max_amount": env_limit("TQSDK_TRANSFER_MAX_AMOUNT"),
         "daily_limit": env_limit("TQSDK_TRANSFER_DAILY_LIMIT"),
-        "daily_used": 0.0,
+        "daily_used": daily_used,
     }))
 }
 
@@ -981,6 +1126,46 @@ async fn transfer_submit(
             "bank_id, bank_account and bank_password are required",
         );
     }
+    let account = current_account_id();
+    let day = transfer_day_key();
+    let fingerprint = json!({
+        "direction": request.direction.as_str(),
+        "bank_id": request.bank_id,
+        "bank_branch_id": request.bank_branch_id,
+        "bank_account": request.bank_account,
+        "amount": request.amount,
+        "customer_name": request.customer_name,
+        "id_card_type": request.id_card_type,
+        "id_card_no": request.id_card_no,
+        "currency_id": request.currency_id,
+    })
+    .to_string();
+    // Hold the per-process book across the async service call so concurrent
+    // requests sharing an idempotency key cannot submit a duplicate transfer.
+    let mut book = state.transfers.lock().await;
+    let key = (account.clone(), request.idempotency_key.clone());
+    if let Some(existing) = book.records.get(&key) {
+        if existing.fingerprint != fingerprint {
+            return error(
+                StatusCode::CONFLICT,
+                "idempotency_key was already used with different parameters",
+            );
+        }
+        return ok(existing.response.clone());
+    }
+    let max_amount = env_limit("TQSDK_TRANSFER_MAX_AMOUNT");
+    if max_amount > 0.0 && request.amount > max_amount {
+        return error(StatusCode::BAD_REQUEST, "amount exceeds max_amount");
+    }
+    let daily_limit = env_limit("TQSDK_TRANSFER_DAILY_LIMIT");
+    let used = book
+        .daily
+        .get(&(account.clone(), day.clone()))
+        .copied()
+        .unwrap_or(0.0);
+    if daily_limit > 0.0 && used + request.amount > daily_limit {
+        return error(StatusCode::BAD_REQUEST, "daily transfer limit exceeded");
+    }
     match ctp_service_value(
         &state,
         "transfer.submit",
@@ -1001,6 +1186,20 @@ async fn transfer_submit(
     {
         Ok(mut value) => {
             value["idempotency_key"] = json!(request.idempotency_key);
+            book.daily.retain(|(entry_account, entry_day), _| {
+                entry_account != &account || entry_day == &day
+            });
+            *book
+                .daily
+                .entry((account.clone(), day.clone()))
+                .or_insert(0.0) += request.amount;
+            book.records.insert(
+                key,
+                TransferRecord {
+                    fingerprint,
+                    response: value.clone(),
+                },
+            );
             ok(value)
         }
         Err(message) => error(StatusCode::BAD_GATEWAY, message),

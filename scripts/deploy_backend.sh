@@ -1,0 +1,215 @@
+#!/usr/bin/env bash
+# Install a built backend into the deployment directory with backup,
+# config permission hardening, service restart, health verification and
+# automatic rollback on failure.
+#
+# Usage:
+#   ./scripts/deploy_backend.sh                    # deploy dist/backend to $TQSDK_HOME
+#   ./scripts/deploy_backend.sh --source dist/backend --install-dir /srv/tqsdk
+#   ./scripts/deploy_backend.sh --dry-run
+#   ./scripts/deploy_backend.sh --no-health --no-restart
+#   ./scripts/deploy_backend.sh --install-units
+set -Eeuo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SOURCE="${TQSDK_BACKEND_OUT_DIR:-$ROOT/dist/backend}"
+INSTALL_DIR="${TQSDK_HOME:-/home/hnlcf/Applications/tqsdk}"
+NODE_URL="${TQSDK_NODE_URL:-http://127.0.0.1:18081}"
+ARCHIVE_URL="${TQSDK_ARCHIVE_URL:-http://127.0.0.1:18093}"
+HEALTH_TIMEOUT="${TQSDK_HEALTH_TIMEOUT:-30}"
+CHECK_HEALTH=1
+CHECK_ARCHIVE=1
+RESTART=1
+ROLLBACK=1
+INSTALL_UNITS=0
+REQUIRE_READY=0
+DRY_RUN=0
+UNITS="${TQSDK_UNITS:-tqsdk-gw.service tqsdk-node.service tqsdk-archived.service}"
+
+fatal() {
+    echo "deploy failed: $*" >&2
+    exit 1
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --source) SOURCE="${2:?--source requires a directory}"; shift 2 ;;
+        --install-dir) INSTALL_DIR="${2:?--install-dir requires a directory}"; shift 2 ;;
+        --node-url) NODE_URL="${2:?--node-url requires a URL}"; shift 2 ;;
+        --archive-url) ARCHIVE_URL="${2:?--archive-url requires a URL}"; shift 2 ;;
+        --health-timeout) HEALTH_TIMEOUT="${2:?--health-timeout requires seconds}"; shift 2 ;;
+        --no-health) CHECK_HEALTH=0; shift ;;
+        --no-archive-check) CHECK_ARCHIVE=0; shift ;;
+        --no-restart) RESTART=0; shift ;;
+        --no-rollback) ROLLBACK=0; shift ;;
+        --install-units) INSTALL_UNITS=1; shift ;;
+        --require-ready) REQUIRE_READY=1; shift ;;
+        --dry-run) DRY_RUN=1; shift ;;
+        -h|--help)
+            sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+            exit 0
+            ;;
+        *) echo "unknown argument: $1" >&2; exit 2 ;;
+    esac
+done
+
+SOURCE="$(cd "$SOURCE" && pwd)" || fatal "source directory not found"
+
+for binary in tqsdk-gw tqsdk-node tqsdk-archived tqsdk-archive-cli; do
+    [[ -x "$SOURCE/bin/$binary" ]] || fatal "missing executable $SOURCE/bin/$binary"
+done
+[[ -d "$SOURCE/lib" ]] || fatal "missing $SOURCE/lib"
+
+mkdir -p "$INSTALL_DIR"
+INSTALL_DIR="$(cd "$INSTALL_DIR" && pwd)"
+
+if [[ "$DRY_RUN" == "1" ]]; then
+    echo "would deploy $SOURCE -> $INSTALL_DIR"
+    echo "binaries: tqsdk-gw tqsdk-node tqsdk-archived tqsdk-archive-cli"
+    echo "health: node=$NODE_URL archive=$ARCHIVE_URL timeout=${HEALTH_TIMEOUT}s"
+    exit 0
+fi
+
+mkdir -p "$INSTALL_DIR"/{bin,lib,config,run,archive,logs}
+chmod 0755 "$INSTALL_DIR/bin" "$INSTALL_DIR/lib" "$INSTALL_DIR/archive" "$INSTALL_DIR/logs"
+chmod 0700 "$INSTALL_DIR/config" "$INSTALL_DIR/run"
+
+# Seed missing configs from shipped examples without ever touching existing
+# deployment secrets. Examples contain no real credentials.
+seed_config() {
+    local example="$1" target="$2"
+    if [[ ! -f "$INSTALL_DIR/config/$target" && -f "$ROOT/config/$example" ]]; then
+        install -m 0600 "$ROOT/config/$example" "$INSTALL_DIR/config/$target"
+        echo "seeded $INSTALL_DIR/config/$target"
+    fi
+}
+seed_config node.toml.example node.toml
+seed_config gw.toml.example gw.toml
+seed_config archive.toml.example archive.toml
+
+# Never leave secrets world-readable.
+find "$INSTALL_DIR/config" -maxdepth 2 -type f \( -name '*.toml' -o -name '*.env' -o -name '*.json' \) \
+    -exec chmod 0600 {} +
+find "$INSTALL_DIR/run" -maxdepth 1 -type f -exec chmod 0600 {} + 2>/dev/null || true
+
+# Validate configuration using the staged binaries before swapping anything.
+if [[ -f "$INSTALL_DIR/config/node.toml" ]]; then
+    (cd "$INSTALL_DIR" && LD_LIBRARY_PATH="$SOURCE/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+        "$SOURCE/bin/tqsdk-node" -c config/node.toml --check-config >/dev/null) \
+        || fatal "node configuration check failed"
+fi
+if [[ -f "$INSTALL_DIR/config/gw.toml" ]]; then
+    (cd "$INSTALL_DIR" && LD_LIBRARY_PATH="$SOURCE/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+        "$SOURCE/bin/tqsdk-gw" -c config/gw.toml --check-config >/dev/null) \
+        || fatal "gateway configuration check failed"
+fi
+
+if [[ "$INSTALL_UNITS" == "1" ]]; then
+    mkdir -p "$HOME/.config/systemd/user"
+    for unit in tqsdk-gw.service tqsdk-node.service tqsdk-archived.service; do
+        src="$ROOT/deploy/systemd/$unit"
+        [[ -f "$src" ]] || fatal "missing unit template $src"
+        sed "s|@INSTALL_DIR@|$INSTALL_DIR|g" "$src" > "$HOME/.config/systemd/user/$unit"
+        chmod 0644 "$HOME/.config/systemd/user/$unit"
+    done
+    systemctl --user daemon-reload
+fi
+
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+DEPLOY_DIR="$INSTALL_DIR/.deploy/$STAMP"
+BACKUP_DIR="$INSTALL_DIR/.backups/$STAMP"
+mkdir -p "$DEPLOY_DIR" "$BACKUP_DIR"
+if [[ -d "$INSTALL_DIR/bin" ]]; then cp -a "$INSTALL_DIR/bin" "$BACKUP_DIR/bin"; fi
+if [[ -d "$INSTALL_DIR/lib" ]]; then cp -a "$INSTALL_DIR/lib" "$BACKUP_DIR/lib"; fi
+
+STAGE="$DEPLOY_DIR/new"
+mkdir -p "$STAGE"
+cp -a "$SOURCE/bin" "$STAGE/bin"
+cp -a "$SOURCE/lib" "$STAGE/lib"
+if [[ -f "$SOURCE/build-info.txt" ]]; then
+    install -m 0644 "$SOURCE/build-info.txt" "$STAGE/bin/build-info.txt"
+fi
+chmod 0755 "$STAGE/bin"/*
+
+# Keep old directories until verification succeeds so rollback is instant.
+if [[ -d "$INSTALL_DIR/bin" ]]; then mv "$INSTALL_DIR/bin" "$DEPLOY_DIR/pre-bin"; fi
+if [[ -d "$INSTALL_DIR/lib" ]]; then mv "$INSTALL_DIR/lib" "$DEPLOY_DIR/pre-lib"; fi
+mv "$STAGE/bin" "$INSTALL_DIR/bin"
+mv "$STAGE/lib" "$INSTALL_DIR/lib"
+chmod 0755 "$INSTALL_DIR/bin" "$INSTALL_DIR/lib"
+find "$INSTALL_DIR/lib" -maxdepth 1 -type f -name '*.so*' -exec chmod 0755 {} +
+
+active_units() {
+    local unit
+    for unit in $UNITS; do
+        if systemctl --user list-unit-files --no-legend "$unit" 2>/dev/null | grep -q "^${unit}[[:space:]]"; then
+            printf '%s\n' "$unit"
+        fi
+    done
+}
+
+restart_services() {
+    [[ "$RESTART" == "1" ]] || return 0
+    local units=()
+    while IFS= read -r unit; do
+        [[ -n "$unit" ]] && units+=("$unit")
+    done < <(active_units)
+    if (( ${#units[@]} == 0 )); then
+        echo "no user systemd units matched; skipping restart"
+        return 0
+    fi
+    echo "restarting: ${units[*]}"
+    systemctl --user restart "${units[@]}"
+}
+
+health_check() {
+    local deadline=$((SECONDS + HEALTH_TIMEOUT))
+    while :; do
+        local ok=1
+        if ! curl -fsS --max-time 2 "$NODE_URL/healthz" | jq -e '.ok == true' >/dev/null 2>&1; then
+            ok=0
+        fi
+        if [[ "$CHECK_ARCHIVE" == "1" ]]; then
+            if ! curl -fsS --max-time 2 "$ARCHIVE_URL/healthz" | jq -e '.ok == true' >/dev/null 2>&1; then
+                ok=0
+            fi
+        fi
+        if [[ "$REQUIRE_READY" == "1" ]]; then
+            if ! curl -fsS --max-time 2 "$NODE_URL/readyz" >/dev/null 2>&1; then
+                ok=0
+            fi
+        fi
+        if [[ "$ok" == "1" ]]; then
+            echo "health check passed"
+            return 0
+        fi
+        if (( SECONDS >= deadline )); then
+            echo "health check timed out after ${HEALTH_TIMEOUT}s (node=$NODE_URL archive=$ARCHIVE_URL)" >&2
+            return 1
+        fi
+        sleep 1
+    done
+}
+
+restore_previous() {
+    rm -rf "$INSTALL_DIR/bin" "$INSTALL_DIR/lib"
+    if [[ -d "$DEPLOY_DIR/pre-bin" ]]; then mv "$DEPLOY_DIR/pre-bin" "$INSTALL_DIR/bin"; fi
+    if [[ -d "$DEPLOY_DIR/pre-lib" ]]; then mv "$DEPLOY_DIR/pre-lib" "$INSTALL_DIR/lib"; fi
+}
+
+restart_services
+if [[ "$CHECK_HEALTH" == "1" ]] && ! health_check; then
+    if [[ "$ROLLBACK" == "1" && -d "$DEPLOY_DIR/pre-bin" ]]; then
+        echo "rolling back to previous release" >&2
+        restore_previous
+        restart_services
+        health_check || true
+    fi
+    exit 1
+fi
+
+rm -rf "$DEPLOY_DIR"
+# Keep the five most recent manual rollback backups.
+ls -1dt "$INSTALL_DIR/.backups"/* 2>/dev/null | tail -n +6 | xargs -r rm -rf
+echo "deployed $STAMP to $INSTALL_DIR"
+echo "backup: $BACKUP_DIR"

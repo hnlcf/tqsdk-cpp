@@ -1,24 +1,29 @@
-//! Test-only mock TQ websocket server over plain TCP. Production TQ traffic
-//! always uses TLS; unit tests enable `tq_ws::set_test_plain(true)` to exercise
-//! reconnect and subscription state machines without external network access.
+//! Test-only mock TQ WebSocket server over plain TCP.
+//!
+//! Production TQ traffic always uses TLS. Tests enable plain transport with
+//! [`crate::ws::TestPlain`] (feature `test-support`) to exercise reconnect and
+//! subscription state machines without external network access.
 
 use http::header::SEC_WEBSOCKET_EXTENSIONS;
+use http::header::SEC_WEBSOCKET_KEY;
 use http::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use ws_pmd::{DecompressedLimit, EncoderConfig, PmdComposition, ServerConfig, ServerHandshake};
 
+use crate::ws::websocket_accept;
+
 const MAX_MESSAGE: usize = 16 * 1024 * 1024;
 
-pub(crate) struct MockTqConnection {
+pub struct MockTqConnection {
     stream: TcpStream,
     decoder: ws_pmd::Decoder,
     encoder: ws_pmd::Encoder,
 }
 
 impl MockTqConnection {
-    pub(crate) async fn accept(listener: &TcpListener) -> Result<Self, String> {
+    pub async fn accept(listener: &TcpListener) -> Result<Self, String> {
         let (mut stream, _) = listener
             .accept()
             .await
@@ -55,6 +60,11 @@ impl MockTqConnection {
                 .map_err(|error| format!("mock header value: {error}"))?;
             headers.append(name, value);
         }
+        let key = headers
+            .get(SEC_WEBSOCKET_KEY)
+            .and_then(|value| value.to_str().ok())
+            .ok_or_else(|| "client did not send Sec-WebSocket-Key".to_string())?;
+        let accept = websocket_accept(key);
         let handshake = ServerHandshake::accept(ServerConfig::new(), &headers)
             .map_err(|error| format!("mock pmd accept: {error}"))?
             .ok_or_else(|| "client did not offer permessage-deflate".to_string())?;
@@ -64,7 +74,7 @@ impl MockTqConnection {
             .map_err(|error| format!("mock extension header: {error}"))?
             .to_string();
         let response = format!(
-            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Extensions: {extension}\r\n\r\n"
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Extensions: {extension}\r\n\r\n"
         );
         stream
             .write_all(response.as_bytes())
@@ -84,7 +94,7 @@ impl MockTqConnection {
         })
     }
 
-    pub(crate) async fn recv_json(&mut self) -> Result<Value, String> {
+    pub async fn recv_json(&mut self) -> Result<Value, String> {
         let mut fragments: Option<(bool, Vec<u8>)> = None;
         loop {
             let (fin, rsv1, opcode, payload) = self.read_frame().await?;
@@ -120,7 +130,7 @@ impl MockTqConnection {
         }
     }
 
-    pub(crate) async fn send_json(&mut self, value: &Value) -> Result<(), String> {
+    pub async fn send_json(&mut self, value: &Value) -> Result<(), String> {
         let text = serde_json::to_vec(value).map_err(|error| error.to_string())?;
         let prepared = self
             .encoder
@@ -131,7 +141,20 @@ impl MockTqConnection {
         self.send_frame(0x1, &payload, true).await
     }
 
-    pub(crate) async fn close(mut self) {
+    /// Send a text frame split across two WebSocket frames so tests can verify
+    /// that a cancelled reader future does not corrupt mid-frame input.
+    pub async fn send_fragmented_json(&mut self, value: &Value) -> Result<(), String> {
+        let text = serde_json::to_vec(value).map_err(|error| error.to_string())?;
+        let mid = text.len() / 2;
+        self.send_frame(0x1, &text[..mid], false).await?;
+        self.send_frame(0x0, &text[mid..], false).await
+    }
+
+    pub async fn send_ping(&mut self, payload: &[u8]) -> Result<(), String> {
+        self.send_frame(0x9, payload, false).await
+    }
+
+    pub async fn close(mut self) {
         let _ = self.send_frame(0x8, &1000u16.to_be_bytes(), false).await;
         let _ = self.stream.shutdown().await;
     }

@@ -167,3 +167,94 @@ fn native_archive_large_batch_write_roundtrip() {
 
     std::fs::remove_file(path).ok();
 }
+
+#[test]
+fn native_archive_upserts_dedupes_bars_and_series_state() {
+    let (path, db) = temp_db();
+    let bar = |close: f64| {
+        json!({"symbol":"SHFE.rb2701","duration_ns":60_000_000_000i64,"bar":{
+            "datetime":100i64,"open":10.0,"high":12.0,"low":9.0,"close":close,
+            "volume":5,"open_oi":7,"close_oi":8
+        }})
+    };
+    db.bars_upsert_json(&[bar(11.0), bar(11.5)], "test")
+        .expect("insert duplicate batch");
+    db.bars_upsert_json(&[bar(12.5)], "test")
+        .expect("upsert overwrite");
+    let bars = db
+        .page_range("SHFE.rb2701", 60_000_000_000, 0, i64::MAX, 100)
+        .expect("bars");
+    assert_eq!(bars.len(), 1);
+    assert_eq!(bars[0]["close"], 12.5);
+    assert_eq!(
+        db.bar_bounds("SHFE.rb2701", 60_000_000_000)
+            .expect("bounds"),
+        (100, 100)
+    );
+    db.upsert_series_state(&tqsdk_archive::db::SeriesState {
+        symbol: "SHFE.rb2701",
+        duration_ns: 60_000_000_000,
+        earliest_ns: 100,
+        latest_ns: 100,
+        complete_before_ns: 100,
+        history_complete: false,
+        status: "running",
+        last_error: "",
+    })
+    .expect("state one");
+    db.upsert_series_state(&tqsdk_archive::db::SeriesState {
+        symbol: "SHFE.rb2701",
+        duration_ns: 60_000_000_000,
+        earliest_ns: 100,
+        latest_ns: 100,
+        complete_before_ns: 100,
+        history_complete: true,
+        status: "ok",
+        last_error: "",
+    })
+    .expect("state two");
+    let state = db
+        .series_state("SHFE.rb2701", 60_000_000_000)
+        .expect("state")
+        .expect("present");
+    assert!(state.history_complete);
+    assert_eq!(state.status, "ok");
+    let status = db.status("1GB", "tmp", "1GB");
+    assert_eq!(status["schema_version"], "3");
+    assert_eq!(status["kline_rows"], 1);
+    assert_eq!(status["kline_series"], 1);
+    std::fs::remove_file(path).ok();
+}
+
+#[test]
+fn native_archive_continuous_symbol_partitions_by_underlying_exchange() {
+    let (path, db) = temp_db();
+    let ticks_dir = std::env::temp_dir().join(format!(
+        "tqsdk-archive-continuous-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    let tick = json!({
+        "instrument_id": "KQ.i@SHFE.rb2701",
+        "datetime": "2026-12-13 10:00:00.000000",
+        "last_price": 3800.0,
+        "volume": 42,
+        "bid_price": [3799.0, null, null, null, null],
+        "ask_price": [3801.0, null, null, null, null],
+        "bid_volume": [1, 0, 0, 0, 0],
+        "ask_volume": [2, 0, 0, 0, 0]
+    });
+    db.write_ticks_json(&ticks_dir, &[tick])
+        .expect("write continuous tick");
+    assert!(ticks_dir.join("exchange=SHFE").is_dir());
+    let ticks = db
+        .read_ticks(&ticks_dir, "KQ.i@SHFE.rb2701", 10)
+        .expect("read continuous tick");
+    assert_eq!(ticks.len(), 1);
+    assert_eq!(ticks[0]["instrument_id"], "KQ.i@SHFE.rb2701");
+    std::fs::remove_dir_all(ticks_dir).ok();
+    std::fs::remove_file(path).ok();
+}

@@ -159,6 +159,12 @@ impl TdHandle {
             Self::Sim(_) | Self::Tq(_) => Err(format!("service '{service}' is not supported")),
         }
     }
+
+    pub(crate) async fn shutdown(&self) {
+        if let Self::Ctp(handle) = self {
+            handle.shutdown().await;
+        }
+    }
 }
 
 struct SimState {

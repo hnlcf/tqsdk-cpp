@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use tqsdk_catalog::Catalog;
-use tqsdk_serve::{ActorHandle, StatusUpdate};
+use tqsdk_serve::ActorHandle;
 use tracing_subscriber::EnvFilter;
 
 #[derive(Debug, Parser)]
@@ -107,14 +107,18 @@ async fn main() -> ExitCode {
     );
     let server_actor = actor.clone();
     let server_catalog = catalog.clone();
-    let mut server_task =
-        tokio::spawn(
-            async move { tqsdk_serve::serve_with_catalog(server_actor, server_catalog).await },
-        );
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
+    let mut server_task = tokio::spawn(async move {
+        tqsdk_serve::serve_with_catalog_shutdown(server_actor, server_catalog, async move {
+            let _ = shutdown_rx.changed().await;
+        })
+        .await
+    });
 
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {
+    let server_done = tokio::select! {
+        _ = shutdown_signal() => {
             tracing::info!("shutdown signal received");
+            false
         }
         result = &mut server_task => {
             match result {
@@ -122,14 +126,41 @@ async fn main() -> ExitCode {
                 Ok(Err(error)) => tracing::error!(%error, "http server error"),
                 Err(error) => tracing::error!(%error, "http server task failed"),
             }
+            true
         }
-    }
+    };
 
     tracing::info!("shutting down node");
-    actor.status(StatusUpdate::Closed).await.ok();
-    server_task.abort();
+    if !server_done {
+        let _ = shutdown_tx.send(true);
+        if tokio::time::timeout(std::time::Duration::from_secs(5), &mut server_task)
+            .await
+            .is_err()
+        {
+            server_task.abort();
+            let _ = server_task.await;
+        }
+    }
+    actor.shutdown_all().await;
     for task in ipc_tasks {
         task.abort();
+        let _ = task.await;
     }
+    tracing::info!("node stopped");
     ExitCode::SUCCESS
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }

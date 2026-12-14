@@ -7,9 +7,12 @@ use crate::protocol::{
     CommandAckBody, CommandBody, ServiceRequest, ServiceResponse, SubscribeBody,
 };
 
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
-const SERVICE_TIMEOUT: Duration = Duration::from_secs(10);
-const COMMAND_ATTEMPTS: usize = 2;
+/// Command timeout is intentionally longer than the gateway CTP bridge ack
+/// timeout so the gateway can return the real acknowledgement instead of the
+/// node timing out and replaying the same request.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(20);
+/// Service calls may wait on CTP query RPCs (bounded to 20s in the gateway).
+const SERVICE_TIMEOUT: Duration = Duration::from_secs(25);
 
 pub enum IpcOutbound {
     Subscribe(SubscribeBody),
@@ -47,31 +50,18 @@ impl IpcHandle {
     }
 
     pub async fn command(&self, body: CommandBody) -> Result<CommandAckBody> {
-        for attempt in 0..COMMAND_ATTEMPTS {
-            let (reply, response) = oneshot::channel();
-            self.tx
-                .send(IpcOutbound::Command {
-                    body: body.clone(),
-                    reply,
-                })
-                .map_err(|_| IpcError::Closed("ipc runtime is not running".to_string()))?;
-            match tokio::time::timeout(COMMAND_TIMEOUT, response).await {
-                Ok(Ok(result)) => return result,
-                Ok(Err(_)) => {
-                    return Err(IpcError::Closed("ipc connection closed".to_string()));
-                }
-                Err(_) if attempt + 1 < COMMAND_ATTEMPTS => {
-                    tracing::warn!(rid = body.rid(), "IPC command ack timeout; retrying");
-                }
-                Err(_) => {
-                    return Err(IpcError::Protocol(format!(
-                        "command ack timeout for rid '{}'",
-                        body.rid()
-                    )));
-                }
-            }
+        let rid = body.rid().to_string();
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(IpcOutbound::Command { body, reply })
+            .map_err(|_| IpcError::Closed("ipc runtime is not running".to_string()))?;
+        match tokio::time::timeout(COMMAND_TIMEOUT, response).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err(IpcError::Closed("ipc connection closed".to_string())),
+            Err(_) => Err(IpcError::Protocol(format!(
+                "command ack timeout for rid '{rid}'"
+            ))),
         }
-        Err(IpcError::Protocol("command retry exhausted".to_string()))
     }
 
     pub async fn service(&self, body: ServiceRequest) -> Result<ServiceResponse> {

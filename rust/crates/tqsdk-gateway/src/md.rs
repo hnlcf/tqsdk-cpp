@@ -7,9 +7,10 @@ use tokio::sync::mpsc;
 use crate::config::{MockMdFile, TqMdFile};
 use crate::hub::HubHandle;
 use crate::td::TdHandle;
-use crate::tq_protocol::TqRequest;
+use crate::tq_protocol::{TqMessage, TqRequest};
 use crate::tq_ws::TqWs;
 use tqsdk_domain::MarketDataPatch;
+use tqsdk_tq::normalize::drop_level;
 
 #[cfg(test)]
 const RECONNECT_DELAY: Duration = Duration::from_millis(40);
@@ -80,6 +81,12 @@ impl MdHandle {
             Self::Ctp(handle) => handle.release(symbols, klines).await,
         }
     }
+
+    pub(crate) async fn shutdown(&self) {
+        if let Self::Ctp(handle) = self {
+            handle.shutdown().await;
+        }
+    }
 }
 
 enum MdCommand {
@@ -109,9 +116,15 @@ impl TqMdHandle {
     }
 }
 
+struct KlineSubscription {
+    chart_id: String,
+    width: i32,
+    refs: usize,
+}
+
 struct TqSubscriptions {
     symbols: BTreeMap<String, usize>,
-    klines: BTreeMap<(String, i64), (String, i32, usize)>,
+    klines: BTreeMap<(String, i64), KlineSubscription>,
 }
 
 impl TqSubscriptions {
@@ -138,38 +151,40 @@ impl TqSubscriptions {
             }
             *count += 1;
         }
-        let mut new_klines = Vec::new();
+        let mut charts_to_send = Vec::new();
         for (symbol, duration, width) in klines {
             if symbol.is_empty() || *duration <= 0 {
                 continue;
             }
             let key = (symbol.clone(), *duration);
-            let is_new_kline = !self.klines.contains_key(&key);
-            if is_new_kline {
-                new_klines.push(key.clone());
-            }
-            let chart_id = self
-                .klines
-                .get(&key)
-                .map(|(chart_id, _, _)| chart_id.clone())
-                .unwrap_or_else(|| chart_id(symbol, *duration));
-            let entry = self
-                .klines
-                .entry(key)
-                .or_insert_with(|| (chart_id, (*width).max(200), 0));
-            entry.2 += 1;
-            if is_new_kline {
-                // Each distinct kline keeps one quote reference on its symbol;
-                // direct quote subscriptions and sibling klines share the
-                // symbol entry only through the reference count.
-                let count = self.symbols.entry(symbol.clone()).or_insert(0);
-                if *count == 0 {
-                    new_symbol = true;
+            let requested_width = (*width).max(200);
+            if let Some(existing) = self.klines.get_mut(&key) {
+                existing.refs += 1;
+                if requested_width > existing.width {
+                    existing.width = requested_width;
+                    charts_to_send.push(key);
                 }
-                *count += 1;
+                continue;
             }
+            self.klines.insert(
+                key.clone(),
+                KlineSubscription {
+                    chart_id: chart_id(symbol, *duration),
+                    width: requested_width,
+                    refs: 1,
+                },
+            );
+            charts_to_send.push(key);
+            // Each distinct kline keeps one quote reference on its symbol;
+            // direct quote subscriptions and sibling klines share the symbol
+            // entry only through the reference count.
+            let count = self.symbols.entry(symbol.clone()).or_insert(0);
+            if *count == 0 {
+                new_symbol = true;
+            }
+            *count += 1;
         }
-        (new_symbol, new_klines)
+        (new_symbol, charts_to_send)
     }
 
     fn release(&mut self, symbols: &[String], klines: &[(String, i64)]) {
@@ -186,8 +201,8 @@ impl TqSubscriptions {
         for key in klines {
             let mut removed = false;
             if let Some(entry) = self.klines.get_mut(key) {
-                entry.2 = entry.2.saturating_sub(1);
-                removed = entry.2 == 0;
+                entry.refs = entry.refs.saturating_sub(1);
+                removed = entry.refs == 0;
             }
             if removed {
                 self.klines.remove(key);
@@ -211,69 +226,56 @@ impl TqSubscriptions {
 async fn run_tq(config: TqMdFile, hub: HubHandle, mut commands: mpsc::Receiver<MdCommand>) {
     let port = config.port.parse::<u16>().unwrap_or(443);
     let mut subscriptions = TqSubscriptions::new();
+    let mut reconnect_delay = RECONNECT_DELAY;
     loop {
         let mut ws = match TqWs::connect(&config.host, port, &config.path, None).await {
             Ok(ws) => {
                 tracing::info!(host = %config.host, port, "TQ MD connected");
+                reconnect_delay = RECONNECT_DELAY;
                 ws
             }
             Err(error) => {
                 tracing::warn!(%error, "TQ MD connect failed");
-                tokio::time::sleep(RECONNECT_DELAY).await;
+                tokio::time::sleep(reconnect_delay).await;
+                reconnect_delay = (reconnect_delay * 2).min(Duration::from_secs(30));
                 continue;
             }
         };
-        if send_quote_subscription(&mut ws, &subscriptions)
-            .await
-            .is_err()
-        {
+        if let Err(error) = initialize_session(&mut ws, &subscriptions).await {
+            tracing::warn!(%error, "TQ MD subscription init failed");
+            tokio::time::sleep(reconnect_delay).await;
+            reconnect_delay = (reconnect_delay * 2).min(Duration::from_secs(30));
             continue;
         }
-        for ((symbol, duration), (_, width, _)) in &subscriptions.klines {
-            if send_chart(&mut ws, &subscriptions, symbol, *duration)
-                .await
-                .is_err()
-            {
-                break;
-            }
-            let _ = width;
-        }
-        let mut peek_outstanding = false;
-        if !subscriptions.symbols.is_empty() {
-            let _ = ws.send_request(&TqRequest::PeekMessage).await;
-            peek_outstanding = true;
-        }
-        loop {
+        let mut peek_outstanding = !subscriptions.symbols.is_empty();
+        let mut disconnected = false;
+        while !disconnected {
             tokio::select! {
                 message = ws.recv_message() => {
                     match message {
-                        Ok(message) => {
+                        Ok(TqMessage::RtnData { data }) => {
                             peek_outstanding = false;
-                            match message {
-                                crate::tq_protocol::TqMessage::RtnData { data } => {
-                                    let merged = normalize_rtn_data(&Value::Array(data), &subscriptions);
-                                    if merged_has_data(&merged) {
-                                        hub.publish_market_patch(&MarketDataPatch::from_value(&merged))
-                                            .await;
-                                    }
-                                }
-                                crate::tq_protocol::TqMessage::RspLogin { code, msg }
-                                    if code != 0 =>
-                                {
-                                    tracing::warn!(code, msg = %msg, "TQ MD login rejected");
-                                }
-                                _ => {}
+                            let merged = normalize_rtn_data(&Value::Array(data), &subscriptions);
+                            if merged_has_data(&merged) {
+                                hub.publish_market_patch(&MarketDataPatch::from_value(&merged))
+                                    .await;
                             }
-                            if !subscriptions.symbols.is_empty() && !peek_outstanding {
+                            if !subscriptions.symbols.is_empty() {
                                 if ws.send_request(&TqRequest::PeekMessage).await.is_err() {
-                                    break;
+                                    disconnected = true;
+                                } else {
+                                    peek_outstanding = true;
                                 }
-                                peek_outstanding = true;
                             }
                         }
+                        Ok(TqMessage::RspLogin { code, msg }) if code != 0 => {
+                            tracing::warn!(code, msg = %msg, "TQ MD login rejected");
+                            disconnected = true;
+                        }
+                        Ok(_) => {}
                         Err(error) => {
                             tracing::warn!(%error, "TQ MD frame failed");
-                            break;
+                            disconnected = true;
                         }
                     }
                 }
@@ -288,29 +290,58 @@ async fn run_tq(config: TqMdFile, hub: HubHandle, mut commands: mpsc::Receiver<M
                                 new_klines = new_klines.len(),
                                 "TQ MD subscription updated"
                             );
-                            if new_symbol && send_quote_subscription(&mut ws, &subscriptions).await.is_err() {
-                                break;
+                            if new_symbol
+                                && send_quote_subscription(&mut ws, &subscriptions).await.is_err()
+                            {
+                                disconnected = true;
+                                continue;
                             }
                             for (symbol, duration) in new_klines {
-                                if send_chart(&mut ws, &subscriptions, &symbol, duration).await.is_err() {
+                                let Some(kline) =
+                                    subscriptions.klines.get(&(symbol.clone(), duration))
+                                else {
+                                    continue;
+                                };
+                                let chart_id = kline.chart_id.clone();
+                                let width = kline.width;
+                                if send_chart(&mut ws, &symbol, duration, &chart_id, width)
+                                    .await
+                                    .is_err()
+                                {
+                                    disconnected = true;
                                     break;
                                 }
                             }
-                            if !subscriptions.symbols.is_empty()
+                            if !disconnected
+                                && !subscriptions.symbols.is_empty()
                                 && !peek_outstanding
-                                && ws.send_request(&TqRequest::PeekMessage).await.is_ok()
                             {
-                                peek_outstanding = true;
+                                match ws.send_request(&TqRequest::PeekMessage).await {
+                                    Ok(()) => peek_outstanding = true,
+                                    Err(error) => {
+                                        tracing::warn!(%error, "TQ MD peek failed");
+                                        disconnected = true;
+                                    }
+                                }
                             }
                         }
                         Some(MdCommand::Release { symbols, klines }) => {
+                            let before = subscriptions.symbol_list();
                             subscriptions.release(&symbols, &klines);
+                            let after = subscriptions.symbol_list();
                             tracing::debug!(
                                 symbols = subscriptions.symbols.len(),
                                 klines = subscriptions.klines.len(),
                                 "TQ MD subscription released"
                             );
-                            let _ = send_quote_subscription(&mut ws, &subscriptions).await;
+                            // TQ has no soft unsubscribe: resend the remaining
+                            // full quote list if it changed and is non-empty.
+                            if before != after
+                                && !after.is_empty()
+                                && send_quote_subscription(&mut ws, &subscriptions).await.is_err()
+                            {
+                                disconnected = true;
+                            }
                         }
                         None => return,
                     }
@@ -318,8 +349,20 @@ async fn run_tq(config: TqMdFile, hub: HubHandle, mut commands: mpsc::Receiver<M
             }
         }
         tracing::warn!("TQ MD disconnected; reconnecting");
-        tokio::time::sleep(RECONNECT_DELAY).await;
+        tokio::time::sleep(reconnect_delay).await;
+        reconnect_delay = (reconnect_delay * 2).min(Duration::from_secs(30));
     }
+}
+
+async fn initialize_session(ws: &mut TqWs, subscriptions: &TqSubscriptions) -> Result<(), String> {
+    send_quote_subscription(ws, subscriptions).await?;
+    for ((symbol, duration), kline) in &subscriptions.klines {
+        send_chart(ws, symbol, *duration, &kline.chart_id, kline.width).await?;
+    }
+    if !subscriptions.symbols.is_empty() {
+        ws.send_request(&TqRequest::PeekMessage).await?;
+    }
+    Ok(())
 }
 
 async fn send_quote_subscription(
@@ -336,19 +379,16 @@ async fn send_quote_subscription(
 
 async fn send_chart(
     ws: &mut TqWs,
-    subscriptions: &TqSubscriptions,
     symbol: &str,
     duration: i64,
+    chart_id: &str,
+    width: i32,
 ) -> Result<(), String> {
-    let Some((chart_id, width, _)) = subscriptions.klines.get(&(symbol.to_string(), duration))
-    else {
-        return Ok(());
-    };
     ws.send_request(&TqRequest::SetChart {
-        chart_id: chart_id.clone(),
+        chart_id: chart_id.to_string(),
         ins_list: symbol.to_string(),
         duration,
-        view_width: i64::from(*width),
+        view_width: i64::from(width),
         focus_datetime: None,
         focus_position: None,
     })
@@ -453,17 +493,6 @@ fn merged_has_data(value: &Value) -> bool {
             .get("klines")
             .and_then(Value::as_object)
             .is_some_and(|klines| !klines.is_empty())
-}
-
-fn drop_level(key: &str) -> bool {
-    for prefix in ["bid_price", "ask_price", "bid_volume", "ask_volume"] {
-        if let Some(level) = key.strip_prefix(prefix)
-            && level.parse::<u32>().is_ok_and(|level| level > 5)
-        {
-            return true;
-        }
-    }
-    false
 }
 
 #[cfg(test)]
