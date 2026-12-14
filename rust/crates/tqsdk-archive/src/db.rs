@@ -1,10 +1,12 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
+
+static CSV_SEQ: AtomicU64 = AtomicU64::new(0);
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS kline_bars (
@@ -242,7 +244,9 @@ impl ArchiveDb {
         if rows.is_empty() {
             return Ok(0);
         }
-        let mut values = Vec::with_capacity(rows.len());
+        let mut csv = String::with_capacity(rows.len().saturating_mul(96));
+        let updated = now_ns();
+        let mut count = 0usize;
         for row in rows {
             let symbol = row
                 .get("symbol")
@@ -259,7 +263,7 @@ impl ArchiveDb {
                     .and_then(Value::as_f64)
                     .filter(|value| value.is_finite())
                     .map(|value| value.to_string())
-                    .unwrap_or_else(|| "NULL".to_string())
+                    .unwrap_or_default()
             };
             let integer = |key: &str| {
                 bar.get(key)
@@ -267,35 +271,44 @@ impl ArchiveDb {
                     .unwrap_or(0)
                     .to_string()
             };
-            values.push(format!(
-                "({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
-                quote(symbol),
-                duration,
-                datetime,
+            push_csv_field(&mut csv, symbol);
+            csv.push(',');
+            csv.push_str(&duration.to_string());
+            csv.push(',');
+            csv.push_str(&datetime.to_string());
+            for value in [
                 number("open"),
                 number("high"),
                 number("low"),
                 number("close"),
-                integer("volume"),
-                integer("open_oi"),
-                integer("close_oi"),
-                quote(source),
-                now_ns()
-            ));
+            ] {
+                csv.push(',');
+                csv.push_str(&value);
+            }
+            for value in [integer("volume"), integer("open_oi"), integer("close_oi")] {
+                csv.push(',');
+                csv.push_str(&value);
+            }
+            csv.push(',');
+            push_csv_field(&mut csv, source);
+            csv.push(',');
+            csv.push_str(&updated.to_string());
+            csv.push('\n');
+            count += 1;
         }
-        if values.is_empty() {
+        if count == 0 {
             return Ok(0);
         }
-        let count = values.len();
-        let mut sql = String::with_capacity(values.len().saturating_mul(80));
-        for chunk in values.chunks(128) {
-            sql.push_str(
-                "INSERT INTO kline_bars(symbol,duration_ns,datetime_ns,open,high,low,close,volume,open_oi,close_oi,source,updated_ns) VALUES ",
-            );
-            sql.push_str(&chunk.join(","));
-            sql.push(';');
-        }
-        self.run(&sql)?;
+        let path = temp_csv_path("bars");
+        std::fs::write(&path, csv.as_bytes())
+            .map_err(|error| format!("write bar csv {}: {error}", path.display()))?;
+        let sql = format!(
+            "COPY kline_bars FROM {} (FORMAT CSV, HEADER false, NULL '');",
+            quote(&path.display().to_string())
+        );
+        let result = self.run(&sql);
+        let _ = std::fs::remove_file(&path);
+        result?;
         Ok(count)
     }
 
@@ -347,13 +360,17 @@ impl ArchiveDb {
                 .join(format!("month={month}"));
             std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
             let file = dir.join(format!("part-{stamp}-{index:06}.parquet"));
-            let mut values = Vec::with_capacity(group.len());
+            let mut csv = String::with_capacity(group.len().saturating_mul(256));
             for tick in group {
-                values.push(tick_values(tick));
+                csv.push_str(&tick_csv(tick));
+                csv.push('\n');
             }
-            if values.is_empty() {
+            if csv.is_empty() {
                 continue;
             }
+            let csv_path = temp_csv_path("ticks");
+            std::fs::write(&csv_path, csv.as_bytes())
+                .map_err(|error| format!("write tick csv {}: {error}", csv_path.display()))?;
             let mut sql = String::from(
                 "CREATE OR REPLACE TEMP TABLE _tick_import (\
                  datetime VARCHAR, symbol VARCHAR, last_price DOUBLE, highest DOUBLE, \
@@ -367,16 +384,17 @@ impl ArchiveDb {
                  ask_volume1 UBIGINT, ask_volume2 UBIGINT, ask_volume3 UBIGINT, \
                  ask_volume4 UBIGINT, ask_volume5 UBIGINT);",
             );
-            for chunk in values.chunks(128) {
-                sql.push_str("INSERT INTO _tick_import VALUES ");
-                sql.push_str(&chunk.join(","));
-                sql.push(';');
-            }
+            sql.push_str(&format!(
+                "COPY _tick_import FROM {} (FORMAT CSV, HEADER false, NULL '');",
+                quote(&csv_path.display().to_string())
+            ));
             sql.push_str(&format!(
                 "COPY _tick_import TO {} (FORMAT PARQUET);",
                 quote(&file.display().to_string())
             ));
-            self.run(&sql)?;
+            let result = self.run(&sql);
+            let _ = std::fs::remove_file(&csv_path);
+            result?;
             files += 1;
             accepted += group.len();
         }
@@ -516,19 +534,19 @@ fn unsigned(value: Option<&Value>) -> Value {
     }
 }
 
-fn tick_values(tick: &Value) -> String {
+fn tick_csv(tick: &Value) -> String {
     let text = |key: &str| {
         tick.get(key)
             .and_then(Value::as_str)
-            .map(quote)
-            .unwrap_or_else(|| quote(""))
+            .unwrap_or_default()
+            .to_string()
     };
     let number = |key: &str| {
         tick.get(key)
             .and_then(Value::as_f64)
             .filter(|value| value.is_finite())
             .map(|value| value.to_string())
-            .unwrap_or_else(|| "NULL".to_string())
+            .unwrap_or_default()
     };
     let integer = |key: &str| {
         tick.get(key)
@@ -543,7 +561,7 @@ fn tick_values(tick: &Value) -> String {
             .and_then(Value::as_f64)
             .filter(|value| value.is_finite())
             .map(|value| value.to_string())
-            .unwrap_or_else(|| "NULL".to_string())
+            .unwrap_or_default()
     };
     let array_unsigned = |key: &str, index: usize| {
         tick.get(key)
@@ -554,8 +572,8 @@ fn tick_values(tick: &Value) -> String {
             .to_string()
     };
     let mut fields = vec![
-        text("datetime"),
-        text("instrument_id"),
+        csv_escape(&text("datetime")),
+        csv_escape(&text("instrument_id")),
         number("last_price"),
         number("highest"),
         number("lowest"),
@@ -580,7 +598,34 @@ fn tick_values(tick: &Value) -> String {
     for i in 0..5 {
         fields.push(array_unsigned("ask_volume", i));
     }
-    format!("({})", fields.join(","))
+    fields.join(",")
+}
+
+fn temp_csv_path(kind: &str) -> PathBuf {
+    let sequence = CSV_SEQ.fetch_add(1, Ordering::Relaxed);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!(
+        "tqsdk-archive-{kind}-{}-{stamp}-{sequence}.csv",
+        std::process::id()
+    ))
+}
+
+fn csv_escape(value: &str) -> String {
+    if value
+        .chars()
+        .any(|character| matches!(character, ',' | '"' | '\n' | '\r'))
+    {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
+}
+
+fn push_csv_field(output: &mut String, value: &str) {
+    output.push_str(&csv_escape(value));
 }
 
 fn quote(value: &str) -> String {

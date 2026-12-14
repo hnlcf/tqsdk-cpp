@@ -129,7 +129,7 @@ fn native_archive_compacts_tick_partitions() {
 #[test]
 fn native_archive_large_batch_write_roundtrip() {
     let (path, db) = temp_db();
-    let rows: Vec<serde_json::Value> = (0..600i64)
+    let rows: Vec<serde_json::Value> = (0..10_000i64)
         .map(|index| {
             json!({
                 "symbol": "SHFE.rb2701",
@@ -150,19 +150,19 @@ fn native_archive_large_batch_write_roundtrip() {
     let inserted = db
         .bars_upsert_json(&rows, "test")
         .expect("insert large batch");
-    assert_eq!(inserted, 600);
+    assert_eq!(inserted, 10_000);
 
     let bars = db
-        .page_range("SHFE.rb2701", 60_000_000_000, 0, i64::MAX, 1000)
+        .page_range("SHFE.rb2701", 60_000_000_000, 0, i64::MAX, 20_000)
         .expect("page large batch");
-    assert_eq!(bars.len(), 600);
+    assert_eq!(bars.len(), 10_000);
     assert_eq!(
         bars.first().and_then(|bar| bar["datetime"].as_i64()),
         Some(1)
     );
     assert_eq!(
         bars.last().and_then(|bar| bar["datetime"].as_i64()),
-        Some(600)
+        Some(10_000)
     );
 
     std::fs::remove_file(path).ok();
