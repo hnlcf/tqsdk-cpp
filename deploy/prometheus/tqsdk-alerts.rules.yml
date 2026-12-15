@@ -1,0 +1,62 @@
+# Example Prometheus alerting rules for manager-mode TQSDK metrics.
+groups:
+  - name: tqsdk-manager
+    rules:
+      - alert: TqSdkNodeDown
+        expr: tqsdk_node_up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "TQSDK node manager is unavailable"
+      - alert: TqSdkMarketDataNotReady
+        expr: tqsdk_node_md_ready == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TQSDK shared market-data gateway is not ready"
+      - alert: TqSdkAccountNotReady
+        expr: tqsdk_node_account_ready == 0
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TQSDK account {{ $labels.account }} is not ready"
+      - alert: TqSdkGatewayUnreachable
+        expr: tqsdk_node_gateway_state{state="unreachable"} == 1
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TQSDK gateway {{ $labels.gateway }} is unreachable"
+      - alert: TqSdkGatewayUnhealthy
+        expr: tqsdk_node_gateway_state{state!="running",state!="external",state!="unreachable"} == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TQSDK gateway {{ $labels.gateway }} state is {{ $labels.state }}"
+  - name: tqsdk-archive
+    rules:
+      - alert: TqSdkArchiveDown
+        expr: tqsdk_archive_up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "TQSDK archive daemon is unavailable"
+      - alert: TqSdkArchiveTickStopped
+        expr: tqsdk_archive_tick_enabled == 1 and tqsdk_archive_tick_running == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TQSDK archive tick collector is enabled but not running"
+      - alert: TqSdkArchiveJobsFailed
+        expr: tqsdk_archive_jobs{state="failed"} > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TQSDK archive has failed history jobs"

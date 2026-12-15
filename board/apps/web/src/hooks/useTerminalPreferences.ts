@@ -21,7 +21,9 @@ import type { KlineAdjust } from "../api/client";
 
 function initialView(): View {
   const query = new URLSearchParams(window.location.search).get("view");
-  return query === "futures" || query === "options" || query === "ops" ? query : "terminal";
+  return query === "futures" || query === "options" || query === "ops" || query === "admin"
+    ? query
+    : "terminal";
 }
 
 /** Owns terminal-level view/layout preferences and their persistence. */

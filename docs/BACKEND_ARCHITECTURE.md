@@ -373,30 +373,36 @@ and readiness counters. Token comparisons use constant-time byte comparison.
 
 ## 10. Current intentional limitations
 
-- CTP settlement `settlement.query` / `settlement.confirm` /
-  `settlement.confirm_status` RPCs are implemented; bank-transfer RPCs
-  (`transfer.*`) are forwarded to the gateway account service and return its
-  explicit error (HTTP 502 through the node) when the configured adapter does
-  not implement them.
+- Bank-transfer RPCs (`transfer.banks`, `transfer.registration`,
+  `transfer.serial`, `transfer.bank_balance`, `transfer.submit`) are implemented
+  in the C++ CTP bridge and forwarded through the gateway account service; only
+  CTP TD adapters support them, and live bank-transfer execution depends on the
+  broker front and has not been exercised against real bank connectivity.
 - Non-CTP trading adapters reject service RPCs with
   `service '...' is not supported`; TQ TD does not implement settlement or
   transfer services.
-- `GET /option/analytics/{underlying}` and `GET /option/surface/{underlying}`
-  return HTTP 501; the legacy HTTP `POST /accounts` / `DELETE /accounts/{id}`
-  surface remains read-only (HTTP 501). Dynamic account/gateway management is
-  exposed on the admin API under `/admin/*` (CLI `scripts/tqsdk_admin.py`); see
-  `docs/REMOTE_GATEWAYS_GUIDE.md`. kline/tick cache status endpoints report
+- Legacy HTTP `POST /accounts` / `DELETE /accounts/{id}` routes remain
+  unsupported (HTTP 501); dynamic account/gateway management is exposed on the
+  admin API under `/admin/*` (CLI `scripts/tqsdk_admin.py`, web 管理 console);
+  see `docs/REMOTE_GATEWAYS_GUIDE.md`. kline/tick cache status endpoints report
   `enabled=false` because persistent cache ownership is in the archive/gateway,
   not the node.
-- Transfer submission is idempotent per node process with configurable
-  per-transfer and daily limits (`TQSDK_TRANSFER_MAX_AMOUNT`,
-  `TQSDK_TRANSFER_DAILY_LIMIT`); the book resets on node restart.
+- Option analytics/surface are implemented for European Black-Scholes and
+  American CRR models with bisection IV; exotic models, dividends schedules
+  beyond a continuous yield, and volatility calibration are not provided.
+- Transfer submission is idempotent per account with persisted sanitized
+  replay/limit state (`serve.transfer_store`, atomic `0600`) and configurable
+  per-transfer/daily limits (`TQSDK_TRANSFER_MAX_AMOUNT`,
+  `TQSDK_TRANSFER_DAILY_LIMIT`).
 - Historical `/kline/{symbol}/{duration_ns}?before=...` is proxied to the
   archive API; live/no-`before` klines remain in node memory. There is no
   separate node-side historical cache.
+- No native node-initiated reverse gateway transport for NATed agents;
+  use mTLS over WireGuard/VPN or `scripts/reverse_ssh_tunnel.sh`. Per-account MD
+  override is intentionally unsupported (one shared MD gateway).
 - Real CTP front/account and multi-gateway broker soak tests are external
-  environment tests; local mock two-gateway and mTLS tests cover the routing
-  and transport boundaries.
+  environment tests; local mock two-gateway, mTLS, option, transfer and restore
+  tests cover the routing/transport boundaries.
 
 ## 11. Remote gateways, dynamic accounts and operations
 
@@ -405,9 +411,15 @@ each trading account has an independent TD gateway. Local and remote gateways
 are managed through a unified Host/Gateway/Account registry and `tqsdk-agent`
 processes (UDS locally, mTLS HTTPS remotely). Dynamic add/update/remove is
 exposed on the node admin API (loopback or admin HTTPS/mTLS) with token file
-rotation, audit log and Prometheus metrics. CTP credentials are persisted only
-by the gateway agent (`0600`), TD gateways enforce a single-controller lease,
-and archive remains an independent DuckDB/HTTP(S) data plane with metrics,
-DuckDB export backups, single-writer pid guard and optional node shared-MD tick
-feed. Full configuration, API, CLI, alerts and test details are in
-`docs/REMOTE_GATEWAYS_GUIDE.md` and `docs/REMOTE_GATEWAYS.md`.
+rotation, audit log, Prometheus metrics, configurable CORS origins and an
+archive backup proxy; the SolidJS web 管理 page talks to the same admin API via
+the same-origin `/admin-api` proxy in `scripts/tqsdk_web.py`. CTP credentials
+are persisted only by the gateway agent (`0600`), TD gateways enforce a
+single-controller lease, and archive remains an independent DuckDB/HTTP(S) data
+plane with metrics, DuckDB export backups (retention + staged offline restore),
+single-writer pid guard and optional node shared-MD tick feed. Operational
+helpers include cert CSR/signing/rotation/status, alert dedup/silence/
+escalation/webhook retry, log/backup retention timers, Prometheus scrape/rules
+examples and CI backend/web/fixture smoke. Full configuration, API, CLI, alerts
+and test details are in `docs/REMOTE_GATEWAYS_GUIDE.md` and
+`docs/REMOTE_GATEWAYS.md`.

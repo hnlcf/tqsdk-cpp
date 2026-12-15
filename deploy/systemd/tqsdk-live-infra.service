@@ -2,12 +2,18 @@
 Description=TQSDK per-minute node/archive/agent health and metrics snapshot
 After=tqsdk-agent.service tqsdk-node.service tqsdk-archived.service
 Wants=tqsdk-node.service tqsdk-archived.service
+OnFailure=tqsdk-alert-failed.service
 
 [Service]
 Type=simple
 WorkingDirectory=@INSTALL_DIR@
 Environment=TQSDK_HOME=@INSTALL_DIR@
 Environment=TQSDK_INFRA_INTERVAL=60
+Environment=TQSDK_ALERT_DEDUP_WINDOW=300
+Environment=TQSDK_ALERT_ESCALATE_AFTER=3
+Environment=TQSDK_DISK_WARN_PERCENT=85
+Environment=TQSDK_CERT_WARN_DAYS=30
+Environment=TQSDK_LOGS_WARN_MB=2048
 ExecStart=@INSTALL_DIR@/bin/run_live_infra_monitor.sh
 Restart=always
 RestartSec=10

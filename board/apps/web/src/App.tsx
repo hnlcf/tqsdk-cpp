@@ -38,6 +38,7 @@ import {
   saveBottomPanelOpen,
   saveGridSymbols,
 } from "./lib/storage";
+import AdminPage from "./pages/AdminPage";
 import FuturesPage from "./pages/FuturesPage";
 import OptionsPage from "./pages/OptionsPage";
 import OpsPage from "./pages/OpsPage";
@@ -507,6 +508,9 @@ export default function App() {
         </Match>
         <Match when={view() === "ops"}>
           <OpsPage />
+        </Match>
+        <Match when={view() === "admin"}>
+          <AdminPage />
         </Match>
       </Switch>
 

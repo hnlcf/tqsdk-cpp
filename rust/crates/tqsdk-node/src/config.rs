@@ -58,6 +58,8 @@ struct AdminFile {
     #[serde(default)]
     audit_log: String,
     #[serde(default)]
+    allowed_origins: Vec<String>,
+    #[serde(default)]
     tls: Option<ClientTlsConfig>,
 }
 
@@ -115,6 +117,9 @@ pub struct AdminConfig {
     /// request, allowing token rotation without restarting the node.
     pub token_file: Option<PathBuf>,
     pub audit_log: Option<PathBuf>,
+    /// Browser origins allowed to call the admin API (CORS). Empty disables
+    /// cross-origin browser access; `*` allows any origin with token auth.
+    pub allowed_origins: Vec<String>,
     pub tls: Option<TlsOptions>,
 }
 
@@ -127,6 +132,7 @@ impl fmt::Debug for AdminConfig {
             .field("token", &redacted_secret(&self.token))
             .field("token_file", &self.token_file)
             .field("audit_log", &self.audit_log)
+            .field("allowed_origins", &self.allowed_origins)
             .field("tls", &self.tls.is_some())
             .finish()
     }
@@ -141,6 +147,7 @@ impl Default for AdminConfig {
             token: String::new(),
             token_file: None,
             audit_log: None,
+            allowed_origins: Vec::new(),
             tls: None,
         }
     }
@@ -219,6 +226,8 @@ struct ServeFile {
     archive_token: String,
     #[serde(default)]
     archive_tls: Option<ClientTlsConfig>,
+    #[serde(default)]
+    transfer_store: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -401,12 +410,14 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
         } else {
             Some(PathBuf::from(file.admin.audit_log.trim()))
         },
+        allowed_origins: file.admin.allowed_origins.clone(),
         tls: admin_tls,
     };
     if !admin.enabled {
         admin.token.clear();
         admin.token_file = None;
         admin.audit_log = None;
+        admin.allowed_origins.clear();
         admin.tls = None;
     }
     if admin.enabled && admin.token.trim().is_empty() && admin.token_file.is_none() {
@@ -539,6 +550,9 @@ pub fn load(path: impl AsRef<Path>) -> Result<LoadedConfig, ConfigError> {
     }
     if let Some(tls) = &file.serve.archive_tls {
         serve.archive_tls = tls.to_tls_options().map_err(ConfigError::Invalid)?;
+    }
+    if !file.serve.transfer_store.trim().is_empty() {
+        serve.transfer_store = Some(PathBuf::from(file.serve.transfer_store.trim()));
     }
     if let Some(ws) = file.serve.ws {
         if let Some(path) = ws.path {

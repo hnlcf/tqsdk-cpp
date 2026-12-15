@@ -1,5 +1,6 @@
 pub mod actor;
 pub mod http;
+pub mod options;
 pub mod risk;
 pub mod tasks;
 pub mod topic;

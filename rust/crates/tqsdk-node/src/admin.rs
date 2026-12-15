@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, Request, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -122,6 +122,7 @@ struct AdminState {
     token_file: Option<PathBuf>,
     audit: Arc<AuditLog>,
     catalog: Arc<Catalog>,
+    allowed_origins: Vec<String>,
 }
 
 impl AdminState {
@@ -160,6 +161,7 @@ where
         token_file: config.token_file.clone(),
         audit,
         catalog,
+        allowed_origins: config.allowed_origins.clone(),
     };
     let router = Router::new()
         .route("/healthz", get(healthz))
@@ -181,6 +183,7 @@ where
         )
         .route("/admin/market-data", put(set_market_data))
         .route("/admin/archive/status", get(archive_status))
+        .route("/admin/archive/backup", post(archive_backup))
         .fallback(fallback)
         .layer(DefaultBodyLimit::max(1024 * 1024))
         .layer(TraceLayer::new_for_http())
@@ -259,9 +262,53 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     diff == 0
 }
 
+fn apply_cors_headers(mut response: Response, origin: Option<&str>, allowed: bool) -> Response {
+    if allowed
+        && let Some(origin) = origin
+        && let Ok(value) = HeaderValue::from_str(origin)
+    {
+        let headers = response.headers_mut();
+        headers.insert("access-control-allow-origin", value);
+        headers.insert(
+            "access-control-allow-methods",
+            HeaderValue::from_static("GET, POST, PUT, DELETE, OPTIONS"),
+        );
+        headers.insert(
+            "access-control-allow-headers",
+            HeaderValue::from_static("authorization, content-type, x-tqsdk-admin-token"),
+        );
+        headers.insert("access-control-max-age", HeaderValue::from_static("600"));
+        headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+    }
+    response
+}
+
 async fn require_admin(State(state): State<AdminState>, request: Request, next: Next) -> Response {
+    let origin = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    let cors_allowed = origin.as_deref().is_some_and(|origin| {
+        state
+            .allowed_origins
+            .iter()
+            .any(|allowed| allowed == "*" || allowed == origin)
+    });
+    if request.method() == Method::OPTIONS {
+        let response = if cors_allowed {
+            Response::builder()
+                .status(StatusCode::NO_CONTENT)
+                .body(Body::empty())
+                .unwrap_or_else(|_| StatusCode::NO_CONTENT.into_response())
+        } else {
+            api_error(StatusCode::FORBIDDEN, "origin not allowed").into_response()
+        };
+        return apply_cors_headers(response, origin.as_deref(), cors_allowed);
+    }
     if request.uri().path() == "/healthz" {
-        return next.run(request).await;
+        let response = next.run(request).await;
+        return apply_cors_headers(response, origin.as_deref(), cors_allowed);
     }
     let method = request.method().as_str().to_string();
     let path = request.uri().path().to_string();
@@ -296,6 +343,7 @@ async fn require_admin(State(state): State<AdminState>, request: Request, next: 
         tracing::warn!(path = %path, method = %method, "admin auth rejected");
         api_error(StatusCode::UNAUTHORIZED, "unauthorized").into_response()
     };
+    let response = apply_cors_headers(response, origin.as_deref(), cors_allowed);
     state.audit.record(json!({
         "ts_ms": now_ms(),
         "method": method,
@@ -635,6 +683,68 @@ async fn archive_status(State(state): State<AdminState>) -> ApiResponse {
             format!("archive status task failed: {error}"),
         ),
     }
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct BackupQuery {
+    #[serde(default)]
+    keep: Option<usize>,
+}
+
+async fn archive_backup(
+    State(state): State<AdminState>,
+    Query(query): Query<BackupQuery>,
+) -> ApiResponse {
+    let (base, token, tls) = state.manager.archive_endpoint();
+    let keep = query.keep;
+    let result = tokio::task::spawn_blocking(move || {
+        post_archive_backup(&base, token.as_deref(), tls.as_ref(), keep)
+    })
+    .await;
+    match result {
+        Ok(Ok(value)) => ok(value),
+        Ok(Err(error)) => api_error(StatusCode::BAD_GATEWAY, error),
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("archive backup task failed: {error}"),
+        ),
+    }
+}
+
+fn post_archive_backup(
+    base: &str,
+    token: Option<&str>,
+    tls: Option<&tqsdk_ipc::TlsOptions>,
+    keep: Option<usize>,
+) -> Result<Value, String> {
+    let mut builder = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(2))
+        .timeout_read(Duration::from_secs(600))
+        .timeout_write(Duration::from_secs(5));
+    if let Some(tls) = tls {
+        let config = tls.client_config().map_err(|error| error.to_string())?;
+        builder = builder.tls_config(Arc::new(config));
+    }
+    let agent = builder.build();
+    let base = base.trim_end_matches('/');
+    let target = match keep {
+        Some(value) => format!("{base}/v1/backup?keep={value}"),
+        None => format!("{base}/v1/backup"),
+    };
+    let mut request = agent.post(&target);
+    if let Some(token) = token
+        && !token.is_empty()
+    {
+        request = request.set("Authorization", token);
+    }
+    let response = request.call().map_err(|error| error.to_string())?;
+    let text = response
+        .into_string()
+        .map_err(|error| format!("read archive backup response: {error}"))?;
+    if text.trim().is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_str(&text).map_err(|error| format!("decode archive backup JSON: {error}"))
 }
 
 fn fetch_archive_status(

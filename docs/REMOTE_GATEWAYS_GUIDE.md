@@ -105,6 +105,17 @@ logs/
 - archive：`/metrics` 报告 schema_version 3、kline_rows 6130387、kline_series 188、tick running=1/symbols=180；`run/archived.pid` 单写者保护实测拒绝第二个 `tqsdk-archived` 启动；`/v1/backup` 导出备份由自动化测试覆盖（live DB 约 1.2GB，未在交易时段执行全量导出）。
 - 自动化测试新增：admin token_file/audit/metrics/HTTPS mTLS、agent token_file/log rotation/orphan cleanup/metrics、archive metrics/export backup/node shared-MD tick feed，以及原有 manager/split/mTLS 测试全部通过。
 
+### 1.3 增强版部署与验证结果（2026-12-15）
+
+在 2026-12-14 基础上部署增强版（Option 分析、转账持久化与 CTP bridge 转账 RPC、admin CORS/archive 备份代理、归档备份保留与离线恢复、Web 管理控制台、证书/告警/保留清理/定时备份/CI 增强）：
+
+- 生效服务：`tqsdk-agent`、`tqsdk-node`、`tqsdk-archived`、`tqsdk-web` 全部 active；live soak/reconcile/infra 与 backup/retention/cert-rotate/acceptance/smoke timers 已启用。
+- Web 控制台：`http://127.0.0.1:18085` 提供静态 SPA，`/api/*` 与 `/api/stream` WebSocket 代理到 node，`/admin-api/*` 代理到 admin；实测 `/healthz`、首页、静态资源、`/api/readyz`、WS 订阅、`/admin-api/admin/status|metrics|audit|archive/status` 均正常。
+- 公共 API：`/capabilities` 显示 option analytics/surface/transfer 支持状态；live `/catalog/options/products`、`/catalog/option-chain/CSI.000300`、`/option/analytics/CSI.000300`、`/option/surface/CSI.000300` 全部 HTTP 200；`/transfer/limits` 正常，`run/transfer_book.json` 持久化配置已生效。
+- Admin：`allowed_origins` CORS 预检实测 204 + 正确响应头，非法来自 403；通过 admin 代理触发 live archive 全量备份 4.5s 完成（6 个文件、约 280MB），返回 `pruned=0`；`tqsdk-archive-cli restore` 将 live 备份恢复到临时库并校验 `kline_rows=6130387`，重复恢复在无 `--force` 时拒绝，`--force` 保留 `.pre-restore-*` 旧库。
+- 运维：cert-rotate/retention oneshot 服务实测成功；infra 新快照包含 `certificates`（`ok=true`, 0 个本地证书）与 `disk`（84%, logs 9MB）；manager smoke `PASS=39 FAIL=0 WARN=0`，只读验收 9 项全部 PASS。
+- 自动化：`cargo test --workspace` 全通过；`cargo clippy --workspace --all-targets -D warnings` 通过；web `typecheck/test/build` 通过（28 文件 / 105 测试）；alert/retention Python 单元测试通过；archive ops 测试覆盖备份保留剪枝与离线恢复。
+
 ## 2. 配置文件
 
 | 仓库文件 | 用途 |
@@ -226,22 +237,27 @@ token = ""
 ```bash
 cd /home/hnlcf/dev/tqsdk_cpp
 ./scripts/build_backend.sh --release --test --offline --jobs "$(nproc)"
+pnpm --dir board typecheck && pnpm --dir board test && pnpm --dir board build
 ./scripts/deploy_backend.sh --dry-run
 ./scripts/deploy_backend.sh --install-units
 ```
 
 `deploy_backend.sh` 已改为 manager-only：
 
-- 默认重启单元：`tqsdk-agent.service`、`tqsdk-node.service`、`tqsdk-archived.service`。
+- 默认重启单元：`tqsdk-agent.service`、`tqsdk-node.service`、`tqsdk-archived.service`、`tqsdk-web.service`。
 - 不再安装/校验/启动 `tqsdk-gw.service` 或 `gw.toml`。
 - 新装配置从 `node.manager.toml.example`、`agent.toml.example`、`archive.toml.example` 以及非敏感 `shared/cache.toml` 复制。
-- 安装并更新 agent/node/archive、告警、manager smoke、soak/reconcile/infra/read-only acceptance 的 systemd 单元模板。
-- 重启后校验 node/archive `/healthz` 以及 agent 单元 active；失败自动回滚二进制。
+- 备份/切换 `bin/`、`lib/` 和 `web/`（`board/apps/web/dist` -> `<部署目录>/web`）。
+- 安装并更新 agent/node/archive/web、告警、manager smoke、soak/reconcile/infra/read-only acceptance、archive backup/retention/cert-rotate 的 systemd 单元模板，以及 `prometheus/` 示例。
+- 重启后校验 node/archive/web `/healthz` 以及 agent 单元 active；失败自动回滚二进制和 web。
+- Web 控制台由 `bin/tqsdk_web.py` 在 `127.0.0.1:18085` 提供：`/api/*` 反代 node `18081`（含 `/api/stream` WebSocket），`/admin-api/*` 反代 admin `18084`；远程访问用 SSH 隧道/VPN/TLS 反代。
 
-首次全新部署后需要编辑 `config/node.toml`（admin/agent token）、`config/agent.toml`，然后启用：
+首次全新部署后需要编辑 `config/node.toml`（admin/agent token、可选 `serve.transfer_store`、`admin.allowed_origins`）、`config/agent.toml`，然后启用：
 
 ```bash
-systemctl --user enable --now tqsdk-agent.service tqsdk-node.service tqsdk-archived.service
+systemctl --user enable --now tqsdk-agent.service tqsdk-node.service tqsdk-archived.service tqsdk-web.service
+systemctl --user enable --now tqsdk-archive-backup.timer tqsdk-retention.timer tqsdk-cert-rotate.timer \
+  tqsdk-live-acceptance-readonly.timer tqsdk-live-manager-smoke.timer
 ```
 
 ### 3.2 初始化网关和账户
@@ -281,9 +297,9 @@ python3 /home/hnlcf/dev/tqsdk_cpp/scripts/provision_manager_local.py \
 
 旧版组合模式代码已在仓库中删除，不能用当前二进制读取旧 `gw.toml`/`node.toml`。回滚需要：
 
-1. 停止 `tqsdk-agent`、`tqsdk-node`。
-2. 恢复 `.backups/<stamp>/bin`、`lib` 旧二进制（或检出旧 git 提交重新构建）。
-3. 恢复 `.backups/config-<stamp>/` 中的旧 `node.toml`/`gw.toml`/旧 shared 配置。
+1. 停止 `tqsdk-agent`、`tqsdk-node`、`tqsdk-archived`、`tqsdk-web`。
+2. 恢复 `.backups/<stamp>/bin`、`lib`、`web` 旧内容（或检出旧 git 提交重新构建）。
+3. 恢复 `.backups/config-<stamp>/` 中的旧 `node.toml`/`gw.toml`/旧 shared 配置（配置升级前的增强备份位于 `.backups/config-*-ops-config/`）。
 4. 旧 `tqsdk-gw.service` 模板已不再由 deploy 安装；如仍保留旧用户单元则显式启动，否则按旧版本说明重新创建 unit。启动前确保新 managed CTP 网关已停止。
 
 ## 4. 日常使用
@@ -314,11 +330,14 @@ python3 $ADMIN_PY -c config/node.toml archive status
 
 也可继续使用 curl + `x-tqsdk-admin-token`/Bearer；所有 admin GET 返回脱敏信息，注册表不含 CTP 凭证。
 
-### 4.2 Admin API 安全与指标
+### 4.2 Admin API 安全、指标与 Web 控制台
 
 - `GET /admin/audit?limit=100`：最近管理操作（内存环形缓冲 500 条 + `audit_log` JSONL 文件）。
 - `GET /admin/metrics`：Prometheus 文本格式（node up、MD connected/ready、账户数、网关数、host 数、每账户 ready/md_ready/td_ready、每网关 state/restarts）。
+- `POST /admin/archive/backup?keep=N`：代理 archive `/v1/backup`（默认使用 `archive.backup_keep`），返回导出路径、文件数/字节数和 `pruned`。
 - admin TLS：`[admin.tls]` 支持 HTTPS，非 loopback 强制 `require_client_cert = true`；`scripts/tqsdk_admin.py` 支持读取节点配置中的 admin TLS 证书/CA。
+- CORS：`[admin] allowed_origins = ["http://127.0.0.1:5173", ...]` 允许指定浏览器源直接访问 admin API（支持 `OPTIONS` 预检、`Vary: Origin`，不允许的源返回 403）；经同源 `tqsdk_web.py` `/admin-api` 代理时无需 CORS。
+- 管理 CLI 与 Web：既有 SolidJS 前端新增「管理」页（`?view=admin`），连接信息在浏览器 localStorage 保存 admin 地址/token；生产由 `tqsdk_web.py` 同源提供（`http://127.0.0.1:18085`），开发用 Vite `/admin-api` 代理到 `127.0.0.1:18084`。
 - token 轮换：
   ```bash
   NEW=$(openssl rand -hex 24)
@@ -336,6 +355,8 @@ python3 $ADMIN_PY -c config/node.toml archive status
 - 删除网关检查账户引用；shared MD 需 `--force`；删除 managed 网关会通知 agent 停进程并清理生成配置。
 - 创建 managed 网关时若 TD 省略 `controller_id`，node 自动写入自己的 controller；TD 网关单控制器租约防止第二 node 抢占。
 - 外部网关通过 `mode=external` 注册；非 loopback TCP 必须提供 `data_tls`。
+- 期权分析：`GET /catalog/options/products`、`GET /catalog/option-chain/{underlying}`、`GET /option/analytics/{underlying}`、`GET /option/surface/{underlying}`；支持 European Black-Scholes、American CRR、隐含波动率、`expire_datetime`/`window`/`model`/`steps` 参数。无行情/spot 时 analytics/surface 返回 400，未知标的 404，catalog 未加载 503。
+- 银行转账：`GET /transfer/limits`、`GET /transfer/banks|registration|serial`、`POST /transfer|/transfer/balance`；CTP TD 网关通过 C++ bridge RPC `transfer.banks/registration/serial/bank_balance/submit` 实现。幂等记录/日限额持久化到 `[serve] transfer_store = "run/transfer_book.json"`（原子写入、`0600`、脱敏且重启后保留）。
 
 ### 4.4 远端主机与证书
 
@@ -350,15 +371,32 @@ python3 $ADMIN_PY -c config/node.toml archive status
 
 输出 `ca.pem/key`、`agent.pem/key`、`node.pem/key`、`gateway.pem/key`、`archive.pem/key`；SAN 自动包含 `localhost`、`127.0.0.1`、`::1` 及传入的 DNS/IP；私钥/证书 `0600`，目录 `0700`。更新 leaf 后重启对应 agent/node/archive 服务。
 
-添加远端 agent host 使用 `config/manager/host-remote-agent.example.json`（HTTPS+mTLS）；远端 managed TD 网关 `ipc` 使用 `tcp` + TLS + `advertise_host`。NAT 无入站场景当前需要 VPN/WireGuard，未实现反向 gateway 模式。
+证书生命周期自动化：
+
+```bash
+# 无入站/远端主机生成 CSR（私钥留在本机），在 CA 主机签名：
+./scripts/gen_mtls_certs.sh --out-dir config/tls --csr-only --name remote-agent --dns agent-a.internal
+./scripts/gen_mtls_certs.sh --out-dir config/tls --sign-csr remote-agent.csr --name remote-agent --force
+# 本地 leaf 到期前 30 天自动续期（保留现有 SAN，旧证书归档 .rotated-*）：
+./scripts/rotate_mtls_certs.sh --out-dir config/tls --renew-days 30 --reload
+# 查看剩余天数（infra monitor 每分钟调用，30 天内/过期会告警）：
+python3 scripts/tqsdk_cert_status.py --home /home/hnlcf/Applications/tqsdk --warn-days 30
+```
+
+`tqsdk-cert-rotate.timer` 每周六 04:00 运行；`tqsdk_cert_status.py` 自动扫描配置引用的证书和 `config/tls/*.pem`，由 infra monitor 检测过期/即将过期并告警。
+
+添加远端 agent host 使用 `config/manager/host-remote-agent.example.json`（HTTPS+mTLS）；远端 managed TD 网关 `ipc` 使用 `tcp` + TLS + `advertise_host`。NAT 无入站场景优先使用 VPN/WireGuard，或使用 `scripts/reverse_ssh_tunnel.sh` 在远端 NAT 主机建立反向 SSH 端口转发（agent 18443 + 各网关 TCP 端口，node 侧用 `127.0.0.1` 地址和原 mTLS `server_name`）；尚未实现节点主动接管的原生反向 gateway 协议。
 
 ### 4.5 日志、告警与指标
 
 - 网关日志：`run/agent/logs/<id>.log`，达到 `log_max_bytes` 轮转为 `.1`...`.N`；权限 `0600`。
-- node/agent/archive 日志走 journald。
-- infra monitor 每分钟写入 `logs/live_infra/infra_<date>.jsonl`，包含 readyz、metrics、archive、archive_status、tick、agent 状态、最新 manager smoke 摘要；状态从正常变为异常时调用 `scripts/tqsdk_alert.py` 写 `logs/alerts.jsonl`，恢复时记录 info 级恢复告警。
-- 设置 `TQSDK_ALERT_WEBHOOK_URL` 可把告警 JSON POST 到 webhook（失败不影响主流程）；systemd 服务失败时 `OnFailure=tqsdk-alert-failed.service` 也会记录告警。
-- 指标端点汇总：node public `/metrics`（原有 JSON 指标）、`GET /admin/metrics`（Prometheus）、agent `/metrics`（Prometheus，需 agent token）、archive `/metrics`（Prometheus，需 archive token）。
+- node/agent/archive/web 日志走 journald；web 控制台访问/代理日志也写 journald。
+- infra monitor 每分钟写入 `logs/live_infra/infra_<date>.jsonl`，包含 readyz、metrics、archive、archive_status、tick、agent 状态、最新 manager smoke 摘要、TLS 证书状态和磁盘/日志目录大小；node/archive/agent/tick/smoke/证书/磁盘/日志异常时调用 `scripts/tqsdk_alert.py`，恢复时记录 info 级恢复告警。
+- `tqsdk_alert.py` 支持：默认 300s 去重、重复 3 次升级为 critical、`--action silence --source ... --match ... --silence-minutes N --reason ...` 临时静默、`--action list-silences` 查看；恢复 info 告警会清除该 source 的去重状态。Webhook 支持 `TQSDK_ALERT_WEBHOOK_URL`、Bearer token `TQSDK_ALERT_WEBHOOK_TOKEN` 和重试 `TQSDK_ALERT_WEBHOOK_RETRIES`，状态保存在 `logs/alert_state.json`/`alert_silences.json`（`0600`）。
+- systemd 服务失败时 `OnFailure=tqsdk-alert-failed.service` 也会记录告警。
+- 定时运维：`tqsdk-archive-backup.timer` 每日 03:15 执行 `tqsdk-archive-cli backup`（默认保留 `archive.backup_keep=7` 个最近备份）；`tqsdk-retention.timer` 每日 03:30 清理过期测试日志/告警归档/旧备份（`scripts/tqsdk_retention.py`，支持 `--dry-run`，始终保留最近 N 个备份）；`tqsdk-cert-rotate.timer` 每周六 04:00 续期证书。
+- 离线恢复：`tqsdk-archive-cli -c config/archive.toml restore <backup-dir> --db <target.duckdb> [--force]`；先导入临时库并校验 schema/行数，再原子替换；目标已存在需 `--force`，旧库保留为 `.pre-restore-<stamp>`。恢复线上库前先停止 `tqsdk-archived`。
+- 指标端点汇总：node public `/metrics`（原有 JSON 指标）、`GET /admin/metrics`（Prometheus，Bearer token）、agent `/metrics`（Prometheus，需 agent token）、archive `/metrics`（Prometheus，需 archive token）。Prometheus 抓取与告警规则示例见 `deploy/prometheus/`（部署目录 `prometheus/`），Prometheus 可用 `authorization.credentials_file` 读取 `run/admin.token`，轮换 token 无需重载。
 
 ## 5. 测试体系
 
@@ -388,8 +426,9 @@ manager-only 只读检查：agent active、旧 gw 不存在、readyz、catalog�
 
 - `tqsdk-live-soak.service`：`ctp_session_soak.py --accounts default,sim-test`，5 秒采样两个账户，按账户统计 expected/unexpected gap，顶层 `accounts` 字段包含每账户快照；`ready` 表示所有账户均 ready。
 - `tqsdk-live-reconcile.service`：每 15 分钟对 `default,sim-test` 做对账快照，输出顶层兼容字段 + 每账户 `accounts`。
-- `tqsdk-live-infra.service`：每分钟健康/指标/agent/smoke 摘要 + 告警。
+- `tqsdk-live-infra.service`：每分钟健康/指标/agent/smoke 摘要 + TLS 证书/磁盘/日志/tick 告警；新字段见 `logs/live_infra/infra_*.jsonl`。
 - `tqsdk-live-acceptance-readonly.timer`：09:05/21:05 运行只读验收，`TQSDK_ACCEPTANCE_ACCOUNT=default`（脚本已支持 `--account`，可在需要时对 sim-test 等账户单独运行）。
+- 运维 timer：`tqsdk-archive-backup.timer`（每日 03:15）、`tqsdk-retention.timer`（每日 03:30）、`tqsdk-cert-rotate.timer`（每周六 04:00）。
 - 旧真实账户下单验收 timer 已移除：默认真实 SimNow 可用资金偏低，旧限价单会得到 `CTP:资金不足` 拒绝；写路径由 `sim-test` 的 manager smoke 覆盖，真实 CTP 写验收需补充资金后手动运行 `simnow_acceptance.py --orders --yes --account default`。
 
 ### 5.4 单元/集成测试
@@ -399,10 +438,16 @@ cd /home/hnlcf/dev/tqsdk_cpp
 cargo fmt --all -- --check
 cargo clippy --offline --workspace --all-targets -- -D warnings
 cargo test --offline --workspace
+./scripts/ci_manager_smoke.sh
+python3 scripts/test_tqsdk_alert.py -v
+python3 scripts/test_tqsdk_retention.py -v
+pnpm --dir board typecheck && pnpm --dir board test && pnpm --dir board build
 ./scripts/coverage.sh --offline
 ```
 
-新增覆盖：admin token_file 热轮换/audit/metrics/HTTPS mTLS、agent token_file/log rotation/orphan cleanup/metrics、archive metrics/DuckDB export backup/node shared-MD tick feed、以及原有 manager/split/mTLS 测试。
+新增覆盖：options 定价/Greeks/IV 与 option API、transfer book 持久化/脱敏、admin CORS/archive backup 代理、archive 备份保留/离线恢复、alert 去重/升级/静默/webhook 重试、retention 清理、Web admin client/页面测试。完整测试清单包括 admin token_file 热轮换/audit/metrics/HTTPS mTLS、agent token_file/log rotation/orphan cleanup/metrics、archive metrics/DuckDB export backup/node shared-MD tick feed、原有 manager/split/mTLS 测试。
+
+CI（`.github/workflows/ci.yml`）：后端 fmt/clippy/fixture smoke/coverage + Python ops 脚本测试 + Web typecheck/test/build；soak 工作流改为 manager 模式 `ctp_session_soak.py --accounts`。
 
 ## 6. 旧版清理清单
 
@@ -432,19 +477,24 @@ cargo test --offline --workspace
 | TD 租约/身份拒绝 | 确认 `controller_id` 一致、旧网关进程未残留、没有第二个 node 使用同一 TD 网关 |
 | 账户删除 409 | 有挂单/持仓，先撤单平仓或确认后 `--force` |
 | archive 备份失败 | 检查 `backup_dir` 可写、目标目录不存在非空冲突；备份是 DuckDB EXPORT 目录，不是单文件 |
+| archive 恢复失败 | 目标库已存在需 `--force`；恢复线上库前先停止 `tqsdk-archived`；查看 CLI 输出的校验错误 |
 | archive 启动报 single writer | 同一 pid_file 已有存活 `tqsdk-archived`；先停止旧进程 |
 | tick source=node 无数据 | 检查 `node_url`、`node_account`、serve auth token；node `/stream` 订阅事件是否有行情 |
-| 告警未推送 | 检查 `logs/alerts.jsonl`；如配置了 `TQSDK_ALERT_WEBHOOK_URL`，看 infra journal 中 webhook 报错 |
+| 告警未推送 | 检查 `logs/alerts.jsonl`、`logs/alert_state.json`；如配置了 webhook 看 infra journal 重试报错；检查是否被 `--action silence` 静默 |
 | 服务失败记录 | `journalctl --user -u tqsdk-alert-failed.service` / `logs/alerts.jsonl` |
+| 证书到期告警/续期 | `python3 scripts/tqsdk_cert_status.py --home <部署目录> --warn-days 30`；确认 `config/tls/ca.*` 存在且 `tqsdk-cert-rotate.timer` 已启用 |
+| 磁盘/日志过大 | 查看 `logs/live_infra` 的 `disk` 字段；手动运行 `python3 bin/tqsdk_retention.py --home <部署目录> --dry-run` 后再执行 |
+| Web 管理页打不开 | 检查 `tqsdk-web.service`、`http://127.0.0.1:18085/healthz`；通过 SSH 隧道/VPN 访问 18085；admin 页需在连接设置中填 admin 地址/token |
+| 直接跨域访问 admin 403 | 在 `[admin] allowed_origins` 添加浏览器页面的完整 origin（协议+主机+端口） |
 | 回滚 | 见 3.4；仓库旧模式代码已删除，需恢复备份二进制/配置或旧提交 |
 
 ## 8. 当前限制
 
-- 证书为静态 PKI；提供 `gen_mtls_certs.sh` 生成/轮换，未实现 agent 自动 CSR/ACME 注册。
-- 无反向 gateway（NAT 后主动建连）模式，跨机需直连 TLS 或 VPN/WireGuard。
-- 管理界面为 CLI + admin API/Web 监测页；没有独立的图形化管理控制台。
-- 不支持每账户独立 MD 网关覆盖。
-- option analytics/surface 仍返回 HTTP 501；银行转账 RPC 未在 CTP bridge 实现，非 CTP 适配器会返回明确 unsupported。
+- 证书为本地静态 PKI + CSR 签发/自动续期/到期告警；未内置 ACME 客户端，公网证书可通过 `--csr-only` 导出 CSR 交由外部 CA 签发。
+- 无节点主动接管的原生反向 gateway（NAT 后主动建连）模式；跨机需直连 TLS、VPN/WireGuard，或使用 `scripts/reverse_ssh_tunnel.sh` 反向 SSH 转发。
+- 不支持每账户独立 MD 网关覆盖（全部账户共享一个 MD 网关）。
+- 期权支持 European Black-Scholes / American CRR 与二分法 IV；不包含奇异期权、波动率曲面校准。
+- 银行转账 RPC 已在 C++ bridge 实现并由 CTP 网关透传，但真实银行通道取决于 CTP 柜台，尚未进行真实银行转账验收；非 CTP 适配器仍返回明确 unsupported。
 - 旧单网关模式已删除，不能再用新二进制加载旧 `gw.toml`/`[ipc.*]` 配置。
 
 ## 9. 相关文档

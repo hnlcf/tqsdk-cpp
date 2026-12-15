@@ -46,6 +46,8 @@ pub struct ArchiveSection {
     pub jobs_file: PathBuf,
     #[serde(default = "default_backup_dir")]
     pub backup_dir: PathBuf,
+    #[serde(default = "default_backup_keep")]
+    pub backup_keep: usize,
     #[serde(default = "default_page_limit")]
     pub page_limit: usize,
     #[serde(default = "default_memory_limit")]
@@ -294,6 +296,9 @@ fn default_jobs_file() -> PathBuf {
 fn default_backup_dir() -> PathBuf {
     PathBuf::from("archive/backups")
 }
+fn default_backup_keep() -> usize {
+    7
+}
 fn default_page_limit() -> usize {
     1000
 }
@@ -318,6 +323,7 @@ impl Default for ArchiveSection {
             ticks_dir: PathBuf::new(),
             jobs_file: default_jobs_file(),
             backup_dir: default_backup_dir(),
+            backup_keep: default_backup_keep(),
             page_limit: default_page_limit(),
             memory_limit: default_memory_limit(),
             temp_directory: default_temp_directory(),
@@ -342,6 +348,7 @@ impl fmt::Debug for ArchiveSection {
             .field("ticks_dir", &self.ticks_dir)
             .field("jobs_file", &self.jobs_file)
             .field("backup_dir", &self.backup_dir)
+            .field("backup_keep", &self.backup_keep)
             .field("page_limit", &self.page_limit)
             .field("memory_limit", &self.memory_limit)
             .field("temp_directory", &self.temp_directory)

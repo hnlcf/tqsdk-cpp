@@ -104,6 +104,40 @@ async fn archive_metrics_and_backup_export_work() {
     assert!(value["files"].as_u64().unwrap_or(0) >= 1);
     assert!(value["bytes"].as_u64().unwrap_or(0) > 0);
 
+    // Retention: create two older backups and verify keep=1 removes both.
+    let backups = root.join("backups");
+    for old in ["backup_1", "backup_2"] {
+        let dir = backups.join(old);
+        std::fs::create_dir_all(&dir).expect("old backup dir");
+        std::fs::write(dir.join("dummy.parquet"), b"old").expect("old file");
+    }
+    let (status, body) = raw_request(addr, "POST", "/v1/backup?keep=1", Some("secret")).await;
+    assert_eq!(status, 200, "{body}");
+    let second: Value = serde_json::from_str(&body).expect("second backup json");
+    assert_eq!(second["pruned"], 3, "{second}");
+    assert!(!backups.join("backup_1").exists());
+    assert!(!backups.join("backup_2").exists());
+    let latest = PathBuf::from(second["path"].as_str().expect("path"));
+    assert!(latest.is_dir());
+
+    // Restore into a new database and verify data + force behavior.
+    let restored = root.join("restored.duckdb");
+    let restore =
+        ArchiveDb::restore_database(&latest, &restored, false, None).expect("restore backup");
+    assert_eq!(restore["ok"], true, "{restore}");
+    assert_eq!(restore["kline_rows"], 1, "{restore}");
+    let restored_db = ArchiveDb::new(restored.clone(), None);
+    let count = restored_db
+        .query_json("SELECT count(*) AS n FROM kline_bars")
+        .expect("restored count");
+    assert_eq!(count[0]["n"], 1);
+    let again = ArchiveDb::restore_database(&latest, &restored, false, None)
+        .expect_err("existing target must require force");
+    assert!(again.contains("already exists"), "{again}");
+    let forced =
+        ArchiveDb::restore_database(&latest, &restored, true, None).expect("forced restore");
+    assert!(forced["previous_db"].as_str().is_some(), "{forced}");
+
     task.abort();
     let _ = task.await;
     let _ = std::fs::remove_dir_all(&root);

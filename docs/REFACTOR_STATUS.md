@@ -28,16 +28,27 @@
   legacy combined connection runtime and `[ipc.*]` config were removed.
 - Dynamic Host/Gateway/Account registry/admin API supports managed local/remote
   agents, external gateways, controller leases, rollback-safe changes, token
-  file hot rotation, audit log, admin Prometheus metrics and admin HTTPS/mTLS.
+  file hot rotation, audit log, admin Prometheus metrics, admin HTTPS/mTLS,
+  configurable CORS `allowed_origins` and an `/admin/archive/backup` proxy.
 - `tqsdk-agent` supports UDS/mTLS control API, generated gateway configs,
   process/systemd supervision, restart/recovery, log rotation, stale orphan
   cleanup, token_file and Prometheus metrics.
 - Archive adds Prometheus metrics, DuckDB `EXPORT DATABASE` backups
-  (`backup_dir`, `/v1/backup`), daemon single-writer pid guard and optional
+  (`backup_dir`, `backup_keep`, `/v1/backup` with retention pruning), staged
+  offline restore (`restore` CLI with schema/row verification, `--force` and
+  pre-restore DB backup), daemon single-writer pid guard and optional
   `tick.source="node"` shared-MD WebSocket consumption, plus HTTPS/mTLS.
+- Option support includes Black-Scholes European and CRR American
+  pricing/Greeks, bisection implied volatility, `/catalog/options/products`,
+  `/catalog/option-chain/{underlying}`, `/option/analytics/{underlying}` and
+  `/option/surface/{underlying}` with expiry/strike windows and quote merging.
 - Live tooling includes `tqsdk_admin.py` CLI, idempotent provisioning script,
   multi-account soak/reconcile/read-only acceptance, manager smoke timer,
-  manager-mode full-chain smoke and transition alerts/webhook.
+  manager-mode full-chain smoke, alert script with dedup/silence/escalation/
+  webhook retries, cert status/rotation/SAN-preserving renewal and CSR signing,
+  retention cleanup, daily archive backup and ops timers, Prometheus scrape/
+  rules examples, plus the existing SolidJS web admin console served by
+  `scripts/tqsdk_web.py` (HTTP + WebSocket proxy) without touching native.
 - Domain state uses typed scalar/quote/order/position/account merge with
   lightweight `MarketDelta` (`QuoteChange`/`KlineChange`) and incremental kline
   hot path without full-state JSON round trips.
@@ -52,8 +63,11 @@
   numbers in `Debug`.
 - Transfer submission has per-account idempotency-key replay/conflict handling,
   in-flight serialization, configurable per-transfer/daily limits and real
-  `daily_used` reporting; bank/CTP RPCs are proxied to the gateway account
-  service and non-CTP adapters return explicit unsupported service errors.
+  `daily_used` reporting; the sanitized transfer book persists atomically
+  (`transfer_store`, `0600`) so replay/limits survive node restarts. Bank/CTP
+  RPCs (`transfer.banks`/`registration`/`serial`/`bank_balance`/`submit`) are
+  implemented in the C++ CTP bridge and proxied through the gateway account
+  service; non-CTP adapters return explicit unsupported service errors.
 - Catalog refresh serializes via a mutex, reuses one HTTP agent, validates all
   enabled sources before writing files atomically (`create_new` + `fsync` +
   rename) and swaps memory in one lock.
@@ -77,13 +91,18 @@
 - `scripts/deploy_backend.sh` and `deploy/systemd/*.service` provide staged
   deployment, backup, permission hardening, config preflight, restart, health
   verification and automatic rollback.
-- CI installs DuckDB CLI, runs format/clippy/CTest/workspace tests/coverage;
-  the GitHub-hosted workflow is green.
+- CI installs DuckDB CLI, runs format/clippy/CTest/workspace tests/coverage,
+  backend fixture manager smoke, Python alert/retention tests, and a web job
+  running pnpm typecheck/unit tests/production build; the self-hosted soak
+  workflow uses the manager-mode `ctp_session_soak.py --accounts` flow.
 
 ## Known intentional limitations
 
-- `GET /option/analytics/{underlying}` and
-  `GET /option/surface/{underlying}` return HTTP 501 with explicit errors.
+- Native reverse gateway transport (NATed agent initiating control/data
+  connections) is not implemented; NATed hosts use mTLS over VPN/WireGuard or
+  the SSH reverse-tunnel helper `scripts/reverse_ssh_tunnel.sh`.
+- Per-account MD override is intentionally unsupported; all accounts share the
+  single shared MD gateway.
 - Dynamic account/gateway management is implemented through `/admin/*` and
   `scripts/tqsdk_admin.py`; the old public HTTP `POST /accounts` /
   `DELETE /accounts/{id}` routes remain unsupported (501) for compatibility.
@@ -94,11 +113,16 @@
   persistent cache ownership belongs to the archive/gateway; historical klines
   are proxied to the archive API.
 - Non-CTP trading adapters reject account service RPCs explicitly; TQ TD does
-  not implement settlement/transfer services. Transfer idempotency and limits
-  are process-local (reset on node restart).
-- Offline backend tests cover manager/split topology, admin security, agent
-  hardening, remote mTLS, archive backups/metrics/node tick feed and mock
-  boundaries; real CTP front/account connectivity and long-running broker soaks
+  not implement settlement/transfer services. CTP bank-transfer RPCs require a
+  real CTP TD front and have only been exercised through local unit/build
+  checks, not a live bank transfer.
+- Certificate tooling uses a local CA with CSR signing and automatic leaf
+  renewal; a built-in ACME client is not provided (external CA certificates can
+  be enrolled through the CSR flow).
+- Offline tests cover manager/split topology, admin security/CORS, agent
+  hardening, remote mTLS, options, transfer persistence, archive backups/
+  restore/metrics/node tick feed, ops scripts and web unit tests; real CTP
+  front/account connectivity, bank transfer and long-running broker soaks
   remain external environment checks (currently running against SimNow).
 
 ## Operational notes

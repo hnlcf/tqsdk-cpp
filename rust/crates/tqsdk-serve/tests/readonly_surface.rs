@@ -26,6 +26,7 @@ fn settings(port: u16) -> ServeSettings {
         archive_url: "http://127.0.0.1:18093".to_string(),
         archive_token: None,
         archive_tls: None,
+        transfer_store: None,
     }
 }
 
@@ -447,13 +448,17 @@ async fn intentional_unsupported_endpoints_return_explicit_errors() {
     assert_eq!(status, 501, "{body}");
     assert_eq!(body["error"], "phase 1 node is read-only");
 
+    let (status, body) = http_get(addr, "/catalog/options/products").await;
+    assert_eq!(status, 503, "{body}");
+    assert_eq!(body["error"], "catalog is not loaded");
+
     let (status, body) = http_get(addr, "/option/analytics/SHFE.rb2701").await;
-    assert_eq!(status, 501, "{body}");
-    assert_eq!(body["error"], "option analytics is not implemented");
+    assert_eq!(status, 503, "{body}");
+    assert_eq!(body["error"], "catalog is not loaded");
 
     let (status, body) = http_get(addr, "/option/surface/SHFE.rb2701").await;
-    assert_eq!(status, 501, "{body}");
-    assert_eq!(body["error"], "option surface is not implemented");
+    assert_eq!(status, 503, "{body}");
+    assert_eq!(body["error"], "catalog is not loaded");
 
     let (status, body) = http_get(addr, "/kline-cache/status").await;
     assert_eq!(status, 200, "{body}");

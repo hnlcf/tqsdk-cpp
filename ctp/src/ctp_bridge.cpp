@@ -190,6 +190,61 @@ std::string order_status(char value) {
 bool order_dead(char value) {
     return value == THOST_FTDC_OST_AllTraded || value == THOST_FTDC_OST_Canceled;
 }
+
+std::string transfer_direction_from_code(const CThostFtdcReqTransferField* req) {
+    const std::string code = req == nullptr ? std::string{} : text(req->TradeCode);
+    if (code == "202002") {
+        return "future_to_bank";
+    }
+    return "bank_to_future";
+}
+
+json transfer_request_result(const CThostFtdcReqTransferField* req,
+                             const std::string& direction) {
+    json result = {
+        {"direction", direction},
+        {"trade_code", req == nullptr ? std::string{} : text(req->TradeCode)},
+        {"bank_id", req == nullptr ? std::string{} : text(req->BankID)},
+        {"bank_branch_id", req == nullptr ? std::string{} : text(req->BankBranchID)},
+        {"bank_account", req == nullptr ? std::string{} : text(req->BankAccount)},
+        {"bank_serial", req == nullptr ? std::string{} : text(req->BankSerial)},
+        {"trade_date", req == nullptr ? std::string{} : text(req->TradeDate)},
+        {"trade_time", req == nullptr ? std::string{} : text(req->TradeTime)},
+        {"trading_day", req == nullptr ? std::string{} : text(req->TradingDay)},
+        {"currency_id", req == nullptr ? std::string{} : text(req->CurrencyID)},
+        {"trade_amount", req == nullptr ? 0.0 : req->TradeAmount},
+        {"future_fetch_amount", req == nullptr ? 0.0 : req->FutureFetchAmount},
+        {"plate_serial", req == nullptr ? 0 : req->PlateSerial},
+        {"future_serial", req == nullptr ? 0 : req->FutureSerial},
+        {"request_id", req == nullptr ? 0 : req->RequestID},
+    };
+    return result;
+}
+
+json transfer_response_result(const CThostFtdcRspTransferField* rsp,
+                              const std::string& direction) {
+    json result = transfer_request_result(nullptr, direction);
+    if (rsp != nullptr) {
+        result["trade_code"] = text(rsp->TradeCode);
+        result["bank_id"] = text(rsp->BankID);
+        result["bank_branch_id"] = text(rsp->BankBranchID);
+        result["bank_account"] = text(rsp->BankAccount);
+        result["bank_serial"] = text(rsp->BankSerial);
+        result["trade_date"] = text(rsp->TradeDate);
+        result["trade_time"] = text(rsp->TradeTime);
+        result["trading_day"] = text(rsp->TradingDay);
+        result["currency_id"] = text(rsp->CurrencyID);
+        result["trade_amount"] = rsp->TradeAmount;
+        result["future_fetch_amount"] = rsp->FutureFetchAmount;
+        result["plate_serial"] = rsp->PlateSerial;
+        result["future_serial"] = rsp->FutureSerial;
+        result["request_id"] = rsp->RequestID;
+        result["transfer_status"] = static_cast<int>(rsp->TransferStatus);
+        result["error_id"] = rsp->ErrorID;
+        result["error_msg"] = text(rsp->ErrorMsg);
+    }
+    return result;
+}
 } // namespace
 
 struct TqCtpBridge {
@@ -221,6 +276,7 @@ struct TqCtpBridge {
     std::string settlement_text;
     json settlement_meta = json::object();
     std::map<int, std::string> service_requests;
+    std::map<int, json> service_accum;
     tqsdk::ctp::PendingAcks pending_acks;
     std::chrono::steady_clock::time_point last_order{};
 
@@ -241,11 +297,23 @@ struct TqCtpBridge {
         }
         const std::string rid = found->second;
         service_requests.erase(found);
+        service_accum.erase(request_id);
         emit({{"type", "service"},
               {"rid", rid},
               {"ok", rsp == nullptr || rsp->ErrorID == 0},
               {"result", result},
               {"error", rsp == nullptr ? std::string{} : text(rsp->ErrorMsg)}});
+    }
+
+    void reject_service(int request_id, const std::string& rid,
+                        const std::string& message) {
+        service_requests.erase(request_id);
+        service_accum.erase(request_id);
+        emit({{"type", "service"},
+              {"rid", rid},
+              {"ok", false},
+              {"result", json::object()},
+              {"error", message}});
     }
 
     void emit_error(const std::string& message) {
@@ -720,12 +788,271 @@ public:
                        {"error_msg", info == nullptr ? std::string{} : text(info->ErrorMsg)}});
     }
 
+    void OnRspQryContractBank(CThostFtdcContractBankField* bank,
+                              CThostFtdcRspInfoField* info,
+                              int request_id,
+                              bool last) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        if (bridge_->service_requests.count(request_id) == 0) {
+            return;
+        }
+        auto& accum = bridge_->service_accum[request_id];
+        if (!accum.contains("banks") || !accum["banks"].is_array()) {
+            accum["banks"] = json::array();
+        }
+        if (bank != nullptr) {
+            accum["banks"].push_back({
+                {"bank_id", text(bank->BankID)},
+                {"bank_branch_id", text(bank->BankBrchID)},
+                {"bank_name", text(bank->BankName)},
+            });
+        }
+        if (!last) {
+            return;
+        }
+        const std::string kind = accum.value("kind", "banks");
+        json result;
+        if (kind == "registration") {
+            result = {
+                {"bank_id", accum.value("bank_id", std::string{})},
+                {"registered", !accum["banks"].empty()},
+                {"banks", accum["banks"]},
+            };
+        } else {
+            result = {{"banks", accum["banks"]}};
+        }
+        bridge_->finish_service(request_id, info, result);
+    }
+
+    void OnRspQryTransferBank(CThostFtdcTransferBankField* bank,
+                              CThostFtdcRspInfoField* info,
+                              int request_id,
+                              bool last) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        if (bridge_->service_requests.count(request_id) == 0) {
+            return;
+        }
+        auto& accum = bridge_->service_accum[request_id];
+        if (!accum.contains("banks") || !accum["banks"].is_array()) {
+            accum["banks"] = json::array();
+        }
+        if (bank != nullptr) {
+            accum["banks"].push_back({
+                {"bank_id", text(bank->BankID)},
+                {"bank_branch_id", text(bank->BankBrchID)},
+                {"bank_name", text(bank->BankName)},
+                {"active", bank->IsActive != 0},
+            });
+        }
+        if (!last) {
+            return;
+        }
+        const std::string kind = accum.value("kind", "banks");
+        json result;
+        if (kind == "registration") {
+            result = {
+                {"bank_id", accum.value("bank_id", std::string{})},
+                {"registered", !accum["banks"].empty()},
+                {"banks", accum["banks"]},
+            };
+        } else {
+            result = {{"banks", accum["banks"]}};
+        }
+        bridge_->finish_service(request_id, info, result);
+    }
+
+    void OnRspQryTransferSerial(CThostFtdcTransferSerialField* serial,
+                                CThostFtdcRspInfoField* info,
+                                int request_id,
+                                bool last) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        if (bridge_->service_requests.count(request_id) == 0) {
+            return;
+        }
+        auto& accum = bridge_->service_accum[request_id];
+        if (!accum.contains("transfers") || !accum["transfers"].is_array()) {
+            accum["transfers"] = json::array();
+        }
+        if (serial != nullptr) {
+            accum["transfers"].push_back({
+                {"plate_serial", serial->PlateSerial},
+                {"trade_date", text(serial->TradeDate)},
+                {"trading_day", text(serial->TradingDay)},
+                {"trade_time", text(serial->TradeTime)},
+                {"trade_code", text(serial->TradeCode)},
+                {"bank_id", text(serial->BankID)},
+                {"bank_branch_id", text(serial->BankBranchID)},
+                {"bank_account", text(serial->BankAccount)},
+                {"bank_serial", text(serial->BankSerial)},
+                {"account_id", text(serial->AccountID)},
+                {"future_serial", serial->FutureSerial},
+                {"currency_id", text(serial->CurrencyID)},
+                {"trade_amount", serial->TradeAmount},
+                {"cust_fee", serial->CustFee},
+                {"broker_fee", serial->BrokerFee},
+                {"availability_flag", std::string(1, serial->AvailabilityFlag)},
+                {"error_id", serial->ErrorID},
+                {"error_msg", text(serial->ErrorMsg)},
+            });
+        }
+        if (!last) {
+            return;
+        }
+        json result = {
+            {"bank_id", accum.value("bank_id", std::string{})},
+            {"transfers", accum["transfers"]},
+        };
+        bridge_->finish_service(request_id, info, result);
+    }
+
+    void OnRspFromBankToFutureByFuture(CThostFtdcReqTransferField* req,
+                                       CThostFtdcRspInfoField* info,
+                                       int request_id,
+                                       bool last) override {
+        finish_transfer_rsp(req, info, request_id, last, "bank_to_future");
+    }
+
+    void OnRspFromFutureToBankByFuture(CThostFtdcReqTransferField* req,
+                                       CThostFtdcRspInfoField* info,
+                                       int request_id,
+                                       bool last) override {
+        finish_transfer_rsp(req, info, request_id, last, "future_to_bank");
+    }
+
+    void OnRtnFromBankToFutureByFuture(CThostFtdcRspTransferField* rsp) override {
+        finish_transfer_rtn(rsp, "bank_to_future");
+    }
+
+    void OnRtnFromFutureToBankByFuture(CThostFtdcRspTransferField* rsp) override {
+        finish_transfer_rtn(rsp, "future_to_bank");
+    }
+
+    void OnErrRtnBankToFutureByFuture(CThostFtdcReqTransferField* req,
+                                      CThostFtdcRspInfoField* info) override {
+        finish_transfer_err(req, info, "bank_to_future");
+    }
+
+    void OnErrRtnFutureToBankByFuture(CThostFtdcReqTransferField* req,
+                                      CThostFtdcRspInfoField* info) override {
+        finish_transfer_err(req, info, "future_to_bank");
+    }
+
+    void OnRspQueryBankAccountMoneyByFuture(CThostFtdcReqQueryAccountField* req,
+                                             CThostFtdcRspInfoField* info,
+                                             int request_id,
+                                             bool last) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        if (bridge_->service_requests.count(request_id) == 0) {
+            return;
+        }
+        if (info != nullptr && info->ErrorID != 0) {
+            auto& accum = bridge_->service_accum[request_id];
+            json result = {
+                {"bank_id", accum.value("bank_id", std::string{})},
+                {"bank_branch_id", accum.value("bank_branch_id", std::string{})},
+                {"bank_account", req == nullptr ? std::string{} : text(req->BankAccount)},
+                {"currency_id", accum.value("currency_id", std::string{"CNY"})},
+                {"error_id", info->ErrorID},
+                {"error_msg", text(info->ErrorMsg)},
+            };
+            bridge_->finish_service(request_id, info, result);
+        }
+    }
+
+    void OnRtnQueryBankBalanceByFuture(
+        CThostFtdcNotifyQueryAccountField* notify) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        if (notify == nullptr ||
+            bridge_->service_requests.count(notify->RequestID) == 0) {
+            return;
+        }
+        json result = {
+            {"bank_id", text(notify->BankID)},
+            {"bank_branch_id", text(notify->BankBranchID)},
+            {"bank_account", text(notify->BankAccount)},
+            {"currency_id", text(notify->CurrencyID)},
+            {"balance", notify->BankUseAmount},
+            {"available", notify->BankUseAmount},
+            {"fetchable", notify->BankFetchAmount},
+            {"error_id", notify->ErrorID},
+            {"error_msg", text(notify->ErrorMsg)},
+        };
+        CThostFtdcRspInfoField info{};
+        info.ErrorID = notify->ErrorID;
+        set_field(info.ErrorMsg, sizeof(info.ErrorMsg), text(notify->ErrorMsg));
+        bridge_->finish_service(notify->RequestID, &info, result);
+    }
+
+    void OnErrRtnQueryBankBalanceByFuture(CThostFtdcReqQueryAccountField* req,
+                                          CThostFtdcRspInfoField* info) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        if (req == nullptr || bridge_->service_requests.count(req->RequestID) == 0) {
+            return;
+        }
+        auto& accum = bridge_->service_accum[req->RequestID];
+        json result = {
+            {"bank_id", accum.value("bank_id", std::string{})},
+            {"bank_branch_id", accum.value("bank_branch_id", std::string{})},
+            {"bank_account", text(req->BankAccount)},
+            {"currency_id", accum.value("currency_id", std::string{"CNY"})},
+            {"error_id", info == nullptr ? 0 : info->ErrorID},
+            {"error_msg", info == nullptr ? std::string{} : text(info->ErrorMsg)},
+        };
+        bridge_->finish_service(req->RequestID, info, result);
+    }
+
 public:
     void request_snapshot() {
         query_snapshot();
     }
 
 private:
+    void finish_transfer_rsp(CThostFtdcReqTransferField* req,
+                             CThostFtdcRspInfoField* info,
+                             int request_id,
+                             bool last,
+                             const char* direction) {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        if (bridge_->service_requests.count(request_id) == 0) {
+            return;
+        }
+        const bool ok = info == nullptr || info->ErrorID == 0;
+        if (!last && ok) {
+            return;
+        }
+        json result = transfer_request_result(req, direction);
+        result["error_id"] = info == nullptr ? 0 : info->ErrorID;
+        result["error_msg"] = info == nullptr ? std::string{} : text(info->ErrorMsg);
+        bridge_->finish_service(request_id, info, result);
+    }
+
+    void finish_transfer_rtn(CThostFtdcRspTransferField* rsp,
+                             const char* direction) {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        if (rsp == nullptr || bridge_->service_requests.count(rsp->RequestID) == 0) {
+            return;
+        }
+        json result = transfer_response_result(rsp, direction);
+        CThostFtdcRspInfoField info{};
+        info.ErrorID = rsp->ErrorID;
+        set_field(info.ErrorMsg, sizeof(info.ErrorMsg), text(rsp->ErrorMsg));
+        bridge_->finish_service(rsp->RequestID, &info, result);
+    }
+
+    void finish_transfer_err(CThostFtdcReqTransferField* req,
+                             CThostFtdcRspInfoField* info,
+                             const char* direction) {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        const int request_id = req == nullptr ? 0 : req->RequestID;
+        if (request_id == 0 || bridge_->service_requests.count(request_id) == 0) {
+            return;
+        }
+        json result = transfer_request_result(req, direction);
+        result["error_id"] = info == nullptr ? 0 : info->ErrorID;
+        result["error_msg"] = info == nullptr ? std::string{} : text(info->ErrorMsg);
+        bridge_->finish_service(request_id, info, result);
+    }
+
     void login() {
         CThostFtdcReqUserLoginField request{};
         set_field(request.BrokerID, sizeof(request.BrokerID), bridge_->config.broker_id);
@@ -915,6 +1242,8 @@ extern "C" void tq_ctp_stop(TqCtpBridge* bridge) {
         std::lock_guard<std::recursive_mutex> lock(bridge->mutex);
         bridge->callback = nullptr;
         bridge->user = nullptr;
+        bridge->service_requests.clear();
+        bridge->service_accum.clear();
     }
     if (!was_started) {
         return;
@@ -1212,6 +1541,157 @@ extern "C" int tq_ctp_request_service(TqCtpBridge* bridge, const char* request_j
                 bridge->emit({{"type", "service"}, {"rid", rid}, {"ok", false},
                               {"result", json::object()},
                               {"error", "ReqQrySettlementInfoConfirm rejected"}});
+                return -1;
+            }
+            return 0;
+        }
+        const json params = request.value("params", json::object());
+        if (method == "transfer.banks" || method == "transfer.registration") {
+            const std::string bank_id = params.value("bank_id", "");
+            const std::string bank_branch_id = params.value("bank_branch_id", "");
+            CThostFtdcQryContractBankField query{};
+            set_field(query.BrokerID, sizeof(query.BrokerID), bridge->config.broker_id);
+            set_field(query.BankID, sizeof(query.BankID), bank_id);
+            set_field(query.BankBrchID, sizeof(query.BankBrchID), bank_branch_id);
+            const int id = ++bridge->request_id;
+            bridge->service_requests[id] = rid;
+            bridge->service_accum[id] = {
+                {"kind", method == "transfer.registration" ? "registration" : "banks"},
+                {"bank_id", bank_id},
+                {"banks", json::array()},
+            };
+            int result = bridge->td_api->ReqQryContractBank(&query, id);
+            if (result != 0) {
+                CThostFtdcQryTransferBankField fallback{};
+                set_field(fallback.BankID, sizeof(fallback.BankID), bank_id);
+                set_field(fallback.BankBrchID, sizeof(fallback.BankBrchID), bank_branch_id);
+                result = bridge->td_api->ReqQryTransferBank(&fallback, id);
+            }
+            if (result != 0) {
+                bridge->reject_service(id, rid, "ReqQryContractBank rejected");
+                return -1;
+            }
+            return 0;
+        }
+        if (method == "transfer.serial") {
+            const std::string bank_id = params.value("bank_id", "");
+            CThostFtdcQryTransferSerialField query{};
+            set_field(query.BrokerID, sizeof(query.BrokerID), bridge->config.broker_id);
+            set_field(query.AccountID, sizeof(query.AccountID), bridge->config.user_id);
+            set_field(query.BankID, sizeof(query.BankID), bank_id);
+            set_field(query.CurrencyID, sizeof(query.CurrencyID),
+                      params.value("currency_id", "CNY"));
+            const int id = ++bridge->request_id;
+            bridge->service_requests[id] = rid;
+            bridge->service_accum[id] = {
+                {"kind", "serial"},
+                {"bank_id", bank_id},
+                {"transfers", json::array()},
+            };
+            if (bridge->td_api->ReqQryTransferSerial(&query, id) != 0) {
+                bridge->reject_service(id, rid, "ReqQryTransferSerial rejected");
+                return -1;
+            }
+            return 0;
+        }
+        if (method == "transfer.bank_balance") {
+            CThostFtdcReqQueryAccountField query{};
+            set_field(query.TradeCode, sizeof(query.TradeCode), "204002");
+            const std::string bank_id = params.value("bank_id", "");
+            const std::string bank_branch_id = params.value("bank_branch_id", "");
+            const std::string bank_account = params.value("bank_account", "");
+            const std::string bank_password = params.value("bank_password", "");
+            const std::string customer_name = params.value("customer_name", "");
+            const std::string id_card_type = params.value("id_card_type", "");
+            const std::string id_card_no = params.value("id_card_no", "");
+            const std::string currency_id = params.value("currency_id", "CNY");
+            set_field(query.BankID, sizeof(query.BankID), bank_id);
+            set_field(query.BankBranchID, sizeof(query.BankBranchID), bank_branch_id);
+            set_field(query.BrokerID, sizeof(query.BrokerID), bridge->config.broker_id);
+            set_field(query.CustomerName, sizeof(query.CustomerName), customer_name);
+            query.IdCardType = id_card_type.empty() ? '\0' : id_card_type[0];
+            set_field(query.IdentifiedCardNo, sizeof(query.IdentifiedCardNo), id_card_no);
+            query.CustType = '\0';
+            set_field(query.BankAccount, sizeof(query.BankAccount), bank_account);
+            set_field(query.BankPassWord, sizeof(query.BankPassWord), bank_password);
+            set_field(query.AccountID, sizeof(query.AccountID), bridge->config.user_id);
+            set_field(query.Password, sizeof(query.Password), bridge->config.password);
+            set_field(query.UserID, sizeof(query.UserID), bridge->config.user_id);
+            set_field(query.CurrencyID, sizeof(query.CurrencyID), currency_id);
+            set_field(query.DeviceID, sizeof(query.DeviceID), "PC");
+            const int id = ++bridge->request_id;
+            query.RequestID = id;
+            query.FutureSerial = id;
+            bridge->service_requests[id] = rid;
+            bridge->service_accum[id] = {
+                {"kind", "bank_balance"},
+                {"bank_id", bank_id},
+                {"bank_branch_id", bank_branch_id},
+                {"currency_id", currency_id},
+            };
+            if (bridge->td_api->ReqQueryBankAccountMoneyByFuture(&query, id) != 0) {
+                bridge->reject_service(id, rid, "ReqQueryBankAccountMoneyByFuture rejected");
+                return -1;
+            }
+            return 0;
+        }
+        if (method == "transfer.submit") {
+            const std::string direction = params.value("direction", "bank_to_future");
+            const bool bank_to_future = direction != "future_to_bank";
+            CThostFtdcReqTransferField query{};
+            set_field(query.TradeCode, sizeof(query.TradeCode),
+                      bank_to_future ? "202001" : "202002");
+            const std::string bank_id = params.value("bank_id", "");
+            const std::string bank_branch_id = params.value("bank_branch_id", "");
+            const std::string bank_account = params.value("bank_account", "");
+            const std::string bank_password = params.value("bank_password", "");
+            const std::string customer_name = params.value("customer_name", "");
+            const std::string id_card_type = params.value("id_card_type", "");
+            const std::string id_card_no = params.value("id_card_no", "");
+            const std::string currency_id = params.value("currency_id", "CNY");
+            const double amount = params.value("amount", 0.0);
+            set_field(query.BankID, sizeof(query.BankID), bank_id);
+            set_field(query.BankBranchID, sizeof(query.BankBranchID), bank_branch_id);
+            set_field(query.BrokerID, sizeof(query.BrokerID), bridge->config.broker_id);
+            set_field(query.TradeDate, sizeof(query.TradeDate), "");
+            set_field(query.TradeTime, sizeof(query.TradeTime), "");
+            set_field(query.BankSerial, sizeof(query.BankSerial), rid);
+            set_field(query.TradingDay, sizeof(query.TradingDay), "");
+            set_field(query.CustomerName, sizeof(query.CustomerName), customer_name);
+            query.IdCardType = id_card_type.empty() ? '\0' : id_card_type[0];
+            set_field(query.IdentifiedCardNo, sizeof(query.IdentifiedCardNo), id_card_no);
+            query.CustType = '\0';
+            set_field(query.BankAccount, sizeof(query.BankAccount), bank_account);
+            set_field(query.BankPassWord, sizeof(query.BankPassWord), bank_password);
+            set_field(query.AccountID, sizeof(query.AccountID), bridge->config.user_id);
+            set_field(query.Password, sizeof(query.Password), bridge->config.password);
+            query.InstallID = 0;
+            set_field(query.UserID, sizeof(query.UserID), bridge->config.user_id);
+            query.VerifyCertNoFlag = '\0';
+            set_field(query.CurrencyID, sizeof(query.CurrencyID), currency_id);
+            query.TradeAmount = amount;
+            query.FutureFetchAmount = bank_to_future ? 0.0 : amount;
+            query.FeePayFlag = '\0';
+            set_field(query.DeviceID, sizeof(query.DeviceID), "PC");
+            query.BankPwdFlag = '\0';
+            query.SecuPwdFlag = '\0';
+            const int id = ++bridge->request_id;
+            query.RequestID = id;
+            query.FutureSerial = id;
+            query.TransferStatus = '\0';
+            bridge->service_requests[id] = rid;
+            bridge->service_accum[id] = {
+                {"kind", "transfer"},
+                {"direction", direction},
+            };
+            const int result = bank_to_future
+                ? bridge->td_api->ReqFromBankToFutureByFuture(&query, id)
+                : bridge->td_api->ReqFromFutureToBankByFuture(&query, id);
+            if (result != 0) {
+                bridge->reject_service(
+                    id, rid,
+                    bank_to_future ? "ReqFromBankToFutureByFuture rejected"
+                                   : "ReqFromFutureToBankByFuture rejected");
                 return -1;
             }
             return 0;

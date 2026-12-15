@@ -12,14 +12,20 @@ pnpm --dir board install
 pnpm --dir board dev
 ```
 
-默认 Vite 监听 `127.0.0.1:5173`，并把 `/api` 代理到
-`http://127.0.0.1:18081`。连接其他 node：
+默认 Vite 监听 `127.0.0.1:5173`，并把 `/api`（含 WebSocket）代理到
+`http://127.0.0.1:18081`，把 `/admin-api` 代理到 `http://127.0.0.1:18084`。
+连接其他 node/admin：
 
 ```bash
-VITE_PROXY_TARGET=http://127.0.0.1:18082 pnpm --dir board dev
+VITE_PROXY_TARGET=http://127.0.0.1:18082 \
+VITE_ADMIN_TARGET=http://127.0.0.1:18084 \
+pnpm --dir board dev
 ```
 
-打开 <http://127.0.0.1:5173>。运行中的顶栏「节点」也可以切换到远端 node。
+打开 <http://127.0.0.1:5173>。运行中的顶栏「节点」可以切换远端 node；
+顶栏「管理」或 `?view=admin` 打开管理控制台（在页面连接设置中填写 admin
+地址与 token，默认同源 `/admin-api`；直接跨域访问 admin 时需在 node
+`[admin] allowed_origins` 中配置页面源）。
 
 生产构建和检查：
 
@@ -30,9 +36,22 @@ pnpm --dir board build
 pnpm --dir board --filter tqsdk-board preview
 ```
 
+生产部署由 `scripts/tqsdk_web.py`（systemd `tqsdk-web.service`）在
+`127.0.0.1:18085` 同时提供 `dist/` 静态资源和同源代理：`/api/*`/`/api/stream`
+-> node `18081`，`/admin-api/*` -> admin `18084`。`deploy_backend.sh` 会把
+`board/apps/web/dist` 部署到 `<部署目录>/web`；远程访问通过 SSH 隧道/VPN 或
+TLS 反向代理，不要把 18085 直接暴露到公网。
+
+```bash
+# 本地直接用部署目录的 web bundle 启动
+python3 scripts/tqsdk_web.py --web-dir board/apps/web/dist \
+  --port 18085 --node-url http://127.0.0.1:18081 --admin-url http://127.0.0.1:18084
+```
+
 数据路径、桌面 Rust bridge、远端 node 和字体策略见
 [../../docs/DATA_FLOW.md](../../docs/DATA_FLOW.md) 与
-[../../docs/FRONTEND.md](../../docs/FRONTEND.md)。
+[../../docs/FRONTEND.md](../../docs/FRONTEND.md)。`board/native` 目前保持
+不改动。
 
 ## 已实现功能
 
@@ -50,7 +69,10 @@ pnpm --dir board --filter tqsdk-board preview
 - 账户权益：权益、可用、保证金、浮盈、风险度；5s REST 对账与 WS 快照同步；
 - `/readyz` 门禁：未 ready 或 WS 断开时禁止报单；
 - 自选/下单/指标设置完整支持 dark/light 主题；
-- 深链：`?view=futures|options`、`?mode=time|kline`、`?theme=dark|light`、
+- 管理控制台：连接目录/token 设置（localStorage）、node/archive 状态卡片、共享 MD 切换、
+  hosts/gateways/accounts 列表、网关 JSON 模板创建/编辑/重启/删除、账户绑定/删除、
+  archive 状态与触发备份、审计日志、Prometheus 指标查看；
+- 深链：`?view=futures|options|admin`、`?mode=time|kline`、`?theme=dark|light`、
   `?indicators=ma,boll,macd,rsi`。
 
 ## 目录
@@ -59,13 +81,16 @@ pnpm --dir board --filter tqsdk-board preview
 board/apps/web/
   src/
     api/client.ts          REST + WebSocket + 重连/订阅
+    api/admin.ts           admin API client + localStorage 配置
+    api/admin.test.ts      admin client 单元测试
     chart/KLineChart.tsx   K 线 + 指标
     chart/IntradayChart.tsx 分时
     indicators/            MA/EMA/BOLL/MACD/RSI
     components/            自选、下单、盘口、分笔、交易表、顶栏
-    pages/                 期货列表、期权链
+    pages/                 期货列表、期权链、AdminPage 管理控制台
+    hooks/                 终端偏好与深链
     lib/                   storage/format
-    styles/global.css
+    styles/global.css + admin-console.css
   package.json
   pnpm-lock.yaml
   pnpm-workspace.yaml

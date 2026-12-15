@@ -23,6 +23,15 @@ port = 18084
 token = "replace-with-admin-token"
 # token_file = "run/admin.token"
 audit_log = "run/admin_audit.jsonl"
+# Browser origins allowed to call the admin API (CORS). The web admin page on
+# Vite's default dev port works through the /admin-api proxy; for direct
+# browser access set the exact page origin(s) here.
+allowed_origins = [
+  "http://127.0.0.1:5173",
+  "http://localhost:5173",
+  "http://127.0.0.1:4173",
+  "http://localhost:4173",
+]
 
 # Optional admin HTTPS/mTLS (required for non-loopback bind):
 # [admin.tls]
@@ -40,6 +49,8 @@ symbols = []
 # archive_url defaults to http://127.0.0.1:18093
 # archive_token = ""
 # [serve.archive_tls] ... for remote HTTPS archive
+# Persist transfer idempotency records and daily limits across restarts:
+transfer_store = "run/transfer_book.json"
 
 [serve.ws]
 path = "/stream"

@@ -1,0 +1,11 @@
+[Unit]
+Description=Run TQSDK certificate renewal weekly off-hours
+
+[Timer]
+OnCalendar=Sat *-*-* 04:00:00
+AccuracySec=5min
+Persistent=false
+Unit=tqsdk-cert-rotate.service
+
+[Install]
+WantedBy=timers.target

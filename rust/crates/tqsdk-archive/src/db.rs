@@ -88,14 +88,17 @@ pub struct ArchiveDb {
     lock: Arc<Mutex<()>>,
 }
 
+fn resolve_duckdb_bin(bin: Option<String>) -> String {
+    bin.filter(|value| !value.is_empty())
+        .or_else(|| std::env::var("TQSDK_DUCKDB_BIN").ok())
+        .unwrap_or_else(|| "duckdb".to_string())
+}
+
 impl ArchiveDb {
     pub fn new(path: impl Into<PathBuf>, bin: Option<String>) -> Self {
         Self {
             path: path.into(),
-            bin: bin
-                .filter(|value| !value.is_empty())
-                .or_else(|| std::env::var("TQSDK_DUCKDB_BIN").ok())
-                .unwrap_or_else(|| "duckdb".to_string()),
+            bin: resolve_duckdb_bin(bin),
             lock: Arc::new(Mutex::new(())),
         }
     }
@@ -256,6 +259,137 @@ impl ArchiveDb {
         let escaped = destination.display().to_string().replace('\'', "''");
         self.run(&format!("EXPORT DATABASE '{escaped}' (FORMAT PARQUET);"))?;
         Ok(())
+    }
+
+    /// Validate and restore a DuckDB `EXPORT DATABASE` directory into a new
+    /// database file. The restore is staged into a temporary database and
+    /// renamed into place only after schema/count verification. If the target
+    /// already exists and `force` is set, it is preserved as a sibling
+    /// `.pre-restore-<stamp>` file.
+    pub fn restore_database(
+        backup: &Path,
+        target: &Path,
+        force: bool,
+        bin: Option<String>,
+    ) -> Result<Value, String> {
+        if !backup.is_dir() {
+            return Err(format!("backup directory not found: {}", backup.display()));
+        }
+        if !backup.join("schema.sql").is_file() {
+            return Err(format!(
+                "backup directory {} is missing schema.sql",
+                backup.display()
+            ));
+        }
+        let has_parquet = std::fs::read_dir(backup)
+            .map_err(|error| format!("read backup directory: {error}"))?
+            .filter_map(Result::ok)
+            .any(|entry| entry.file_name().to_string_lossy().ends_with(".parquet"));
+        if !has_parquet {
+            return Err(format!(
+                "backup directory {} contains no parquet export files",
+                backup.display()
+            ));
+        }
+        if target.exists() && !force {
+            return Err(format!(
+                "restore target {} already exists; pass --force to replace it",
+                target.display()
+            ));
+        }
+        if let Some(parent) = target.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("create restore parent: {error}"))?;
+        }
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis())
+            .unwrap_or(0);
+        let file_name = target
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("archive.duckdb");
+        let temp = target.with_file_name(format!(
+            "{file_name}.restore-{}-{stamp}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&temp);
+        let escaped_backup = backup.display().to_string().replace('\'', "''");
+        let db = ArchiveDb::new(temp.clone(), bin);
+        let restore_result = (|| -> Result<Value, String> {
+            db.run(&format!("IMPORT DATABASE '{escaped_backup}';"))?;
+            db.initialize()?;
+            let version_text =
+                db.run("SELECT value FROM schema_meta WHERE key='schema_version' LIMIT 1")?;
+            let version = serde_json::from_str::<Vec<Value>>(&version_text)
+                .ok()
+                .and_then(|rows| rows.first().cloned())
+                .and_then(|row| row.get("value").cloned())
+                .and_then(|value| value.as_str().map(str::to_string))
+                .and_then(|value| value.parse::<u32>().ok())
+                .unwrap_or(0);
+            if version < 3 {
+                return Err(format!(
+                    "restored database schema version {version} is too old"
+                ));
+            }
+            let count = |table: &str| -> Result<u64, String> {
+                let text = db.run(&format!("SELECT count(*) AS n FROM {table};"))?;
+                Ok(serde_json::from_str::<Vec<Value>>(&text)
+                    .ok()
+                    .and_then(|rows| rows.first().cloned())
+                    .and_then(|row| row.get("n").cloned())
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(0))
+            };
+            let kline_rows = count("kline_bars")?;
+            let kline_series = count("series_state")?;
+            Ok(json!({
+                "schema_version": version.to_string(),
+                "kline_rows": kline_rows,
+                "kline_series": kline_series,
+            }))
+        })();
+        let verified = match restore_result {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = std::fs::remove_file(&temp);
+                let _ = std::fs::remove_file(temp.with_extension("wal"));
+                return Err(error);
+            }
+        };
+        let mut previous = None;
+        let old_path = if target.exists() {
+            let old = target.with_file_name(format!("{file_name}.pre-restore-{stamp}"));
+            std::fs::rename(target, &old)
+                .map_err(|error| format!("move existing database aside: {error}"))?;
+            previous = Some(old.display().to_string());
+            Some(old)
+        } else {
+            None
+        };
+        if let Err(error) = std::fs::rename(&temp, target) {
+            if let Some(old) = &old_path {
+                let _ = std::fs::rename(old, target);
+            }
+            let _ = std::fs::remove_file(&temp);
+            return Err(format!("activate restored database: {error}"));
+        }
+        for suffix in [".wal", ".tmp"] {
+            let sidecar = PathBuf::from(format!("{}{suffix}", temp.display()));
+            let _ = std::fs::remove_file(sidecar);
+        }
+        Ok(json!({
+            "ok": true,
+            "backup": backup.display().to_string(),
+            "db": target.display().to_string(),
+            "schema_version": verified["schema_version"],
+            "kline_rows": verified["kline_rows"],
+            "kline_series": verified["kline_series"],
+            "previous_db": previous,
+        }))
     }
 
     pub fn page_before(

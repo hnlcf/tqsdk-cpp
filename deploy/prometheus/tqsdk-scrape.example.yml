@@ -1,0 +1,63 @@
+# Example Prometheus scrape configuration for a manager-mode TQSDK deployment.
+# Copy/merge into prometheus.yml and adjust paths/hosts.
+#
+# Node admin /metrics is Prometheus text and requires the admin token. The
+# token_file path below is read on every scrape, so rotating run/admin.token
+# does not require reloading Prometheus. Admin TLS/mTLS deployments should
+# enable scheme: https and tls_config below and/or put Prometheus behind an
+# SSH tunnel / reverse proxy.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - tqsdk-alerts.rules.yml
+
+scrape_configs:
+  - job_name: tqsdk-node-admin
+    metrics_path: /admin/metrics
+    authorization:
+      type: Bearer
+      credentials_file: /home/hnlcf/Applications/tqsdk/run/admin.token
+    static_configs:
+      - targets: ["127.0.0.1:18084"]
+    # For admin HTTPS:
+    # scheme: https
+    # tls_config:
+    #   ca_file: /home/hnlcf/Applications/tqsdk/config/tls/ca.pem
+    #   cert_file: /home/hnlcf/Applications/tqsdk/config/tls/prometheus.pem
+    #   key_file: /home/hnlcf/Applications/tqsdk/config/tls/prometheus.key
+    #   server_name: node-admin.internal
+
+  - job_name: tqsdk-archive
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["127.0.0.1:18093"]
+    # If archive.http.token is configured, uncomment:
+    # authorization:
+    #   type: Bearer
+    #   credentials_file: /home/hnlcf/Applications/tqsdk/run/archive.token
+    # For archive HTTPS/mTLS:
+    # scheme: https
+    # tls_config:
+    #   ca_file: /home/hnlcf/Applications/tqsdk/config/tls/ca.pem
+    #   cert_file: /home/hnlcf/Applications/tqsdk/config/tls/prometheus.pem
+    #   key_file: /home/hnlcf/Applications/tqsdk/config/tls/prometheus.key
+    #   server_name: archive.internal
+
+  # Remote agents expose /metrics on their HTTPS mTLS control endpoint.
+  # Local agents use a UDS socket; their gateway states are included in
+  # tqsdk-node-admin metrics (tqsdk_node_gateway_state / restarts).
+  - job_name: tqsdk-agent-remote
+    metrics_path: /metrics
+    scheme: https
+    authorization:
+      type: Bearer
+      credentials_file: /home/hnlcf/Applications/tqsdk/run/remote-agent.token
+    tls_config:
+      ca_file: /home/hnlcf/Applications/tqsdk/config/tls/ca.pem
+      cert_file: /home/hnlcf/Applications/tqsdk/config/tls/prometheus.pem
+      key_file: /home/hnlcf/Applications/tqsdk/config/tls/prometheus.key
+      server_name: agent-a.internal
+    static_configs:
+      - targets: ["10.0.0.12:18443"]

@@ -27,7 +27,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            cmake ninja-build g++ libssl-dev curl zip unzip tar patchelf
+            cmake ninja-build g++ libssl-dev curl zip unzip tar patchelf openssl
 
       - name: Bootstrap vcpkg
         run: |
@@ -66,6 +66,16 @@ jobs:
           TQSDK_CTP_BRIDGE_LIB_DIR: ${{ github.workspace }}/build-backend
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: Manager fixture smoke
+        env:
+          TQSDK_CTP_BRIDGE_LIB_DIR: ${{ github.workspace }}/build-backend
+        run: ./scripts/ci_manager_smoke.sh
+
+      - name: Alerting and retention script tests
+        run: |
+          python3 scripts/test_tqsdk_alert.py -v
+          python3 scripts/test_tqsdk_retention.py -v
+
       - name: Install coverage tools
         run: |
           rustup component add llvm-tools-preview
@@ -93,3 +103,32 @@ jobs:
             build-backend/Testing/Temporary/
             build-backend/*.log
           if-no-files-found: ignore
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.16.1
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: board/pnpm-lock.yaml
+
+      - name: Install web dependencies
+        run: pnpm --dir board install --frozen-lockfile
+
+      - name: Web typecheck
+        run: pnpm --dir board typecheck
+
+      - name: Web unit tests
+        run: pnpm --dir board test
+
+      - name: Web production build
+        run: pnpm --dir board build

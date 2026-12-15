@@ -255,8 +255,16 @@ async fn metrics(
 async fn backup(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
     authorize(&state, &headers)?;
+    let keep = match query.get("keep") {
+        Some(raw) if !raw.trim().is_empty() => raw
+            .trim()
+            .parse::<usize>()
+            .map_err(|_| ApiError::bad("invalid keep"))?,
+        _ => state.config.archive.backup_keep,
+    };
     let base = if state.config.archive.backup_dir.as_os_str().is_empty() {
         PathBuf::from("archive/backups")
     } else {
@@ -271,13 +279,68 @@ async fn backup(
     let target = destination.clone();
     task(move || db.export_database(&target)).await?;
     let (files, bytes) = summarize_directory(&destination).map_err(ApiError::internal)?;
+    let pruned = prune_backups(&base, keep, &destination).map_err(ApiError::internal)?;
     Ok(Json(json!({
         "ok": true,
         "path": destination.display().to_string(),
         "files": files,
         "bytes": bytes,
         "format": "duckdb_export_parquet",
+        "pruned": pruned,
     })))
+}
+
+fn prune_backups(
+    base: &std::path::Path,
+    keep: usize,
+    current: &std::path::Path,
+) -> Result<usize, String> {
+    if keep == 0 {
+        return Ok(0);
+    }
+    let entries = match std::fs::read_dir(base) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(format!("read backup dir {}: {error}", base.display())),
+    };
+    let mut backups: Vec<(String, PathBuf, std::time::SystemTime)> = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.starts_with("backup_") {
+            continue;
+        }
+        let file_type = entry.file_type().map_err(|error| error.to_string())?;
+        if file_type.is_dir() {
+            let modified = entry
+                .metadata()
+                .ok()
+                .and_then(|metadata| metadata.modified().ok())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            backups.push((name, entry.path(), modified));
+        }
+    }
+    backups.sort_by(|left, right| {
+        let left_current = left.1 == current;
+        let right_current = right.1 == current;
+        if left_current != right_current {
+            return if left_current {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Greater
+            };
+        }
+        right.2.cmp(&left.2).then_with(|| right.0.cmp(&left.0))
+    });
+    let mut pruned = 0usize;
+    for (index, (_, path, _)) in backups.into_iter().enumerate() {
+        if index >= keep && path != current {
+            std::fs::remove_dir_all(&path)
+                .map_err(|error| format!("remove old backup {}: {error}", path.display()))?;
+            pruned += 1;
+        }
+    }
+    Ok(pruned)
 }
 
 fn summarize_directory(root: &std::path::Path) -> Result<(usize, u64), String> {

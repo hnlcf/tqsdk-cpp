@@ -2,6 +2,7 @@
 Description=TQSDK periodic account/position/order/trade reconciliation snapshots
 After=tqsdk-node.service
 Wants=tqsdk-node.service
+OnFailure=tqsdk-alert-failed.service
 
 [Service]
 Type=simple

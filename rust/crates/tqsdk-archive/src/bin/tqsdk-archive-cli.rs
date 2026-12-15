@@ -1,9 +1,10 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand};
 use serde_json::json;
+use tqsdk_archive::db::ArchiveDb;
 use tqsdk_archive::{ArchiveFile, Client, period_duration};
 
 #[derive(Parser)]
@@ -30,7 +31,22 @@ enum Commands {
     },
     Status,
     Metrics,
-    Backup,
+    Backup {
+        /// Keep this many most recent backups (0 = do not prune).
+        #[arg(long)]
+        keep: Option<usize>,
+    },
+    /// Offline restore of a DuckDB export directory into a database file.
+    /// Stop tqsdk-archived before restoring a live database.
+    Restore {
+        backup: String,
+        /// Target database path (defaults to archive.db from the config).
+        #[arg(long)]
+        db: Option<String>,
+        /// Replace an existing target; the old DB is kept beside it.
+        #[arg(long)]
+        force: bool,
+    },
     Coverage {
         #[arg(long)]
         symbol: String,
@@ -190,9 +206,32 @@ fn run(cli: &Cli) -> Result<(), String> {
         Commands::Metrics => client
             .print("GET", "/metrics", None)
             .map_err(|e| e.to_string()),
-        Commands::Backup => client
-            .print("POST", "/v1/backup", None)
-            .map_err(|e| e.to_string()),
+        Commands::Backup { keep } => {
+            let target = match keep {
+                Some(value) => format!("/v1/backup?keep={value}"),
+                None => "/v1/backup".to_string(),
+            };
+            client
+                .print("POST", &target, None)
+                .map_err(|e| e.to_string())
+        }
+        Commands::Restore { backup, db, force } => {
+            let target = match db {
+                Some(path) if !path.trim().is_empty() => PathBuf::from(path.trim()),
+                _ => config.archive.db.clone(),
+            };
+            if target.as_os_str().is_empty() {
+                return Err(
+                    "no restore database path: pass --db or set archive.db in config".to_string(),
+                );
+            }
+            let value = ArchiveDb::restore_database(Path::new(backup), &target, *force, None)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?
+            );
+            Ok(())
+        }
         Commands::Backfill(args) => submit_job(&client, "backfill", args),
         Commands::Update(args) => submit_job(&client, "update", args),
         Commands::Derive(args) => submit_job(&client, "derive", args),

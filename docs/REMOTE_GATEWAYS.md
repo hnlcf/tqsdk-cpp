@@ -327,19 +327,29 @@ require_client_cert = true
 ```
 
 Archive also provides `GET /metrics`, `POST /v1/backup` (DuckDB
-`EXPORT DATABASE` under `backup_dir`), a single-writer daemon pid guard, and
-`archive.tick.source = "node"` to consume node's shared-MD WebSocket stream
-(`node_url`/`node_account`/`node_token`) instead of opening a duplicate TQ
-connection. The default remains `source = "tq"`.
+`EXPORT DATABASE` under `backup_dir`, with `archive.backup_keep` retention
+pruning and `?keep=` override), offline staged restore via
+`tqsdk-archive-cli restore <backup> --db <target> [--force]` (temporary import +
+schema/row verification + atomic replace, old DB preserved as `.pre-restore-*`),
+a single-writer daemon pid guard, and `archive.tick.source = "node"` to consume
+node's shared-MD WebSocket stream (`node_url`/`node_account`/`node_token`)
+instead of opening a duplicate TQ connection. The default remains `source =
+"tq"`. Node admin proxies backup as `POST /admin/archive/backup?keep=N`.
 
 ## 8. Deployment and tests
 
 - `scripts/build_backend.sh` builds and ships `tqsdk-agent` beside the other
-  binaries.
+  binaries. `board/apps/web` is built with pnpm and deployed to `<install>/web`
+  by `deploy_backend.sh`; `scripts/tqsdk_web.py` serves it on loopback 18085 and
+  proxies `/api/*` (including WebSocket `/api/stream`) and `/admin-api/*`.
 - `deploy_backend.sh` is manager-mode only; it installs/restarts
-  `tqsdk-agent`, `tqsdk-node`, `tqsdk-archived` plus alert and live-test unit
-  templates, and seeds examples only when absent.
+  `tqsdk-agent`, `tqsdk-node`, `tqsdk-archived`, `tqsdk-web` plus alert,
+  live-test, archive-backup, retention and cert-rotation unit templates,
+  seeds examples only when absent, and rolls back binaries/web on health failure.
 - `config/agent.toml.example` is seeded as `config/agent.toml` only when absent.
+- Ops tooling includes alert dedup/silence/escalation/webhook retry, TLS cert
+  CSR/signing/SAN-preserving rotation/expiry reporting, log/backup retention,
+  Prometheus scrape/rule examples and an SSH reverse-tunnel helper for NAT hosts.
 - Tests cover:
   - shared MD + multiple TD gateways, account isolation, dynamic admin add/delete
   - remote TLS gateway identity/lease enforcement
@@ -347,19 +357,33 @@ connection. The default remains `source = "tq"`.
     metrics, process restart/recovery, secret redaction, file modes
   - remote mTLS agent control and node managed-gateway flow without storing
     credentials in node registry
-  - admin token_file hot rotation/audit/metrics/HTTPS mTLS
-  - archive TLS, metrics, DuckDB export backups and node shared-MD tick feed
+  - admin token_file hot rotation/audit/metrics/HTTPS mTLS/CORS, archive backup
+    proxy
+  - option pricing/Greeks/IV and option chain/analytics/surface APIs
+  - archive TLS, metrics, DuckDB export backups with retention/restore, and
+    node shared-MD tick feed
+  - transfer persistence/redaction, alert/retention script unit tests, web
+    typecheck/unit tests/build, and CI manager fixture smoke
+  - real CTP front/account connectivity, bank transfer and long broker soaks
+    remain external environment checks.
 
 ## 9. Known limitations / next steps
 
-- Certificate issuance/enrollment is static PKI; `scripts/gen_mtls_certs.sh`
-  generates/rotates CA/leaf certs, but there is no automated CSR/ACME enrollment
-  endpoint yet.
+- Certificate issuance/enrollment uses a local static CA with CSR generation/
+  signing, automatic near-expiry leaf renewal (SAN-preserving) and expiry
+  alerts; there is no built-in ACME client (external CA certificates can be
+  enrolled through the CSR flow).
 - Remote gateway data links use node → gateway direct TLS. NAT-only sites
-  should use VPN/WireGuard (reverse gateway mode is not implemented).
-- Admin API supports loopback HTTP or TLS/mTLS bind; no graphical management
-  console, use `scripts/tqsdk_admin.py` / API.
+  should use VPN/WireGuard or `scripts/reverse_ssh_tunnel.sh` (mTLS over reverse
+  SSH forward); a native node-initiated reverse gateway transport is not
+  implemented.
+- Admin API supports loopback HTTP or TLS/mTLS bind, configurable CORS origins,
+  CLI `scripts/tqsdk_admin.py` and the SolidJS web 管理 console; direct admin
+  cross-origin access requires `admin.allowed_origins`.
 - Per-account MD gateway override is not implemented; all accounts share the
   configured MD gateway.
+- Real CTP bank transfer RPCs are implemented in the C++ bridge and forwarded by
+  CTP TD gateways, but live bank channel behavior depends on the broker front
+  and has not been validated against a real bank transfer.
 - Legacy combined node mode and static `gw.toml` were removed; old deployments
   must migrate through admin API/provisioning and keep backups for rollback.

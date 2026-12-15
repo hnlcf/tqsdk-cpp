@@ -1,0 +1,11 @@
+[Unit]
+Description=Run TQSDK archive backup daily off-hours
+
+[Timer]
+OnCalendar=*-*-* 03:15:00
+AccuracySec=1min
+Persistent=true
+Unit=tqsdk-archive-backup.service
+
+[Install]
+WantedBy=timers.target

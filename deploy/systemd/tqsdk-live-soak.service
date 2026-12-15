@@ -2,6 +2,7 @@
 Description=TQSDK continuous CTP session soak (7 days, multi-account)
 After=tqsdk-node.service tqsdk-archived.service
 Wants=tqsdk-node.service tqsdk-archived.service
+OnFailure=tqsdk-alert-failed.service
 
 [Service]
 Type=simple

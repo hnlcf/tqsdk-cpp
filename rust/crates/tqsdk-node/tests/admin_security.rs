@@ -278,3 +278,87 @@ require_client_cert = true
     admin_task.abort();
     let _ = manager.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_cors_preflight_allows_configured_origins_only() {
+    let root = temp_root("cors");
+    let port = free_port();
+    let path = write_node_config(
+        &root,
+        port,
+        "token = \"admin-secret\"\nallowed_origins = [\"http://127.0.0.1:5173\"]\n",
+        "",
+    );
+    let loaded = config::load(&path).expect("config");
+    assert_eq!(
+        loaded.admin.allowed_origins,
+        vec!["http://127.0.0.1:5173".to_string()]
+    );
+    let admin_config = loaded.admin.clone();
+    let manager = NodeManager::start(loaded).await.expect("manager");
+    let catalog = Catalog::new(Default::default());
+    let manager_task = manager.clone();
+    let admin_task = tokio::spawn(async move {
+        tqsdk_node::admin::serve_admin(
+            manager_task,
+            catalog,
+            &admin_config,
+            std::future::pending::<()>(),
+        )
+        .await
+    });
+    wait_port(port).await;
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(2))
+        .timeout_read(Duration::from_secs(5))
+        .build();
+    let base = format!("http://127.0.0.1:{port}");
+
+    let preflight = agent
+        .request("OPTIONS", &format!("{base}/admin/status"))
+        .set("Origin", "http://127.0.0.1:5173")
+        .set("Access-Control-Request-Method", "POST")
+        .set("Access-Control-Request-Headers", "x-tqsdk-admin-token")
+        .call()
+        .expect("allowed preflight");
+    assert_eq!(preflight.status(), 204);
+    assert_eq!(
+        preflight.header("access-control-allow-origin"),
+        Some("http://127.0.0.1:5173")
+    );
+    assert!(
+        preflight
+            .header("access-control-allow-methods")
+            .unwrap_or("")
+            .contains("POST")
+    );
+    assert!(
+        preflight
+            .header("access-control-allow-headers")
+            .unwrap_or("")
+            .contains("x-tqsdk-admin-token")
+    );
+
+    let denied = agent
+        .request("OPTIONS", &format!("{base}/admin/status"))
+        .set("Origin", "http://evil.example")
+        .set("Access-Control-Request-Method", "GET")
+        .call();
+    assert_eq!(status_of(denied), 403);
+
+    let response = agent
+        .get(&format!("{base}/admin/status"))
+        .set("Origin", "http://127.0.0.1:5173")
+        .set("x-tqsdk-admin-token", "admin-secret")
+        .call()
+        .expect("authorized CORS GET");
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response.header("access-control-allow-origin"),
+        Some("http://127.0.0.1:5173")
+    );
+    assert_eq!(response.header("vary"), Some("Origin"));
+
+    admin_task.abort();
+    let _ = manager.shutdown().await;
+}

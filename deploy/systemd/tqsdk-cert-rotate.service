@@ -1,0 +1,12 @@
+[Unit]
+Description=TQSDK weekly local leaf certificate renewal
+OnFailure=tqsdk-alert-failed.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=@INSTALL_DIR@
+Environment=TQSDK_HOME=@INSTALL_DIR@
+ExecStart=/usr/bin/env bash @INSTALL_DIR@/bin/rotate_mtls_certs.sh --out-dir @INSTALL_DIR@/config/tls --renew-days 30 --reload
+TimeoutStartSec=600
+StandardOutput=journal
+StandardError=journal

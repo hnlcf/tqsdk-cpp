@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Prune old logs/test artifacts and old archive backups for a TQSDK deployment.
+
+The script is intentionally conservative: it only removes files matching known
+TQSDK-generated patterns, never touches active config/state files, and supports
+--dry-run. Backup pruning always preserves the most recent --backup-keep
+directories even when they are older than --backup-days.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import time
+from pathlib import Path
+from typing import Any
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--home",
+        default=os.environ.get("TQSDK_HOME", "/home/hnlcf/Applications/tqsdk"),
+    )
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--logs-days", type=float, default=30.0)
+    parser.add_argument("--smoke-days", type=float, default=30.0)
+    parser.add_argument("--alerts-days", type=float, default=90.0)
+    parser.add_argument("--backup-days", type=float, default=30.0)
+    parser.add_argument("--backup-keep", type=int, default=7)
+    parser.add_argument("--agent-dynamic-days", type=float, default=7.0)
+    parser.add_argument("--alerts-max-bytes", type=int, default=10 * 1024 * 1024)
+    return parser.parse_args()
+
+
+def remove_file(path: Path, cutoff: float, dry_run: bool, summary: dict[str, Any]) -> bool:
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return False
+    if mtime >= cutoff:
+        return False
+    summary["removed_files"].append(str(path))
+    if not dry_run:
+        try:
+            path.unlink()
+        except OSError as error:
+            summary["errors"].append(f"remove {path}: {error}")
+            return False
+    return True
+
+
+def prune_patterns(
+    base: Path,
+    patterns: list[str],
+    max_age_days: float,
+    now: float,
+    dry_run: bool,
+    summary: dict[str, Any],
+) -> None:
+    if not base.is_dir():
+        return
+    cutoff = now - max_age_days * 86400.0
+    for pattern in patterns:
+        for path in sorted(base.glob(pattern)):
+            if path.is_file() or path.is_symlink():
+                remove_file(path, cutoff, dry_run, summary)
+
+
+def prune_backups(
+    home: Path,
+    backup_days: float,
+    backup_keep: int,
+    now: float,
+    dry_run: bool,
+    summary: dict[str, Any],
+) -> None:
+    base = home / "archive" / "backups"
+    if not base.is_dir():
+        return
+    entries: list[tuple[Path, float]] = []
+    for path in base.iterdir():
+        if path.is_dir() and not path.is_symlink() and path.name.startswith("backup_"):
+            try:
+                entries.append((path, path.stat().st_mtime))
+            except OSError:
+                continue
+    entries.sort(key=lambda item: (item[1], item[0].name), reverse=True)
+    cutoff = now - backup_days * 86400.0
+    keep = max(0, backup_keep)
+    for index, (path, mtime) in enumerate(entries):
+        if index < keep:
+            continue
+        if mtime >= cutoff:
+            continue
+        summary["removed_backups"].append(str(path))
+        if not dry_run:
+            try:
+                shutil.rmtree(path)
+            except OSError as error:
+                summary["errors"].append(f"remove backup {path}: {error}")
+
+
+def rotate_alerts(
+    home: Path,
+    alerts_days: float,
+    max_bytes: int,
+    now: float,
+    dry_run: bool,
+    summary: dict[str, Any],
+) -> None:
+    logs = home / "logs"
+    alerts = logs / "alerts.jsonl"
+    archive_dir = logs / "archive"
+    if alerts.is_file():
+        stat = alerts.stat()
+        old = stat.st_mtime < now - alerts_days * 86400.0
+        large = stat.st_size >= max_bytes
+        if old or large:
+            stamp = time.strftime("%Y%m%d_%H%M%S", time.localtime(now))
+            target = archive_dir / f"alerts-{stamp}.jsonl"
+            summary["rotated_alerts"] = str(target)
+            if not dry_run:
+                try:
+                    archive_dir.mkdir(parents=True, exist_ok=True)
+                    os.chmod(archive_dir, 0o700)
+                    shutil.move(str(alerts), str(target))
+                    os.chmod(target, 0o600)
+                except OSError as error:
+                    summary["errors"].append(f"rotate alerts: {error}")
+    if archive_dir.is_dir():
+        cutoff = now - alerts_days * 86400.0
+        for path in sorted(archive_dir.glob("alerts-*.jsonl")):
+            remove_file(path, cutoff, dry_run, summary)
+
+
+def main() -> int:
+    args = parse_args()
+    home = Path(args.home).expanduser().resolve()
+    now = time.time()
+    dry_run = bool(args.dry_run)
+    summary: dict[str, Any] = {
+        "ok": True,
+        "home": str(home),
+        "dry_run": dry_run,
+        "removed_files": [],
+        "removed_backups": [],
+        "rotated_alerts": None,
+        "errors": [],
+    }
+
+    logs = home / "logs"
+    prune_patterns(
+        logs / "live_soak",
+        ["ctp_session_*.jsonl"],
+        args.logs_days,
+        now,
+        dry_run,
+        summary,
+    )
+    prune_patterns(logs / "live_reconcile", ["*.json"], args.logs_days, now, dry_run, summary)
+    prune_patterns(
+        logs / "live_infra",
+        ["infra_*.jsonl"],
+        args.logs_days,
+        now,
+        dry_run,
+        summary,
+    )
+    prune_patterns(
+        logs / "live_acceptance",
+        ["simnow_acceptance_*.*"],
+        args.logs_days,
+        now,
+        dry_run,
+        summary,
+    )
+    prune_patterns(
+        logs / "manager_local_smoke",
+        ["manager_local_smoke_*.*"],
+        args.smoke_days,
+        now,
+        dry_run,
+        summary,
+    )
+    prune_patterns(logs, ["full-chain-*.json", "full-chain-*.log"], args.logs_days, now, dry_run, summary)
+    prune_patterns(
+        home / "run" / "agent" / "logs",
+        ["sim-dynamic-*.log*"],
+        args.agent_dynamic_days,
+        now,
+        dry_run,
+        summary,
+    )
+    rotate_alerts(
+        home,
+        args.alerts_days,
+        max(1, args.alerts_max_bytes),
+        now,
+        dry_run,
+        summary,
+    )
+    prune_backups(
+        home,
+        args.backup_days,
+        args.backup_keep,
+        now,
+        dry_run,
+        summary,
+    )
+    summary["ok"] = not summary["errors"]
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0 if summary["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

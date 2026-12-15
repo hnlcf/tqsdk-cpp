@@ -1,0 +1,14 @@
+[Unit]
+Description=TQSDK archive DuckDB export backup
+After=tqsdk-archived.service
+Wants=tqsdk-archived.service
+OnFailure=tqsdk-alert-failed.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=@INSTALL_DIR@
+Environment=TQSDK_HOME=@INSTALL_DIR@
+ExecStart=@INSTALL_DIR@/bin/tqsdk-archive-cli -c @INSTALL_DIR@/config/archive.toml backup
+TimeoutStartSec=1800
+StandardOutput=journal
+StandardError=journal

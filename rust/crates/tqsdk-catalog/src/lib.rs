@@ -415,9 +415,15 @@ impl Catalog {
 
     pub fn option_products(&self) -> Vec<Value> {
         let data = self.data.read().expect("catalog lock");
-        let mut products: BTreeMap<String, Value> = BTreeMap::new();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs_f64())
+            .unwrap_or(0.0);
+        let mut grouped: BTreeMap<String, Vec<&Instrument>> = BTreeMap::new();
         for instrument in data.instruments.values() {
-            if !matches!(instrument.class_name.as_str(), "FUTURE_OPTION" | "OPTION") {
+            if !matches!(instrument.class_name.as_str(), "FUTURE_OPTION" | "OPTION")
+                || instrument.expired
+            {
                 continue;
             }
             let underlying = if instrument.underlying_symbol.is_empty() {
@@ -425,23 +431,62 @@ impl Catalog {
             } else {
                 instrument.underlying_symbol.clone()
             };
-            let entry = products.entry(underlying.clone()).or_insert_with(|| {
-                serde_json::json!({
-                    "underlying_symbol": underlying,
-                    "calls": 0,
-                    "puts": 0,
-                })
-            });
-            let key = if instrument.option_class == "PUT" {
-                "puts"
-            } else {
-                "calls"
-            };
-            if let Some(value) = entry[key].as_i64() {
-                entry[key] = serde_json::json!(value + 1);
-            }
+            grouped.entry(underlying).or_default().push(instrument);
         }
-        products.into_values().collect()
+        let mut products = Vec::with_capacity(grouped.len());
+        for (underlying, items) in grouped {
+            let mut expiries: Vec<f64> = items
+                .iter()
+                .filter_map(|item| item.expire_datetime)
+                .filter(|value| value.is_finite() && *value > 0.0)
+                .collect();
+            expiries.sort_by(|a, b| a.total_cmp(b));
+            expiries.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
+            let nearest = expiries
+                .iter()
+                .copied()
+                .find(|expire| *expire > now)
+                .or_else(|| expiries.first().copied());
+            let selected: Vec<&Instrument> = items
+                .iter()
+                .copied()
+                .filter(|item| match (nearest, item.expire_datetime) {
+                    (Some(expire), Some(item_expire)) => (expire - item_expire).abs() < 1.0,
+                    (None, _) => true,
+                    _ => false,
+                })
+                .collect();
+            if selected.is_empty() {
+                continue;
+            }
+            let calls = selected
+                .iter()
+                .filter(|item| item.option_class.eq_ignore_ascii_case("CALL"))
+                .count();
+            let puts = selected
+                .iter()
+                .filter(|item| item.option_class.eq_ignore_ascii_case("PUT"))
+                .count();
+            let sample = selected[0];
+            let product_id = sample.product_id.trim_end_matches("_o").to_string();
+            let product = if product_id.is_empty() {
+                sample.product_id.clone()
+            } else {
+                product_id
+            };
+            products.push(serde_json::json!({
+                "exchange": sample.exchange_id,
+                "exchange_id": sample.exchange_id,
+                "product": product,
+                "product_name": sample.product_short_name,
+                "underlying_symbol": underlying,
+                "expire_datetime": nearest,
+                "calls": calls,
+                "puts": puts,
+                "expiries": expiries,
+            }));
+        }
+        products
     }
 
     pub fn option_chain(&self, underlying: &str) -> Vec<Instrument> {

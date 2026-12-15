@@ -1,0 +1,11 @@
+[Unit]
+Description=Run TQSDK retention cleanup daily off-hours
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+AccuracySec=1min
+Persistent=true
+Unit=tqsdk-retention.service
+
+[Install]
+WantedBy=timers.target

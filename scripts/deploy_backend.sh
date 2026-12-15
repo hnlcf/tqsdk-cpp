@@ -17,6 +17,8 @@ SOURCE="${TQSDK_BACKEND_OUT_DIR:-$ROOT/dist/backend}"
 INSTALL_DIR="${TQSDK_HOME:-/home/hnlcf/Applications/tqsdk}"
 NODE_URL="${TQSDK_NODE_URL:-http://127.0.0.1:18081}"
 ARCHIVE_URL="${TQSDK_ARCHIVE_URL:-http://127.0.0.1:18093}"
+WEB_URL="${TQSDK_WEB_URL:-http://127.0.0.1:18085}"
+WEB_DIST="${TQSDK_WEB_DIST:-$ROOT/board/apps/web/dist}"
 HEALTH_TIMEOUT="${TQSDK_HEALTH_TIMEOUT:-30}"
 CHECK_HEALTH=1
 CHECK_ARCHIVE=1
@@ -25,7 +27,7 @@ ROLLBACK=1
 INSTALL_UNITS=0
 REQUIRE_READY=0
 DRY_RUN=0
-UNITS="${TQSDK_UNITS:-tqsdk-agent.service tqsdk-node.service tqsdk-archived.service}"
+UNITS="${TQSDK_UNITS:-tqsdk-agent.service tqsdk-node.service tqsdk-archived.service tqsdk-web.service}"
 
 fatal() {
     echo "deploy failed: $*" >&2
@@ -75,6 +77,10 @@ fi
 mkdir -p "$INSTALL_DIR"/{bin,lib,config,run,archive,logs}
 chmod 0755 "$INSTALL_DIR/bin" "$INSTALL_DIR/lib" "$INSTALL_DIR/archive" "$INSTALL_DIR/logs"
 chmod 0700 "$INSTALL_DIR/config" "$INSTALL_DIR/run"
+HAS_WEB=0
+if [[ -f "$WEB_DIST/index.html" ]]; then
+    HAS_WEB=1
+fi
 
 # Seed missing configs from shipped examples without ever touching existing
 # deployment secrets. Examples contain no real credentials.
@@ -119,9 +125,15 @@ if [[ "$INSTALL_UNITS" == "1" ]]; then
     for unit in tqsdk-agent.service tqsdk-node.service tqsdk-archived.service \
         tqsdk-alert-failed.service tqsdk-live-manager-smoke.service tqsdk-live-manager-smoke.timer \
         tqsdk-live-soak.service tqsdk-live-reconcile.service tqsdk-live-infra.service \
-        tqsdk-live-acceptance-readonly.service tqsdk-live-acceptance-readonly.timer; do
+        tqsdk-live-acceptance-readonly.service tqsdk-live-acceptance-readonly.timer \
+        tqsdk-archive-backup.service tqsdk-archive-backup.timer \
+        tqsdk-retention.service tqsdk-retention.timer \
+        tqsdk-cert-rotate.service tqsdk-cert-rotate.timer tqsdk-web.service; do
         src="$ROOT/deploy/systemd/$unit"
         [[ -f "$src" ]] || continue
+        if [[ "$unit" == "tqsdk-web.service" && "$HAS_WEB" != "1" && ! -d "$INSTALL_DIR/web" ]]; then
+            continue
+        fi
         sed "s|@INSTALL_DIR@|$INSTALL_DIR|g" "$src" > "$HOME/.config/systemd/user/$unit"
         chmod 0644 "$HOME/.config/systemd/user/$unit"
     done
@@ -134,11 +146,16 @@ BACKUP_DIR="$INSTALL_DIR/.backups/$STAMP"
 mkdir -p "$DEPLOY_DIR" "$BACKUP_DIR"
 if [[ -d "$INSTALL_DIR/bin" ]]; then cp -a "$INSTALL_DIR/bin" "$BACKUP_DIR/bin"; fi
 if [[ -d "$INSTALL_DIR/lib" ]]; then cp -a "$INSTALL_DIR/lib" "$BACKUP_DIR/lib"; fi
+if [[ -d "$INSTALL_DIR/web" ]]; then cp -a "$INSTALL_DIR/web" "$BACKUP_DIR/web"; fi
 
 STAGE="$DEPLOY_DIR/new"
 mkdir -p "$STAGE"
 cp -a "$SOURCE/bin" "$STAGE/bin"
 cp -a "$SOURCE/lib" "$STAGE/lib"
+if [[ "$HAS_WEB" == "1" ]]; then
+    cp -a "$WEB_DIST" "$STAGE/web"
+    chmod -R u=rwX,go=rX "$STAGE/web"
+fi
 if [[ -f "$SOURCE/build-info.txt" ]]; then
     install -m 0644 "$SOURCE/build-info.txt" "$STAGE/bin/build-info.txt"
 fi
@@ -147,18 +164,32 @@ fi
 for helper in full_chain_smoke.sh live_healthcheck.sh simnow_acceptance.py \
     ctp_session_soak.py ctp_daily_reconcile.py ctp_daily_reconcile_loop.sh \
     manager_local_smoke.py tqsdk_admin.py provision_manager_local.py tqsdk_alert.py \
-    run_live_acceptance.sh run_live_soak.sh run_live_reconcile.sh run_live_infra_monitor.sh; do
+    run_live_acceptance.sh run_live_soak.sh run_live_reconcile.sh run_live_infra_monitor.sh \
+    gen_mtls_certs.sh rotate_mtls_certs.sh tqsdk_cert_status.py tqsdk_retention.py \
+    reverse_ssh_tunnel.sh tqsdk_web.py; do
     if [[ -f "$ROOT/scripts/$helper" ]]; then
         install -m 0755 "$ROOT/scripts/$helper" "$STAGE/bin/$helper"
     fi
 done
 chmod 0755 "$STAGE/bin"/*
+if [[ -d "$ROOT/deploy/prometheus" ]]; then
+    mkdir -p "$INSTALL_DIR/prometheus"
+    chmod 0755 "$INSTALL_DIR/prometheus"
+    install -m 0644 "$ROOT/deploy/prometheus/tqsdk-scrape.example.yml" \
+        "$INSTALL_DIR/prometheus/tqsdk-scrape.example.yml"
+    install -m 0644 "$ROOT/deploy/prometheus/tqsdk-alerts.rules.yml" \
+        "$INSTALL_DIR/prometheus/tqsdk-alerts.rules.yml"
+fi
 
 # Keep old directories until verification succeeds so rollback is instant.
 if [[ -d "$INSTALL_DIR/bin" ]]; then mv "$INSTALL_DIR/bin" "$DEPLOY_DIR/pre-bin"; fi
 if [[ -d "$INSTALL_DIR/lib" ]]; then mv "$INSTALL_DIR/lib" "$DEPLOY_DIR/pre-lib"; fi
 mv "$STAGE/bin" "$INSTALL_DIR/bin"
 mv "$STAGE/lib" "$INSTALL_DIR/lib"
+if [[ "$HAS_WEB" == "1" ]]; then
+    if [[ -d "$INSTALL_DIR/web" ]]; then mv "$INSTALL_DIR/web" "$DEPLOY_DIR/pre-web"; fi
+    mv "$STAGE/web" "$INSTALL_DIR/web"
+fi
 chmod 0755 "$INSTALL_DIR/bin" "$INSTALL_DIR/lib"
 find "$INSTALL_DIR/lib" -maxdepth 1 -type f -name '*.so*' -exec chmod 0755 {} +
 
@@ -207,6 +238,13 @@ health_check() {
                 ok=0
             fi
         fi
+        if [[ "$RESTART" == "1" ]] && systemctl --user list-unit-files --no-legend tqsdk-web.service 2>/dev/null | grep -q '^tqsdk-web.service[[:space:]]'; then
+            if ! systemctl --user is-active --quiet tqsdk-web.service 2>/dev/null; then
+                ok=0
+            elif ! curl -fsS --max-time 2 "$WEB_URL/healthz" | jq -e '.ok == true' >/dev/null 2>&1; then
+                ok=0
+            fi
+        fi
         if [[ "$ok" == "1" ]]; then
             echo "health check passed"
             return 0
@@ -220,9 +258,10 @@ health_check() {
 }
 
 restore_previous() {
-    rm -rf "$INSTALL_DIR/bin" "$INSTALL_DIR/lib"
+    rm -rf "$INSTALL_DIR/bin" "$INSTALL_DIR/lib" "$INSTALL_DIR/web"
     if [[ -d "$DEPLOY_DIR/pre-bin" ]]; then mv "$DEPLOY_DIR/pre-bin" "$INSTALL_DIR/bin"; fi
     if [[ -d "$DEPLOY_DIR/pre-lib" ]]; then mv "$DEPLOY_DIR/pre-lib" "$INSTALL_DIR/lib"; fi
+    if [[ -d "$DEPLOY_DIR/pre-web" ]]; then mv "$DEPLOY_DIR/pre-web" "$INSTALL_DIR/web"; fi
 }
 
 restart_services

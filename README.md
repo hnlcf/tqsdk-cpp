@@ -30,12 +30,13 @@ rust/
   crates/tqsdk-archive/     native archive daemon / DuckDB v3 / jobs / ticks
   crates/tqsdk-contract/    frozen contract inventory checks
 
-deploy/systemd/             user systemd unit templates
+deploy/systemd/             user systemd unit templates (core + backup/retention/cert/web)
+deploy/prometheus/          example scrape config and alerting rules
 contracts/                  Rust contract fixtures
 config/                     deployment config (local overrides stay uncommitted)
-board/                      web/desktop frontend
+board/                      SolidJS web console + native frontend (native untouched)
 docs/                       current bridge/architecture/operations docs
-scripts/                    build, deploy, smoke and CTP helpers
+scripts/                    build, deploy, web gateway, ops, smoke and CTP helpers
 ```
 
 ## One-shot backend build
@@ -54,6 +55,7 @@ local locations; set `VCPKG_TOOLCHAIN_FILE` to override.
 
 ```bash
 ./scripts/build_backend.sh --release --test
+pnpm --dir board typecheck && pnpm --dir board test && pnpm --dir board build
 ./scripts/deploy_backend.sh --dry-run
 ./scripts/deploy_backend.sh --install-units
 ```
@@ -61,11 +63,27 @@ local locations; set `VCPKG_TOOLCHAIN_FILE` to override.
 The deploy script is manager-mode only: it validates staged configs
 (`--check-config`), seeds missing `node.toml`/`agent.toml`/`archive.toml` from
 examples at `0600`, hardens `config/` (`0700`) and `run/` (`0700`), backs up
-current `bin/` and `lib/`, installs/updates user systemd templates, restarts
-`tqsdk-agent`/`tqsdk-node`/`tqsdk-archived`, verifies node/archive health and
-agent activity, and automatically rolls back binaries if verification fails.
-The legacy single-gateway `gw.toml`/`tqsdk-gw.service` deployment and combined
-node runtime have been removed.
+current `bin/`/`lib/`/`web/`, installs/updates user systemd templates
+(including `tqsdk-web.service`, ops backup/retention/cert timers and live test
+units), restarts `tqsdk-agent`/`tqsdk-node`/`tqsdk-archived`/`tqsdk-web`,
+verifies node/archive/web health and agent activity, and automatically rolls
+back binaries/web if verification fails. The web bundle is copied from
+`board/apps/web/dist` to `<install>/web` and served by
+`bin/tqsdk_web.py` on loopback `127.0.0.1:18085`, proxying `/api/*` to node
+and `/admin-api/*` to admin; use an SSH tunnel/VPN/TLS reverse proxy for remote
+access. The legacy single-gateway `gw.toml`/`tqsdk-gw.service` deployment and
+combined node runtime have been removed.
+
+Ops timers are installed by `--install-units`; enable them once per deployment:
+
+```bash
+systemctl --user enable --now tqsdk-archive-backup.timer tqsdk-retention.timer \
+  tqsdk-cert-rotate.timer tqsdk-live-acceptance-readonly.timer \
+  tqsdk-live-manager-smoke.timer
+```
+
+Prometheus examples are copied to `<install>/prometheus/` and tracked under
+`deploy/prometheus/tqsdk-scrape.example.yml` / `tqsdk-alerts.rules.yml`.
 
 ## Build
 
@@ -93,24 +111,33 @@ cargo fmt --all -- --check
 Integration tests cover split shared-MD/multi-TD routing, dynamic host/
 gateway/account admin API, IPC mTLS identity/controller leases, local agent
 supervision (token_file, log rotation, orphan cleanup, metrics), remote mTLS
-agent control, admin token rotation/audit/metrics/HTTPS mTLS, archive DuckDB
-v3 history/jobs/tick service, archive metrics/DuckDB export backup, archive
-node-shared-MD tick feed, atomic risk reservations, tasks and transfer
-idempotency/limits. Archive native tests require the `duckdb` CLI
-(`TQSDK_DUCKDB_BIN` can override it). Coverage is available via
-`./scripts/coverage.sh` after installing `cargo-llvm-cov`.
+agent control, admin token rotation/audit/metrics/HTTPS mTLS/CORS, archive
+DuckDB v3 history/jobs/tick service, archive metrics/DuckDB export backup
+retention/offline restore, archive node-shared-MD tick feed, Black-Scholes/CRR
+option pricing/IV plus option chain/analytics/surface APIs, atomic risk
+reservations, tasks and persisted transfer idempotency/limits. Archive native
+tests require the `duckdb` CLI (`TQSDK_DUCKDB_BIN` can override it). News:
+`./scripts/ci_manager_smoke.sh` runs the local multi-gateway fixture smoke,
+`python3 scripts/test_tqsdk_alert.py` / `test_tqsdk_retention.py` test ops
+scripts, and `pnpm --dir board test` runs web unit tests. Coverage is available
+via `./scripts/coverage.sh` after installing `cargo-llvm-cov`.
 
 The gateway binary links `libtqsdk_ctp_bridge.so` at build time; there is no
 `dlopen`/`libloading` fallback. A missing bridge library fails the Rust build.
 
 Manager-mode gateways are created through the node admin API and managed by
 `tqsdk-agent`; CTP credentials live only in agent `0600` state/config files.
-Remote agents and gateways use mTLS; `scripts/gen_mtls_certs.sh` generates or
-rotates a local static PKI. Managed and remote gateway topology, dynamic
-account API, admin security and archive positioning are documented in
-`docs/REMOTE_GATEWAYS.md`; the Chinese deployment/operations guide and config
-set are in `docs/REMOTE_GATEWAYS_GUIDE.md`, `config/node.manager.toml.example`
-and `config/manager/`.
+Remote agents and gateways use mTLS; `scripts/gen_mtls_certs.sh` supports local
+PKI generation plus remote CSR issuance/signing, `scripts/rotate_mtls_certs.sh`
+renews near-expiry leaves preserving SANs, and `scripts/tqsdk_cert_status.py`
+reports expiry to the infra monitor. NATed hosts can use the supported SSH
+reverse-tunnel helper `scripts/reverse_ssh_tunnel.sh` (or VPN/WireGuard); a
+native node-initiated reverse gateway transport is not implemented. Managed and
+remote gateway topology, dynamic account API, admin security and archive
+positioning are documented in `docs/REMOTE_GATEWAYS.md`; the Chinese
+deployment/operations guide and config set are in
+`docs/REMOTE_GATEWAYS_GUIDE.md`, `config/node.manager.toml.example` and
+`config/manager/`.
 
 ## Run (development)
 
@@ -131,16 +158,26 @@ real tokens or credentials; see the example configuration set under `config/`.
 - Rust: typed domain with incremental deltas, shared TQ crate, resilient
   gateway/node IPC with replay/resume/identity/controller leases, shared MD +
   multiple TD gateway topology, dynamic host/gateway/account admin API with
-  token_file hot rotation/audit log/Prometheus metrics/HTTPS mTLS, hardened
-  local UDS / remote mTLS gateway agent (log rotation, orphan cleanup,
-  metrics, systemd supervision option), per-account actor serve with atomic
-  risk reservations and bounded WS backpressure, archive DuckDB v3 jobs/ticks
-  with HTTPS/mTLS, Prometheus metrics, DuckDB export backups, single-writer
-  guard and node-shared-MD tick source
+  token_file hot rotation/audit log/Prometheus metrics/HTTPS mTLS/CORS and
+  archive backup proxy, hardened local UDS / remote mTLS gateway agent (log
+  rotation, orphan cleanup, metrics, systemd supervision option), per-account
+  actor serve with atomic risk reservations, bounded WS backpressure, option
+  pricing/Greeks/IV with chain/analytics/surface endpoints, persisted transfer
+  idempotency/limits and CTP bank-transfer bridge RPCs, archive DuckDB v3
+  jobs/ticks with HTTPS/mTLS, Prometheus metrics, DuckDB export backups with
+  retention + offline staged restore, single-writer guard and node-shared-MD
+  tick source
+- Web: existing SolidJS board adds the 管理 (admin) console page (status,
+  shared MD, hosts/gateways/accounts, archive status/backup, audit, metrics)
+  while `board/native` remains untouched; production build is served by the
+  stdlib `tqsdk_web.py` proxy with HTTP/WebSocket forwarding
 - Operational: `/healthz`, `/readyz`, `/metrics`, `/capabilities`, admin CLI
-  (`scripts/tqsdk_admin.py`), alert journal/webhook, multi-account soak/
-  reconcile/infra/acceptance tests, staged manager-only deploy with rollback
+  (`scripts/tqsdk_admin.py`), alert journal with dedup/silence/escalation/
+  webhook retry, multi-account soak/reconcile/infra/acceptance tests, backup/
+  retention/cert-renewal timers, Prometheus scrape/rules examples, staged
+  manager-only deploy with rollback, CI backend + web + fixture smoke
 - CTP real-front integration and long-running soak are still external
   environment tests; run them against the real account before production.
-  See `docs/REFACTOR_STATUS.md` for the complete status and explicit
-  limitations.
+  Native reverse gateway (NAT-initiated control/data transport) and per-account
+  MD override remain unsupported; see `docs/REFACTOR_STATUS.md` for the
+  complete status and explicit limitations.

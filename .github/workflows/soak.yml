@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       duration_seconds:
-        description: "Soak duration (86400 = 24h, 259200 = 72h)"
+        description: "Soak duration in seconds (86400 = 24h, 259200 = 72h)"
         required: true
         default: "86400"
-      reconnect_interval:
-        description: "Gateway restart interval in seconds"
+      accounts:
+        description: "Comma-separated manager account ids to sample"
         required: true
-        default: "600"
+        default: "default,sim-test"
   schedule:
     - cron: "0 10 * * 5"
 
@@ -22,23 +22,25 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build backend
-        run: ./scripts/build_backend.sh --release
+        run: ./scripts/build_backend.sh --release --offline
 
-      - name: Run soak
+      - name: Run manager multi-account soak
+        env:
+          TQSDK_NODE_URL: ${{ vars.TQSDK_NODE_URL || 'http://127.0.0.1:18081' }}
+          TQSDK_SOAK_ACCOUNTS: ${{ github.event.inputs.accounts || 'default,sim-test' }}
         run: |
           DURATION="${{ github.event.inputs.duration_seconds }}"
-          RECONNECT="${{ github.event.inputs.reconnect_interval }}"
-          if [ -z "$DURATION" ]; then DURATION=259200; fi
-          if [ -z "$RECONNECT" ]; then RECONNECT=600; fi
-          python3 scripts/ctp_week_soak.py \
+          if [ -z "$DURATION" ]; then DURATION=86400; fi
+          ACCOUNTS="${{ github.event.inputs.accounts }}"
+          if [ -z "$ACCOUNTS" ]; then ACCOUNTS="${TQSDK_SOAK_ACCOUNTS:-default,sim-test}"; fi
+          mkdir -p "artifacts/soak_${DURATION}"
+          python3 scripts/ctp_session_soak.py \
+            --node-url "${TQSDK_NODE_URL:-http://127.0.0.1:18081}" \
+            --accounts "$ACCOUNTS" \
             --duration "$DURATION" \
             --interval 15 \
-            --execute \
-            --gw-bin "$PWD/dist/backend/bin/tqsdk-gw" \
-            --node-bin "$PWD/dist/backend/bin/tqsdk-node" \
-            --gw-config "${TQSDK_GW_CONFIG:-run/live/gw.toml}" \
-            --node-config "${TQSDK_NODE_CONFIG:-run/live/node.toml}" \
-            --out-dir "artifacts/soak_${DURATION}"
+            --startup-timeout 900 \
+            --out "artifacts/soak_${DURATION}/ctp_session.jsonl"
 
       - name: Upload soak artifacts
         if: always()

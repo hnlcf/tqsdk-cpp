@@ -40,6 +40,9 @@ pub struct ServeSettings {
     pub archive_url: String,
     pub archive_token: Option<String>,
     pub archive_tls: Option<tqsdk_ipc::TlsOptions>,
+    /// Optional JSON file used to persist transfer idempotency records and
+    /// daily limits across node restarts.
+    pub transfer_store: Option<std::path::PathBuf>,
 }
 
 fn redacted_option(value: &Option<String>) -> Option<&'static str> {
@@ -69,6 +72,7 @@ impl fmt::Debug for ServeSettings {
             .field("archive_url", &self.archive_url)
             .field("archive_token", &redacted_option(&self.archive_token))
             .field("archive_tls", &self.archive_tls.is_some())
+            .field("transfer_store", &self.transfer_store)
             .finish()
     }
 }
@@ -94,6 +98,7 @@ impl Default for ServeSettings {
             archive_url: "http://127.0.0.1:18093".to_string(),
             archive_token: None,
             archive_tls: None,
+            transfer_store: None,
         }
     }
 }

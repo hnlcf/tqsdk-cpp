@@ -2,7 +2,7 @@ import type { ChartDrawing } from "../chart/drawings";
 import { isChartDrawing } from "../chart/drawings";
 
 export type Theme = "dark" | "light";
-export type View = "terminal" | "futures" | "options" | "ops";
+export type View = "terminal" | "futures" | "options" | "ops" | "admin";
 
 const KEY_THEME = "tqsdk.theme";
 const KEY_WATCHLIST = "tqsdk.watchlist.v1";

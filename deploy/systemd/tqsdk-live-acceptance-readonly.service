@@ -2,6 +2,7 @@
 Description=TQSDK read-only account/WebSocket/metrics acceptance probe
 After=tqsdk-node.service
 Wants=tqsdk-node.service
+OnFailure=tqsdk-alert-failed.service
 
 [Service]
 Type=oneshot

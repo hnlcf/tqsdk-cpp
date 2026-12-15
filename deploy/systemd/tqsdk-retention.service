@@ -1,0 +1,12 @@
+[Unit]
+Description=TQSDK log and backup retention cleanup
+OnFailure=tqsdk-alert-failed.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=@INSTALL_DIR@
+Environment=TQSDK_HOME=@INSTALL_DIR@
+ExecStart=/usr/bin/env python3 @INSTALL_DIR@/bin/tqsdk_retention.py --home @INSTALL_DIR@
+TimeoutStartSec=600
+StandardOutput=journal
+StandardError=journal
