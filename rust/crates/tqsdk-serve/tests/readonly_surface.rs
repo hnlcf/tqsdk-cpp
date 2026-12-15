@@ -31,6 +31,10 @@ fn settings(port: u16) -> ServeSettings {
 }
 
 async fn spawn() -> (ActorHandle, std::net::SocketAddr) {
+    spawn_with(settings(0)).await
+}
+
+async fn spawn_with(settings: ServeSettings) -> (ActorHandle, std::net::SocketAddr) {
     let (ipc, mut ipc_rx) = tqsdk_ipc::channel();
     tokio::spawn(async move {
         while let Some(item) = ipc_rx.recv().await {
@@ -54,7 +58,7 @@ async fn spawn() -> (ActorHandle, std::net::SocketAddr) {
             }
         }
     });
-    let actor = ActorHandle::spawn(settings(0), ipc);
+    let actor = ActorHandle::spawn(settings, ipc);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
     tokio::spawn(serve_listener(actor.clone(), listener));
@@ -498,4 +502,84 @@ async fn intentional_unsupported_endpoints_return_explicit_errors() {
     let (status, body) = http_get(addr, "/unknown-read").await;
     assert_eq!(status, 404, "{body}");
     assert_eq!(body["error"], "not found");
+}
+
+async fn http_get_raw(addr: std::net::SocketAddr, path: &str) -> (u16, String, String) {
+    let mut stream = TcpStream::connect(addr).await.expect("connect");
+    let request = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.expect("write");
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).await.expect("read");
+    let text = String::from_utf8_lossy(&response).into_owned();
+    let (head, body) = text.split_once("\r\n\r\n").expect("http response");
+    let status = head
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|value| value.parse::<u16>().ok())
+        .expect("status");
+    (status, head.to_string(), body.to_string())
+}
+
+#[tokio::test]
+async fn openapi_and_docs_endpoints_are_served() {
+    let (_actor, addr) = spawn().await;
+
+    let (status, head, body) = http_get_raw(addr, "/openapi.json").await;
+    assert_eq!(status, 200);
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("content-type: application/json")
+    );
+    let spec: Value = serde_json::from_str(&body).expect("openapi json");
+    assert_eq!(spec["openapi"], "3.1.0");
+    assert_eq!(spec["info"]["title"], "TQSDK Backend API");
+    assert_eq!(
+        spec["paths"]["/order"]["post"]["operationId"],
+        "node_insert_order_post"
+    );
+    assert_eq!(
+        spec["paths"]["/admin/status"]["get"]["operationId"],
+        "admin_status"
+    );
+    assert!(spec["paths"]["/v1/klines"]["get"].is_object());
+    assert!(spec["paths"]["/stream"]["get"]["responses"]["101"].is_object());
+    assert!(spec["x-tqsdk-websocket"]["client_messages"].is_array());
+    assert!(
+        spec["x-tqsdk-ipc"]["frame_types"].is_object()
+            || spec["x-tqsdk-ipc"]["frame_types"].is_array()
+    );
+
+    let (status, head, body) = http_get_raw(addr, "/openapi.yaml").await;
+    assert_eq!(status, 200);
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("content-type: application/yaml")
+    );
+    assert!(body.starts_with("openapi: 3.1.0"));
+
+    let (status, head, body) = http_get_raw(addr, "/docs").await;
+    assert_eq!(status, 200);
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("content-type: text/html")
+    );
+    assert!(body.contains("SwaggerUIBundle"));
+    assert!(body.contains("/openapi.json"));
+
+    let mut secured = settings(0);
+    secured.auth_token = Some("secret-token".to_string());
+    let (_actor, addr) = spawn_with(secured).await;
+    let (status, _, _) = http_get_raw(addr, "/openapi.json").await;
+    assert_eq!(
+        status, 200,
+        "docs remain readable when node auth is enabled"
+    );
+    let (status, _, _) = http_get_raw(addr, "/docs").await;
+    assert_eq!(
+        status, 200,
+        "docs UI remains readable when node auth is enabled"
+    );
+    let (status, body) = http_get(addr, "/orders").await;
+    assert_eq!(status, 401, "{body}");
 }

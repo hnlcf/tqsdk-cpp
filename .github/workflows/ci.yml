@@ -71,10 +71,14 @@ jobs:
           TQSDK_CTP_BRIDGE_LIB_DIR: ${{ github.workspace }}/build-backend
         run: ./scripts/ci_manager_smoke.sh
 
-      - name: Alerting and retention script tests
+      - name: Ops script tests
         run: |
           python3 scripts/test_tqsdk_alert.py -v
           python3 scripts/test_tqsdk_retention.py -v
+          python3 scripts/test_tqsdk_backup_sync.py -v
+          python3 scripts/test_alert_webhook_bridge.py -v
+          python3 scripts/test_ops_exporter.py -v
+          python3 scripts/test_openapi.py -v
 
       - name: Install coverage tools
         run: |
@@ -132,3 +136,12 @@ jobs:
 
       - name: Web production build
         run: pnpm --dir board build
+
+      - name: Install Playwright Chromium
+        run: pnpm --dir board --filter tqsdk-board exec playwright install --with-deps chromium
+
+      - name: Web functional browser E2E
+        run: |
+          pnpm --dir board --filter tqsdk-board exec playwright test \
+            e2e/ops.spec.ts e2e/reconnect.spec.ts e2e/account-switch.spec.ts \
+            e2e/kline-history.spec.ts e2e/trading-ops.spec.ts e2e/live-sim.spec.ts

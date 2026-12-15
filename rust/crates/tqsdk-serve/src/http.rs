@@ -11,7 +11,7 @@ use axum::extract::Request;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::ws::{WebSocketUpgrade, rejection::WebSocketUpgradeRejection};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{Method, StatusCode};
+use axum::http::{Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -30,6 +30,47 @@ use crate::trading::{
     SettlementConfirmRequest, TradeError, TradingService, TransferRequest,
 };
 use crate::ws;
+
+const OPENAPI_JSON: &str = include_str!("../../../../docs/openapi/tqsdk.openapi.json");
+const OPENAPI_YAML: &str = include_str!("../../../../docs/openapi/tqsdk.openapi.yaml");
+const OPENAPI_DOCS_HTML: &str = r#"<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TQSDK API Docs</title>
+  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css">
+  <style>body{margin:0;background:#fafafa}#fallback{display:none;padding:24px;font-family:system-ui,sans-serif}</style>
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <div id="fallback">
+    <h1>TQSDK OpenAPI</h1>
+    <p>Swagger UI CDN is unavailable. Open the raw specification:</p>
+    <ul>
+      <li><a href="/openapi.json">/openapi.json</a></li>
+      <li><a href="/openapi.yaml">/openapi.yaml</a></li>
+    </ul>
+  </div>
+  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+  <script>
+    window.addEventListener('load', function () {
+      if (!window.SwaggerUIBundle) {
+        document.getElementById('fallback').style.display = 'block';
+        return;
+      }
+      window.SwaggerUIBundle({
+        url: '/openapi.json',
+        dom_id: '#swagger-ui',
+        deepLinking: true,
+        persistAuthorization: true,
+        tryItOutEnabled: true
+      });
+    });
+  </script>
+</body>
+</html>
+"#;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -314,7 +355,10 @@ async fn require_auth(State(state): State<AppState>, request: Request, next: Nex
         state.actor.record_auth(true);
         return next.run(request).await;
     };
-    if request.uri().path() == "/healthz" {
+    if matches!(
+        request.uri().path(),
+        "/healthz" | "/docs" | "/openapi.json" | "/openapi.yaml"
+    ) {
         state.actor.record_auth(true);
         return next.run(request).await;
     }
@@ -485,6 +529,9 @@ fn app(actor: ActorHandle, catalog: std::sync::Arc<Catalog>) -> Router {
         .route("/transfer", post(transfer_submit))
         .route("/transfer/balance", post(transfer_balance))
         .route("/stream", get(stream))
+        .route("/openapi.json", get(openapi_json))
+        .route("/openapi.yaml", get(openapi_yaml))
+        .route("/docs", get(openapi_docs))
         .fallback(fallback)
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
         .layer(TraceLayer::new_for_http());
@@ -518,6 +565,30 @@ fn build_archive_agent(tls: Option<&tqsdk_ipc::TlsOptions>) -> ureq::Agent {
         }
     }
     builder.build()
+}
+
+async fn openapi_json() -> Response {
+    (
+        [(header::CONTENT_TYPE, "application/json; charset=utf-8")],
+        OPENAPI_JSON,
+    )
+        .into_response()
+}
+
+async fn openapi_yaml() -> Response {
+    (
+        [(header::CONTENT_TYPE, "application/yaml; charset=utf-8")],
+        OPENAPI_YAML,
+    )
+        .into_response()
+}
+
+async fn openapi_docs() -> Response {
+    (
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        OPENAPI_DOCS_HTML,
+    )
+        .into_response()
 }
 
 async fn healthz() -> ApiResponse {
