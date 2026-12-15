@@ -30,12 +30,12 @@ rust/
   crates/tqsdk-archive/     native archive daemon / DuckDB v3 / jobs / ticks
   crates/tqsdk-contract/    frozen contract inventory checks
 
-deploy/systemd/             user systemd unit templates (core + backup/retention/cert/web)
+deploy/systemd/             user systemd unit templates (core + backup/retention/compact/cert/web)
 deploy/prometheus/          example scrape config and alerting rules
 contracts/                  Rust contract fixtures
 config/                     deployment config (local overrides stay uncommitted)
 board/                      SolidJS web console + native frontend (native untouched)
-docs/                       current bridge/architecture/operations docs
+docs/                       current bridge/architecture/operations docs + OpenAPI specs
 scripts/                    build, deploy, web gateway, ops, smoke and CTP helpers
 ```
 
@@ -64,8 +64,8 @@ The deploy script is manager-mode only: it validates staged configs
 (`--check-config`), seeds missing `node.toml`/`agent.toml`/`archive.toml` from
 examples at `0600`, hardens `config/` (`0700`) and `run/` (`0700`), backs up
 current `bin/`/`lib/`/`web/`, installs/updates user systemd templates
-(including `tqsdk-web.service`, ops backup/retention/cert timers and live test
-units), restarts `tqsdk-agent`/`tqsdk-node`/`tqsdk-archived`/`tqsdk-web`,
+(including `tqsdk-web.service`, ops backup/retention/compaction/cert timers and
+live test units), restarts `tqsdk-agent`/`tqsdk-node`/`tqsdk-archived`/`tqsdk-web`,
 verifies node/archive/web health and agent activity, and automatically rolls
 back binaries/web if verification fails. The web bundle is copied from
 `board/apps/web/dist` to `<install>/web` and served by
@@ -78,8 +78,8 @@ Ops timers are installed by `--install-units`; enable them once per deployment:
 
 ```bash
 systemctl --user enable --now tqsdk-archive-backup.timer tqsdk-retention.timer \
-  tqsdk-cert-rotate.timer tqsdk-live-acceptance-readonly.timer \
-  tqsdk-live-manager-smoke.timer
+  tqsdk-archive-compact.timer tqsdk-cert-rotate.timer \
+  tqsdk-live-acceptance-readonly.timer tqsdk-live-manager-smoke.timer
 ```
 
 Prometheus examples are copied to `<install>/prometheus/` and tracked under
@@ -94,10 +94,31 @@ Grafana, loopback `9090`/`9093`/`3000`, Grafana admin password stored at
   [--proxy http://127.0.0.1:10809]
 ```
 
+The monitoring deployment also installs the Alertmanager webhook recorder
+(`127.0.0.1:9094`) and the ops metrics exporter (`127.0.0.1:9095`) exposing
+`tqsdk_ops_*` disk, archive footprint, local/offsite backup age and manifest,
+certificate expiry and tick compaction status metrics.
+
 Archive backups now write/verify `SHA256SUMS` and can sync to an offsite
 directory or rclone remote configured in `<install>/config/backup.env` (see
-`config/backup.env.example`). Retention also prunes ticks older than
-`--tick-days` (default 180) and enforces a disk free floor.
+`config/backup.env.example`). Retention prunes ticks older than `--tick-days`
+(default 180), enforces `--tick-max-gb` capacity (default 20 GiB, oldest files
+first while keeping the newest) and a disk free floor; weekly
+`tqsdk-archive-compact.timer` runs `run_archive_compact.sh` to merge small tick
+parquet partitions through the archive `compact_ticks` job and records
+`logs/archive_compact/last-run.json`.
+
+## API documentation (OpenAPI 3.1)
+
+All external HTTP APIs (node public, node admin, gateway agent, archive),
+the WebSocket `/stream` protocol and internal gateway IPC contract are
+described in one unified OpenAPI 3.1 specification:
+
+- `docs/openapi/tqsdk.openapi.yaml` / `docs/openapi/tqsdk.openapi.json`
+- served live at `http://127.0.0.1:18081/openapi.json`, `/openapi.yaml` and
+  interactive `/docs` (Swagger UI; also reachable through web `/api/openapi.json`)
+- generator/validation: `python3 scripts/generate_openapi.py` and
+  `python3 scripts/test_openapi.py -v`; details in `docs/openapi/README.md`
 
 ## Build
 
@@ -185,10 +206,10 @@ real tokens or credentials; see the example configuration set under `config/`.
   shared MD, hosts/gateways/accounts, archive status/backup, audit, metrics)
   while `board/native` remains untouched; production build is served by the
   stdlib `tqsdk_web.py` proxy with HTTP/WebSocket forwarding
-- Operational: `/healthz`, `/readyz`, `/metrics`, `/capabilities`, admin CLI
+- Operational: `/healthz`, `/readyz`, `/metrics`, `/capabilities`, served OpenAPI `/openapi.json`/`/openapi.yaml`/`/docs`, admin CLI
   (`scripts/tqsdk_admin.py`), alert journal with dedup/silence/escalation/
   webhook retry, multi-account soak/reconcile/infra/acceptance tests, backup/
-  retention/cert-renewal timers, Prometheus scrape/rules examples, staged
+  retention/compaction/cert-renewal timers, ops disk/backup/cert metrics exporter, Prometheus scrape/rules examples, staged
   manager-only deploy with rollback, CI backend + web + fixture smoke
 - CTP real-front integration and long-running soak are still external
   environment tests; run them against the real account before production.
