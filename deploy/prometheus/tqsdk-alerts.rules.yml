@@ -60,6 +60,64 @@ groups:
           severity: warning
         annotations:
           summary: "TQSDK archive has failed history jobs"
+  - name: tqsdk-ops
+    rules:
+      - alert: TqSdkOpsExporterDown
+        expr: up{job="tqsdk-ops"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TQSDK ops exporter is down"
+      - alert: TqSdkDiskSpaceLow
+        expr: tqsdk_ops_disk_free_bytes < 10 * 1024 * 1024 * 1024
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TQSDK host disk free space is below 10 GiB"
+      - alert: TqSdkDiskUsageHigh
+        expr: tqsdk_ops_disk_used_percent >= 88
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TQSDK host disk usage is at or above 88%"
+      - alert: TqSdkBackupStale
+        expr: time() - tqsdk_ops_backup_latest_timestamp_seconds > 30 * 3600
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "TQSDK archive backup is older than 30 hours"
+      - alert: TqSdkBackupManifestMissing
+        expr: tqsdk_ops_backup_manifest_present == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Latest TQSDK archive backup has no valid SHA256SUMS manifest"
+      - alert: TqSdkOffsiteBackupStale
+        expr: time() - tqsdk_ops_offsite_backup_latest_timestamp_seconds > 30 * 3600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TQSDK offsite backup is older than 30 hours"
+      - alert: TqSdkCertificateExpiring
+        expr: tqsdk_ops_certificate_min_expiry_seconds < 14 * 24 * 3600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A local TQSDK TLS certificate expires within 14 days"
+      - alert: TqSdkCertificateCritical
+        expr: tqsdk_ops_certificate_min_expiry_seconds < 3 * 24 * 3600
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A local TQSDK TLS certificate expires within 3 days"
   - name: tqsdk-watchdog
     rules:
       # Always-firing heartbeat used to verify Prometheus -> Alertmanager routing

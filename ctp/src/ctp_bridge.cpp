@@ -382,6 +382,19 @@ json transfer_response_result(const CThostFtdcRspTransferField* rsp,
     }
     return result;
 }
+
+json account_fields(const CThostFtdcTradingAccountField& account) {
+    return {
+        {"currency", "CNY"},
+        {"balance", account.Balance},
+        {"available", account.Available},
+        {"margin", account.CurrMargin},
+        {"frozen_margin", account.FrozenMargin},
+        {"risk_ratio", account.Balance > 0.0
+                           ? 1.0 - account.Available / account.Balance
+                           : 0.0},
+    };
+}
 } // namespace
 
 struct TqCtpBridge {
@@ -421,6 +434,16 @@ struct TqCtpBridge {
     bool position_refresh_in_flight = false;
     json position_refresh = json::object();
     std::chrono::steady_clock::time_point last_position_refresh{};
+    std::atomic<bool> account_refresh_requested{false};
+    int account_refresh_request = 0;
+    bool account_refresh_in_flight = false;
+    json account_refresh = json::object();
+    std::chrono::steady_clock::time_point last_account_refresh{};
+    bool td_front_connected = false;
+    bool td_login_in_flight = false;
+    bool td_session_active = false;
+    std::chrono::steady_clock::time_point last_td_login_attempt{};
+    std::chrono::milliseconds td_login_retry_delay{2000};
 
     void emit(const json& value) {
         std::lock_guard<std::recursive_mutex> lock(mutex);
@@ -592,9 +615,12 @@ class TdSpi final : public CThostFtdcTraderSpi {
 public:
     explicit TdSpi(TqCtpBridge* bridge) : bridge_(bridge) {}
 
-    void OnFrontConnected() override {
-        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
-        bridge_->emit({{"type", "td"}, {"kind", "connected"}, {"data", json::object()}});
+    void begin_connect_auth() {
+        if (bridge_->td_api == nullptr || bridge_->td_login_in_flight) {
+            return;
+        }
+        bridge_->td_login_in_flight = true;
+        bridge_->last_td_login_attempt = std::chrono::steady_clock::now();
         if (!bridge_->config.auth_code.empty()) {
             CThostFtdcReqAuthenticateField request{};
             set_field(request.BrokerID, sizeof(request.BrokerID), bridge_->config.broker_id);
@@ -607,8 +633,28 @@ public:
         }
     }
 
+    void send_login_request() {
+        bridge_->td_login_in_flight = true;
+        bridge_->last_td_login_attempt = std::chrono::steady_clock::now();
+        login();
+    }
+
+    void OnFrontConnected() override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        bridge_->td_front_connected = true;
+        bridge_->td_login_in_flight = false;
+        bridge_->td_session_active = false;
+        bridge_->td_logged_in = false;
+        bridge_->td_login_retry_delay = std::chrono::milliseconds(2000);
+        bridge_->emit({{"type", "td"}, {"kind", "connected"}, {"data", json::object()}});
+        begin_connect_auth();
+    }
+
     void OnFrontDisconnected(int reason) override {
         std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        bridge_->td_front_connected = false;
+        bridge_->td_login_in_flight = false;
+        bridge_->td_session_active = false;
         bridge_->td_logged_in = false;
         bridge_->emit({{"type", "td"}, {"kind", "disconnected"}, {"error", reason}});
     }
@@ -618,11 +664,12 @@ public:
                            int,
                            bool) override {
         std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        bridge_->td_login_in_flight = false;
         if (info != nullptr && info->ErrorID != 0) {
             bridge_->emit({{"type", "td"}, {"kind", "error"}, {"error", text(info->ErrorMsg)}});
             return;
         }
-        login();
+        send_login_request();
     }
 
     void OnRspError(CThostFtdcRspInfoField* info, int request_id, bool) override {
@@ -639,10 +686,15 @@ public:
                         CThostFtdcRspInfoField* info,
                         int,
                         bool) override {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        bridge_->td_login_in_flight = false;
         if (info != nullptr && info->ErrorID != 0) {
+            bridge_->td_session_active = false;
             bridge_->emit({{"type", "td"}, {"kind", "error"}, {"error", text(info->ErrorMsg)}});
             return;
         }
+        bridge_->td_session_active = true;
+        bridge_->td_login_retry_delay = std::chrono::milliseconds(2000);
         if (login != nullptr) {
             bridge_->front_id = std::to_string(login->FrontID);
             bridge_->session_id = login->SessionID;
@@ -686,6 +738,7 @@ public:
             return;
         }
         if (!ok) {
+            bridge_->td_session_active = false;
             bridge_->emit({{"type", "td"}, {"kind", "error"}, {"error", text(info->ErrorMsg)}});
             return;
         }
@@ -759,19 +812,34 @@ public:
     }
 
     void OnRspQryTradingAccount(CThostFtdcTradingAccountField* account,
-                                CThostFtdcRspInfoField*,
-                                int,
+                                CThostFtdcRspInfoField* info,
+                                int request_id,
                                 bool last) override {
         std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
-        if (account != nullptr) {
-            bridge_->account = {{"currency", "CNY"},
-                                 {"balance", account->Balance},
-                                 {"available", account->Available},
-                                 {"margin", account->CurrMargin},
-                                 {"frozen_margin", account->FrozenMargin},
-                                 {"risk_ratio", account->Balance > 0.0
-                                                    ? 1.0 - account->Available / account->Balance
-                                                    : 0.0}};
+        const bool ok = info == nullptr || info->ErrorID == 0;
+        if (bridge_->account_refresh_request != 0 &&
+            request_id == bridge_->account_refresh_request) {
+            if (account != nullptr && ok) {
+                bridge_->account_refresh = account_fields(*account);
+            }
+            if (!last) {
+                return;
+            }
+            bridge_->account_refresh_request = 0;
+            bridge_->account_refresh_in_flight = false;
+            if (!ok || bridge_->account_refresh.empty()) {
+                return;
+            }
+            bridge_->account = bridge_->account_refresh;
+            bridge_->last_account_refresh = std::chrono::steady_clock::now();
+            json data = json::object();
+            data["trade"][bridge_->config.user_id]["user"]["accounts"] = {
+                {"CNY", bridge_->account}};
+            bridge_->emit({{"type", "td"}, {"kind", "diff"}, {"data", data}});
+            return;
+        }
+        if (account != nullptr && ok) {
+            bridge_->account = account_fields(*account);
         }
         finish("account", last);
     }
@@ -870,6 +938,7 @@ public:
         json data = json::object();
         data["trade"][bridge_->config.user_id]["user"]["orders"][rid] = bridge_->orders[rid];
         bridge_->emit({{"type", "td"}, {"kind", "diff"}, {"data", data}});
+        bridge_->account_refresh_requested.store(true);
         if (order_dead(order->OrderStatus)) {
             bridge_->positions_refresh_requested.store(true);
         }
@@ -900,10 +969,11 @@ public:
         json data = json::object();
         data["trade"][bridge_->config.user_id]["user"]["trades"][id] = bridge_->trades[id];
         bridge_->emit({{"type", "td"}, {"kind", "diff"}, {"data", data}});
-        // CTP has no position push callback; refresh positions after fills so
-        // the node/UI receives updated quantities and costs without waiting
-        // for the next login snapshot.
+        // CTP has no position/account push callback; refresh both after fills
+        // so the node/UI receives updated quantities, costs and cash without
+        // waiting for the next login snapshot.
         bridge_->positions_refresh_requested.store(true);
+        bridge_->account_refresh_requested.store(true);
     }
 
     void OnRspOrderInsert(CThostFtdcInputOrderField* input,
@@ -1212,6 +1282,36 @@ public:
         }
     }
 
+    void request_account_refresh() {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        if (bridge_->td_api == nullptr || bridge_->account_refresh_in_flight ||
+            !bridge_->pending_queries.empty()) {
+            return;
+        }
+        bridge_->account_refresh = json::object();
+        CThostFtdcQryTradingAccountField account{};
+        set_field(account.BrokerID, sizeof(account.BrokerID), bridge_->config.broker_id);
+        set_field(account.InvestorID, sizeof(account.InvestorID), bridge_->config.user_id);
+        const int request = ++bridge_->request_id;
+        bridge_->account_refresh_request = request;
+        bridge_->account_refresh_in_flight = true;
+        bridge_->last_account_refresh = std::chrono::steady_clock::now();
+        const int result = bridge_->td_api->ReqQryTradingAccount(&account, request);
+        if (result != 0) {
+            bridge_->account_refresh_request = 0;
+            bridge_->account_refresh_in_flight = false;
+        }
+    }
+
+    void retry_login() {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        if (!bridge_->td_front_connected || bridge_->td_session_active ||
+            bridge_->td_login_in_flight || bridge_->td_logged_in.load()) {
+            return;
+        }
+        begin_connect_auth();
+    }
+
 private:
     void finish_transfer_rsp(CThostFtdcReqTransferField* req,
                              CThostFtdcRspInfoField* info,
@@ -1333,7 +1433,11 @@ private:
         }
         bridge_->pending_queries.erase(kind);
         if (bridge_->pending_queries.empty()) {
-            bridge_->last_position_refresh = std::chrono::steady_clock::now();
+            const auto now = std::chrono::steady_clock::now();
+            bridge_->last_position_refresh = now;
+            bridge_->last_account_refresh = now;
+            bridge_->positions_refresh_requested.store(false);
+            bridge_->account_refresh_requested.store(false);
             bridge_->emit({{"type", "snapshot"},
                            {"ready", true},
                            {"data", bridge_->trade_payload()}});
@@ -1420,29 +1524,77 @@ extern "C" int tq_ctp_start(TqCtpBridge* bridge) {
         bridge->retry_thread = std::thread([bridge]() {
             while (bridge->started.load()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(250));
-                if (!bridge->started.load() || !bridge->td_logged_in.load()) {
-                    continue;
-                }
-                if (bridge->snapshot_retry.exchange(false)) {
-                    std::lock_guard<std::recursive_mutex> lock(bridge->mutex);
-                    if (bridge->td_spi != nullptr && bridge->td_logged_in.load()) {
-                        bridge->td_spi->request_snapshot();
-                    }
-                    continue;
+                if (!bridge->started.load()) {
+                    break;
                 }
                 std::lock_guard<std::recursive_mutex> lock(bridge->mutex);
-                if (bridge->td_spi == nullptr || !bridge->pending_queries.empty() ||
-                    bridge->position_refresh_in_flight) {
+                if (bridge->td_api == nullptr || bridge->td_spi == nullptr) {
                     continue;
                 }
                 const auto now = std::chrono::steady_clock::now();
-                const bool requested = bridge->positions_refresh_requested.load();
-                const bool periodic =
+                if (!bridge->td_logged_in.load()) {
+                    const bool attempted =
+                        bridge->last_td_login_attempt.time_since_epoch().count() != 0;
+                    if (attempted && bridge->td_login_in_flight &&
+                        now - bridge->last_td_login_attempt >= std::chrono::seconds(15)) {
+                        bridge->td_login_in_flight = false;
+                    }
+                    if (attempted && bridge->td_session_active &&
+                        now - bridge->last_td_login_attempt >= std::chrono::seconds(15)) {
+                        bridge->td_session_active = false;
+                        bridge->td_login_in_flight = false;
+                    }
+                    if (!bridge->td_login_in_flight && bridge->td_front_connected &&
+                        !bridge->td_session_active &&
+                        (!attempted ||
+                         now - bridge->last_td_login_attempt >= bridge->td_login_retry_delay)) {
+                        bridge->td_spi->retry_login();
+                        const auto next = bridge->td_login_retry_delay * 2;
+                        bridge->td_login_retry_delay =
+                            next > std::chrono::milliseconds(30000)
+                                ? std::chrono::milliseconds(30000)
+                                : next;
+                    }
+                    continue;
+                }
+                bridge->td_login_retry_delay = std::chrono::milliseconds(2000);
+                if (bridge->snapshot_retry.exchange(false)) {
+                    bridge->td_spi->request_snapshot();
+                    continue;
+                }
+                if (!bridge->pending_queries.empty()) {
+                    continue;
+                }
+                if (bridge->position_refresh_in_flight &&
+                    (bridge->last_position_refresh.time_since_epoch().count() == 0 ||
+                     now - bridge->last_position_refresh >= std::chrono::seconds(30))) {
+                    bridge->position_refresh_request = 0;
+                    bridge->position_refresh_in_flight = false;
+                }
+                if (bridge->account_refresh_in_flight &&
+                    (bridge->last_account_refresh.time_since_epoch().count() == 0 ||
+                     now - bridge->last_account_refresh >= std::chrono::seconds(30))) {
+                    bridge->account_refresh_request = 0;
+                    bridge->account_refresh_in_flight = false;
+                }
+                if (bridge->position_refresh_in_flight || bridge->account_refresh_in_flight) {
+                    continue;
+                }
+                const bool positions_requested =
+                    bridge->positions_refresh_requested.exchange(false);
+                const bool account_requested =
+                    bridge->account_refresh_requested.exchange(false);
+                const bool positions_periodic =
                     bridge->last_position_refresh.time_since_epoch().count() != 0 &&
                     now - bridge->last_position_refresh >= std::chrono::seconds(10);
-                if (requested || periodic) {
-                    bridge->positions_refresh_requested.store(false);
+                const bool account_periodic =
+                    bridge->last_account_refresh.time_since_epoch().count() != 0 &&
+                    now - bridge->last_account_refresh >= std::chrono::seconds(10);
+                if (positions_requested || positions_periodic) {
                     bridge->td_spi->request_position_refresh();
+                }
+                if (account_requested || account_periodic) {
+                    bridge->td_spi->request_account_refresh();
                 }
             }
         });

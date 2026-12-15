@@ -183,21 +183,24 @@ install_dir = sys.argv[3]
 url = sys.argv[4].strip()
 token = sys.argv[5].strip()
 text = src.read_text(encoding="utf-8").replace("@INSTALL_DIR@", install_dir)
-if url:
-    lines = [
-        "    webhook_configs:",
+local_webhook = "http://127.0.0.1:9094/alerts"
+lines = [
+    "    webhook_configs:",
+    f"      - url: {json.dumps(local_webhook)}",
+    "        send_resolved: true",
+]
+if url and url.rstrip("/") != local_webhook:
+    lines.extend([
         f"      - url: {json.dumps(url)}",
         "        send_resolved: true",
-    ]
+    ])
     if token:
         lines.extend([
             "        authorization:",
             "          type: Bearer",
             f"          credentials: {json.dumps(token)}",
         ])
-    block = "\n".join(lines)
-else:
-    block = "    # no notification webhook configured (set TQSDK_ALERT_WEBHOOK_URL)"
+block = "\n".join(lines)
 text = text.replace("@ALERTMANAGER_DEFAULT_RECEIVER@", block)
 dst.write_text(text, encoding="utf-8")
 PY
@@ -241,9 +244,14 @@ EOF
 }
 
 install_units() {
-    mkdir -p "$UNIT_DIR"
+    mkdir -p "$UNIT_DIR" "$INSTALL_DIR/bin"
+    install -m 0755 "$ROOT/scripts/alert_webhook_bridge.py" \
+        "$INSTALL_DIR/bin/alert_webhook_bridge.py"
+    install -m 0755 "$ROOT/scripts/ops_exporter.py" \
+        "$INSTALL_DIR/bin/ops_exporter.py"
     local unit
-    for unit in tqsdk-prometheus.service tqsdk-alertmanager.service tqsdk-grafana.service; do
+    for unit in tqsdk-alert-webhook.service tqsdk-ops-exporter.service \
+        tqsdk-prometheus.service tqsdk-alertmanager.service tqsdk-grafana.service; do
         render_template "$ROOT/deploy/systemd/$unit" "$UNIT_DIR/$unit"
         chmod 0644 "$UNIT_DIR/$unit"
     done
@@ -252,8 +260,10 @@ install_units() {
 }
 
 start_services() {
-    systemctl --user enable tqsdk-prometheus.service tqsdk-alertmanager.service tqsdk-grafana.service
-    systemctl --user restart tqsdk-prometheus.service tqsdk-alertmanager.service tqsdk-grafana.service
+    systemctl --user enable tqsdk-alert-webhook.service tqsdk-ops-exporter.service \
+        tqsdk-prometheus.service tqsdk-alertmanager.service tqsdk-grafana.service
+    systemctl --user restart tqsdk-alert-webhook.service tqsdk-ops-exporter.service \
+        tqsdk-prometheus.service tqsdk-alertmanager.service tqsdk-grafana.service
     log "started monitoring services"
 }
 
@@ -261,9 +271,13 @@ verify() {
     local prom="http://127.0.0.1:9090"
     local am="http://127.0.0.1:9093"
     local grafana="http://127.0.0.1:3000"
+    local alert_webhook="http://127.0.0.1:9094"
+    local ops_exporter="http://127.0.0.1:9095"
     local password
     password="$(cat "$GRAFANA_DIR/admin.password")"
 
+    wait_http "alert-webhook" "$alert_webhook/healthz" 45
+    wait_http "ops-exporter" "$ops_exporter/healthz" 45
     wait_http "prometheus" "$prom/-/ready" 45
     wait_http "alertmanager" "$am/-/ready" 45
     wait_http "grafana" "$grafana/api/health" 90
@@ -277,7 +291,7 @@ verify() {
         jobs="$(printf '%s' "$targets_json" | jq -r '[.data.activeTargets[].labels.job] | unique | length' 2>/dev/null || echo 0)"
         local am_active
         am_active="$(printf '%s' "$am_json" | jq -r '.data.activeAlertmanagers | length' 2>/dev/null || echo 0)"
-        if [[ -z "$missing" && "${jobs:-0}" -ge 3 && "${am_active:-0}" -ge 1 ]]; then
+        if [[ -z "$missing" && "${jobs:-0}" -ge 4 && "${am_active:-0}" -ge 1 ]]; then
             break
         fi
         if (( SECONDS >= deadline )); then
@@ -306,6 +320,47 @@ verify() {
     done
     log "Prometheus -> Alertmanager watchdog alert delivery verified"
 
+    # Real Alertmanager -> webhook receiver delivery drill (firing + resolved).
+    local alert_log="$INSTALL_DIR/logs/alertmanager_alerts.jsonl"
+    local probe_id firing_payload resolved_payload now_iso end_iso
+    probe_id="deploy-$(date +%s)"
+    now_iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    end_iso="$(date -u -d '+1 second' +%Y-%m-%dT%H:%M:%SZ)"
+    firing_payload="$(jq -n --arg id "$probe_id" --arg now "$now_iso" \
+        '[{labels:{alertname:"TqSdkDeliveryProbe",severity:"warning",source:"deploy-verify",probe_id:$id},annotations:{summary:"TQSDK webhook delivery drill"},startsAt:$now}]')"
+    resolved_payload="$(jq -n --arg id "$probe_id" --arg now "$now_iso" --arg end "$end_iso" \
+        '[{labels:{alertname:"TqSdkDeliveryProbe",severity:"warning",source:"deploy-verify",probe_id:$id},annotations:{summary:"TQSDK webhook delivery drill"},startsAt:$now,endsAt:$end}]')"
+    local_curl --max-time 5 -H 'Content-Type: application/json' -X POST \
+        -d "$firing_payload" "$am/api/v2/alerts" >/dev/null
+    deadline=$((SECONDS + 30))
+    local firing_ok=false resolved_ok=false
+    while (( SECONDS < deadline )); do
+        if [[ -f "$alert_log" ]] && jq -e --arg id "$probe_id" \
+            'select(.alertname == "TqSdkDeliveryProbe" and .labels.probe_id == $id and .status == "firing")' \
+            "$alert_log" >/dev/null 2>&1; then
+            firing_ok=true
+            break
+        fi
+        sleep 1
+    done
+    [[ "$firing_ok" == "true" ]] \
+        || die "Alertmanager firing webhook was not recorded in $alert_log"
+    local_curl --max-time 5 -H 'Content-Type: application/json' -X POST \
+        -d "$resolved_payload" "$am/api/v2/alerts" >/dev/null
+    deadline=$((SECONDS + 30))
+    while (( SECONDS < deadline )); do
+        if jq -e --arg id "$probe_id" \
+            'select(.alertname == "TqSdkDeliveryProbe" and .labels.probe_id == $id and .status == "resolved")' \
+            "$alert_log" >/dev/null 2>&1; then
+            resolved_ok=true
+            break
+        fi
+        sleep 1
+    done
+    [[ "$resolved_ok" == "true" ]] \
+        || die "Alertmanager resolved webhook was not recorded in $alert_log"
+    log "Alertmanager webhook firing + resolved delivery verified ($probe_id)"
+
     local ds_json ds_health dashboard_json
     ds_json="$(local_curl -u "admin:$password" "$grafana/api/datasources/uid/tqsdk-prometheus")"
     printf '%s' "$ds_json" | jq -e '.uid == "tqsdk-prometheus" and .type == "prometheus"' >/dev/null \
@@ -317,11 +372,16 @@ verify() {
     printf '%s' "$dashboard_json" | jq -e 'any(.[]; .uid == "tqsdk-overview")' >/dev/null \
         || die "Grafana dashboard tqsdk-overview not provisioned: $dashboard_json"
 
-    local node_val archive_val grafana_query
+    local node_val archive_val grafana_query ops_disk_free backup_count
     node_val="$(local_curl "$prom/api/v1/query?query=tqsdk_node_up" | jq -r '.data.result[0].value[1] // empty')"
     archive_val="$(local_curl "$prom/api/v1/query?query=tqsdk_archive_up" | jq -r '.data.result[0].value[1] // empty')"
+    ops_disk_free="$(local_curl "$prom/api/v1/query?query=tqsdk_ops_disk_free_bytes" | jq -r '.data.result[0].value[1] // empty')"
+    backup_count="$(local_curl "$prom/api/v1/query?query=tqsdk_ops_backup_count" | jq -r '.data.result[0].value[1] // empty')"
     [[ "$node_val" == "1" ]] || die "tqsdk_node_up is not 1 ($node_val)"
     [[ "$archive_val" == "1" ]] || die "tqsdk_archive_up is not 1 ($archive_val)"
+    [[ -n "$ops_disk_free" ]] || die "tqsdk_ops_disk_free_bytes metric missing"
+    [[ -n "$backup_count" && "$backup_count" -ge 1 ]] \
+        || die "tqsdk_ops_backup_count missing or zero ($backup_count)"
     grafana_query="$(local_curl -u "admin:$password" "$grafana/api/datasources/proxy/uid/tqsdk-prometheus/api/v1/query?query=tqsdk_node_up")"
     printf '%s' "$grafana_query" | jq -e '.status == "success" and (.data.result | length) > 0' >/dev/null \
         || die "Grafana datasource proxy query failed: $grafana_query"
@@ -335,13 +395,18 @@ verify() {
         --argjson targets "$(printf '%s' "$targets_json" | jq '[.data.activeTargets[] | {job: .labels.job, instance: .labels.instance, health: .health, lastError: .lastError}]')" \
         --argjson watchdog "$(local_curl "$prom/api/v1/alerts" | jq '[.data.alerts[] | select(.labels.alertname == "TqSdkWatchdog") | {alert: .labels.alertname, state: .state}]')" \
         --argjson datasource "$(printf '%s' "$ds_health" | jq '{status, message}')" \
+        --argjson webhook_drill "$(jq -n --arg id "$probe_id" --arg log "$alert_log" \
+            '{firing: true, resolved: true, probe_id: $id, log_file: $log}')" \
+        --arg alert_webhook "$alert_webhook" \
+        --arg ops_exporter "$ops_exporter" \
+        --arg ops_disk_free "$ops_disk_free" --arg backup_count "$backup_count" \
         --arg node_up "$node_val" --arg archive_up "$archive_val" \
-        '{ok: true, prometheus: $prometheus, alertmanager: $alertmanager, grafana: $grafana, grafana_password_file: $password_file, node_up: $node_up, archive_up: $archive_up, targets: $targets, watchdog: $watchdog, datasource_health: $datasource}')"
+        '{ok: true, prometheus: $prometheus, alertmanager: $alertmanager, alert_webhook: $alert_webhook, ops_exporter: $ops_exporter, grafana: $grafana, grafana_password_file: $password_file, node_up: $node_up, archive_up: $archive_up, ops_disk_free_bytes: $ops_disk_free, backup_count: $backup_count, targets: $targets, watchdog: $watchdog, webhook_drill: $webhook_drill, datasource_health: $datasource}')"
     printf '%s\n' "$payload" > "$MON/last-verify.json"
     chmod 0644 "$MON/last-verify.json"
 
     log "verification passed"
-    printf '%s\n' "$payload" | jq '{ok, prometheus, alertmanager, grafana, grafana_password_file, node_up, archive_up, watchdog, datasource_health, targets: [.targets[] | {job, health}]}'
+    printf '%s\n' "$payload" | jq '{ok, prometheus, alertmanager, alert_webhook, ops_exporter, grafana, grafana_password_file, node_up, archive_up, ops_disk_free_bytes, backup_count, watchdog, webhook_drill, datasource_health, targets: [.targets[] | {job, health}]}'
 }
 
 if [[ "$VERIFY_ONLY" == "0" ]]; then

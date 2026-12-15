@@ -1,0 +1,18 @@
+[Unit]
+Description=TQSDK operational metrics exporter (disk/backup/cert)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@INSTALL_DIR@
+Environment=TQSDK_HOME=@INSTALL_DIR@
+ExecStart=/usr/bin/env python3 @INSTALL_DIR@/bin/ops_exporter.py --home @INSTALL_DIR@ --bind 127.0.0.1 --port 9095
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

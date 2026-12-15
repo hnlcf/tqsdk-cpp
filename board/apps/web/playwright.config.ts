@@ -1,6 +1,10 @@
+import { existsSync } from "node:fs";
 import { defineConfig } from "@playwright/test";
 
 const port = 5175;
+const chromePath =
+  process.env.TQSDK_CHROME_PATH ??
+  (existsSync("/usr/bin/google-chrome") ? "/usr/bin/google-chrome" : undefined);
 
 export default defineConfig({
   testDir: "./e2e",
@@ -14,7 +18,7 @@ export default defineConfig({
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
     launchOptions: {
-      executablePath: process.env.TQSDK_CHROME_PATH ?? "/usr/bin/google-chrome",
+      ...(chromePath ? { executablePath: chromePath } : {}),
       args: ["--no-sandbox", "--disable-gpu"],
     },
   },
