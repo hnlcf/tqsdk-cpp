@@ -634,8 +634,173 @@ async fn catalog_status(State(state): State<AppState>) -> ApiResponse {
     ok(state.catalog.status_json())
 }
 
-async fn catalog_instruments(State(state): State<AppState>) -> ApiResponse {
-    ok(json!({"instruments": state.catalog.instruments()}))
+async fn catalog_instruments(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResponse {
+    let classes: Vec<String> = query
+        .get("classes")
+        .map(|value| {
+            value
+                .split(',')
+                .map(|part| part.trim().to_ascii_lowercase())
+                .filter(|part| !part.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let exchange = query
+        .get("exchange")
+        .map(|value| value.trim().to_ascii_uppercase())
+        .filter(|value| !value.is_empty());
+    let product = query
+        .get("product")
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty());
+    let underlying = query
+        .get("underlying")
+        .map(|value| value.trim().to_ascii_uppercase())
+        .filter(|value| !value.is_empty());
+    let q = query
+        .get("q")
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty());
+    let tokens: Vec<String> = q
+        .as_deref()
+        .map(|value| value.split_whitespace().map(str::to_string).collect())
+        .unwrap_or_default();
+    let limit = query
+        .get("limit")
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .unwrap_or(2000)
+        .min(10_000);
+    let offset = query
+        .get("offset")
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+
+    let mut matched: Vec<Instrument> = state
+        .catalog
+        .instruments()
+        .into_iter()
+        .filter(|item| {
+            if !classes.is_empty() {
+                let class = item.class_name.to_ascii_lowercase();
+                let accepted = classes.iter().any(|wanted| {
+                    if wanted == "option" {
+                        class.contains("option")
+                    } else {
+                        class == *wanted
+                    }
+                });
+                if !accepted {
+                    return false;
+                }
+            }
+            if let Some(exchange) = exchange.as_deref()
+                && item.exchange_id.to_ascii_uppercase() != exchange
+            {
+                return false;
+            }
+            if let Some(product) = product.as_deref() {
+                let item_product = item.product_id.trim_end_matches("_o").to_ascii_lowercase();
+                if item_product != product && item.product_id.to_ascii_lowercase() != product {
+                    return false;
+                }
+            }
+            if let Some(underlying) = underlying.as_deref()
+                && item.underlying_symbol.to_ascii_uppercase() != underlying
+            {
+                return false;
+            }
+            if !tokens.is_empty() {
+                let haystack = format!(
+                    "{} {} {} {} {} {}",
+                    item.instrument_id,
+                    item.ins_id,
+                    item.name,
+                    item.product_id,
+                    item.product_short_name,
+                    item.underlying_symbol
+                )
+                .to_ascii_lowercase();
+                if !tokens.iter().all(|token| haystack.contains(token)) {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+    if let Some(q) = q.as_deref() {
+        matched.sort_by(|left, right| {
+            instrument_search_key(left, q).cmp(&instrument_search_key(right, q))
+        });
+    } else {
+        matched.sort_by(|left, right| left.instrument_id.cmp(&right.instrument_id));
+    }
+    let count = matched.len();
+    let instruments: Vec<Value> = matched
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .map(|item| instrument_meta_value(&item))
+        .collect();
+    ok(json!({
+        "instruments": instruments,
+        "count": count,
+        "catalog": state.catalog.status_json(),
+    }))
+}
+
+fn instrument_search_key(item: &Instrument, query: &str) -> (u8, u8, String) {
+    let id = item.instrument_id.to_ascii_lowercase();
+    let class = item.class_name.to_ascii_lowercase();
+    let is_option = class.contains("option");
+    let is_continuous = id.starts_with("kq.");
+    let class_rank = if class == "future" {
+        0
+    } else if is_continuous {
+        1
+    } else if !is_option {
+        2
+    } else {
+        3
+    };
+    let product = item.product_id.trim_end_matches("_o").to_ascii_lowercase();
+    let tier = if id == query {
+        0
+    } else if product == query && !is_option && !is_continuous {
+        1
+    } else if !is_continuous && !is_option && id.contains(query) {
+        2
+    } else if !is_continuous && product == query {
+        3
+    } else if !is_continuous && !is_option {
+        4
+    } else if is_continuous {
+        5
+    } else {
+        6
+    };
+    (tier, class_rank, item.instrument_id.clone())
+}
+
+fn instrument_meta_value(item: &Instrument) -> Value {
+    let mut value = serde_json::to_value(item).unwrap_or_else(|_| json!({}));
+    if let Some(map) = value.as_object_mut() {
+        if !map.contains_key("product") {
+            map.insert("product".to_string(), json!(item.product_id));
+        }
+        if !map.contains_key("product_name") {
+            map.insert("product_name".to_string(), json!(item.product_short_name));
+        }
+        if !map.contains_key("class") {
+            map.insert("class".to_string(), json!(item.class_name));
+        }
+        if !map.contains_key("exchange_id") {
+            map.insert("exchange_id".to_string(), json!(item.exchange_id));
+        }
+    }
+    value
 }
 
 async fn catalog_instrument(State(state): State<AppState>, Path(id): Path<String>) -> ApiResponse {

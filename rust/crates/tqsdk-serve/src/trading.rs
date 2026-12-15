@@ -266,16 +266,19 @@ impl TradingService {
     pub fn next_order_id(&self) -> String {
         // Order ids must be unique across the HTTP trading service and every
         // per-account task manager; the gateway deduplicates commands by rid.
+        // CTP also uses the rid directly as `OrderRef`, which must be a unique
+        // numeric string (a non-numeric prefix collapses to duplicate refs at
+        // some brokers/exchanges after the first order).
         static NEXT_ORDER: std::sync::OnceLock<AtomicU64> = std::sync::OnceLock::new();
         let counter = NEXT_ORDER.get_or_init(|| {
             let base = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|duration| duration.as_secs())
                 .unwrap_or(1);
-            AtomicU64::new(base)
+            AtomicU64::new(base.max(1))
         });
         let seq = counter.fetch_add(1, Ordering::Relaxed) % 2_000_000_000;
-        format!("r{seq}")
+        seq.max(1).to_string()
     }
 
     fn next_service_id() -> u64 {

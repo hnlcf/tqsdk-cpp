@@ -243,6 +243,9 @@ json zero_position_fields(const std::string& symbol) {
 // average price. Emit it as open_cost_* and leave open_price_* unset so
 // consumers can derive the average price with the contract multiplier.
 void merge_position_record(json& item, const CThostFtdcInvestorPositionField& position) {
+    if (position.Position <= 0) {
+        return;
+    }
     const bool is_long = position.PosiDirection == THOST_FTDC_PD_Long;
     const std::string side = is_long ? "long" : "short";
     auto add_volume = [&](const std::string& key, int value) {
@@ -781,7 +784,7 @@ public:
         const bool ok = info == nullptr || info->ErrorID == 0;
         if (bridge_->position_refresh_request != 0 &&
             request_id == bridge_->position_refresh_request) {
-            if (position != nullptr && ok) {
+            if (position != nullptr && ok && position->Position > 0) {
                 const std::string symbol =
                     full_symbol(text(position->ExchangeID), text(position->InstrumentID));
                 auto& item = bridge_->position_refresh[symbol];
@@ -813,7 +816,7 @@ public:
             bridge_->emit({{"type", "td"}, {"kind", "diff"}, {"data", data}});
             return;
         }
-        if (position != nullptr && ok) {
+        if (position != nullptr && ok && position->Position > 0) {
             const std::string symbol =
                 full_symbol(text(position->ExchangeID), text(position->InstrumentID));
             auto& item = bridge_->positions[symbol];

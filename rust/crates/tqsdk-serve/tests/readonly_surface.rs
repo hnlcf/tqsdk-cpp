@@ -192,7 +192,12 @@ async fn rest_readiness_quote_and_trading_snapshot() {
     .await;
     assert_eq!(status, 200);
     assert_eq!(body["success"], true);
-    assert!(body["order_id"].as_str().unwrap_or("").starts_with('r'));
+    let order_id = body["order_id"].as_str().unwrap_or("");
+    assert!(
+        !order_id.is_empty()
+            && order_id.len() <= 12
+            && order_id.bytes().all(|b| b.is_ascii_digit())
+    );
 
     let (status, body) = http_get(addr, "/orders").await;
     assert_eq!(status, 200);

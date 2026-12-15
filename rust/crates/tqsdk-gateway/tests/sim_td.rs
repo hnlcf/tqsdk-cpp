@@ -75,4 +75,13 @@ async fn sim_td_rests_cancels_and_fills() {
     assert_eq!(user["orders"]["r2"]["status"], "FINISHED");
     assert_eq!(user["accounts"]["CNY"]["margin"], 7600.0);
     assert_eq!(user["accounts"]["CNY"]["available"], 992400.0);
+    let insert_ns = user["orders"]["r2"]["insert_date_time"]
+        .as_i64()
+        .expect("order insert_date_time");
+    assert!(insert_ns > 1_700_000_000_000_000_000);
+    let trade_ns = user["trades"]["trade_0"]["trade_date_time"]
+        .as_i64()
+        .expect("trade trade_date_time");
+    assert!(trade_ns > 1_700_000_000_000_000_000);
+    assert_eq!(insert_ns, trade_ns);
 }

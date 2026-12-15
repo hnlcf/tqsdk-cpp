@@ -328,3 +328,47 @@ async fn option_chain_products_analytics_and_surface_work() {
             > expiries[0]["time_to_expiry"].as_f64().unwrap_or(0.0)
     );
 }
+
+#[tokio::test]
+async fn catalog_instruments_supports_search_filters_and_pagination() {
+    let (addr, _near, _far) = spawn_options_server().await;
+
+    let (status, body) = http_get(addr, "/catalog/instruments?q=rb&limit=1").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["count"], 9, "{body}");
+    assert_eq!(body["instruments"].as_array().map(Vec::len), Some(1));
+    assert_eq!(body["instruments"][0]["instrument_id"], "SHFE.rb2701");
+    assert_eq!(body["instruments"][0]["product"], "rb");
+    assert_eq!(body["instruments"][0]["class"], "FUTURE");
+    assert_eq!(body["catalog"]["loaded"], true);
+
+    let (status, body) = http_get(
+        addr,
+        "/catalog/instruments?classes=FUTURE&exchange=SHFE&product=rb&limit=10",
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["count"], 1, "{body}");
+    assert_eq!(body["instruments"][0]["instrument_id"], "SHFE.rb2701");
+
+    let (status, body) = http_get(
+        addr,
+        "/catalog/instruments?classes=FUTURE_OPTION&underlying=SHFE.rb2701&limit=2&offset=2",
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["count"], 8, "{body}");
+    let paged = body["instruments"].as_array().expect("paged");
+    assert_eq!(paged.len(), 2);
+    assert_ne!(paged[0]["instrument_id"], paged[1]["instrument_id"]);
+
+    let (status, body) = http_get(addr, "/catalog/instruments?q=rb2701&limit=100").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["count"], 9, "{body}");
+    assert_eq!(body["instruments"][0]["instrument_id"], "SHFE.rb2701");
+
+    let (status, body) =
+        http_get(addr, "/catalog/instruments?q=%E8%9E%BA%E7%BA%B9&limit=100").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["count"], 9, "{body}");
+}
