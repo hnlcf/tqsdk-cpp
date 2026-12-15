@@ -14,6 +14,10 @@ use tqsdk_ipc::{FrameEncoding, TlsOptions, Transport};
 use tqsdk_node::config;
 use tqsdk_node::manager::NodeManager;
 
+// Both tests allocate a free gateway TCP port and start a real TLS listener.
+// Serialize them so the ephemeral port handshake cannot race across tests.
+static TLS_TEST_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn temp_root(name: &str) -> PathBuf {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -150,6 +154,7 @@ td_gateway = "td-remote"
 
 #[tokio::test]
 async fn remote_tls_td_gateway_requires_matching_controller_identity() {
+    let _serial = TLS_TEST_SERIAL.lock().await;
     let root = temp_root("controller");
     let port = free_port();
     let gw = tokio::spawn(tqsdk_gateway::server::run(tls_gateway_config(
@@ -215,6 +220,7 @@ async fn remote_tls_td_gateway_requires_matching_controller_identity() {
 
 #[tokio::test]
 async fn trading_gateway_enforces_single_controller_lease() {
+    let _serial = TLS_TEST_SERIAL.lock().await;
     let root = temp_root("lease");
     let port = free_port();
     let gw = tokio::spawn(tqsdk_gateway::server::run(tls_gateway_config(

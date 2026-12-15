@@ -318,6 +318,24 @@ class Collector:
                     [("", max(0.0, now - offsite["timestamp"]))],
                 )
 
+        compact_result = self.home / "logs" / "archive_compact" / "last-run.json"
+        if compact_result.is_file():
+            try:
+                compact_stat = compact_result.stat()
+                compact_data = json.loads(compact_result.read_text(encoding="utf-8"))
+                lines += self.family(
+                    "tqsdk_ops_archive_compact_ok",
+                    "Latest scheduled archive tick compaction succeeded",
+                    [("", 1 if compact_data.get("ok") else 0)],
+                )
+                lines += self.family(
+                    "tqsdk_ops_archive_compact_age_seconds",
+                    "Age of latest archive tick compaction result",
+                    [("", max(0.0, now - compact_stat.st_mtime))],
+                )
+            except (OSError, ValueError):
+                pass
+
         certs = certificate_expiries(self.home / "config" / "tls", self.tls_cache)
         lines += self.family(
             "tqsdk_ops_certificate_count", "Local TLS PEM certificate count", [("", len(certs))]

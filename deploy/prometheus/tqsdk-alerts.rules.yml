@@ -104,6 +104,13 @@ groups:
           severity: warning
         annotations:
           summary: "TQSDK offsite backup is older than 30 hours"
+      - alert: TqSdkArchiveCompactFailed
+        expr: tqsdk_ops_archive_compact_ok == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Latest TQSDK archive tick compaction failed"
       - alert: TqSdkCertificateExpiring
         expr: tqsdk_ops_certificate_min_expiry_seconds < 14 * 24 * 3600
         for: 10m

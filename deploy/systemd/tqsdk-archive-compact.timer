@@ -1,0 +1,11 @@
+[Unit]
+Description=Run TQSDK tick parquet compaction weekly off-hours
+
+[Timer]
+OnCalendar=Sun *-*-* 03:45:00
+AccuracySec=5min
+Persistent=true
+Unit=tqsdk-archive-compact.service
+
+[Install]
+WantedBy=timers.target

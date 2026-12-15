@@ -101,6 +101,48 @@ class RetentionTests(unittest.TestCase):
             self.assertFalse(old_tick.parent.parent.exists())
             self.assertEqual(result["removed_tick_files"], 1)
 
+    def test_tick_capacity_prunes_oldest_and_keeps_newest(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            tick_dir = home / "archive" / "ticks" / "exchange=SHFE" / "year=2026" / "month=12"
+            tick_dir.mkdir(parents=True)
+            files = []
+            for index, days in enumerate((30, 20, 10)):
+                path = tick_dir / f"part-{index}.parquet"
+                path.write_bytes(b"x" * 1024)
+                age(path, days)
+                files.append(path)
+
+            cmd = [
+                sys.executable,
+                str(SCRIPT),
+                "--home",
+                str(home),
+                "--logs-days",
+                "30",
+                "--backup-days",
+                "30",
+                "--tick-days",
+                "90",
+                "--tick-max-gb",
+                "0.000002",  # 2147 bytes > 2048 after one removal, < 3072 initially
+                "--min-free-gb",
+                "0",
+            ]
+            dry = subprocess.run([*cmd, "--dry-run"], capture_output=True, text=True, check=True)
+            dry_result = json.loads(dry.stdout)
+            self.assertEqual(dry_result["removed_tick_capacity_files"], 1)
+            self.assertEqual(dry_result["reclaimed_tick_capacity_bytes"], 1024)
+            self.assertTrue(files[0].exists())
+
+            real = subprocess.run(cmd, capture_output=True, text=True, check=True)
+            result = json.loads(real.stdout)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["removed_tick_capacity_files"], 1)
+            self.assertFalse(files[0].exists())
+            self.assertTrue(files[1].exists())
+            self.assertTrue(files[2].exists())
+
 
 if __name__ == "__main__":
     unittest.main()

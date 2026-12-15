@@ -75,6 +75,7 @@ jobs:
         run: |
           python3 scripts/test_tqsdk_alert.py -v
           python3 scripts/test_tqsdk_retention.py -v
+          python3 scripts/test_archive_compact.py -v
           python3 scripts/test_tqsdk_backup_sync.py -v
           python3 scripts/test_alert_webhook_bridge.py -v
           python3 scripts/test_ops_exporter.py -v

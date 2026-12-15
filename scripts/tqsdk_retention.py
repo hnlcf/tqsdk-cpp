@@ -34,6 +34,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--backup-days", type=float, default=30.0)
     parser.add_argument("--backup-keep", type=int, default=7)
     parser.add_argument("--tick-days", type=float, default=180.0)
+    parser.add_argument(
+        "--tick-max-gb",
+        type=float,
+        default=20.0,
+        help="Maximum total parquet tick bytes to retain; 0 disables capacity pruning.",
+    )
     parser.add_argument("--min-free-gb", type=float, default=5.0)
     parser.add_argument("--agent-dynamic-days", type=float, default=7.0)
     parser.add_argument("--alerts-max-bytes", type=int, default=10 * 1024 * 1024)
@@ -108,16 +114,29 @@ def prune_backups(
                 summary["errors"].append(f"remove backup {path}: {error}")
 
 
+def cleanup_empty_tick_dirs(base: Path) -> None:
+    for dirpath, _dirnames, _filenames in os.walk(base, topdown=False):
+        directory = Path(dirpath)
+        if directory == base:
+            continue
+        try:
+            if not any(directory.iterdir()):
+                directory.rmdir()
+        except OSError:
+            pass
+
+
 def prune_ticks(
     home: Path,
     tick_days: float,
     now: float,
     dry_run: bool,
     summary: dict[str, Any],
-) -> None:
+) -> set[str]:
     base = home / "archive" / "ticks"
+    removed_paths: set[str] = set()
     if not base.is_dir():
-        return
+        return removed_paths
     cutoff = now - tick_days * 86400.0
     removed = 0
     reclaimed = 0
@@ -136,20 +155,65 @@ def prune_ticks(
             except OSError as error:
                 summary["errors"].append(f"remove tick {path}: {error}")
                 continue
+        removed_paths.add(str(path))
         removed += 1
         reclaimed += stat.st_size
     if not dry_run:
-        for dirpath, _dirnames, _filenames in os.walk(base, topdown=False):
-            directory = Path(dirpath)
-            if directory == base:
-                continue
-            try:
-                if not any(directory.iterdir()):
-                    directory.rmdir()
-            except OSError:
-                pass
+        cleanup_empty_tick_dirs(base)
     summary["removed_tick_files"] = removed
     summary["reclaimed_tick_bytes"] = reclaimed
+    return removed_paths
+
+
+def enforce_tick_capacity(
+    home: Path,
+    tick_max_gb: float,
+    excluded: set[str],
+    dry_run: bool,
+    summary: dict[str, Any],
+) -> None:
+    """Bound total tick parquet storage by removing the oldest files.
+
+    The newest file is always kept so an actively written partition is not
+    deleted by capacity cleanup; age retention remains the final backstop.
+    """
+    limit = int(max(0.0, tick_max_gb) * 1024**3)
+    if limit <= 0:
+        return
+    base = home / "archive" / "ticks"
+    if not base.is_dir():
+        return
+    entries: list[tuple[float, str, Path, int]] = []
+    for path in sorted(base.rglob("*.parquet")):
+        if path.is_symlink() or not path.is_file() or str(path) in excluded:
+            continue
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        entries.append((stat.st_mtime, str(path), path, stat.st_size))
+    total = sum(item[3] for item in entries)
+    if total <= limit or len(entries) <= 1:
+        return
+    entries.sort(key=lambda item: (item[0], item[1]))
+    removed = 0
+    reclaimed = 0
+    for _mtime, path_text, path, size in entries[:-1]:
+        if total <= limit:
+            break
+        if not dry_run:
+            try:
+                path.unlink()
+            except OSError as error:
+                summary["errors"].append(f"remove tick capacity {path}: {error}")
+                continue
+        total -= size
+        removed += 1
+        reclaimed += size
+    if not dry_run:
+        cleanup_empty_tick_dirs(base)
+    summary["removed_tick_capacity_files"] = removed
+    summary["reclaimed_tick_capacity_bytes"] = reclaimed
 
 
 def report_disk(
@@ -220,6 +284,8 @@ def main() -> int:
         "removed_backups": [],
         "removed_tick_files": 0,
         "reclaimed_tick_bytes": 0,
+        "removed_tick_capacity_files": 0,
+        "reclaimed_tick_capacity_bytes": 0,
         "rotated_alerts": None,
         "disk": None,
         "errors": [],
@@ -284,7 +350,8 @@ def main() -> int:
         dry_run,
         summary,
     )
-    prune_ticks(home, args.tick_days, now, dry_run, summary)
+    removed_ticks = prune_ticks(home, args.tick_days, now, dry_run, summary)
+    enforce_tick_capacity(home, args.tick_max_gb, removed_ticks, dry_run, summary)
     report_disk(home, args.min_free_gb, summary)
     summary["ok"] = not summary["errors"]
     print(json.dumps(summary, ensure_ascii=False, indent=2))

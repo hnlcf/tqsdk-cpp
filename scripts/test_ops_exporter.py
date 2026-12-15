@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import unittest
@@ -40,6 +41,12 @@ class OpsExporterTests(unittest.TestCase):
             (home / "config" / "backup.env").write_text(
                 f"TQSDK_BACKUP_OFFSITE_DIR={offsite}\n", encoding="utf-8"
             )
+            compact = home / "logs" / "archive_compact" / "last-run.json"
+            compact.parent.mkdir(parents=True)
+            compact.write_text(
+                json.dumps({"ok": True, "job_id": "job-1", "state": "done"}),
+                encoding="utf-8",
+            )
             collector = ops_exporter.Collector(home)
             text = collector.metrics_text()
             self.assertIn("tqsdk_ops_exporter_up 1", text)
@@ -52,6 +59,8 @@ class OpsExporterTests(unittest.TestCase):
             self.assertIn("tqsdk_ops_archive_ticks_files 1", text)
             self.assertIn("tqsdk_ops_archive_ticks_bytes 4", text)
             self.assertIn("tqsdk_ops_archive_db_bytes 20", text)
+            self.assertIn("tqsdk_ops_archive_compact_ok 1", text)
+            self.assertIn("tqsdk_ops_archive_compact_age_seconds", text)
             self.assertIn("tqsdk_ops_offsite_backup_age_seconds", text)
 
     def test_missing_manifest_is_reported(self) -> None:
@@ -66,6 +75,7 @@ class OpsExporterTests(unittest.TestCase):
             self.assertIn("tqsdk_ops_backup_count 1", text)
             self.assertNotIn("tqsdk_ops_offsite_backup_count", text)
             self.assertNotIn("tqsdk_ops_certificate_expiry_timestamp_seconds", text)
+            self.assertNotIn("tqsdk_ops_archive_compact_ok", text)
 
 
 if __name__ == "__main__":

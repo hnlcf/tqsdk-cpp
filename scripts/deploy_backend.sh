@@ -127,6 +127,7 @@ if [[ "$INSTALL_UNITS" == "1" ]]; then
         tqsdk-live-soak.service tqsdk-live-reconcile.service tqsdk-live-infra.service \
         tqsdk-live-acceptance-readonly.service tqsdk-live-acceptance-readonly.timer \
         tqsdk-archive-backup.service tqsdk-archive-backup.timer \
+        tqsdk-archive-compact.service tqsdk-archive-compact.timer \
         tqsdk-retention.service tqsdk-retention.timer \
         tqsdk-cert-rotate.service tqsdk-cert-rotate.timer tqsdk-web.service; do
         src="$ROOT/deploy/systemd/$unit"
@@ -166,7 +167,8 @@ for helper in full_chain_smoke.sh live_healthcheck.sh simnow_acceptance.py \
     manager_local_smoke.py tqsdk_admin.py provision_manager_local.py tqsdk_alert.py \
     run_live_acceptance.sh run_live_soak.sh run_live_reconcile.sh run_live_infra_monitor.sh \
     gen_mtls_certs.sh rotate_mtls_certs.sh tqsdk_cert_status.py tqsdk_retention.py \
-    tqsdk_backup_sync.py run_archive_backup.sh alert_webhook_bridge.py ops_exporter.py \
+    tqsdk_backup_sync.py run_archive_backup.sh run_archive_compact.sh \
+    alert_webhook_bridge.py ops_exporter.py \
     reverse_ssh_tunnel.sh tqsdk_web.py; do
     if [[ -f "$ROOT/scripts/$helper" ]]; then
         install -m 0755 "$ROOT/scripts/$helper" "$STAGE/bin/$helper"

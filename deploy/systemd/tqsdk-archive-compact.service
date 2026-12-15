@@ -1,0 +1,14 @@
+[Unit]
+Description=TQSDK archive tick parquet compaction
+After=tqsdk-archived.service
+Wants=tqsdk-archived.service
+OnFailure=tqsdk-alert-failed.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=@INSTALL_DIR@
+Environment=TQSDK_HOME=@INSTALL_DIR@
+ExecStart=@INSTALL_DIR@/bin/run_archive_compact.sh
+TimeoutStartSec=1900
+StandardOutput=journal
+StandardError=journal
