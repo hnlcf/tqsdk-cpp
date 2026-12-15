@@ -111,6 +111,31 @@ describe("market stream", () => {
     stream.close();
   });
 
+  it("applies kline payloads from both snapshot and diff frames", () => {
+    const klines: Array<[string, string, unknown]> = [];
+    const stream = createMarketStream({
+      onKline: (symbol, duration, payload) => klines.push([symbol, duration, payload]),
+    });
+    const socket = FakeSocket.instances[0];
+    socket.open();
+    socket.message({ type: "welcome", protocol: 1 });
+    const snapshotPayload = { bars: [{ datetime: 1, open: 10, high: 11, low: 9, close: 10 }] };
+    socket.message({
+      type: "snapshot",
+      data: { klines: { "SHFE.rb2701": { "60000000000": snapshotPayload } } },
+    });
+    const diffPayload = { bars: [{ datetime: 60, open: 10, high: 12, low: 10, close: 12 }] };
+    socket.message({
+      type: "diff",
+      data: { klines: { "SHFE.rb2701": { "60000000000": diffPayload } } },
+    });
+    expect(klines).toEqual([
+      ["SHFE.rb2701", "60000000000", snapshotPayload],
+      ["SHFE.rb2701", "60000000000", diffPayload],
+    ]);
+    stream.close();
+  });
+
   it("closing one account stream does not reconnect it", () => {
     const a = createMarketStream({}, "A");
     const b = createMarketStream({}, "B");

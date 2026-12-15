@@ -13,6 +13,7 @@ import {
   type OptionProduct,
   type OptionSurface,
   type Quote,
+  type KlineBar,
 } from "../api/client";
 import type { Bar } from "../data/mock";
 import { mergeQuoteMap } from "../lib/quotes";
@@ -33,6 +34,7 @@ import {
   findAtmStrike,
   indexAnalytics,
   initialOptionFocus,
+  mergeOptionBars,
   payoffKey,
   priceOf,
   quoteSeedForChain,
@@ -162,6 +164,18 @@ export default function OptionsPage(props: Props) {
   onMount(async () => {
     stream = createMarketStream({
       onQuote: (next) => setQuotes((previous) => mergeQuoteMap(previous, next)),
+      onKline: (symbol, duration, payload) => {
+        if (Number(duration) !== periodDuration()) return;
+        const update = payload as { reset?: boolean; bars?: KlineBar[] };
+        const incoming = toBars(update.bars ?? []);
+        if (incoming.length === 0) return;
+        if (symbol === activeOption()?.instrument_id) {
+          setOptionBars((previous) => mergeOptionBars(previous, incoming, update.reset));
+        }
+        if (symbol === chain()?.underlying) {
+          setUnderlyingBars((previous) => mergeOptionBars(previous, incoming, update.reset));
+        }
+      },
       onStatus: (next) => {
         if (next === "online") setStatus("live");
       },
@@ -238,10 +252,14 @@ export default function OptionsPage(props: Props) {
       ...chain()!.calls.map((item) => item.instrument_id),
       ...chain()!.puts.map((item) => item.instrument_id),
     ];
-    stream.subscribe(symbols, [
-      { symbol: chain()!.underlying, duration_ns: duration },
-      ...(focused ? [{ symbol: focused.instrument_id, duration_ns: duration }] : []),
-    ]);
+    stream.setSubscription(
+      symbols,
+      [
+        { symbol: chain()!.underlying, duration_ns: duration },
+        ...(focused ? [{ symbol: focused.instrument_id, duration_ns: duration }] : []),
+      ],
+      ["account", "orders", "positions", "trades"],
+    );
   });
 
   async function loadChain(target: string) {

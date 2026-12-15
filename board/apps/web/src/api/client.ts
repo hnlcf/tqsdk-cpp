@@ -5,6 +5,7 @@ import type {
   AlgoName,
   AlgoTaskRequest,
   AlgoTaskSnapshot,
+  CatalogInstrument,
   CatalogStatus,
   InsertOrderRequest,
   InstrumentMeta,
@@ -89,6 +90,13 @@ export function getInstruments(
   if (params.offset) query.set("offset", String(params.offset));
   return requestJson<{ instruments: InstrumentMeta[]; count: number; catalog: CatalogStatus }>(
     `/catalog/instruments?${query.toString()}`,
+    { signal },
+  );
+}
+
+export function getInstrument(instrumentId: string, signal?: AbortSignal) {
+  return requestJson<CatalogInstrument>(
+    `/catalog/instruments/${encodeURIComponent(instrumentId)}`,
     { signal },
   );
 }

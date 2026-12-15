@@ -13,6 +13,7 @@ import {
   cancelOrder as cancelOrderApi,
   flattenPositions as flattenPositionsApi,
   getAccounts,
+  getInstrument,
   getPortfolio,
   getReadyz,
   getTradingSnapshot,
@@ -22,6 +23,7 @@ import {
   rollPosition as rollPositionApi,
   type AccountSnapshot,
   type AccountsResponse,
+  type CatalogInstrument,
   type InsertOrderRequest,
   type OrderSnapshot,
   type PortfolioResponse,
@@ -277,6 +279,58 @@ export function useTradingSession(options: Options) {
       setTrades({});
       void loadSnapshot(accountId);
     });
+  });
+
+  const catalogMeta = new Map<string, CatalogInstrument>();
+  const catalogFetching = new Set<string>();
+  const applyCatalog = (row: PositionSnapshot, meta: CatalogInstrument): PositionSnapshot => ({
+    ...row,
+    volume_multiple: meta.volume_multiple ?? row.volume_multiple,
+    price_decs: row.price_decs ?? meta.price_decs ?? undefined,
+    price_tick: row.price_tick ?? meta.price_tick ?? undefined,
+    instrument_name: row.instrument_name || meta.name || meta.ins_name || undefined,
+  });
+  createEffect(() => {
+    const current = positions();
+    let patched: Record<string, PositionSnapshot> | null = null;
+    for (const [symbol, row] of Object.entries(current)) {
+      if (!row) continue;
+      if (typeof row.volume_multiple === "number" && row.volume_multiple > 0) continue;
+      const meta = catalogMeta.get(symbol);
+      if (
+        meta &&
+        typeof meta.volume_multiple === "number" &&
+        Number.isFinite(meta.volume_multiple) &&
+        meta.volume_multiple > 0
+      ) {
+        patched ??= { ...current };
+        patched[symbol] = applyCatalog(row, meta);
+        continue;
+      }
+      if (meta || catalogFetching.has(symbol)) continue;
+      catalogFetching.add(symbol);
+      void getInstrument(symbol)
+        .then((fetched) => {
+          catalogFetching.delete(symbol);
+          catalogMeta.set(symbol, fetched);
+          const multiple = fetched.volume_multiple;
+          if (typeof multiple !== "number" || !Number.isFinite(multiple) || multiple <= 0) {
+            return;
+          }
+          setPositions((previous) => {
+            const existing = previous[symbol];
+            if (!existing) return previous;
+            if (typeof existing.volume_multiple === "number" && existing.volume_multiple > 0) {
+              return previous;
+            }
+            return { ...previous, [symbol]: applyCatalog(existing, fetched) };
+          });
+        })
+        .catch(() => {
+          catalogFetching.delete(symbol);
+        });
+    }
+    if (patched) setPositions(patched);
   });
 
   createEffect(() => {

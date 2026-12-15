@@ -37,6 +37,22 @@ export function toBars(bars: KlineBar[]): Bar[] {
     }));
 }
 
+const OPTION_LIVE_BAR_LIMIT = 2_000;
+
+export function mergeOptionBars(
+  previous: Bar[],
+  incoming: Bar[],
+  reset = false,
+  limit = OPTION_LIVE_BAR_LIMIT,
+): Bar[] {
+  if (incoming.length === 0) return previous;
+  if (reset) return incoming.slice(-limit);
+  const byTime = new Map<number, Bar>();
+  for (const bar of previous) byTime.set(bar.time, bar);
+  for (const bar of incoming) byTime.set(bar.time, bar);
+  return [...byTime.values()].sort((left, right) => left.time - right.time).slice(-limit);
+}
+
 export function priceOf(
   quote: Quote | undefined,
   instrument: InstrumentMeta | undefined,

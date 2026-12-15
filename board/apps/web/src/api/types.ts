@@ -20,6 +20,19 @@ export interface InstrumentMeta {
   expired: boolean;
 }
 
+/** Raw catalog record returned by `/catalog/instruments/{id}`. */
+export interface CatalogInstrument {
+  instrument_id: string;
+  exchange_id?: string;
+  name?: string;
+  ins_name?: string;
+  product_id?: string;
+  product_short_name?: string;
+  volume_multiple?: number | null;
+  price_tick?: number | null;
+  price_decs?: number | null;
+}
+
 export interface OptionProduct {
   exchange: string;
   product: string;

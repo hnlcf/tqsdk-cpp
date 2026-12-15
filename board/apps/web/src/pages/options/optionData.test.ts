@@ -17,6 +17,7 @@ import {
   daysToExpiry,
   findAtmStrike,
   initialOptionFocus,
+  mergeOptionBars,
   quoteSeedForChain,
 } from "./optionData";
 
@@ -176,5 +177,25 @@ describe("optionData", () => {
     expect(rows).toHaveLength(400);
     expect(rows[0].expire).toBe(fixture.expire_datetime);
     expect(rows[0].atmStrike).toBe(3800);
+  });
+
+  it("merges incremental live option bars and honors reset updates", () => {
+    const bar = (time: number, close: number) => ({
+      time,
+      open: close,
+      high: close + 1,
+      low: close - 1,
+      close,
+      volume: 10,
+    });
+    const initial = [bar(60, 10), bar(120, 11)];
+    const updated = mergeOptionBars(initial, [bar(120, 12), bar(180, 13)]);
+    expect(updated.map((item) => [item.time, item.close])).toEqual([
+      [60, 10],
+      [120, 12],
+      [180, 13],
+    ]);
+    const reset = mergeOptionBars(updated, [bar(240, 14)], true);
+    expect(reset.map((item) => item.time)).toEqual([240]);
   });
 });

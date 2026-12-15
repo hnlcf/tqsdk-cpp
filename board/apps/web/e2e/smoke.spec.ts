@@ -125,11 +125,14 @@ test("indicator picker, multi-EMA editing, output visibility and symbol casing",
   await page.getByTitle("添加合约").click();
   const search = page.locator('.watch-add input[placeholder^="代码/名称"]');
   await expect(search).toBeVisible();
-  await search.fill("ao");
-  const suggestion = page.locator(".watch-suggestion", { hasText: /SHFE\.ao/ }).first();
+  await search.fill("ao2701");
+  const suggestion = page
+    .locator(".watch-suggestion")
+    .filter({ has: page.locator("strong", { hasText: /^SHFE\.ao2701$/ }) })
+    .first();
   await expect(suggestion).toBeVisible();
   const suggestionSymbol = ((await suggestion.locator("strong").first().textContent()) ?? "").trim();
-  expect(suggestionSymbol).toMatch(/^SHFE\.ao\d+$/);
+  expect(suggestionSymbol).toBe("SHFE.ao2701");
   await suggestion.click();
   await expect(page.locator(".symbol-title h1")).toHaveText(suggestionSymbol);
   await expect(page.locator(".watch-row", { hasText: suggestionSymbol })).toBeVisible();
