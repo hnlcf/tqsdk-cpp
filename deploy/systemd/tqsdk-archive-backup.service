@@ -8,7 +8,7 @@ OnFailure=tqsdk-alert-failed.service
 Type=oneshot
 WorkingDirectory=@INSTALL_DIR@
 Environment=TQSDK_HOME=@INSTALL_DIR@
-ExecStart=@INSTALL_DIR@/bin/tqsdk-archive-cli -c @INSTALL_DIR@/config/archive.toml backup
+ExecStart=@INSTALL_DIR@/bin/run_archive_backup.sh
 TimeoutStartSec=1800
 StandardOutput=journal
 StandardError=journal

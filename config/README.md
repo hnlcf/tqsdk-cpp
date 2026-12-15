@@ -9,6 +9,7 @@ shared MD gateway, one TD gateway per account, and a local/remote gateway agent.
 | `agent.toml.example` | `tqsdk-agent` | local UDS agent template; comments include remote mTLS |
 | `archive.toml.example` | `tqsdk-archived` | archive daemon template (HTTP/HTTPS, `backup_dir`, `backup_keep`, tick source) |
 | `reverse-tunnel.env.example` | remote NAT host | environment for `scripts/reverse_ssh_tunnel.sh` (reverse SSH forwarding for agent/gateway ports) |
+| `backup.env.example` | backup wrapper | optional offsite directory/rclone remote/restore-check settings for `scripts/run_archive_backup.sh` |
 | `manager/md-gateway.example.json` | admin API | managed TQ MD gateway request |
 | `manager/td-ctp-gateway.example.json` | admin API | managed CTP TD gateway request (placeholders) |
 | `manager/td-sim-gateway.example.json` | admin API | managed Sim TD gateway request |
@@ -17,7 +18,8 @@ shared MD gateway, one TD gateway per account, and a local/remote gateway agent.
 | `manager/README.md` | operators | admin API bring-up examples/order |
 | `shared/cache.toml` | node include | catalog sources (symbols/continuous/holiday) |
 | `../deploy/prometheus/tqsdk-scrape.example.yml` | Prometheus | example scrape jobs for admin/archive/remote agent (Bearer token from file) |
-| `../deploy/prometheus/tqsdk-alerts.rules.yml` | Prometheus | example alerting rules for manager/archive metrics |
+| `../deploy/prometheus/tqsdk-alerts.rules.yml` | Prometheus | example alerting rules for manager/archive metrics (includes watchdog) |
+| `../deploy/monitoring/` | monitoring stack | Prometheus/Alertmanager/Grafana templates deployed by `scripts/deploy_monitoring.sh` |
 
 Rules:
 
@@ -38,6 +40,15 @@ Rules:
   `deploy_backend.sh --install-units`; enable the timers explicitly with
   `systemctl --user enable --now ...`. Prometheus examples are copied to
   `<install>/prometheus/`.
+- `scripts/run_archive_backup.sh` runs the archive export, writes/verifies a
+  `SHA256SUMS` manifest and optionally copies to `TQSDK_BACKUP_OFFSITE_DIR` or
+  `TQSDK_BACKUP_RCLONE_REMOTE` (see `backup.env.example`).
+  `scripts/tqsdk_retention.py` prunes old logs, archive ticks, backups and
+  archived alerts, and reports disk usage with a `--min-free-gb` safety floor.
+- `scripts/deploy_monitoring.sh` installs and runs Prometheus, Alertmanager and
+  Grafana as user services (loopback ports 9090/9093/3000) using
+  `deploy/monitoring/`; Grafana provisioning includes the TQSDK overview
+  dashboard and Prometheus datasource.
 - Never commit real credentials, local token files, or `*.real.toml`.
 - Deployed files live under the deployment directory (default
   `/home/hnlcf/Applications/tqsdk`) and stay untracked in the repository.

@@ -43,6 +43,13 @@ class RetentionTests(unittest.TestCase):
                 path.mkdir(parents=True)
                 age(path, 100 - index)
 
+            old_tick = home / "archive" / "ticks" / "exchange=SHFE" / "year=2025" / "month=01" / "part-old.parquet"
+            new_tick = home / "archive" / "ticks" / "exchange=SHFE" / "year=2026" / "month=12" / "part-new.parquet"
+            for path in [old_tick, new_tick]:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"parquet")
+            age(old_tick, 90)
+
             base_cmd = [
                 sys.executable,
                 str(SCRIPT),
@@ -58,6 +65,10 @@ class RetentionTests(unittest.TestCase):
                 "3",
                 "--alerts-max-bytes",
                 "1024",
+                "--tick-days",
+                "30",
+                "--min-free-gb",
+                "0",
             ]
             dry = subprocess.run(
                 [*base_cmd, "--dry-run"], capture_output=True, text=True, check=True
@@ -67,6 +78,10 @@ class RetentionTests(unittest.TestCase):
             self.assertTrue(old_soak.exists())
             self.assertEqual(len(dry_result["removed_backups"]), 7)
             self.assertIsNotNone(dry_result["rotated_alerts"])
+            self.assertEqual(dry_result["removed_tick_files"], 1)
+            self.assertGreater(dry_result["reclaimed_tick_bytes"], 0)
+            self.assertTrue(old_tick.exists())
+            self.assertGreater(dry_result["disk"]["total_bytes"], 0)
 
             real = subprocess.run(base_cmd, capture_output=True, text=True, check=True)
             result = json.loads(real.stdout)
@@ -81,6 +96,10 @@ class RetentionTests(unittest.TestCase):
             self.assertEqual(len(archived), 1)
             remaining = sorted(path.name for path in backups.iterdir())
             self.assertEqual(remaining, ["backup_0008", "backup_0009", "backup_0010"])
+            self.assertFalse(old_tick.exists())
+            self.assertTrue(new_tick.exists())
+            self.assertFalse(old_tick.parent.parent.exists())
+            self.assertEqual(result["removed_tick_files"], 1)
 
 
 if __name__ == "__main__":

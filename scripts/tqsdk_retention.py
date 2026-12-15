@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Prune old logs/test artifacts and old archive backups for a TQSDK deployment.
+"""Prune old logs/test artifacts, archive ticks and backups for a TQSDK deployment.
 
 The script is intentionally conservative: it only removes files matching known
-TQSDK-generated patterns, never touches active config/state files, and supports
---dry-run. Backup pruning always preserves the most recent --backup-keep
-directories even when they are older than --backup-days.
+TQSDK-generated patterns and never touches active config/state files, and it
+supports --dry-run. Backup pruning always preserves the most recent
+--backup-keep directories even when they are older than --backup-days. Tick
+partitions under archive/ticks are pruned by age while empty hive directories
+are removed. Disk usage is reported and an optional safety floor can fail the
+run before disk exhaustion.
 """
 
 from __future__ import annotations
@@ -30,6 +33,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--alerts-days", type=float, default=90.0)
     parser.add_argument("--backup-days", type=float, default=30.0)
     parser.add_argument("--backup-keep", type=int, default=7)
+    parser.add_argument("--tick-days", type=float, default=180.0)
+    parser.add_argument("--min-free-gb", type=float, default=5.0)
     parser.add_argument("--agent-dynamic-days", type=float, default=7.0)
     parser.add_argument("--alerts-max-bytes", type=int, default=10 * 1024 * 1024)
     return parser.parse_args()
@@ -103,6 +108,72 @@ def prune_backups(
                 summary["errors"].append(f"remove backup {path}: {error}")
 
 
+def prune_ticks(
+    home: Path,
+    tick_days: float,
+    now: float,
+    dry_run: bool,
+    summary: dict[str, Any],
+) -> None:
+    base = home / "archive" / "ticks"
+    if not base.is_dir():
+        return
+    cutoff = now - tick_days * 86400.0
+    removed = 0
+    reclaimed = 0
+    for path in sorted(base.rglob("*.parquet")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        if stat.st_mtime >= cutoff:
+            continue
+        if not dry_run:
+            try:
+                path.unlink()
+            except OSError as error:
+                summary["errors"].append(f"remove tick {path}: {error}")
+                continue
+        removed += 1
+        reclaimed += stat.st_size
+    if not dry_run:
+        for dirpath, _dirnames, _filenames in os.walk(base, topdown=False):
+            directory = Path(dirpath)
+            if directory == base:
+                continue
+            try:
+                if not any(directory.iterdir()):
+                    directory.rmdir()
+            except OSError:
+                pass
+    summary["removed_tick_files"] = removed
+    summary["reclaimed_tick_bytes"] = reclaimed
+
+
+def report_disk(
+    home: Path,
+    min_free_gb: float,
+    summary: dict[str, Any],
+) -> None:
+    probe = home if home.exists() else home.parent
+    usage = shutil.disk_usage(probe)
+    used_percent = round(usage.used / usage.total * 100.0, 2) if usage.total else 0.0
+    summary["disk"] = {
+        "path": str(probe),
+        "total_bytes": usage.total,
+        "used_bytes": usage.used,
+        "free_bytes": usage.free,
+        "used_percent": used_percent,
+    }
+    minimum = int(min_free_gb * 1024**3)
+    if min_free_gb > 0 and usage.free < minimum:
+        summary["errors"].append(
+            f"disk free {usage.free} bytes below --min-free-gb {min_free_gb:g}"
+        )
+
+
 def rotate_alerts(
     home: Path,
     alerts_days: float,
@@ -147,7 +218,10 @@ def main() -> int:
         "dry_run": dry_run,
         "removed_files": [],
         "removed_backups": [],
+        "removed_tick_files": 0,
+        "reclaimed_tick_bytes": 0,
         "rotated_alerts": None,
+        "disk": None,
         "errors": [],
     }
 
@@ -210,6 +284,8 @@ def main() -> int:
         dry_run,
         summary,
     )
+    prune_ticks(home, args.tick_days, now, dry_run, summary)
+    report_disk(home, args.min_free_gb, summary)
     summary["ok"] = not summary["errors"]
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0 if summary["ok"] else 1

@@ -1,0 +1,18 @@
+[Unit]
+Description=TQSDK Grafana dashboard
+After=network-online.target tqsdk-prometheus.service
+Wants=network-online.target tqsdk-prometheus.service
+
+[Service]
+Type=simple
+WorkingDirectory=@INSTALL_DIR@
+EnvironmentFile=@INSTALL_DIR@/monitoring/grafana/grafana.env
+ExecStart=@INSTALL_DIR@/monitoring/grafana-app/bin/grafana server --homepath @INSTALL_DIR@/monitoring/grafana-app --config @INSTALL_DIR@/monitoring/grafana/grafana.ini
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

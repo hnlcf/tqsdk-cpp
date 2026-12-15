@@ -1,0 +1,35 @@
+# TQSDK Alertmanager configuration (rendered by scripts/deploy_monitoring.sh).
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: tqsdk-default
+  group_by:
+    - alertname
+    - account
+    - gateway
+  group_wait: 5s
+  group_interval: 30s
+  repeat_interval: 4h
+  routes:
+    - matchers:
+        - severity="none"
+      receiver: tqsdk-watchdog
+      continue: false
+
+inhibit_rules:
+  - source_matchers:
+      - alertname="TqSdkNodeDown"
+    target_matchers:
+      - alertname=~"TqSdkMarketDataNotReady|TqSdkAccountNotReady"
+      - alertname!="TqSdkWatchdog"
+  - source_matchers:
+      - alertname="TqSdkArchiveDown"
+    target_matchers:
+      - alertname=~"TqSdkArchiveTickStopped|TqSdkArchiveJobsFailed"
+      - alertname!="TqSdkWatchdog"
+
+receivers:
+  - name: tqsdk-default
+@ALERTMANAGER_DEFAULT_RECEIVER@
+  - name: tqsdk-watchdog

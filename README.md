@@ -85,6 +85,20 @@ systemctl --user enable --now tqsdk-archive-backup.timer tqsdk-retention.timer \
 Prometheus examples are copied to `<install>/prometheus/` and tracked under
 `deploy/prometheus/tqsdk-scrape.example.yml` / `tqsdk-alerts.rules.yml`.
 
+Monitoring stack deployment and verification (Prometheus + Alertmanager +
+Grafana, loopback `9090`/`9093`/`3000`, Grafana admin password stored at
+`<install>/monitoring/grafana/admin.password`):
+
+```bash
+./scripts/deploy_monitoring.sh --home /home/hnlcf/Applications/tqsdk \
+  [--proxy http://127.0.0.1:10809]
+```
+
+Archive backups now write/verify `SHA256SUMS` and can sync to an offsite
+directory or rclone remote configured in `<install>/config/backup.env` (see
+`config/backup.env.example`). Retention also prunes ticks older than
+`--tick-days` (default 180) and enforces a disk free floor.
+
 ## Build
 
 ### 1. CTP bridge

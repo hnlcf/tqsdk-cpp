@@ -166,6 +166,7 @@ for helper in full_chain_smoke.sh live_healthcheck.sh simnow_acceptance.py \
     manager_local_smoke.py tqsdk_admin.py provision_manager_local.py tqsdk_alert.py \
     run_live_acceptance.sh run_live_soak.sh run_live_reconcile.sh run_live_infra_monitor.sh \
     gen_mtls_certs.sh rotate_mtls_certs.sh tqsdk_cert_status.py tqsdk_retention.py \
+    tqsdk_backup_sync.py run_archive_backup.sh \
     reverse_ssh_tunnel.sh tqsdk_web.py; do
     if [[ -f "$ROOT/scripts/$helper" ]]; then
         install -m 0755 "$ROOT/scripts/$helper" "$STAGE/bin/$helper"

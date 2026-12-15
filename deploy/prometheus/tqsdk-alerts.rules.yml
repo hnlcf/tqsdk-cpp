@@ -60,3 +60,13 @@ groups:
           severity: warning
         annotations:
           summary: "TQSDK archive has failed history jobs"
+  - name: tqsdk-watchdog
+    rules:
+      # Always-firing heartbeat used to verify Prometheus -> Alertmanager routing
+      # end to end. Routed to the silent tqsdk-watchdog receiver.
+      - alert: TqSdkWatchdog
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: "TQSDK Prometheus/Alertmanager pipeline heartbeat"

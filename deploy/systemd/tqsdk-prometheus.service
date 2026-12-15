@@ -1,0 +1,17 @@
+[Unit]
+Description=TQSDK Prometheus monitoring
+After=network-online.target tqsdk-node.service tqsdk-archived.service
+Wants=network-online.target tqsdk-node.service tqsdk-archived.service
+
+[Service]
+Type=simple
+WorkingDirectory=@INSTALL_DIR@
+ExecStart=@INSTALL_DIR@/monitoring/bin/prometheus --config.file=@INSTALL_DIR@/monitoring/config/prometheus.yml --storage.tsdb.path=@INSTALL_DIR@/monitoring/prometheus/data --storage.tsdb.retention.time=30d --web.listen-address=127.0.0.1:9090
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

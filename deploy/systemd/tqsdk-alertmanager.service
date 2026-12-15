@@ -1,0 +1,17 @@
+[Unit]
+Description=TQSDK Alertmanager
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@INSTALL_DIR@
+ExecStart=@INSTALL_DIR@/monitoring/bin/alertmanager --config.file=@INSTALL_DIR@/monitoring/config/alertmanager.yml --storage.path=@INSTALL_DIR@/monitoring/alertmanager/data --web.listen-address=127.0.0.1:9093 --cluster.listen-address=
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
