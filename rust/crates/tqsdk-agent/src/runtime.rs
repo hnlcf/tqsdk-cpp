@@ -937,6 +937,16 @@ fn remove_stale_socket(state_dir: &Path, id: &str, endpoint: &GatewayEndpoint) {
     }
 }
 
+fn process_running(pid: u32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    let Some((_, rest)) = stat.rsplit_once(')') else {
+        return true;
+    };
+    !matches!(rest.split_whitespace().next(), Some("Z" | "X"))
+}
+
 async fn cleanup_stale_processes(state_dir: &Path) {
     let run_dir = state_dir.join("run");
     let Ok(entries) = std::fs::read_dir(&run_dir) else {
@@ -958,9 +968,20 @@ async fn cleanup_stale_processes(state_dir: &Path) {
                 .join(format!("{id}.toml"))
                 .display()
                 .to_string();
-            let cmdline = std::fs::read(format!("/proc/{pid}/cmdline"))
-                .map(|bytes| String::from_utf8_lossy(&bytes).replace('\0', " "))
-                .unwrap_or_default();
+            // A just-spawned gateway may not have exec'd yet when the agent
+            // starts; retry briefly so its /proc cmdline becomes readable.
+            let mut cmdline = String::new();
+            for attempt in 0..10 {
+                cmdline = std::fs::read(format!("/proc/{pid}/cmdline"))
+                    .map(|bytes| String::from_utf8_lossy(&bytes).replace('\0', " "))
+                    .unwrap_or_default();
+                if !cmdline.is_empty() {
+                    break;
+                }
+                if attempt < 9 {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
             if !expected.is_empty() && cmdline.contains(&expected) {
                 tracing::warn!(%id, pid, "terminating stale gateway process from previous agent run");
                 let _ = Command::new("kill")
@@ -971,12 +992,12 @@ async fn cleanup_stale_processes(state_dir: &Path) {
                     .status()
                     .await;
                 for _ in 0..30 {
-                    if !Path::new(&format!("/proc/{pid}")).exists() {
+                    if !process_running(pid) {
                         break;
                     }
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
-                if Path::new(&format!("/proc/{pid}")).exists() {
+                if process_running(pid) {
                     let _ = Command::new("kill")
                         .args(["-KILL", &pid.to_string()])
                         .stdin(Stdio::null())

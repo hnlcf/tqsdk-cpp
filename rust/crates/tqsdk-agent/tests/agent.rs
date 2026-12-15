@@ -470,19 +470,20 @@ supervision = "process"
     assert_eq!(config.log_max_bytes, 4096);
     assert_eq!(config.log_keep_files, 2);
     let runtime = AgentRuntime::start(config.clone()).await.expect("runtime");
+    let mut terminated = false;
     for _ in 0..100 {
         if stale_child.try_wait().expect("wait stale").is_some() {
+            terminated = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    if stale_child.try_wait().expect("wait stale").is_none() {
+    if !terminated {
+        // Reap/kill on failure so a failed assertion does not leak a child.
         let _ = stale_child.kill();
+        let _ = stale_child.wait();
     }
-    assert!(
-        stale_child.try_wait().expect("wait stale").is_some(),
-        "stale gateway process must be terminated"
-    );
+    assert!(terminated, "stale gateway process must be terminated");
     assert!(!run_dir.join("stale-td.pid").exists());
     assert!(!run_dir.join("stale-td.sock").exists());
 
