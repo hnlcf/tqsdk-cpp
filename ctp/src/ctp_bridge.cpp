@@ -439,6 +439,10 @@ struct TqCtpBridge {
     bool account_refresh_in_flight = false;
     json account_refresh = json::object();
     std::chrono::steady_clock::time_point last_account_refresh{};
+    // CTP trader APIs throttle query requests; serialize refresh queries and
+    // leave a small gap between a position query and the follow-up account
+    // query so post-trade cash/position updates are not dropped.
+    std::chrono::steady_clock::time_point next_refresh_query{};
     bool td_front_connected = false;
     bool td_login_in_flight = false;
     bool td_session_active = false;
@@ -1580,21 +1584,41 @@ extern "C" int tq_ctp_start(TqCtpBridge* bridge) {
                 if (bridge->position_refresh_in_flight || bridge->account_refresh_in_flight) {
                     continue;
                 }
-                const bool positions_requested =
-                    bridge->positions_refresh_requested.exchange(false);
-                const bool account_requested =
-                    bridge->account_refresh_requested.exchange(false);
+                if (now < bridge->next_refresh_query) {
+                    continue;
+                }
                 const bool positions_periodic =
                     bridge->last_position_refresh.time_since_epoch().count() != 0 &&
                     now - bridge->last_position_refresh >= std::chrono::seconds(10);
                 const bool account_periodic =
                     bridge->last_account_refresh.time_since_epoch().count() != 0 &&
                     now - bridge->last_account_refresh >= std::chrono::seconds(10);
-                if (positions_requested || positions_periodic) {
+                const bool want_positions =
+                    bridge->positions_refresh_requested.load() || positions_periodic;
+                const bool want_account =
+                    bridge->account_refresh_requested.load() || account_periodic;
+                if (want_positions) {
+                    bridge->positions_refresh_requested.store(false);
                     bridge->td_spi->request_position_refresh();
+                    if (!bridge->position_refresh_in_flight) {
+                        bridge->positions_refresh_requested.store(true);
+                        bridge->next_refresh_query = now + std::chrono::milliseconds(250);
+                        continue;
+                    }
+                    // Keep account_refresh_requested pending; the next loop
+                    // after this spacing window will issue the account query.
+                    bridge->next_refresh_query = now + std::chrono::seconds(1);
+                    continue;
                 }
-                if (account_requested || account_periodic) {
+                if (want_account) {
+                    bridge->account_refresh_requested.store(false);
                     bridge->td_spi->request_account_refresh();
+                    if (!bridge->account_refresh_in_flight) {
+                        bridge->account_refresh_requested.store(true);
+                        bridge->next_refresh_query = now + std::chrono::milliseconds(250);
+                        continue;
+                    }
+                    bridge->next_refresh_query = now + std::chrono::seconds(1);
                 }
             }
         });
