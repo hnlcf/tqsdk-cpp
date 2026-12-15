@@ -265,10 +265,6 @@ async fn agent_delete_removes_config_and_stops_process() {
 async fn remote_agent_requires_mutual_tls_and_token() {
     let root = temp_root("mtls");
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tqsdk-ipc/tests/fixtures/tls");
-    let port = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("free port");
-        listener.local_addr().expect("addr").port()
-    };
     let server_tls = TlsOptions {
         ca_file: fixture.join("ca.pem"),
         cert_file: fixture.join("server.pem"),
@@ -293,41 +289,58 @@ async fn remote_agent_requires_mutual_tls_and_token() {
         verify_peer: true,
         require_client_cert: false,
     };
-    let state_dir = root.join("agent-state");
-    let config = AgentConfig {
-        id: "remote".to_string(),
-        token: "remote-secret".to_string(),
-        token_file: None,
-        state_dir,
-        gateway_bin: fake_gateway_script(&root),
-        restart_delay: Duration::from_millis(100),
-        log_max_bytes: 1024 * 1024,
-        log_keep_files: 2,
-        supervision: Default::default(),
-        transport: AgentTransport::Tcp(format!("127.0.0.1:{port}")),
-        tls: Some(server_tls),
-    };
-    let runtime = AgentRuntime::start(config).await.expect("runtime");
-    let server_runtime = runtime.clone();
-    let server_task = tokio::spawn(async move {
-        server::serve_agent(server_runtime, std::future::pending::<()>()).await
-    });
-    let url = format!("https://localhost:{port}");
-    let mut client = None;
-    for _ in 0..100 {
-        match AgentClient::new_http(&url, "remote-secret", Some(&client_tls)) {
-            Ok(candidate) => {
-                if let Ok(info) = candidate.info().await {
-                    assert_eq!(info.agent_id, "remote");
-                    client = Some(candidate);
-                    break;
-                }
+    // Allocating a free port and binding the TLS listener are separate steps;
+    // retry with a fresh port if another process grabs it in between.
+    let mut attempt = 0usize;
+    let (runtime, server_task, url, client) = loop {
+        attempt += 1;
+        let port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("free port");
+            listener.local_addr().expect("addr").port()
+        };
+        let state_dir = root.join(format!("agent-state-{attempt}"));
+        let config = AgentConfig {
+            id: "remote".to_string(),
+            token: "remote-secret".to_string(),
+            token_file: None,
+            state_dir,
+            gateway_bin: fake_gateway_script(&root),
+            restart_delay: Duration::from_millis(100),
+            log_max_bytes: 1024 * 1024,
+            log_keep_files: 2,
+            supervision: Default::default(),
+            transport: AgentTransport::Tcp(format!("127.0.0.1:{port}")),
+            tls: Some(server_tls.clone()),
+        };
+        let runtime = AgentRuntime::start(config).await.expect("runtime");
+        let server_runtime = runtime.clone();
+        let server_task = tokio::spawn(async move {
+            server::serve_agent(server_runtime, std::future::pending::<()>()).await
+        });
+        let url = format!("https://127.0.0.1:{port}");
+        let mut candidate_client = None;
+        for _ in 0..40 {
+            if server_task.is_finished() {
+                break;
             }
-            Err(error) => panic!("client ctor: {error}"),
+            if let Ok(candidate) = AgentClient::new_http(&url, "remote-secret", Some(&client_tls))
+                && let Ok(info) = candidate.info().await
+            {
+                assert_eq!(info.agent_id, "remote");
+                candidate_client = Some(candidate);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let client = client.expect("mTLS agent client connected");
+        if let Some(client) = candidate_client {
+            break (runtime, server_task, url, client);
+        }
+        server_task.abort();
+        runtime.shutdown().await;
+        if attempt >= 5 {
+            panic!("mTLS agent client did not connect after {attempt} attempts");
+        }
+    };
     let wrong_token = AgentClient::new_http(&url, "wrong", Some(&client_tls)).expect("client");
     assert!(wrong_token.info().await.is_err());
     let rogue = AgentClient::new_http(&url, "remote-secret", Some(&rogue_tls)).expect("client");
