@@ -1,4 +1,5 @@
-import { For, Show } from "solid-js";
+import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { virtualWindow } from "../../lib/virtual";
 import type { SurfaceRow } from "./optionData";
 
 export type { SurfaceRow } from "./optionData";
@@ -10,7 +11,32 @@ interface Props {
   error: string;
 }
 
+const SURFACE_ROW_HEIGHT = 34;
+const SURFACE_FALLBACK_VIEWPORT = 420;
+
 export default function OptionSurfacePanel(props: Props) {
+  const [scrollTop, setScrollTop] = createSignal(0);
+  const [viewport, setViewport] = createSignal(SURFACE_FALLBACK_VIEWPORT);
+  let scroller: HTMLDivElement | undefined;
+
+  const measure = () => {
+    if (scroller) setViewport(scroller.clientHeight || SURFACE_FALLBACK_VIEWPORT);
+  };
+
+  onMount(() => {
+    measure();
+    window.addEventListener("resize", measure);
+    onCleanup(() => window.removeEventListener("resize", measure));
+  });
+
+  const surfaceWindow = createMemo(() =>
+    virtualWindow(props.rows.length, scrollTop(), viewport(), SURFACE_ROW_HEIGHT, 8),
+  );
+  const visibleRows = createMemo(() => {
+    const range = surfaceWindow();
+    return props.rows.slice(range.start, range.end);
+  });
+
   return (
     <div class="panel data-panel option-surface-panel">
       <div class="panel-heading">
@@ -19,10 +45,15 @@ export default function OptionSurfacePanel(props: Props) {
           <h2>隐含波动率曲面</h2>
         </div>
         <span class="muted">
-          {props.model === "american" ? "美式 CRR" : "欧式 BS"} · {props.steps} 步
+          {props.model === "american" ? "美式 CRR" : "欧式 BS"} · {props.steps} 步 ·{" "}
+          {props.rows.length} 行
         </span>
       </div>
-      <div class="table-scroll">
+      <div
+        ref={scroller}
+        class="table-scroll option-surface-scroll"
+        onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+      >
         <table class="option-surface-table">
           <thead>
             <tr>
@@ -38,7 +69,12 @@ export default function OptionSurfacePanel(props: Props) {
             </tr>
           </thead>
           <tbody>
-            <For each={props.rows}>
+            <Show when={surfaceWindow().paddingTop > 0}>
+              <tr aria-hidden="true">
+                <td colSpan={9} style={{ height: `${surfaceWindow().paddingTop}px`, padding: 0 }} />
+              </tr>
+            </Show>
+            <For each={visibleRows()}>
               {(row) => (
                 <tr>
                   <td class="mono">{new Date(row.expire * 1000).toLocaleDateString("zh-CN")}</td>
@@ -57,6 +93,14 @@ export default function OptionSurfacePanel(props: Props) {
                 </tr>
               )}
             </For>
+            <Show when={surfaceWindow().paddingBottom > 0}>
+              <tr aria-hidden="true">
+                <td
+                  colSpan={9}
+                  style={{ height: `${surfaceWindow().paddingBottom}px`, padding: 0 }}
+                />
+              </tr>
+            </Show>
           </tbody>
         </table>
         <Show when={props.rows.length === 0}>

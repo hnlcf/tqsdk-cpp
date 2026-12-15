@@ -117,7 +117,7 @@ async function mockHistoryApi(page: Page) {
       } else {
         historyRequests.push(url);
         // 让 loading 指示器有可见窗口，同时验证并发去重。
-        await new Promise((resolve) => setTimeout(resolve, 600));
+        await new Promise((resolve) => setTimeout(resolve, 900));
         const older = Array.from({ length: OLDER_BARS }, (_, index) =>
           makeBar(-OLDER_BARS + index),
         ).filter((bar) => bar.datetime < before);
@@ -163,14 +163,18 @@ test("dragging a K-line chart left loads and prepends older backend pages", asyn
     timeout: 20_000,
   });
 
+  await expect(page.locator(".chart-canvas canvas").first()).toBeVisible({ timeout: 10_000 });
   const box = await page.locator(".chart-canvas").first().boundingBox();
   if (!box) throw new Error("chart canvas missing");
-  for (let attempt = 0; attempt < 8 && historyRequests.length === 0; attempt++) {
+  // Slow/headless CI runners may still be painting the first chart frame when
+  // data-bar-count updates; retry the pan gesture until the history request
+  // starts instead of assuming the chart is immediately interactive.
+  for (let attempt = 0; attempt < 20 && historyRequests.length === 0; attempt++) {
     await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.45);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width * 0.72, box.y + box.height * 0.45, { steps: 14 });
     await page.mouse.up();
-    await page.waitForTimeout(180);
+    await page.waitForTimeout(220);
   }
 
   await expect(page.locator(".chart-history-loading")).toBeVisible({ timeout: 3_000 });

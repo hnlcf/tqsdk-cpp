@@ -136,6 +136,28 @@ describe("market stream", () => {
     stream.close();
   });
 
+  it("releases removed symbols and klines with the unsubscribe op", () => {
+    const stream = createMarketStream({}, "A");
+    const socket = FakeSocket.instances[0];
+    socket.open();
+    socket.message({ type: "welcome", protocol: 1 });
+    stream.setSubscription(
+      ["SHFE.rb2701", "SHFE.rb2701C3800"],
+      [{ symbol: "SHFE.rb2701", duration_ns: 60_000_000_000 }],
+      ["account", "orders"],
+    );
+    stream.setSubscription(["SHFE.rb2701"], [], ["account", "orders"]);
+    const messages = socket.sent.map((item) => JSON.parse(item) as Record<string, unknown>);
+    const unsubscribe = messages.find((message) => message.op === "unsubscribe");
+    expect(unsubscribe).toBeTruthy();
+    expect(unsubscribe?.symbols).toEqual(["SHFE.rb2701C3800"]);
+    expect(unsubscribe?.klines).toEqual([
+      { symbol: "SHFE.rb2701", duration_ns: 60_000_000_000 },
+    ]);
+    expect(messages.some((message) => message.release === true)).toBe(false);
+    stream.close();
+  });
+
   it("closing one account stream does not reconnect it", () => {
     const a = createMarketStream({}, "A");
     const b = createMarketStream({}, "B");

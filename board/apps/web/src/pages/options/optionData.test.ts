@@ -19,6 +19,7 @@ import {
   initialOptionFocus,
   mergeOptionBars,
   quoteSeedForChain,
+  spotPriceOf,
 } from "./optionData";
 
 function quote(instrument_id: string, last_price: number): Quote {
@@ -149,9 +150,21 @@ describe("optionData", () => {
     const seed = quoteSeedForChain("SHFE.rb2701", fixture);
     expect(Object.keys(seed)).toHaveLength(5);
     expect(seed["rb2701P3700"].last_price).toBe(100);
+    expect(
+      spotPriceOf(
+        { ...fixture.underlying_quote, last_price: "-" as unknown as number, pre_settlement: 3025 },
+        fixture.underlying_contract,
+      ),
+    ).toBe(3025);
+    expect(
+      spotPriceOf(
+        { ...fixture.underlying_quote, last_price: 3100 },
+        fixture.underlying_contract,
+      ),
+    ).toBe(3100);
   });
 
-  it("computes average IV, expiry days and bounded surface rows", () => {
+  it("computes average IV, expiry days and full surface rows", () => {
     expect(averageLegIv([leg("a", 0.2), leg("b", 0.4)], 0.3)).toBeCloseTo(0.3);
     expect(averageLegIv([], 0.25)).toBe(0.25);
     const fixture = chain();
@@ -174,7 +187,7 @@ describe("optionData", () => {
       ],
     };
     const rows = buildSurfaceRows(surface);
-    expect(rows).toHaveLength(400);
+    expect(rows).toHaveLength(401);
     expect(rows[0].expire).toBe(fixture.expire_datetime);
     expect(rows[0].atmStrike).toBe(3800);
   });

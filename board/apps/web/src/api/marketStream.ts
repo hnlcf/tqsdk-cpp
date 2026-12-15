@@ -178,8 +178,7 @@ export function createMarketStream(
       }
       if (releasedSymbols.length || releasedKlines.length) {
         send({
-          op: "subscribe",
-          release: true,
+          op: "unsubscribe",
           symbols: releasedSymbols,
           klines: releasedKlines,
         });

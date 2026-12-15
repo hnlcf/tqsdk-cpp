@@ -787,6 +787,10 @@ html[data-theme="light"] .indicator-popover {
   flex: none;
 }
 
+.option-surface-scroll {
+  max-height: 420px;
+}
+
 .option-surface-table {
   min-width: 920px;
 }

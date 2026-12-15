@@ -38,6 +38,7 @@ import {
   payoffKey,
   priceOf,
   quoteSeedForChain,
+  spotPriceOf,
   toBars,
 } from "./options/optionData";
 import { useOptionWings } from "./options/useOptionWings";
@@ -130,12 +131,23 @@ export default function OptionsPage(props: Props) {
     const window = optionWindow();
     return chainRows().slice(window.start, window.end);
   });
+  // Option chains can contain hundreds of contracts. Keep the live quote
+  // subscription bounded to what is on screen (plus focused/selected legs)
+  // and let the stream release rows that scroll out of view.
+  const visibleOptionSymbols = createMemo(() => {
+    const symbols = new Set<string>();
+    for (const row of visibleChainRows()) {
+      if (row.call) symbols.add(row.call.instrument_id);
+      if (row.put) symbols.add(row.put.instrument_id);
+    }
+    return [...symbols];
+  });
 
   const analyticsBySymbol = createMemo(() => indexAnalytics(analytics()));
   const atmIv = createMemo(() => atmImpliedVolatility(analytics()));
 
   const payoffSpot = createMemo(
-    () => priceOf(chain()?.underlying_quote, chain()?.underlying_contract) || 0,
+    () => spotPriceOf(chain()?.underlying_quote, chain()?.underlying_contract) || 0,
   );
   const payoffLegs = createMemo(() =>
     buildPayoffLegs({
@@ -244,18 +256,23 @@ export default function OptionsPage(props: Props) {
   });
 
   createEffect(() => {
-    if (!stream || !chain()) return;
+    const currentChain = chain();
+    if (!stream || !currentChain) return;
     const duration = periodDuration();
     const focused = activeOption();
     const symbols = [
-      chain()!.underlying,
-      ...chain()!.calls.map((item) => item.instrument_id),
-      ...chain()!.puts.map((item) => item.instrument_id),
-    ];
+      ...new Set([
+        currentChain.underlying,
+        ...visibleOptionSymbols(),
+        ...selected().map((item) => item.instrument_id),
+        ...(focused ? [focused.instrument_id] : []),
+      ]),
+    ].filter(Boolean);
+    if (symbols.length === 0) return;
     stream.setSubscription(
       symbols,
       [
-        { symbol: chain()!.underlying, duration_ns: duration },
+        { symbol: currentChain.underlying, duration_ns: duration },
         ...(focused ? [{ symbol: focused.instrument_id, duration_ns: duration }] : []),
       ],
       ["account", "orders", "positions", "trades"],
@@ -290,7 +307,7 @@ export default function OptionsPage(props: Props) {
     currentSteps: number,
   ) {
     const generation = ++analyticsGeneration;
-    const spot = priceOf(response.underlying_quote, response.underlying_contract);
+    const spot = spotPriceOf(response.underlying_quote, response.underlying_contract);
     setAnalyticsError("");
     try {
       const result = await getOptionAnalytics(target, {
@@ -319,7 +336,7 @@ export default function OptionsPage(props: Props) {
     currentSteps: number,
   ) {
     const generation = ++surfaceGeneration;
-    const spot = priceOf(response.underlying_quote, response.underlying_contract);
+    const spot = spotPriceOf(response.underlying_quote, response.underlying_contract);
     setSurfaceError("");
     try {
       const result = await getOptionSurface(target, {

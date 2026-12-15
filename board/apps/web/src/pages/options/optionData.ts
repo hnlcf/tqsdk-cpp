@@ -64,6 +64,30 @@ export function priceOf(
   return instrument?.last_price ?? 0;
 }
 
+/**
+ * Underlying spot fallback for pre-open / non-trading hours when TQ returns
+ * "-" for last_price. Prefer last_price, then previous settlement/close, then
+ * catalog last_price.
+ */
+export function spotPriceOf(
+  quote: Quote | undefined,
+  instrument: InstrumentMeta | undefined,
+): number {
+  const last = quote?.last_price;
+  if (typeof last === "number" && Number.isFinite(last) && last > 0) {
+    return last;
+  }
+  for (const candidate of [quote?.pre_settlement, quote?.pre_close]) {
+    if (typeof candidate === "number" && Number.isFinite(candidate) && candidate > 0) {
+      return candidate;
+    }
+  }
+  const fallback = instrument?.last_price;
+  return typeof fallback === "number" && Number.isFinite(fallback) && fallback > 0
+    ? fallback
+    : 0;
+}
+
 export function buildChainRows(chain: OptionChain | undefined): OptionChainRow[] {
   const calls = new Map<number, OptionChainItem>();
   const puts = new Map<number, OptionChainItem>();
@@ -80,7 +104,7 @@ export function findAtmStrike(
 ): number | undefined {
   const fromAnalytics = analytics?.atm_strike;
   if (typeof fromAnalytics === "number") return fromAnalytics;
-  const spot = priceOf(chain?.underlying_quote, chain?.underlying_contract);
+  const spot = spotPriceOf(chain?.underlying_quote, chain?.underlying_contract);
   if (!spot) return undefined;
   let best: number | undefined;
   for (const row of buildChainRows(chain)) {
@@ -165,10 +189,6 @@ export function buildSurfaceRows(surface: OptionSurface | undefined): SurfaceRow
           atmStrike: expiry.atm_strike,
         })),
       )
-      // A real option chain can contain thousands of contracts. The surface
-      // view is an ATM/term overview, so bound the DOM rows until it gets a
-      // dedicated paginated/virtualized table.
-      .slice(0, 400)
   );
 }
 
@@ -180,7 +200,7 @@ export function initialOptionFocus(
     ? [...chain.calls, ...chain.puts].find((item) => item.instrument_id === remembered)
     : undefined;
   if (restored) return restored;
-  const spot = priceOf(chain.underlying_quote, chain.underlying_contract);
+  const spot = spotPriceOf(chain.underlying_quote, chain.underlying_contract);
   let initialFocus = chain.calls[0] ?? chain.puts[0];
   if (spot > 0) {
     for (const item of chain.calls) {
