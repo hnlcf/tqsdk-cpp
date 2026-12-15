@@ -468,7 +468,10 @@ fn normalize_rtn_data(data: &Value, subscriptions: &TqSubscriptions) -> Value {
                         .entry(symbol.clone())
                         .or_insert_with(|| Value::Object(Map::new()));
                     if let Value::Object(per_symbol) = per_symbol {
-                        per_symbol.insert(duration.clone(), Value::Array(bars));
+                        // MarketDataPatch expects `{reset, bars}` per duration;
+                        // wrapping here keeps the hub wire schema typed instead
+                        // of dropping bare `data` arrays.
+                        per_symbol.insert(duration.clone(), json!({"bars": bars}));
                     }
                 }
             }
@@ -582,12 +585,20 @@ mod tests {
         assert!(quote.get("bid_price6").is_none());
         assert!(quote.get("ask_volume9").is_none());
         assert!(merged["quotes"].get("SHFE.ag2701").is_none());
-        let bars = merged["klines"]["SHFE.rb2701"]["60"]
+        let bars = merged["klines"]["SHFE.rb2701"]["60"]["bars"]
             .as_array()
             .expect("kline bars");
         assert_eq!(bars.len(), 2);
         assert_eq!(bars[0]["datetime"], 1);
         assert_eq!(bars[1]["datetime"], 2);
+        let typed = MarketDataPatch::from_value(&merged);
+        let kline = typed
+            .klines
+            .get(&("SHFE.rb2701".to_string(), 60))
+            .expect("typed kline patch");
+        assert_eq!(kline.bars.len(), 2);
+        assert_eq!(kline.bars[0].datetime, 1);
+        assert_eq!(kline.bars[1].close, Some(12.0));
         assert!(merged_has_data(&merged));
         assert!(!merged_has_data(&json!({})));
         assert!(drop_level("bid_price6"));

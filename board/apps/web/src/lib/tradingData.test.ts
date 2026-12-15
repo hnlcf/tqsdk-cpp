@@ -52,4 +52,22 @@ describe("mergeTradeData", () => {
     expect(Object.keys(next.orders).sort()).toEqual(["fresh", "old"]);
     expect(next.trades).toEqual({});
   });
+
+  it("diff deletes entities reported as null", () => {
+    const previous: TradingState = {
+      ...empty,
+      positions: { old: position },
+      orders: { old: {} as never },
+    };
+    const next = mergeTradeData(
+      previous,
+      {
+        positions: { old: null as never },
+        orders: { old: null as never },
+      },
+      false,
+    );
+    expect(next.positions).toEqual({});
+    expect(next.orders).toEqual({});
+  });
 });

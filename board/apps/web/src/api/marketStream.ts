@@ -53,6 +53,15 @@ export function createMarketStream(
       topics: [...topics],
     });
   };
+  const applyKlineMap = (nextKlines: unknown) => {
+    if (!nextKlines || typeof nextKlines !== "object") return;
+    for (const [symbol, byDuration] of Object.entries(nextKlines as object)) {
+      if (!byDuration || typeof byDuration !== "object") continue;
+      for (const [duration, payload] of Object.entries(byDuration as object)) {
+        handlers.onKline?.(symbol, duration, payload);
+      }
+    }
+  };
 
   const connect = () => {
     if (closed) return;
@@ -85,18 +94,13 @@ export function createMarketStream(
           break;
         case "snapshot":
           if (data?.quotes) queueQuotes(data.quotes);
+          if (data?.klines) applyKlineMap(data.klines);
           handlers.onTradeData?.(data ?? {}, true);
           break;
         case "diff":
           if (data?.quotes) queueQuotes(data.quotes);
           handlers.onTradeData?.(data ?? {}, false);
-          if (data?.klines) {
-            for (const [symbol, byDuration] of Object.entries(data.klines as object)) {
-              for (const [duration, payload] of Object.entries(byDuration as object)) {
-                handlers.onKline?.(symbol, duration, payload);
-              }
-            }
-          }
+          if (data?.klines) applyKlineMap(data.klines);
           break;
         default:
           break;

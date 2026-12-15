@@ -17,9 +17,16 @@ describe("tradeDateTime", () => {
     );
   });
 
+  it("accepts numeric strings and exchange-local datetime strings", () => {
+    expect(tradeDateTime(String(NANOSECONDS))).toBe("2026-11-16 10:30:00.123");
+    expect(tradeDateTime("2026-11-16 10:30:00.123")).toBe("2026-11-16 10:30:00.123");
+    expect(tradeDateTime("20261116 10:30:00")).toBe("2026-11-16 10:30:00.000");
+  });
+
   it("renders missing and invalid timestamps as an em dash", () => {
     expect(tradeDateTime()).toBe("—");
     expect(tradeDateTime(0)).toBe("—");
     expect(tradeDateTime(Number.NaN)).toBe("—");
+    expect(tradeDateTime("not-a-time")).toBe("—");
   });
 });

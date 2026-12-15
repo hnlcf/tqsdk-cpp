@@ -8,7 +8,9 @@
 #include <nlohmann/json.hpp>
 
 #include <atomic>
+#include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <iconv.h>
 #include <string_view>
@@ -118,6 +120,64 @@ void set_field(char* destination, std::size_t size, const std::string& value) {
     std::memcpy(destination, value.data(), std::min(size - 1, value.size()));
 }
 
+std::string digits_only(const char* value) {
+    if (value == nullptr) {
+        return {};
+    }
+    std::string output;
+    for (const auto* cursor = reinterpret_cast<const unsigned char*>(value);
+         *cursor != '\0'; ++cursor) {
+        if (std::isdigit(*cursor) != 0) {
+            output.push_back(static_cast<char>(*cursor));
+        }
+    }
+    return output;
+}
+
+int64_t days_from_civil(int year, unsigned month, unsigned day) {
+    year -= month <= 2U ? 1 : 0;
+    const int era = (year >= 0 ? year : year - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(year - era * 400);
+    const int month_value = static_cast<int>(month);
+    const unsigned doy = static_cast<unsigned>(
+        (153 * (month_value + (month_value > 2 ? -3 : 9)) + 2) / 5 +
+        static_cast<int>(day) - 1);
+    const unsigned doe = yoe * 365U + yoe / 4U - yoe / 100U + doy;
+    return static_cast<int64_t>(era) * 146097LL + static_cast<int64_t>(doe) - 719468LL;
+}
+
+// CTP exchange timestamps are China Standard Time (UTC+8, no DST) and are
+// serialized by TQ conventions as nanoseconds since the Unix epoch.
+int64_t ctp_datetime_ns(const char* date_value, const char* time_value,
+                        const char* fallback_date = nullptr) {
+    std::string date = digits_only(date_value);
+    if (date.size() != 8) {
+        const std::string fallback = digits_only(fallback_date);
+        if (fallback.size() == 8) {
+            date = fallback;
+        }
+    }
+    const std::string time = digits_only(time_value);
+    if (date.size() != 8 || time.size() < 6) {
+        return 0;
+    }
+    const int year = std::stoi(date.substr(0, 4));
+    const int month = std::stoi(date.substr(4, 2));
+    const int day = std::stoi(date.substr(6, 2));
+    const int hour = std::stoi(time.substr(0, 2));
+    const int minute = std::stoi(time.substr(2, 2));
+    const int second = std::stoi(time.substr(4, 2));
+    if (year < 2000 || year > 2200 || month < 1 || month > 12 || day < 1 || day > 31 ||
+        hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 60) {
+        return 0;
+    }
+    const int64_t days =
+        days_from_civil(year, static_cast<unsigned>(month), static_cast<unsigned>(day));
+    const int64_t seconds =
+        days * 86400LL + hour * 3600LL + minute * 60LL + second - 8LL * 3600LL;
+    return seconds * 1'000'000'000LL;
+}
+
 json nullable_price(double value) {
     return std::isfinite(value) && value < 1e100 ? json(value) : json(nullptr);
 }
@@ -137,6 +197,80 @@ std::string full_symbol(const std::string& exchange, const std::string& instrume
         return instrument;
     }
     return exchange + "." + instrument;
+}
+
+json zero_position_fields(const std::string& symbol) {
+    return {
+        {"instrument_id", symbol},
+        {"exchange_id", split_exchange(symbol)},
+        {"volume_long", 0},
+        {"volume_long_today", 0},
+        {"volume_long_his", 0},
+        {"volume_long_frozen_today", 0},
+        {"volume_long_frozen_his", 0},
+        {"volume_short", 0},
+        {"volume_short_today", 0},
+        {"volume_short_his", 0},
+        {"volume_short_frozen_today", 0},
+        {"volume_short_frozen_his", 0},
+        {"order_volume_buy_open", 0},
+        {"order_volume_buy_close", 0},
+        {"order_volume_sell_open", 0},
+        {"order_volume_sell_close", 0},
+        {"open_price_long", nullptr},
+        {"open_price_short", nullptr},
+        {"position_price_long", nullptr},
+        {"position_price_short", nullptr},
+        {"open_cost_long", 0.0},
+        {"open_cost_short", 0.0},
+        {"position_cost_long", 0.0},
+        {"position_cost_short", 0.0},
+        {"margin_long", 0.0},
+        {"margin_short", 0.0},
+        {"margin", 0.0},
+        {"float_profit_long", 0.0},
+        {"float_profit_short", 0.0},
+        {"float_profit", 0.0},
+        {"position_profit_long", 0.0},
+        {"position_profit_short", 0.0},
+        {"position_profit", 0.0},
+        {"last_price", nullptr},
+    };
+}
+
+// CTP InvestorPositionField.OpenCost is the total open notional for the
+// position record (price * volume * contract multiplier), not a per-unit
+// average price. Emit it as open_cost_* and leave open_price_* unset so
+// consumers can derive the average price with the contract multiplier.
+void merge_position_record(json& item, const CThostFtdcInvestorPositionField& position) {
+    const bool is_long = position.PosiDirection == THOST_FTDC_PD_Long;
+    const std::string side = is_long ? "long" : "short";
+    auto add_volume = [&](const std::string& key, int value) {
+        item[key] = item.value(key, 0) + value;
+    };
+    auto add_money = [&](const std::string& key, double value) {
+        if (std::isfinite(value)) {
+            item[key] = item.value(key, 0.0) + value;
+        }
+    };
+    add_volume("volume_" + side, position.Position);
+    add_volume("volume_" + side + "_today", position.TodayPosition);
+    add_volume("volume_" + side + "_his", position.YdPosition);
+    add_volume("volume_" + side + "_frozen_today",
+               is_long ? position.LongFrozen : position.ShortFrozen);
+    add_money("open_cost_" + side, position.OpenCost);
+    add_money("position_cost_" + side, position.PositionCost);
+    add_money("margin_" + side, position.UseMargin);
+    add_money("float_profit_" + side, position.PositionProfit);
+    add_money("position_profit_" + side, position.PositionProfit);
+}
+
+void finalize_position(json& item) {
+    item["margin"] = item.value("margin_long", 0.0) + item.value("margin_short", 0.0);
+    item["float_profit"] =
+        item.value("float_profit_long", 0.0) + item.value("float_profit_short", 0.0);
+    item["position_profit"] =
+        item.value("position_profit_long", 0.0) + item.value("position_profit_short", 0.0);
 }
 
 // CTP often leaves ExchangeID empty in depth market data. The public tqsdk
@@ -279,6 +413,11 @@ struct TqCtpBridge {
     std::map<int, json> service_accum;
     tqsdk::ctp::PendingAcks pending_acks;
     std::chrono::steady_clock::time_point last_order{};
+    std::atomic<bool> positions_refresh_requested{false};
+    int position_refresh_request = 0;
+    bool position_refresh_in_flight = false;
+    json position_refresh = json::object();
+    std::chrono::steady_clock::time_point last_position_refresh{};
 
     void emit(const json& value) {
         std::lock_guard<std::recursive_mutex> lock(mutex);
@@ -334,9 +473,12 @@ struct TqCtpBridge {
     json order_json(const CThostFtdcOrderField& order) const {
         const std::string symbol = full_symbol(text(order.ExchangeID), text(order.InstrumentID));
         const std::string rid = text(order.OrderRef);
+        const int64_t insert_ns =
+            ctp_datetime_ns(order.InsertDate, order.InsertTime, order.TradingDay);
         return {{"order_id", rid},
                 {"instrument_id", symbol},
                 {"exchange_id", text(order.ExchangeID)},
+                {"exchange_order_id", text(order.OrderSysID)},
                 {"direction", direction(order.Direction)},
                 {"offset", offset(order.CombOffsetFlag[0])},
                 {"price_type", order.OrderPriceType == THOST_FTDC_OPT_AnyPrice ? "ANY" : "LIMIT"},
@@ -349,18 +491,22 @@ struct TqCtpBridge {
                 {"last_msg", text(order.StatusMsg)},
                 {"order_type", "TRADE"},
                 {"advanced", "NONE"},
-                {"insert_date_time", 0}};
+                {"insert_date_time", insert_ns}};
     }
 
     json trade_json(const CThostFtdcTradeField& trade) const {
+        const int64_t trade_ns =
+            ctp_datetime_ns(trade.TradeDate, trade.TradeTime, trade.TradingDay);
         return {{"trade_id", text(trade.TradeID)},
                 {"order_id", text(trade.OrderRef)},
+                {"exchange_id", text(trade.ExchangeID)},
+                {"exchange_trade_id", text(trade.TradeID)},
                 {"instrument_id", full_symbol(text(trade.ExchangeID), text(trade.InstrumentID))},
                 {"direction", direction(trade.Direction)},
                 {"offset", offset(trade.OffsetFlag)},
                 {"price", nullable_price(trade.Price)},
                 {"volume", trade.Volume},
-                {"trade_date_time", 0}};
+                {"trade_date_time", trade_ns}};
     }
 };
 
@@ -628,28 +774,57 @@ public:
     }
 
     void OnRspQryInvestorPosition(CThostFtdcInvestorPositionField* position,
-                                  CThostFtdcRspInfoField*,
-                                  int,
+                                  CThostFtdcRspInfoField* info,
+                                  int request_id,
                                   bool last) override {
         std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
-        if (position != nullptr) {
+        const bool ok = info == nullptr || info->ErrorID == 0;
+        if (bridge_->position_refresh_request != 0 &&
+            request_id == bridge_->position_refresh_request) {
+            if (position != nullptr && ok) {
+                const std::string symbol =
+                    full_symbol(text(position->ExchangeID), text(position->InstrumentID));
+                auto& item = bridge_->position_refresh[symbol];
+                if (!item.is_object()) {
+                    item = zero_position_fields(symbol);
+                }
+                merge_position_record(item, *position);
+            }
+            if (!last) {
+                return;
+            }
+            bridge_->position_refresh_request = 0;
+            bridge_->position_refresh_in_flight = false;
+            if (!ok) {
+                return;
+            }
+            for (auto& entry : bridge_->position_refresh.items()) {
+                finalize_position(entry.value());
+            }
+            json diff_positions = bridge_->position_refresh;
+            for (auto& entry : bridge_->positions.items()) {
+                if (diff_positions.find(entry.key()) == diff_positions.end()) {
+                    diff_positions[entry.key()] = zero_position_fields(entry.key());
+                }
+            }
+            bridge_->positions = bridge_->position_refresh;
+            json data = json::object();
+            data["trade"][bridge_->config.user_id]["user"]["positions"] = diff_positions;
+            bridge_->emit({{"type", "td"}, {"kind", "diff"}, {"data", data}});
+            return;
+        }
+        if (position != nullptr && ok) {
             const std::string symbol =
                 full_symbol(text(position->ExchangeID), text(position->InstrumentID));
             auto& item = bridge_->positions[symbol];
             if (!item.is_object()) {
-                item = json::object();
+                item = zero_position_fields(symbol);
             }
-            item["instrument_id"] = symbol;
-            if (position->PosiDirection == THOST_FTDC_PD_Long) {
-                item["volume_long"] = item.value("volume_long", 0) + position->Position;
-                item["volume_long_today"] =
-                    item.value("volume_long_today", 0) + position->TodayPosition;
-                item["open_price_long"] = position->OpenCost;
-            } else {
-                item["volume_short"] = item.value("volume_short", 0) + position->Position;
-                item["volume_short_today"] =
-                    item.value("volume_short_today", 0) + position->TodayPosition;
-                item["open_price_short"] = position->OpenCost;
+            merge_position_record(item, *position);
+        }
+        if (last) {
+            for (auto& entry : bridge_->positions.items()) {
+                finalize_position(entry.value());
             }
         }
         finish("positions", last);
@@ -692,6 +867,9 @@ public:
         json data = json::object();
         data["trade"][bridge_->config.user_id]["user"]["orders"][rid] = bridge_->orders[rid];
         bridge_->emit({{"type", "td"}, {"kind", "diff"}, {"data", data}});
+        if (order_dead(order->OrderStatus)) {
+            bridge_->positions_refresh_requested.store(true);
+        }
         if (ack_order) {
             const bool success = tqsdk::ctp::order_insert_ack_success(order->OrderStatus);
             bridge_->emit({{"type", "ack"},
@@ -719,6 +897,10 @@ public:
         json data = json::object();
         data["trade"][bridge_->config.user_id]["user"]["trades"][id] = bridge_->trades[id];
         bridge_->emit({{"type", "td"}, {"kind", "diff"}, {"data", data}});
+        // CTP has no position push callback; refresh positions after fills so
+        // the node/UI receives updated quantities and costs without waiting
+        // for the next login snapshot.
+        bridge_->positions_refresh_requested.store(true);
     }
 
     void OnRspOrderInsert(CThostFtdcInputOrderField* input,
@@ -1006,6 +1188,27 @@ public:
         query_snapshot();
     }
 
+    void request_position_refresh() {
+        std::lock_guard<std::recursive_mutex> lock(bridge_->mutex);
+        if (bridge_->td_api == nullptr || bridge_->position_refresh_in_flight ||
+            !bridge_->pending_queries.empty()) {
+            return;
+        }
+        bridge_->position_refresh = json::object();
+        CThostFtdcQryInvestorPositionField position{};
+        set_field(position.BrokerID, sizeof(position.BrokerID), bridge_->config.broker_id);
+        set_field(position.InvestorID, sizeof(position.InvestorID), bridge_->config.user_id);
+        const int request = ++bridge_->request_id;
+        bridge_->position_refresh_request = request;
+        bridge_->position_refresh_in_flight = true;
+        bridge_->last_position_refresh = std::chrono::steady_clock::now();
+        const int result = bridge_->td_api->ReqQryInvestorPosition(&position, request);
+        if (result != 0) {
+            bridge_->position_refresh_request = 0;
+            bridge_->position_refresh_in_flight = false;
+        }
+    }
+
 private:
     void finish_transfer_rsp(CThostFtdcReqTransferField* req,
                              CThostFtdcRspInfoField* info,
@@ -1127,8 +1330,8 @@ private:
         }
         bridge_->pending_queries.erase(kind);
         if (bridge_->pending_queries.empty()) {
-            bridge_->emit({{"type", "td"},
-                           {"kind", "snapshot"},
+            bridge_->last_position_refresh = std::chrono::steady_clock::now();
+            bridge_->emit({{"type", "snapshot"},
                            {"ready", true},
                            {"data", bridge_->trade_payload()}});
         } else {
@@ -1213,14 +1416,30 @@ extern "C" int tq_ctp_start(TqCtpBridge* bridge) {
         bridge->td_api->Init();
         bridge->retry_thread = std::thread([bridge]() {
             while (bridge->started.load()) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(750));
-                if (!bridge->started.load() || !bridge->td_logged_in.load() ||
-                    !bridge->snapshot_retry.exchange(false)) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                if (!bridge->started.load() || !bridge->td_logged_in.load()) {
+                    continue;
+                }
+                if (bridge->snapshot_retry.exchange(false)) {
+                    std::lock_guard<std::recursive_mutex> lock(bridge->mutex);
+                    if (bridge->td_spi != nullptr && bridge->td_logged_in.load()) {
+                        bridge->td_spi->request_snapshot();
+                    }
                     continue;
                 }
                 std::lock_guard<std::recursive_mutex> lock(bridge->mutex);
-                if (bridge->td_spi != nullptr && bridge->td_logged_in.load()) {
-                    bridge->td_spi->request_snapshot();
+                if (bridge->td_spi == nullptr || !bridge->pending_queries.empty() ||
+                    bridge->position_refresh_in_flight) {
+                    continue;
+                }
+                const auto now = std::chrono::steady_clock::now();
+                const bool requested = bridge->positions_refresh_requested.load();
+                const bool periodic =
+                    bridge->last_position_refresh.time_since_epoch().count() != 0 &&
+                    now - bridge->last_position_refresh >= std::chrono::seconds(10);
+                if (requested || periodic) {
+                    bridge->positions_refresh_requested.store(false);
+                    bridge->td_spi->request_position_refresh();
                 }
             }
         });

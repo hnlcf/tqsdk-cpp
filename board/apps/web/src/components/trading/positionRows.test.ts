@@ -77,6 +77,30 @@ describe("buildPositionRows", () => {
     expect(rows[0].capitalRatio).toBeNull();
   });
 
+  it("derives per-unit open price from CTP total open cost", () => {
+    const rows = buildPositionRows(
+      {
+        "CZCE.CF705": position({
+          instrument_id: "CZCE.CF705",
+          volume_long: 30,
+          open_cost_long: 2_316_750,
+          price_decs: 0,
+        }),
+      },
+      {
+        "CZCE.CF705": quote({
+          instrument_id: "CZCE.CF705",
+          volume_multiple: 0,
+          last_price: 15250,
+        }),
+      },
+      undefined,
+    );
+    expect(rows[0].openAverage).toBeCloseTo(15445);
+    expect(rows[0].profit).toBeCloseTo((15250 - 15445) * 30 * 5);
+    expect(rows[0].marketValue).toBeCloseTo(15250 * 30 * 5);
+  });
+
   it("drops flat contracts", () => {
     const rows = buildPositionRows(
       { "DCE.m2705": position({ volume_long: 0, volume_short: 0 }) },

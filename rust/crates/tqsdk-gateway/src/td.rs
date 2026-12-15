@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
@@ -172,7 +173,6 @@ struct SimState {
     specs: BTreeMap<String, crate::config::SimSpecFile>,
     last_prices: BTreeMap<String, f64>,
     trade_seq: u64,
-    clock: u64,
     hub: HubHandle,
 }
 
@@ -182,7 +182,6 @@ async fn run_sim(mut rx: mpsc::Receiver<TdCommand>, config: SimTdFile, hub: HubH
         specs: config.specs,
         last_prices: config.last_prices,
         trade_seq: 0,
-        clock: 0,
         hub: hub.clone(),
     };
     let initial = config.initial_balance;
@@ -266,8 +265,7 @@ impl SimState {
             }
             _ => last,
         };
-        self.clock = self.clock.saturating_add(1);
-        let insert_time = self.clock;
+        let insert_time = unix_nanos();
         let mut order = order_json(&rid, &insert, insert_time);
         let mut user = serde_json::Map::new();
         let mut filled_trade = None;
@@ -479,7 +477,7 @@ impl SimState {
     }
 }
 
-fn order_json(rid: &str, insert: &InsertOrderBody, _insert_time: u64) -> Value {
+fn order_json(rid: &str, insert: &InsertOrderBody, insert_time: u64) -> Value {
     json!({
         "order_id": rid,
         "instrument_id": insert.instrument_id,
@@ -490,5 +488,13 @@ fn order_json(rid: &str, insert: &InsertOrderBody, _insert_time: u64) -> Value {
         "status": "ALIVE",
         "is_dead": false,
         "last_msg": "",
+        "insert_date_time": insert_time,
     })
+}
+
+fn unix_nanos() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos().min(u128::from(u64::MAX)) as u64)
+        .unwrap_or(0)
 }

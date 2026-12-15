@@ -1,6 +1,7 @@
 import type { AccountSnapshot, PositionSnapshot, Quote } from "../../api/client";
 import { finite, priceDecimals } from "../../lib/format";
-import { fallbackVolumeMultiple, instrumentName } from "../../lib/instruments";
+import { instrumentName } from "../../lib/instruments";
+import { positionMultiplier, positionOpenPrice } from "../../lib/positionMath";
 import type { PositionColumnId, PositionSort, SortDirection } from "../../lib/tablePreferences";
 
 export type { PositionSort } from "../../lib/tablePreferences";
@@ -101,15 +102,20 @@ export function buildPositionRows(
         : finite(row.last_price)
           ? row.last_price
           : null;
-      const longOpen = row.open_price_long ?? row.position_price_long;
-      const shortOpen = row.open_price_short ?? row.position_price_short;
+      const multiplier = positionMultiplier(row, quote, symbol);
+      const longOpen = positionOpenPrice(
+        long,
+        row.open_cost_long,
+        row.open_price_long ?? row.position_price_long,
+        multiplier,
+      );
+      const shortOpen = positionOpenPrice(
+        short,
+        row.open_cost_short,
+        row.open_price_short ?? row.position_price_short,
+        multiplier,
+      );
       const openAverage = weightedOpen(long, short, longOpen, shortOpen);
-      const multiplier =
-        (finite(row.volume_multiple) && row.volume_multiple > 0
-          ? row.volume_multiple
-          : finite(quote?.volume_multiple) && quote.volume_multiple > 0
-            ? quote.volume_multiple
-            : fallbackVolumeMultiple(symbol)) || 1;
 
       const canRecompute =
         lastPrice !== null &&
@@ -117,9 +123,13 @@ export function buildPositionRows(
         (short === 0 || finite(shortOpen));
       const longProfit = finite(longOpen) ? (lastPrice! - longOpen) * long * multiplier : 0;
       const shortProfit = finite(shortOpen) ? (shortOpen - lastPrice!) * short * multiplier : 0;
-      const profit = canRecompute
-        ? longProfit + shortProfit
-        : (row.float_profit_long ?? 0) + (row.float_profit_short ?? 0) || row.float_profit || 0;
+      const storedProfit =
+        (row.float_profit_long ?? 0) + (row.float_profit_short ?? 0) ||
+        (row.position_profit_long ?? 0) + (row.position_profit_short ?? 0) ||
+        row.float_profit ||
+        row.position_profit ||
+        0;
+      const profit = canRecompute ? longProfit + shortProfit : storedProfit;
       const margin = row.margin ?? (row.margin_long ?? 0) + (row.margin_short ?? 0);
       const marketValue = lastPrice === null ? null : total * lastPrice * multiplier;
       const capitalRatio =
