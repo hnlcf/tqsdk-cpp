@@ -84,7 +84,9 @@ systemctl --user enable --now tqsdk-archive-backup.timer tqsdk-retention.timer \
 
 When a V2RayN anytls profile database is present, `scripts/gen_singbox_pool.py`
 generates `config/singbox-pool.json` with per-node mixed inbounds plus sharded
-`urltest` failover groups on `127.0.0.1:10820..10827`; the deploy script installs
+`urltest` failover groups on `127.0.0.1:10820..10827` (probed against
+`https://openmd.shinnytech.com/` by default; add `--node-failover` to route the
+per-node ports through the same failover groups); the deploy script installs
 the optional `tqsdk-singbox-pool.service` template (set `TQSDK_SINGBOX_BIN` if
 sing-box is not under the default V2RayN path).
 
