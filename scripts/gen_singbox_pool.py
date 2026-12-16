@@ -45,9 +45,17 @@ def parse_args() -> argparse.Namespace:
         help="first local port for balanced urltest mixed inbounds (default 10820)",
     )
     parser.add_argument(
+        "--urltest-url",
+        default="https://openmd.shinnytech.com/",
+        help=(
+            "urltest probe URL for automatic outbounds "
+            "(default https://openmd.shinnytech.com/)"
+        ),
+    )
+    parser.add_argument(
         "--urltest-interval",
-        default="2m",
-        help="urltest health-check interval for automatic outbounds (default 2m)",
+        default="1m",
+        help="urltest health-check interval for automatic outbounds (default 1m)",
     )
     parser.add_argument(
         "--allow-empty",
@@ -172,7 +180,7 @@ def main() -> int:
                 "type": "urltest",
                 "tag": "auto",
                 "outbounds": tags,
-                "url": "https://www.gstatic.com/generate_204",
+                "url": args.urltest_url,
                 "interval": args.urltest_interval,
                 "tolerance": 50,
             }
@@ -191,7 +199,7 @@ def main() -> int:
                     "type": "urltest",
                     "tag": group_tag,
                     "outbounds": members,
-                    "url": "https://www.gstatic.com/generate_204",
+                    "url": args.urltest_url,
                     "interval": args.urltest_interval,
                     "tolerance": 50,
                 }
