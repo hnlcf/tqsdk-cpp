@@ -98,10 +98,11 @@ impl HistoryClient {
 /// Fetch one backward page of kline history using a fresh connection.
 ///
 /// The returned bars are sorted ascending by `datetime` and strictly earlier
-/// than `before_ns`. A page is only returned after the server has signalled
-/// `mdhis_more_data = false`; hitting the message budget returns an error
-/// instead of silently returning a partial page that could be mistaken for the
-/// end of history.
+/// than `before_ns`. TQ sends an initial chart acknowledgement with
+/// `mdhis_more_data = false` and an empty window before the requested page is
+/// delivered, so we only settle once bars arrived, the chart reports ready, or
+/// a full window repeats. An unsettled empty page is an error rather than a
+/// false end-of-history marker.
 pub async fn fetch_page(
     options: &HistoryOptions,
     proxy: Option<&str>,
@@ -116,6 +117,109 @@ pub async fn fetch_page(
         .await
 }
 
+struct HistoryPageCollector<'a> {
+    symbol: &'a str,
+    duration_ns: i64,
+    before_ns: i64,
+    view_width: usize,
+    bars: BTreeMap<i64, Value>,
+    more_data: bool,
+    chart_ready: bool,
+    ready_frames: u32,
+    stale_peeks: u32,
+    previous_collected: usize,
+}
+
+impl<'a> HistoryPageCollector<'a> {
+    fn new(symbol: &'a str, duration_ns: i64, before_ns: i64, view_width: usize) -> Self {
+        Self {
+            symbol,
+            duration_ns,
+            before_ns,
+            view_width,
+            bars: BTreeMap::new(),
+            more_data: true,
+            chart_ready: false,
+            ready_frames: 0,
+            stale_peeks: 0,
+            previous_collected: 0,
+        }
+    }
+
+    fn apply_frame(&mut self, data: &[Value], chart_id: &str) -> bool {
+        let duration_key = self.duration_ns.to_string();
+        for patch in data {
+            let Some(patch) = patch.as_object() else {
+                continue;
+            };
+            if let Some(more) = patch.get("mdhis_more_data").and_then(Value::as_bool) {
+                self.more_data = more;
+            }
+            if let Some(chart) = patch
+                .get("charts")
+                .and_then(Value::as_object)
+                .and_then(|charts| charts.get(chart_id))
+                .and_then(Value::as_object)
+            {
+                if let Some(ready) = chart.get("ready").and_then(Value::as_bool) {
+                    self.chart_ready = ready;
+                }
+                if let Some(more) = chart.get("more_data").and_then(Value::as_bool) {
+                    self.more_data = more;
+                }
+                if let Some(state) = chart.get("state").and_then(Value::as_object) {
+                    if let Some(ready) = state.get("ready").and_then(Value::as_bool) {
+                        self.chart_ready = ready;
+                    }
+                    if let Some(more) = state.get("more_data").and_then(Value::as_bool) {
+                        self.more_data = more;
+                    }
+                }
+            }
+            let Some(rows) = patch
+                .get("klines")
+                .and_then(Value::as_object)
+                .and_then(|klines| klines.get(self.symbol))
+                .and_then(Value::as_object)
+                .and_then(|durations| durations.get(&duration_key))
+                .and_then(|payload| payload.get("data"))
+                .and_then(Value::as_object)
+            else {
+                continue;
+            };
+            for row in rows.values() {
+                let bar = history_bar(row);
+                if let Some(datetime) = bar.get("datetime").and_then(Value::as_i64)
+                    && datetime > 0
+                    && datetime < self.before_ns
+                {
+                    self.bars.insert(datetime, bar);
+                }
+            }
+        }
+        if !self.more_data && !self.bars.is_empty() {
+            return true;
+        }
+        if self.chart_ready {
+            self.ready_frames += 1;
+            if !self.bars.is_empty() || self.ready_frames >= 2 {
+                return true;
+            }
+        } else if self.bars.len() >= self.view_width {
+            if self.bars.len() == self.previous_collected {
+                self.stale_peeks += 1;
+            } else {
+                self.stale_peeks = 0;
+            }
+            self.previous_collected = self.bars.len();
+            if self.stale_peeks >= 1 {
+                return true;
+            }
+        }
+        false
+    }
+}
+
 async fn fetch_page_on(
     ws: &mut TqWs,
     symbol: &str,
@@ -123,70 +227,36 @@ async fn fetch_page_on(
     before_ns: i64,
     limit: usize,
 ) -> Result<Vec<Value>, String> {
-    let view_width = limit.clamp(200, 2000) as i64;
+    let view_width = limit.clamp(200, 2000);
     let chart_id = next_chart_id();
     ws.send_request(&TqRequest::SetChart {
-        chart_id,
+        chart_id: chart_id.clone(),
         ins_list: symbol.to_string(),
         duration: duration_ns,
-        view_width,
+        view_width: view_width as i64,
         focus_datetime: Some(before_ns),
-        focus_position: Some(view_width),
+        focus_position: Some(view_width as i64),
     })
     .await?;
-    ws.send_request(&TqRequest::PeekMessage).await?;
 
-    let mut bars = BTreeMap::<i64, Value>::new();
-    let mut more_data = true;
+    let mut collector = HistoryPageCollector::new(symbol, duration_ns, before_ns, view_width);
     let mut settled = false;
     for _ in 0..MAX_HISTORY_LOOPS {
+        ws.send_request(&TqRequest::PeekMessage).await?;
         let message = ws.recv_message().await?;
-        if let TqMessage::RtnData { data } = message {
-            for patch in data {
-                if let Some(more) = patch.get("mdhis_more_data").and_then(Value::as_bool) {
-                    more_data = more;
-                }
-                if let Some(symbols) = patch.get("klines").and_then(Value::as_object) {
-                    for (patch_symbol, durations) in symbols {
-                        if patch_symbol != symbol {
-                            continue;
-                        }
-                        let Some(durations) = durations.as_object() else {
-                            continue;
-                        };
-                        for (duration, payload) in durations {
-                            if duration.parse::<i64>().ok() != Some(duration_ns) {
-                                continue;
-                            }
-                            let Some(rows) = payload.get("data").and_then(Value::as_object) else {
-                                continue;
-                            };
-                            for row in rows.values() {
-                                let bar = history_bar(row);
-                                if let Some(datetime) = bar.get("datetime").and_then(Value::as_i64)
-                                    && datetime > 0
-                                    && datetime < before_ns
-                                {
-                                    bars.insert(datetime, bar);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if !more_data {
+        if let TqMessage::RtnData { data } = message
+            && collector.apply_frame(&data, &chart_id)
+        {
             settled = true;
             break;
         }
-        ws.send_request(&TqRequest::PeekMessage).await?;
     }
-    if !settled {
+    if collector.bars.is_empty() && !settled {
         return Err(format!(
             "history page did not settle after {MAX_HISTORY_LOOPS} messages for {symbol}"
         ));
     }
-    Ok(bars.into_values().collect())
+    Ok(collector.bars.into_values().collect())
 }
 
 fn next_chart_id() -> String {
@@ -251,5 +321,63 @@ mod tests {
     #[test]
     fn chart_ids_are_unique() {
         assert_ne!(next_chart_id(), next_chart_id());
+    }
+
+    #[test]
+    fn history_page_ignores_initial_empty_ack() {
+        let symbol = "KQ.m@SHFE.rb";
+        let duration = 300_000_000_000_i64;
+        let mut collector = HistoryPageCollector::new(symbol, duration, 10_000, 2000);
+        let initial = vec![json!({"account_id": "", "ins_list": "", "mdhis_more_data": false})];
+        assert!(!collector.apply_frame(&initial, "chart"));
+        let ack = vec![json!({
+            "charts": {"chart": {"ready": false, "more_data": false, "state": {"aid": "set_chart"}}},
+            "klines": {symbol: {duration.to_string(): {"last_id": -1}}},
+            "mdhis_more_data": false
+        })];
+        assert!(!collector.apply_frame(&ack, "chart"));
+        assert!(collector.bars.is_empty());
+
+        let data = vec![json!({
+            "klines": {symbol: {duration.to_string(): {"data": {
+                "2": {"datetime": 9500, "open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 10},
+                "1": {"datetime": 9000, "open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 10},
+                "3": {"datetime": 10_000, "open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 10}
+            }}}},
+            "mdhis_more_data": false
+        })];
+        assert!(collector.apply_frame(&data, "chart"));
+        let bars: Vec<Value> = collector.bars.into_values().collect();
+        assert_eq!(bars.len(), 2);
+        assert_eq!(bars[0]["datetime"], 9000);
+        assert_eq!(bars[1]["datetime"], 9500);
+    }
+
+    #[test]
+    fn history_page_accepts_empty_chart_after_two_ready_frames() {
+        let mut collector = HistoryPageCollector::new("KQ.i@CZCE.JR", 60_000_000_000, 10_000, 2000);
+        let ready = json!({
+            "charts": {"chart": {"ready": true, "more_data": false, "state": {"ready": true, "more_data": false}}},
+            "mdhis_more_data": false
+        });
+        assert!(!collector.apply_frame(std::slice::from_ref(&ready), "chart"));
+        assert!(collector.apply_frame(std::slice::from_ref(&ready), "chart"));
+        assert!(collector.bars.is_empty());
+    }
+
+    #[test]
+    fn history_page_nested_ready_settles_nonempty_bars() {
+        let symbol = "KQ.m@DCE.m";
+        let duration = 60_000_000_000_i64;
+        let mut collector = HistoryPageCollector::new(symbol, duration, 10_000, 2000);
+        let frame = vec![json!({
+            "charts": {"chart": {"state": {"ready": true, "more_data": true}}},
+            "klines": {symbol: {duration.to_string(): {"data": {
+                "1": {"datetime": 9000, "open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 3}
+            }}}},
+            "mdhis_more_data": true
+        })];
+        assert!(collector.apply_frame(&frame, "chart"));
+        assert_eq!(collector.bars.len(), 1);
     }
 }
