@@ -30,6 +30,26 @@ def parse_args() -> argparse.Namespace:
         help="first local port for per-node mixed inbounds (default 10901)",
     )
     parser.add_argument(
+        "--balanced-groups",
+        type=int,
+        default=8,
+        help=(
+            "number of sharded urltest mixed inbounds for automatic node failover "
+            "(default 8; 0 disables)"
+        ),
+    )
+    parser.add_argument(
+        "--balanced-inbound-base",
+        type=int,
+        default=10820,
+        help="first local port for balanced urltest mixed inbounds (default 10820)",
+    )
+    parser.add_argument(
+        "--urltest-interval",
+        default="2m",
+        help="urltest health-check interval for automatic outbounds (default 2m)",
+    )
+    parser.add_argument(
         "--allow-empty",
         action="store_true",
         help="write a config even when no anytls profiles are found",
@@ -94,7 +114,8 @@ def main() -> int:
         }
     ]
     route_rules: list[dict[str, object]] = []
-    proxy_urls: list[str] = []
+    node_urls: list[str] = []
+    balanced_urls: list[str] = []
     for index, row in enumerate(rows, start=1):
         tag = f"node-{index:02d}"
         tags.append(tag)
@@ -119,7 +140,30 @@ def main() -> int:
             }
         )
         route_rules.append({"inbound": [inbound_tag], "outbound": tag})
-        proxy_urls.append(f"http://{args.listen}:{inbound_port}")
+        node_urls.append(f"http://{args.listen}:{inbound_port}")
+
+    balanced_groups = max(0, args.balanced_groups)
+    shard_groups: list[tuple[str, list[str]]] = []
+    if tags and balanced_groups:
+        group_count = min(balanced_groups, len(tags))
+        shard_members: list[list[str]] = [[] for _ in range(group_count)]
+        for index, tag in enumerate(tags):
+            shard_members[index % group_count].append(tag)
+        for index, members in enumerate(shard_members, start=1):
+            group_tag = f"auto-{index:02d}"
+            inbound_tag = f"in-balanced-{index:02d}"
+            inbound_port = args.balanced_inbound_base + index - 1
+            shard_groups.append((group_tag, members))
+            inbounds.append(
+                {
+                    "type": "mixed",
+                    "tag": inbound_tag,
+                    "listen": args.listen,
+                    "listen_port": inbound_port,
+                }
+            )
+            route_rules.append({"inbound": [inbound_tag], "outbound": group_tag})
+            balanced_urls.append(f"http://{args.listen}:{inbound_port}")
 
     outbounds: list[dict[str, object]] = []
     if tags:
@@ -129,7 +173,7 @@ def main() -> int:
                 "tag": "auto",
                 "outbounds": tags,
                 "url": "https://www.gstatic.com/generate_204",
-                "interval": "3m",
+                "interval": args.urltest_interval,
                 "tolerance": 50,
             }
         )
@@ -141,6 +185,17 @@ def main() -> int:
                 "default": "auto",
             }
         )
+        for group_tag, members in shard_groups:
+            outbounds.append(
+                {
+                    "type": "urltest",
+                    "tag": group_tag,
+                    "outbounds": members,
+                    "url": "https://www.gstatic.com/generate_204",
+                    "interval": args.urltest_interval,
+                    "tolerance": 50,
+                }
+            )
         outbounds.extend(nodes)
         final = "pool"
     else:
@@ -161,8 +216,13 @@ def main() -> int:
     temporary.replace(args.out)
     print(f"wrote {len(tags)} anytls outbounds to {args.out}")
     print(f"auto mixed inbound: {args.listen}:{args.port}")
-    if proxy_urls:
-        print("backfill_proxies=" + ",".join(proxy_urls))
+    if balanced_urls:
+        print(f"balanced urltest inbounds: {len(balanced_urls)}")
+    if node_urls:
+        print("node_proxies=" + ",".join(node_urls))
+    selected = balanced_urls if balanced_urls else node_urls
+    if selected:
+        print("backfill_proxies=" + ",".join(selected))
     return 0
 
 

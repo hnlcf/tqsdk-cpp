@@ -1,0 +1,11 @@
+[Unit]
+Description=Run TQSDK archive incremental update daily off-hours
+
+[Timer]
+OnCalendar=*-*-* 07:05:00
+AccuracySec=5min
+Persistent=true
+Unit=tqsdk-archive-update.service
+
+[Install]
+WantedBy=timers.target

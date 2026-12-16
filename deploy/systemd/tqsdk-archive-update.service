@@ -1,0 +1,14 @@
+[Unit]
+Description=TQSDK archive incremental history update and derived periods
+After=tqsdk-archived.service
+Wants=tqsdk-archived.service
+OnFailure=tqsdk-alert-failed.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=@INSTALL_DIR@
+Environment=TQSDK_HOME=@INSTALL_DIR@
+ExecStart=@INSTALL_DIR@/bin/run_archive_update.sh
+TimeoutStartSec=9600
+StandardOutput=journal
+StandardError=journal

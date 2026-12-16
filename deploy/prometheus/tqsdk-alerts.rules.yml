@@ -111,6 +111,27 @@ groups:
           severity: warning
         annotations:
           summary: "Latest TQSDK archive tick compaction failed"
+      - alert: TqSdkArchiveUpdateFailed
+        expr: tqsdk_ops_archive_update_ok == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Latest TQSDK archive incremental update failed"
+      - alert: TqSdkArchiveUpdateStale
+        expr: tqsdk_ops_archive_update_age_seconds > 36 * 3600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TQSDK archive incremental update is older than 36 hours"
+      - alert: TqSdkProxyPoolDegraded
+        expr: tqsdk_ops_proxy_pool_listening_ports < tqsdk_ops_proxy_pool_expected_ports
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "TQSDK sing-box proxy pool has unlistened local ports"
       - alert: TqSdkCertificateExpiring
         expr: tqsdk_ops_certificate_min_expiry_seconds < 14 * 24 * 3600
         for: 10m

@@ -1,0 +1,18 @@
+[Unit]
+Description=TQSDK sing-box anytls proxy pool
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@INSTALL_DIR@
+ExecStart=@SINGBOX_BIN@ run -c config/singbox-pool.json --disable-color
+Restart=on-failure
+RestartSec=2
+LimitNOFILE=65536
+NoNewPrivileges=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

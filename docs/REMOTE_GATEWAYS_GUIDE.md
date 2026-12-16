@@ -394,7 +394,7 @@ python3 scripts/tqsdk_cert_status.py --home /home/hnlcf/Applications/tqsdk --war
 - infra monitor 每分钟写入 `logs/live_infra/infra_<date>.jsonl`，包含 readyz、metrics、archive、archive_status、tick、agent 状态、最新 manager smoke 摘要、TLS 证书状态和磁盘/日志目录大小；node/archive/agent/tick/smoke/证书/磁盘/日志异常时调用 `scripts/tqsdk_alert.py`，恢复时记录 info 级恢复告警。
 - `tqsdk_alert.py` 支持：默认 300s 去重、重复 3 次升级为 critical、`--action silence --source ... --match ... --silence-minutes N --reason ...` 临时静默、`--action list-silences` 查看；恢复 info 告警会清除该 source 的去重状态。Webhook 支持 `TQSDK_ALERT_WEBHOOK_URL`、Bearer token `TQSDK_ALERT_WEBHOOK_TOKEN` 和重试 `TQSDK_ALERT_WEBHOOK_RETRIES`，状态保存在 `logs/alert_state.json`/`alert_silences.json`（`0600`）。
 - systemd 服务失败时 `OnFailure=tqsdk-alert-failed.service` 也会记录告警。
-- 定时运维：`tqsdk-archive-backup.timer` 每日 03:15 执行 `tqsdk-archive-cli backup`（默认保留 `archive.backup_keep=7` 个最近备份）；`tqsdk-retention.timer` 每日 03:30 清理过期测试日志/告警归档/旧备份（`scripts/tqsdk_retention.py`，支持 `--dry-run`，始终保留最近 N 个备份）；`tqsdk-cert-rotate.timer` 每周六 04:00 续期证书。
+- 定时运维：`tqsdk-archive-backup.timer` 每日 03:15 执行 `tqsdk-archive-cli backup`（默认保留 `archive.backup_keep=7` 个最近备份）；`tqsdk-retention.timer` 每日 03:30 清理过期测试日志/告警归档/旧备份（`scripts/tqsdk_retention.py`，支持 `--dry-run`，始终保留最近 N 个备份）；`tqsdk-cert-rotate.timer` 每周六 04:00 续期证书；`tqsdk-archive-update.timer` 每日 07:05 运行 `run_archive_update.sh`，提交 priority 增量 `update` 后顺序派生 `10m/1M/3M/12M`，若已有活跃归档任务则跳过，结果写入 `logs/archive_update/last-run.json`。`scripts/gen_singbox_pool.py` 支持 `--balanced-groups`（默认 8）生成 `127.0.0.1:10820..10827` 分片 `urltest` 故障转移入站，`tqsdk-singbox-pool.service` 模板随部署单元安装。
 - 离线恢复：`tqsdk-archive-cli -c config/archive.toml restore <backup-dir> --db <target.duckdb> [--force]`；先导入临时库并校验 schema/行数，再原子替换；目标已存在需 `--force`，旧库保留为 `.pre-restore-<stamp>`。恢复线上库前先停止 `tqsdk-archived`。
 - 指标端点汇总：node public `/metrics`（原有 JSON 指标）、`GET /admin/metrics`（Prometheus，Bearer token）、agent `/metrics`（Prometheus，需 agent token）、archive `/metrics`（Prometheus，需 archive token）。Prometheus 抓取与告警规则示例见 `deploy/prometheus/`（部署目录 `prometheus/`），Prometheus 可用 `authorization.credentials_file` 读取 `run/admin.token`，轮换 token 无需重载。
 
@@ -428,7 +428,7 @@ manager-only 只读检查：agent active、旧 gw 不存在、readyz、catalog�
 - `tqsdk-live-reconcile.service`：每 15 分钟对 `default,sim-test` 做对账快照，输出顶层兼容字段 + 每账户 `accounts`。
 - `tqsdk-live-infra.service`：每分钟健康/指标/agent/smoke 摘要 + TLS 证书/磁盘/日志/tick 告警；新字段见 `logs/live_infra/infra_*.jsonl`。
 - `tqsdk-live-acceptance-readonly.timer`：09:05/21:05 运行只读验收，`TQSDK_ACCEPTANCE_ACCOUNT=default`（脚本已支持 `--account`，可在需要时对 sim-test 等账户单独运行）。
-- 运维 timer：`tqsdk-archive-backup.timer`（每日 03:15）、`tqsdk-retention.timer`（每日 03:30）、`tqsdk-cert-rotate.timer`（每周六 04:00）。
+- 运维 timer：`tqsdk-archive-backup.timer`（每日 03:15）、`tqsdk-retention.timer`（每日 03:30）、`tqsdk-archive-update.timer`（每日 07:05）、`tqsdk-cert-rotate.timer`（每周六 04:00）。
 - 旧真实账户下单验收 timer 已移除：默认真实 SimNow 可用资金偏低，旧限价单会得到 `CTP:资金不足` 拒绝；写路径由 `sim-test` 的 manager smoke 覆盖，真实 CTP 写验收需补充资金后手动运行 `simnow_acceptance.py --orders --yes --account default`。
 
 ### 5.4 单元/集成测试

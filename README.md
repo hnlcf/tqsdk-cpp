@@ -78,9 +78,15 @@ Ops timers are installed by `--install-units`; enable them once per deployment:
 
 ```bash
 systemctl --user enable --now tqsdk-archive-backup.timer tqsdk-retention.timer \
-  tqsdk-archive-compact.timer tqsdk-cert-rotate.timer \
+  tqsdk-archive-compact.timer tqsdk-archive-update.timer tqsdk-cert-rotate.timer \
   tqsdk-live-acceptance-readonly.timer tqsdk-live-manager-smoke.timer
 ```
+
+When a V2RayN anytls profile database is present, `scripts/gen_singbox_pool.py`
+generates `config/singbox-pool.json` with per-node mixed inbounds plus sharded
+`urltest` failover groups on `127.0.0.1:10820..10827`; the deploy script installs
+the optional `tqsdk-singbox-pool.service` template (set `TQSDK_SINGBOX_BIN` if
+sing-box is not under the default V2RayN path).
 
 Prometheus examples are copied to `<install>/prometheus/` and tracked under
 `deploy/prometheus/tqsdk-scrape.example.yml` / `tqsdk-alerts.rules.yml`.
@@ -97,7 +103,8 @@ Grafana, loopback `9090`/`9093`/`3000`, Grafana admin password stored at
 The monitoring deployment also installs the Alertmanager webhook recorder
 (`127.0.0.1:9094`) and the ops metrics exporter (`127.0.0.1:9095`) exposing
 `tqsdk_ops_*` disk, archive footprint, local/offsite backup age and manifest,
-certificate expiry and tick compaction status metrics.
+certificate expiry, tick compaction status, proxy pool listening ports and
+scheduled archive update status metrics.
 
 Archive backups now write/verify `SHA256SUMS` and can sync to an offsite
 directory or rclone remote configured in `<install>/config/backup.env` (see
@@ -106,7 +113,10 @@ directory or rclone remote configured in `<install>/config/backup.env` (see
 first while keeping the newest) and a disk free floor; weekly
 `tqsdk-archive-compact.timer` runs `run_archive_compact.sh` to merge small tick
 parquet partitions through the archive `compact_ticks` job and records
-`logs/archive_compact/last-run.json`.
+`logs/archive_compact/last-run.json`. Daily `tqsdk-archive-update.timer` runs
+`run_archive_update.sh` to submit a priority incremental `update` job, wait for
+it, then derive `10m`/`1M`/`3M`/`12M` periods; it skips when another archive job
+is active and records `logs/archive_update/last-run.json`.
 
 ## API documentation (OpenAPI 3.1)
 

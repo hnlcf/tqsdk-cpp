@@ -122,12 +122,25 @@ fi
 
 if [[ "$INSTALL_UNITS" == "1" ]]; then
     mkdir -p "$HOME/.config/systemd/user"
+    SINGBOX_BIN="${TQSDK_SINGBOX_BIN:-}"
+    if [[ -z "$SINGBOX_BIN" ]]; then
+        for candidate in "$INSTALL_DIR/bin/sing-box" \
+            "$HOME/.local/share/v2rayN/bin/sing_box/sing-box" \
+            "$(command -v sing-box 2>/dev/null || true)"; do
+            if [[ -n "$candidate" && -x "$candidate" ]]; then
+                SINGBOX_BIN="$candidate"
+                break
+            fi
+        done
+    fi
     for unit in tqsdk-agent.service tqsdk-node.service tqsdk-archived.service \
         tqsdk-alert-failed.service tqsdk-live-manager-smoke.service tqsdk-live-manager-smoke.timer \
         tqsdk-live-soak.service tqsdk-live-reconcile.service tqsdk-live-infra.service \
         tqsdk-live-acceptance-readonly.service tqsdk-live-acceptance-readonly.timer \
         tqsdk-archive-backup.service tqsdk-archive-backup.timer \
         tqsdk-archive-compact.service tqsdk-archive-compact.timer \
+        tqsdk-archive-update.service tqsdk-archive-update.timer \
+        tqsdk-singbox-pool.service \
         tqsdk-retention.service tqsdk-retention.timer \
         tqsdk-cert-rotate.service tqsdk-cert-rotate.timer tqsdk-web.service; do
         src="$ROOT/deploy/systemd/$unit"
@@ -135,7 +148,12 @@ if [[ "$INSTALL_UNITS" == "1" ]]; then
         if [[ "$unit" == "tqsdk-web.service" && "$HAS_WEB" != "1" && ! -d "$INSTALL_DIR/web" ]]; then
             continue
         fi
-        sed "s|@INSTALL_DIR@|$INSTALL_DIR|g" "$src" > "$HOME/.config/systemd/user/$unit"
+        if [[ "$unit" == "tqsdk-singbox-pool.service" && -z "$SINGBOX_BIN" ]]; then
+            echo "skipping $unit: sing-box binary not found (set TQSDK_SINGBOX_BIN)" >&2
+            continue
+        fi
+        sed -e "s|@INSTALL_DIR@|$INSTALL_DIR|g" -e "s|@SINGBOX_BIN@|$SINGBOX_BIN|g" \
+            "$src" > "$HOME/.config/systemd/user/$unit"
         chmod 0644 "$HOME/.config/systemd/user/$unit"
     done
     systemctl --user daemon-reload
@@ -167,8 +185,8 @@ for helper in full_chain_smoke.sh live_healthcheck.sh simnow_acceptance.py \
     manager_local_smoke.py tqsdk_admin.py provision_manager_local.py tqsdk_alert.py \
     run_live_acceptance.sh run_live_soak.sh run_live_reconcile.sh run_live_infra_monitor.sh \
     gen_mtls_certs.sh rotate_mtls_certs.sh tqsdk_cert_status.py tqsdk_retention.py \
-    tqsdk_backup_sync.py run_archive_backup.sh run_archive_compact.sh \
-    alert_webhook_bridge.py ops_exporter.py \
+    tqsdk_backup_sync.py run_archive_backup.sh run_archive_compact.sh run_archive_update.sh \
+    gen_singbox_pool.py alert_webhook_bridge.py ops_exporter.py \
     reverse_ssh_tunnel.sh tqsdk_web.py; do
     if [[ -f "$ROOT/scripts/$helper" ]]; then
         install -m 0755 "$ROOT/scripts/$helper" "$STAGE/bin/$helper"

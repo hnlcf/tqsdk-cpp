@@ -171,6 +171,66 @@ def certificate_expiries(tls_dir: Path, cache: dict[str, tuple[float, float]]) -
     return result
 
 
+def listening_tcp_ports() -> set[int]:
+    ports: set[int] = set()
+    for name in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            lines = Path(name).read_text(encoding="ascii").splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            fields = line.split()
+            if len(fields) < 4 or fields[3].upper() != "0A":
+                continue
+            try:
+                port = int(fields[1].rsplit(":", 1)[1], 16)
+            except (IndexError, ValueError):
+                continue
+            ports.add(port)
+    return ports
+
+
+def proxy_pool_stats(home: Path) -> dict[str, Any] | None:
+    path = home / "config" / "singbox-pool.json"
+    if not path.is_file():
+        return None
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(config, dict):
+        return None
+    outbounds = config.get("outbounds")
+    nodes = (
+        sum(
+            1
+            for item in outbounds
+            if isinstance(item, dict) and item.get("type") == "anytls"
+        )
+        if isinstance(outbounds, list)
+        else 0
+    )
+    inbounds = config.get("inbounds")
+    expected_ports: set[int] = set()
+    inbound_count = 0
+    if isinstance(inbounds, list):
+        for item in inbounds:
+            if not isinstance(item, dict):
+                continue
+            inbound_count += 1
+            port = item.get("listen_port")
+            if isinstance(port, int) and port > 0:
+                expected_ports.add(port)
+    listening = listening_tcp_ports()
+    return {
+        "nodes": nodes,
+        "inbounds": inbound_count,
+        "expected_ports": len(expected_ports),
+        "listening_ports": len(expected_ports & listening),
+        "missing_ports": len(expected_ports - listening),
+    }
+
+
 class Collector:
     def __init__(self, home: Path):
         self.home = home
@@ -335,6 +395,47 @@ class Collector:
                 )
             except (OSError, ValueError):
                 pass
+
+        update_result = self.home / "logs" / "archive_update" / "last-run.json"
+        if update_result.is_file():
+            try:
+                update_stat = update_result.stat()
+                update_data = json.loads(update_result.read_text(encoding="utf-8"))
+                lines += self.family(
+                    "tqsdk_ops_archive_update_ok",
+                    "Latest scheduled archive incremental update and derive succeeded",
+                    [("", 1 if update_data.get("ok") else 0)],
+                )
+                lines += self.family(
+                    "tqsdk_ops_archive_update_age_seconds",
+                    "Age of latest scheduled archive update result",
+                    [("", max(0.0, now - update_stat.st_mtime))],
+                )
+            except (OSError, ValueError):
+                pass
+
+        pool = proxy_pool_stats(self.home)
+        if pool is not None:
+            lines += self.family(
+                "tqsdk_ops_proxy_pool_nodes",
+                "Anytls node outbounds in the local sing-box proxy pool",
+                [("", pool["nodes"])],
+            )
+            lines += self.family(
+                "tqsdk_ops_proxy_pool_inbounds",
+                "Mixed inbounds configured in the local sing-box proxy pool",
+                [("", pool["inbounds"])],
+            )
+            lines += self.family(
+                "tqsdk_ops_proxy_pool_expected_ports",
+                "Expected local listening ports for the sing-box proxy pool",
+                [("", pool["expected_ports"])],
+            )
+            lines += self.family(
+                "tqsdk_ops_proxy_pool_listening_ports",
+                "Proxy pool local ports currently in LISTEN state",
+                [("", pool["listening_ports"])],
+            )
 
         certs = certificate_expiries(self.home / "config" / "tls", self.tls_cache)
         lines += self.family(

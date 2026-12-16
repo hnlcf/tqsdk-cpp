@@ -47,6 +47,27 @@ class OpsExporterTests(unittest.TestCase):
                 json.dumps({"ok": True, "job_id": "job-1", "state": "done"}),
                 encoding="utf-8",
             )
+            update = home / "logs" / "archive_update" / "last-run.json"
+            update.parent.mkdir(parents=True)
+            update.write_text(
+                json.dumps({"ok": True, "update": {"id": "job-2"}}),
+                encoding="utf-8",
+            )
+            (home / "config" / "singbox-pool.json").write_text(
+                json.dumps(
+                    {
+                        "inbounds": [
+                            {"type": "mixed", "listen_port": 65101},
+                            {"type": "mixed", "listen_port": 65102},
+                        ],
+                        "outbounds": [
+                            {"type": "anytls", "tag": "node-01"},
+                            {"type": "anytls", "tag": "node-02"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
             collector = ops_exporter.Collector(home)
             text = collector.metrics_text()
             self.assertIn("tqsdk_ops_exporter_up 1", text)
@@ -62,6 +83,12 @@ class OpsExporterTests(unittest.TestCase):
             self.assertIn("tqsdk_ops_archive_compact_ok 1", text)
             self.assertIn("tqsdk_ops_archive_compact_age_seconds", text)
             self.assertIn("tqsdk_ops_offsite_backup_age_seconds", text)
+            self.assertIn("tqsdk_ops_archive_update_ok 1", text)
+            self.assertIn("tqsdk_ops_archive_update_age_seconds", text)
+            self.assertIn("tqsdk_ops_proxy_pool_nodes 2", text)
+            self.assertIn("tqsdk_ops_proxy_pool_inbounds 2", text)
+            self.assertIn("tqsdk_ops_proxy_pool_expected_ports 2", text)
+            self.assertIn("tqsdk_ops_proxy_pool_listening_ports", text)
 
     def test_missing_manifest_is_reported(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -76,6 +103,8 @@ class OpsExporterTests(unittest.TestCase):
             self.assertNotIn("tqsdk_ops_offsite_backup_count", text)
             self.assertNotIn("tqsdk_ops_certificate_expiry_timestamp_seconds", text)
             self.assertNotIn("tqsdk_ops_archive_compact_ok", text)
+            self.assertNotIn("tqsdk_ops_archive_update_ok", text)
+            self.assertNotIn("tqsdk_ops_proxy_pool_nodes", text)
 
 
 if __name__ == "__main__":
