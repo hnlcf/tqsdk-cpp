@@ -58,6 +58,14 @@ def parse_args() -> argparse.Namespace:
         help="urltest health-check interval for automatic outbounds (default 1m)",
     )
     parser.add_argument(
+        "--node-failover",
+        action="store_true",
+        help=(
+            "route per-node mixed inbounds through the sharded urltest groups "
+            "instead of pinning each port to one fixed node"
+        ),
+    )
+    parser.add_argument(
         "--allow-empty",
         action="store_true",
         help="write a config even when no anytls profiles are found",
@@ -172,6 +180,9 @@ def main() -> int:
             )
             route_rules.append({"inbound": [inbound_tag], "outbound": group_tag})
             balanced_urls.append(f"http://{args.listen}:{inbound_port}")
+    if args.node_failover and shard_groups:
+        for index in range(len(tags)):
+            route_rules[index]["outbound"] = shard_groups[index % len(shard_groups)][0]
 
     outbounds: list[dict[str, object]] = []
     if tags:
