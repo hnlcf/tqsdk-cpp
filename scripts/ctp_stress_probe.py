@@ -22,7 +22,7 @@ import time
 import urllib.error
 import urllib.request
 from typing import Any
-from urllib.parse import quote, urlparse
+from urllib.parse import quote as urlquote, urlparse
 
 PASS = "PASS"
 FAIL = "FAIL"
@@ -34,7 +34,7 @@ def account_path(path: str) -> str:
     if not ACCOUNT:
         return path
     separator = "&" if "?" in path else "?"
-    return f"{path}{separator}account={quote(ACCOUNT, safe='')}"
+    return f"{path}{separator}account={urlquote(ACCOUNT, safe='')}"
 
 
 def request(host: str, port: int, method: str, path: str, body: dict[str, Any] | None = None) -> tuple[int, Any]:
@@ -134,7 +134,9 @@ def partial_fill(host: str, port: int, symbol: str, timeout: float) -> bool:
         direction, price, depth = "SELL", float(bid), bid_depth
     else:
         direction, price, depth = "BUY", float(ask), ask_depth
-    volume = max(2, depth + 1)
+    # Request well beyond visible depth so a thin book yields a partial fill
+    # and leaves a resting remainder that must be canceled.
+    volume = max(3, depth * 2 + 1)
     before = int(positions(host, port, symbol).get("volume_long" if direction == "BUY" else "volume_short", 0) or 0)
     payload = {
         "instrument_id": symbol,
@@ -163,7 +165,7 @@ def partial_fill(host: str, port: int, symbol: str, timeout: float) -> bool:
         cancel(host, port, order_id)
         order = wait_order(host, port, order_id, 5)
     after = int(positions(host, port, symbol).get("volume_long" if direction == "BUY" else "volume_short", 0) or 0)
-    ok = filled > 0 and after > before
+    ok = filled > 0 and remaining > 0 and after > before
     print(
         f"[{PASS if ok else FAIL}] partial_fill direction={direction} requested={volume} "
         f"filled={filled} remaining={remaining} before={before} after={after} "
@@ -290,7 +292,15 @@ def main() -> int:
         raise SystemExit("invalid node URL")
     host, port = parsed.hostname, parsed.port
     status, ready = request(host, port, "GET", "/readyz")
-    if status != 200 or not isinstance(ready, dict) or ready.get("td", {}).get("phase") != "open":
+    td = ready.get("td", {}) if isinstance(ready, dict) else {}
+    phase = str(td.get("phase", ""))
+    if (
+        status != 200
+        or not isinstance(ready, dict)
+        or ready.get("closed")
+        or not td.get("ready")
+        or phase not in ("open", "ready")
+    ):
         raise SystemExit(f"stress probes require an open trading session: {status} {ready}")
 
     ok = True
