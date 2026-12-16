@@ -574,11 +574,22 @@ impl ArchiveDb {
     }
 
     pub fn all_bars(&self, symbol: &str, duration_ns: i64) -> Result<Vec<Value>, String> {
+        self.bars_from(symbol, duration_ns, 0)
+    }
+
+    pub fn bars_from(
+        &self,
+        symbol: &str,
+        duration_ns: i64,
+        from_ns: i64,
+    ) -> Result<Vec<Value>, String> {
         let sql = format!(
             "SELECT datetime_ns, open, high, low, close, volume, open_oi, close_oi \
-             FROM kline_bars WHERE symbol={} AND duration_ns={} ORDER BY datetime_ns ASC",
+             FROM kline_bars WHERE symbol={} AND duration_ns={} AND datetime_ns >= {} \
+             ORDER BY datetime_ns ASC",
             quote(symbol),
-            duration_ns
+            duration_ns,
+            from_ns
         );
         Ok(self.query_json(&sql)?.into_iter().map(bar).collect())
     }

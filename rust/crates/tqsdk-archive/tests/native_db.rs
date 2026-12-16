@@ -164,6 +164,12 @@ fn native_archive_large_batch_write_roundtrip() {
         bars.last().and_then(|bar| bar["datetime"].as_i64()),
         Some(10_000)
     );
+    let recent = db
+        .bars_from("SHFE.rb2701", 60_000_000_000, 9_990)
+        .expect("bars from");
+    assert_eq!(recent.len(), 11);
+    assert_eq!(recent[0]["datetime"], 9_990);
+    assert_eq!(recent[10]["datetime"], 10_000);
 
     std::fs::remove_file(path).ok();
 }

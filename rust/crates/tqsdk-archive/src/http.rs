@@ -1221,9 +1221,24 @@ fn derive_job(
         7_776_000_000_000_000 | 31_104_000_000_000_000 => 2_592_000_000_000_000,
         _ => return Err("period is not derivable".to_string()),
     };
+    let full = params
+        .get("refresh")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let mut total = 0;
     for symbol in symbols {
-        let bars = db.all_bars(&symbol, source)?;
+        // Re-derive from the first source bar covered by the latest existing
+        // target bucket. A fresh series (or explicit refresh) derives the full
+        // source history; scheduled updates only touch the trailing buckets.
+        let target_latest = if full {
+            0
+        } else {
+            db.bar_bounds(&symbol, target)?.1
+        };
+        let bars = db.bars_from(&symbol, source, target_latest)?;
+        if bars.is_empty() {
+            continue;
+        }
         let derived = crate::derive_bars(target, &bars);
         let rows: Vec<Value> = derived
             .into_iter()
