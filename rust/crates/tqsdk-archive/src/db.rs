@@ -86,6 +86,7 @@ pub struct ArchiveDb {
     path: PathBuf,
     bin: String,
     lock: Arc<Mutex<()>>,
+    status_cache: Arc<Mutex<Option<(u64, u64)>>>,
 }
 
 fn resolve_duckdb_bin(bin: Option<String>) -> String {
@@ -100,6 +101,7 @@ impl ArchiveDb {
             path: path.into(),
             bin: resolve_duckdb_bin(bin),
             lock: Arc::new(Mutex::new(())),
+            status_cache: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -112,6 +114,10 @@ impl ArchiveDb {
             .lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.run_locked(sql)
+    }
+
+    fn run_locked(&self, sql: &str) -> Result<String, String> {
         if let Some(parent) = self.path.parent()
             && !parent.as_os_str().is_empty()
         {
@@ -200,6 +206,15 @@ impl ArchiveDb {
             self.run(MIGRATION_V3)?;
         }
         self.run(INDEXES_V3)?;
+        let _guard = self
+            .lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Ok(counts) = self.status_counts_locked()
+            && let Ok(mut cache) = self.status_cache.lock()
+        {
+            *cache = Some(counts);
+        }
         Ok(())
     }
 
@@ -211,17 +226,45 @@ impl ArchiveDb {
         serde_json::from_str(&text).map_err(|error| format!("decode duckdb JSON: {error}"))
     }
 
+    fn status_counts_locked(&self) -> Result<(u64, u64), String> {
+        let text = self.run_locked(
+            "SELECT (SELECT count(*) FROM kline_bars) AS rows, \
+             (SELECT count(*) FROM series_state) AS series",
+        )?;
+        let rows: Vec<Value> = if text.trim().is_empty() {
+            Vec::new()
+        } else {
+            serde_json::from_str(&text).map_err(|error| format!("decode duckdb JSON: {error}"))?
+        };
+        let row = rows.first();
+        Ok((
+            row.and_then(|row| row.get("rows"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+            row.and_then(|row| row.get("series"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+        ))
+    }
+
     pub fn status(&self, memory_limit: &str, temp_directory: &str, max_temp: &str) -> Value {
-        let series = self
-            .query_json("SELECT count(*) AS n FROM series_state")
-            .ok()
-            .and_then(|rows| rows.first().and_then(|row| row.get("n")).cloned())
-            .unwrap_or(Value::Null);
-        let rows = self
-            .query_json("SELECT count(*) AS n FROM kline_bars")
-            .ok()
-            .and_then(|rows| rows.first().and_then(|row| row.get("n")).cloned())
-            .unwrap_or(Value::Null);
+        let mut fresh = false;
+        let counts = match self.lock.try_lock() {
+            Ok(_guard) => match self.status_counts_locked() {
+                Ok(counts) => {
+                    if let Ok(mut cache) = self.status_cache.lock() {
+                        *cache = Some(counts);
+                    }
+                    fresh = true;
+                    Some(counts)
+                }
+                Err(_) => self.status_cache.lock().ok().and_then(|cache| *cache),
+            },
+            Err(_) => self.status_cache.lock().ok().and_then(|cache| *cache),
+        };
+        let (rows, series) = counts.map_or((Value::Null, Value::Null), |(rows, series)| {
+            (json!(rows), json!(series))
+        });
         json!({
             "ok": true,
             "path": self.path.display().to_string(),
@@ -232,6 +275,7 @@ impl ArchiveDb {
             "schema_version": SCHEMA_VERSION,
             "kline_rows": rows,
             "kline_series": series,
+            "cached": !fresh,
         })
     }
 
@@ -645,23 +689,14 @@ impl ArchiveDb {
                volume UBIGINT NOT NULL, open_oi UBIGINT NOT NULL, close_oi UBIGINT NOT NULL, \
                source VARCHAR NOT NULL, updated_ns BIGINT NOT NULL); \
              COPY _bar_import FROM {} (FORMAT CSV, HEADER false, NULL ''); \
-             DELETE FROM kline_bars WHERE EXISTS ( \
-               SELECT 1 FROM _bar_import i \
-               WHERE i.symbol = kline_bars.symbol \
-                 AND i.duration_ns = kline_bars.duration_ns \
-                 AND i.datetime_ns = kline_bars.datetime_ns \
-                 AND kline_bars.updated_ns <= i.updated_ns); \
-             INSERT INTO kline_bars \
+             INSERT OR REPLACE INTO kline_bars \
              SELECT symbol, duration_ns, datetime_ns, open, high, low, close, volume, \
                     open_oi, close_oi, source, updated_ns \
              FROM (SELECT *, row_number() OVER ( \
                      PARTITION BY symbol, duration_ns, datetime_ns \
                      ORDER BY updated_ns DESC, rowid DESC) AS rn \
                    FROM _bar_import) i \
-             WHERE i.rn = 1 AND NOT EXISTS ( \
-               SELECT 1 FROM kline_bars k \
-               WHERE k.symbol = i.symbol AND k.duration_ns = i.duration_ns \
-                 AND k.datetime_ns = i.datetime_ns); \
+             WHERE i.rn = 1; \
              COMMIT;",
             quote(&path.display().to_string())
         );
@@ -1010,7 +1045,7 @@ fn write_private_temp_csv(kind: &str, content: &str) -> Result<PathBuf, String> 
             Ok(mut file) => {
                 if let Err(error) = file
                     .write_all(content.as_bytes())
-                    .and_then(|()| file.sync_all())
+                    .and_then(|()| file.flush())
                 {
                     let _ = std::fs::remove_file(&path);
                     return Err(format!("write temp csv {}: {error}", path.display()));

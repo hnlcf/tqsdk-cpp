@@ -837,6 +837,9 @@ async fn run_history_job(
         }
         durations.push((period.clone(), duration));
     }
+    // Fetch short periods first so progress is visible early and an interrupted
+    // backfill resumes the deepest (minute) history last.
+    durations.sort_by_key(|(_, duration)| std::cmp::Reverse(*duration));
 
     let configured_max_pages = params
         .get("max_pages")
@@ -1037,9 +1040,12 @@ async fn run_series(
     let existing_complete = existing
         .as_ref()
         .is_some_and(|state| state.history_complete);
-    let mut complete = existing_complete;
+    // A backfill is only complete once it reaches the upstream boundary in
+    // this run. Reusing a stale history_complete flag would mark a refresh or
+    // max_pages-truncated fetch as complete.
+    let mut complete = kind == "update" && existing_complete;
     let mut cancelled = false;
-    let mut pending_rows: Vec<Value> = Vec::with_capacity(10_000);
+    let mut pending_rows: Vec<Value> = Vec::with_capacity(50_000);
     let mut client = HistoryClient::new(options.clone());
     loop {
         if jobs.is_cancelled(&job_id) {
@@ -1075,7 +1081,7 @@ async fn run_series(
             bars.iter()
                 .map(|bar| json!({"symbol": symbol, "duration_ns": duration, "bar": bar})),
         );
-        if pending_rows.len() >= 10_000 {
+        if pending_rows.len() >= 50_000 {
             total += flush_rows(&db, &kind, &mut pending_rows).await?;
         }
         pages += 1;
