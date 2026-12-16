@@ -566,6 +566,21 @@ async fn openapi_and_docs_endpoints_are_served() {
     );
     assert!(body.contains("SwaggerUIBundle"));
     assert!(body.contains("/openapi.json"));
+    assert!(body.contains("docs/assets/swagger-ui-bundle.js"));
+    assert!(!body.contains("unpkg.com"));
+
+    let (status, head, body) = http_get_raw(addr, "/docs/assets/swagger-ui.css").await;
+    assert_eq!(status, 200);
+    assert!(head.to_ascii_lowercase().contains("content-type: text/css"));
+    assert!(body.contains(".swagger-ui"));
+
+    let (status, head, body) = http_get_raw(addr, "/docs/assets/swagger-ui-bundle.js").await;
+    assert_eq!(status, 200);
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("content-type: application/javascript")
+    );
+    assert!(body.contains("SwaggerUIBundle"));
 
     let mut secured = settings(0);
     secured.auth_token = Some("secret-token".to_string());
@@ -579,6 +594,11 @@ async fn openapi_and_docs_endpoints_are_served() {
     assert_eq!(
         status, 200,
         "docs UI remains readable when node auth is enabled"
+    );
+    let (status, _, _) = http_get_raw(addr, "/docs/assets/swagger-ui-bundle.js").await;
+    assert_eq!(
+        status, 200,
+        "docs JS assets remain readable when node auth is enabled"
     );
     let (status, body) = http_get(addr, "/orders").await;
     assert_eq!(status, 401, "{body}");

@@ -33,26 +33,29 @@ use crate::ws;
 
 const OPENAPI_JSON: &str = include_str!("../../../../docs/openapi/tqsdk.openapi.json");
 const OPENAPI_YAML: &str = include_str!("../../../../docs/openapi/tqsdk.openapi.yaml");
+const SWAGGER_UI_CSS: &str = include_str!("../../../../docs/openapi/swagger-ui/swagger-ui.css");
+const SWAGGER_UI_JS: &str =
+    include_str!("../../../../docs/openapi/swagger-ui/swagger-ui-bundle.js");
 const OPENAPI_DOCS_HTML: &str = r#"<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TQSDK API Docs</title>
-  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css">
+  <link rel="stylesheet" href="docs/assets/swagger-ui.css">
   <style>body{margin:0;background:#fafafa}#fallback{display:none;padding:24px;font-family:system-ui,sans-serif}</style>
 </head>
 <body>
   <div id="swagger-ui"></div>
   <div id="fallback">
     <h1>TQSDK OpenAPI</h1>
-    <p>Swagger UI CDN is unavailable. Open the raw specification:</p>
+    <p>Swagger UI assets are unavailable. Open the raw specification:</p>
     <ul>
       <li><a href="/openapi.json">/openapi.json</a></li>
       <li><a href="/openapi.yaml">/openapi.yaml</a></li>
     </ul>
   </div>
-  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+  <script src="docs/assets/swagger-ui-bundle.js"></script>
   <script>
     window.addEventListener('load', function () {
       if (!window.SwaggerUIBundle) {
@@ -355,10 +358,12 @@ async fn require_auth(State(state): State<AppState>, request: Request, next: Nex
         state.actor.record_auth(true);
         return next.run(request).await;
     };
+    let path = request.uri().path();
     if matches!(
-        request.uri().path(),
+        path,
         "/healthz" | "/docs" | "/openapi.json" | "/openapi.yaml"
-    ) {
+    ) || path.starts_with("/docs/")
+    {
         state.actor.record_auth(true);
         return next.run(request).await;
     }
@@ -532,6 +537,8 @@ fn app(actor: ActorHandle, catalog: std::sync::Arc<Catalog>) -> Router {
         .route("/openapi.json", get(openapi_json))
         .route("/openapi.yaml", get(openapi_yaml))
         .route("/docs", get(openapi_docs))
+        .route("/docs/assets/swagger-ui.css", get(openapi_docs_css))
+        .route("/docs/assets/swagger-ui-bundle.js", get(openapi_docs_js))
         .fallback(fallback)
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
         .layer(TraceLayer::new_for_http());
@@ -587,6 +594,31 @@ async fn openapi_docs() -> Response {
     (
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
         OPENAPI_DOCS_HTML,
+    )
+        .into_response()
+}
+
+async fn openapi_docs_css() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
+            (header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        SWAGGER_UI_CSS,
+    )
+        .into_response()
+}
+
+async fn openapi_docs_js() -> Response {
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        SWAGGER_UI_JS,
     )
         .into_response()
 }
