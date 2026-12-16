@@ -4,7 +4,8 @@
 Only run during an open session and with an explicitly allowed SimNow account:
 
     python3 scripts/ctp_stress_probe.py \
-        --node-url http://127.0.0.1:18083 \
+        --node-url http://127.0.0.1:18081 \
+        --account sim-test \
         --symbol DCE.v2701 --partial-fill --cancel-race --funds --risk --yes
 
 The probes never intentionally open a position with a marketable order except
@@ -21,11 +22,19 @@ import time
 import urllib.error
 import urllib.request
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 PASS = "PASS"
 FAIL = "FAIL"
 WARN = "WARN"
+ACCOUNT = ""
+
+
+def account_path(path: str) -> str:
+    if not ACCOUNT:
+        return path
+    separator = "&" if "?" in path else "?"
+    return f"{path}{separator}account={quote(ACCOUNT, safe='')}"
 
 
 def request(host: str, port: int, method: str, path: str, body: dict[str, Any] | None = None) -> tuple[int, Any]:
@@ -34,7 +43,12 @@ def request(host: str, port: int, method: str, path: str, body: dict[str, Any] |
     if body is not None:
         data = json.dumps(body).encode()
         headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(f"http://{host}:{port}{path}", data=data, headers=headers, method=method)
+    req = urllib.request.Request(
+        f"http://{host}:{port}{account_path(path)}",
+        data=data,
+        headers=headers,
+        method=method,
+    )
     try:
         with urllib.request.urlopen(req, timeout=10) as response:
             raw = response.read()
@@ -256,8 +270,10 @@ def risk(host: str, port: int, symbol: str) -> bool:
 
 
 def main() -> int:
+    global ACCOUNT
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--node-url", default="http://127.0.0.1:18083")
+    parser.add_argument("--node-url", default="http://127.0.0.1:18081")
+    parser.add_argument("--account", default="")
     parser.add_argument("--symbol", default="DCE.v2701")
     parser.add_argument("--timeout", type=float, default=10.0)
     parser.add_argument("--partial-fill", action="store_true")
@@ -268,6 +284,7 @@ def main() -> int:
     args = parser.parse_args()
     if not args.yes:
         raise SystemExit("refusing stress probes without --yes")
+    ACCOUNT = args.account.strip()
     parsed = urlparse(args.node_url)
     if parsed.hostname is None or parsed.port is None:
         raise SystemExit("invalid node URL")
