@@ -1044,6 +1044,13 @@ async fn run_series(
     // this run. Reusing a stale history_complete flag would mark a refresh or
     // max_pages-truncated fetch as complete.
     let mut complete = kind == "update" && existing_complete;
+    // Incremental updates only need to refresh the previous latest bar and
+    // append bars after it; older bars in the latest page are already stored.
+    let update_floor = if kind == "update" {
+        existing.as_ref().map(|state| state.latest_ns).unwrap_or(0)
+    } else {
+        0
+    };
     let mut cancelled = false;
     let mut pending_rows: Vec<Value> = Vec::with_capacity(50_000);
     let mut client = HistoryClient::new(options.clone());
@@ -1079,6 +1086,10 @@ async fn run_series(
             .unwrap_or(0);
         pending_rows.extend(
             bars.iter()
+                .filter(|bar| {
+                    update_floor <= 0
+                        || bar.get("datetime").and_then(Value::as_i64).unwrap_or(0) >= update_floor
+                })
                 .map(|bar| json!({"symbol": symbol, "duration_ns": duration, "bar": bar})),
         );
         if pending_rows.len() >= 50_000 {
