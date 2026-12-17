@@ -1818,11 +1818,12 @@ mod tests {
         let status = actor.read(ReadRequest::Status).await.unwrap();
         assert_eq!(status["ready"], true);
 
-        actor.status(StatusUpdate::TdDisconnected {
-            error: "td ipc heartbeat timeout".to_string(),
-        })
-        .await
-        .unwrap();
+        actor
+            .status(StatusUpdate::TdDisconnected {
+                error: "td ipc heartbeat timeout".to_string(),
+            })
+            .await
+            .unwrap();
         let status = actor.read(ReadRequest::Status).await.unwrap();
         assert_eq!(status["ready"], false);
         assert_eq!(status["td"]["ready"], false);
