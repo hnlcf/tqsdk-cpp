@@ -8,7 +8,7 @@
 # Environment overrides:
 #   TQSDK_HOME                           deployment root
 #   TQSDK_ARCHIVE_UPDATE_WORKERS         parallel update workers (default 8)
-#   TQSDK_ARCHIVE_UPDATE_TIMEOUT_SECONDS total update wait timeout (default 1800)
+#   TQSDK_ARCHIVE_UPDATE_TIMEOUT_SECONDS total update wait timeout (default 10800)
 #   TQSDK_ARCHIVE_DERIVE_TIMEOUT_SECONDS per derive job timeout (default 1800)
 #   TQSDK_ARCHIVE_UPDATE_POLL_SECONDS    poll interval (default 5)
 #   TQSDK_ARCHIVE_DERIVE                 1 to derive periods after update (default 1)
@@ -20,7 +20,7 @@ CLI="${TQSDK_ARCHIVE_CLI:-${HOME_DIR}/bin/tqsdk-archive-cli}"
 CONFIG="${TQSDK_ARCHIVE_CONFIG:-${HOME_DIR}/config/archive.toml}"
 RESULT_FILE="${TQSDK_UPDATE_RESULT_FILE:-${HOME_DIR}/logs/archive_update/last-run.json}"
 WORKERS="${TQSDK_ARCHIVE_UPDATE_WORKERS:-8}"
-TIMEOUT="${TQSDK_ARCHIVE_UPDATE_TIMEOUT_SECONDS:-1800}"
+TIMEOUT="${TQSDK_ARCHIVE_UPDATE_TIMEOUT_SECONDS:-10800}"
 DERIVE_TIMEOUT="${TQSDK_ARCHIVE_DERIVE_TIMEOUT_SECONDS:-1800}"
 POLL="${TQSDK_ARCHIVE_UPDATE_POLL_SECONDS:-5}"
 DERIVE="${TQSDK_ARCHIVE_DERIVE:-1}"
