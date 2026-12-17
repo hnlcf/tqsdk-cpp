@@ -1410,9 +1410,7 @@ impl ActorState {
                 };
                 self.md_resume_requests = self.md_resume_requests.saturating_add(1);
                 self.td_resume_requests = self.td_resume_requests.saturating_add(1);
-                if td_snapshot_required {
-                    self.status.td_ready = false;
-                }
+                self.status.td_ready = !td_snapshot_required;
                 if !error.is_empty() {
                     self.status.gateway_error = error;
                 }
@@ -1503,8 +1501,8 @@ impl ActorState {
                 self.status.td_seq = td_from_seq;
                 self.status.td_connected = true;
                 self.status.expected_disconnect = false;
+                self.status.td_ready = !td_snapshot_required;
                 self.status.phase = if td_snapshot_required {
-                    self.status.td_ready = false;
                     "login".to_string()
                 } else {
                     "ready".to_string()
@@ -1800,5 +1798,90 @@ mod tests {
         assert!(text.contains("<redacted>"));
         assert!(!text.contains("http-secret"));
         assert!(!text.contains("archive-secret"));
+    }
+
+    #[tokio::test]
+    async fn td_resume_without_snapshot_restores_ready_status() {
+        let (ipc, _rx) = tqsdk_ipc::channel();
+        let actor = ActorHandle::spawn(settings("a"), ipc);
+        actor
+            .status(StatusUpdate::MarketFrame { seq: 1 })
+            .await
+            .unwrap();
+        actor
+            .status(StatusUpdate::TradeFrame {
+                seq: 1,
+                ready: true,
+            })
+            .await
+            .unwrap();
+        let status = actor.read(ReadRequest::Status).await.unwrap();
+        assert_eq!(status["ready"], true);
+
+        actor.status(StatusUpdate::TdDisconnected {
+            error: "td ipc heartbeat timeout".to_string(),
+        })
+        .await
+        .unwrap();
+        let status = actor.read(ReadRequest::Status).await.unwrap();
+        assert_eq!(status["ready"], false);
+        assert_eq!(status["td"]["ready"], false);
+
+        actor
+            .status(StatusUpdate::TdResumeAck {
+                epoch: "gw-rust-test".to_string(),
+                td_from_seq: 2,
+                td_snapshot_required: false,
+                error: String::new(),
+            })
+            .await
+            .unwrap();
+        let status = actor.read(ReadRequest::Status).await.unwrap();
+        assert_eq!(status["ready"], true);
+        assert_eq!(status["td"]["ready"], true);
+        assert_eq!(status["td"]["phase"], "ready");
+
+        actor
+            .status(StatusUpdate::TdResumeAck {
+                epoch: "gw-rust-test".to_string(),
+                td_from_seq: 2,
+                td_snapshot_required: true,
+                error: String::new(),
+            })
+            .await
+            .unwrap();
+        let status = actor.read(ReadRequest::Status).await.unwrap();
+        assert_eq!(status["ready"], false);
+        assert_eq!(status["td"]["ready"], false);
+        assert_eq!(status["td"]["phase"], "login");
+    }
+
+    #[tokio::test]
+    async fn combined_resume_without_snapshot_restores_td_ready_status() {
+        let (ipc, _rx) = tqsdk_ipc::channel();
+        let actor = ActorHandle::spawn(settings("a"), ipc);
+        actor
+            .status(StatusUpdate::Disconnected {
+                error: "ipc disconnected".to_string(),
+            })
+            .await
+            .unwrap();
+        let status = actor.read(ReadRequest::Status).await.unwrap();
+        assert_eq!(status["ready"], false);
+
+        actor
+            .status(StatusUpdate::ResumeAck {
+                epoch: "gw-rust-test".to_string(),
+                md_from_seq: 1,
+                td_from_seq: 1,
+                td_snapshot_required: false,
+                error: String::new(),
+            })
+            .await
+            .unwrap();
+        let status = actor.read(ReadRequest::Status).await.unwrap();
+        assert_eq!(status["ready"], true);
+        assert_eq!(status["td"]["ready"], true);
+        assert_eq!(status["td"]["phase"], "ready");
     }
 }
